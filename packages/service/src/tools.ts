@@ -6,7 +6,6 @@ import { scanPg } from "../../sql/src/pg/parse.js";
 import { MAX_WAIT_MS, POLL_MS } from "./config.js";
 import { finishMetadata, forget, requestMetadata, waitingMetadata } from "./metadata.js";
 import { proposalFields, proposePermissions } from "./permissions.js";
-import { responseSignal } from "./protocol.js";
 import { pollSession, submitTargeted, visible } from "./queue.js";
 import { schemaOff } from "./schema-payload.js";
 import { OPEN_STATES, queueTransaction, type StoreContext } from "./store/db.js";
@@ -74,8 +73,6 @@ async function wait(
 ) {
   const deadline = performance.now() + ms;
   const wallDeadline = Date.now() + ms;
-  const response = responseSignal.getStore();
-  if (response) signal = AbortSignal.any([signal, response]);
   // Recheck only the open tickets, never their payloads or the session history.
   const statement = ctx.db
     .prepare(`SELECT id FROM requests WHERE session_id = ? AND state IN ${OPEN_STATES}
@@ -138,7 +135,7 @@ export function registerTools(
           return fail("This idempotency_key was already used for a different query.");
         if (error.code === "INVALID_STATE") return fail("This query cannot be cancelled.");
         if (error.code === "BLOCKED") return fail(single);
-      } else if (!signal?.aborted && !responseSignal.getStore()?.aborted) {
+      } else if (!signal?.aborted) {
         console.error("[gatekeeper] tool call failed");
       }
       return fail("Request unavailable.");
@@ -259,8 +256,6 @@ export function registerTools(
     try {
       if (!authorized()) return fail("Session unavailable.");
       upsertSession(ctx, { sessionId });
-      const response = responseSignal.getStore();
-      if (response) signal = AbortSignal.any([signal, response]);
       signal.throwIfAborted();
       id = requestMetadata(ctx, sessionId, registrationId, name, filter);
       const deadline = performance.now() + MAX_WAIT_MS;

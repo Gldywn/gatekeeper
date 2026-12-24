@@ -8,17 +8,13 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Duplex, duplexPair } from "node:stream";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as grammar from "../../sql/src/pg/parse.js";
 import { operations as supported } from "./admin.js";
-import { BROKER_HOST } from "./config.js";
 import { concerns, policy } from "./decision.js";
-import { listenHttp } from "./http.js";
-import { hasOpenSSL, issueIdentity, trustLocal } from "./identity.js";
 import { jevId } from "./jev.js";
 import { forget, requestMetadata } from "./metadata.js";
 import { ModelReviews } from "./models.js";
@@ -54,18 +50,13 @@ function options(stateDir: string, socketDir = stateDir) {
   return { launch, stateDir, socketDir, control, peer, key: privateKey, version: "1.0.0" };
 }
 
-async function start(
-  dir: string,
-  testHttps?: typeof listenHttp,
-  profiles: Profile[] | null = [],
-  installation = installationId,
-) {
+async function start(dir: string, profiles: Profile[] | null = [], installation = installationId) {
   const config = options(dir);
   config.launch.installationId = installation;
   // Observe the existing store and transport checks without exposing them to the host.
   const sweep = vi.spyOn(requests, "sweep");
   const listen = vi.spyOn(sockets, "listenSocket");
-  const app = await startAppService({ ...config, testHttps });
+  const app = await startAppService(config);
   cleanup.push(app.close);
   const [ctx] = sweep.mock.calls[0];
   const [sessions, , accesses] = listen.mock.calls[0];
@@ -79,7 +70,7 @@ async function start(
     if (reply?.ownerLease) lease = reply.ownerLease;
     return reply;
   }
-  const operations = supported(!!testHttps);
+  const operations = supported();
   if (profiles)
     expect(await send({ command: "attach", profiles, operations })).toMatchObject({
       owner: config.launch,
@@ -170,7 +161,7 @@ async function checkTools(client: Client) {
   const legacy = await client.callTool({ name: propose, arguments: { sql: "SELECT 1" } });
   expect(legacy.isError).toBe(true);
   expect(legacy.content).toEqual([{ type: "text", text: expect.stringContaining('"target"') }]);
-  const admin = supported(true);
+  const admin = supported();
   for (const name of [...admin, "run_query"]) {
     const result = await client.callTool({ name, arguments: {} });
     expect(result.isError).toBe(true);
@@ -180,10 +171,10 @@ async function checkTools(client: Client) {
 }
 
 async function connect(app: App, secret: string) {
-  const id = app.accesses.authenticate("relay", secret);
+  const id = app.accesses.authenticate(secret);
   if (!id) throw new Error("Unregistered client.");
   const [remote, local] = InMemoryTransport.createLinkedPair();
-  const session = app.sessions.open(local, "relay", id)!;
+  const session = app.sessions.open(local, id)!;
   await session.connected;
   const client = new Client(info);
   await client.connect(remote);
@@ -229,7 +220,7 @@ afterEach(async () => {
 describe.skipIf(process.platform === "win32")("standalone service", () => {
   it("only accepts complete feedback drafts and never echoes rejected data", async () => {
     const app = await start(root());
-    const { client } = await connect(app, app.accesses.register("relay").secret);
+    const { client } = await connect(app, app.accesses.register().secret);
     const name = "propose_feedback";
     const tool = (await client.listTools()).tools.find((t) => t.name === name);
     expect(tool?.inputSchema).toMatchObject({
@@ -339,7 +330,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await call(other, name, { ...draft, title: "Another" })).toEqual({
       status: "rate_limited",
     });
-    const independent = (await connect(app, app.accesses.register("relay").secret)).client;
+    const independent = (await connect(app, app.accesses.register().secret)).client;
     expect(await call(independent, name, draft)).toEqual(pending);
     const receipts = app.ctx.db.prepare("SELECT count(*) FROM feedback_receipts").pluck();
     app.ctx.now = () => now + 86_400_000 - 1;
@@ -357,8 +348,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
   });
 
   it("only scans the catalog for a schema caller and queues late arrivals", async () => {
-    const app = await start(root(), undefined, [{ ...billing, schemaAccess: true }]);
-    const { client } = await connect(app, app.accesses.register("relay").secret);
+    const app = await start(root(), [{ ...billing, schemaAccess: true }]);
+    const { client } = await connect(app, app.accesses.register().secret);
     const info = call(client, "get_connection_info", { target: billing.name });
     await vi.waitFor(async () => expect(await app.grants()).toHaveLength(1));
     await app.answer("allow");
@@ -393,8 +384,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
   });
 
   it("shares one live collection by revision and filters only at authorized delivery", async () => {
-    const app = await start(root(), undefined, [{ ...billing, schemaAccess: true }, warehouse]);
-    const { secret } = app.accesses.register("relay");
+    const app = await start(root(), [{ ...billing, schemaAccess: true }, warehouse]);
+    const { secret } = app.accesses.register();
     const a = await connect(app, secret),
       b = await connect(app, secret);
     const info = call(a.client, "get_connection_info", { target: "Billing" });
@@ -471,8 +462,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     "refuses a schema answer after %s",
     async (cause) => {
       const profile = { ...billing, schemaAccess: cause !== "off" };
-      const app = await start(root(), undefined, [profile]);
-      const { client } = await connect(app, app.accesses.register("relay").secret);
+      const app = await start(root(), [profile]);
+      const { client } = await connect(app, app.accesses.register().secret);
       const answer = client.callTool({
         name: "get_schema",
         arguments: { target: billing.name },
@@ -509,12 +500,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
   );
 
   it("reserves the same ticket shape before refusing missing, ambiguous or declined destinations", async () => {
-    const app = await start(root(), undefined, [
-      billing,
-      warehouse,
-      { ...warehouse, profileId: "c" },
-    ]);
-    const { secret } = app.accesses.register("relay");
+    const app = await start(root(), [billing, warehouse, { ...warehouse, profileId: "c" }]);
+    const { secret } = app.accesses.register();
     const { client } = await connect(app, secret);
     const invalid = async (args: object) =>
       expect((await client.callTool({ name: propose, arguments: { ...args } })).isError).toBe(true);
@@ -566,9 +553,9 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
   it("keeps the original registration and revision through name reuse, parallel claims and restart", async () => {
     const dir = root();
     const profiles = [billing, warehouse];
-    const app = await start(dir, undefined, profiles);
+    const app = await start(dir, profiles);
     const { ctx } = app;
-    const { secret, registrationId } = app.accesses.register("relay");
+    const { secret, registrationId } = app.accesses.register();
     const a = await connect(app, secret);
     const b = await connect(app, secret);
     for (const { client } of [a, b]) await client.callTool(label);
@@ -609,7 +596,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect((await call(a.client, cancel, { request_id: id })).state).toBe("cancelled");
     expect(await app.answer("allow")).toBeNull();
     await app.close();
-    const next = await start(dir, undefined, profiles);
+    const next = await start(dir, profiles);
     const fresh = await connect(next, secret);
     expect(await call(fresh.client, poll)).toEqual({ results: [], pending: 0 });
     expect(
@@ -626,8 +613,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
   });
 
   async function labeled(dir = root(), profiles = [billing]) {
-    const app = await start(dir, undefined, profiles);
-    const { secret, registrationId } = app.accesses.register("relay");
+    const app = await start(dir, profiles);
+    const { secret, registrationId } = app.accesses.register();
     const { client } = await connect(app, secret);
     await client.callTool(label);
     return { ...app, client, registrationId };
@@ -890,7 +877,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await app.answer("withdraw");
     expect(await list()).toEqual([]);
     await app.close();
-    const again = await start(dir, undefined, [{ ...billing, name: "Renamed" }, warehouse]);
+    const again = await start(dir, [{ ...billing, name: "Renamed" }, warehouse]);
     expect(await again.send({ command: "permissions", input: { kind: "get", ...target } })).toEqual(
       updated,
     );
@@ -1184,7 +1171,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await app.answer("allow");
     expect(await app.send(mode)).toEqual({});
     expect((await claim()).automatic).toBeUndefined();
-    const next = await connect(app, app.accesses.register("relay").secret);
+    const next = await connect(app, app.accesses.register().secret);
     await next.client.callTool(label);
     await submit(next.client);
     expect(await claim()).toBeNull();
@@ -1550,7 +1537,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const second = await call(app.client, propose, { ...proposal, idempotency_key: "fresh" });
     app.peer.end();
     await vi.waitFor(() => expect(app.ctx.db.open).toBe(false));
-    const next = await start(dir, undefined, [billing]);
+    const next = await start(dir, [billing]);
     expect(get(next.ctx, first.requestId)?.state).toBe("failed");
     expect(get(next.ctx, late.requestId)?.state).toBe("failed");
     expect((await next.send(opening)).pending.map((r: { id: string }) => r.id)).toEqual([
@@ -1561,8 +1548,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
   it.each(["cancel", "timeout", "sweep", "reattach", "rename", "close"])(
     "distinguishes metadata %s across the last refresh before the deadline",
     async (reason) => {
-      const app = await start(root(), undefined, [billing]);
-      const { registrationId, secret } = app.accesses.register("relay");
+      const app = await start(root(), [billing]);
+      const { registrationId, secret } = app.accesses.register();
       const { client, sessionId } = await connect(app, secret);
       const { ctx } = app;
       const clock = vi.spyOn(ctx, "now").mockReturnValue(ctx.now());
@@ -1642,8 +1629,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       idempotency_key: "next",
     });
     let attempts = 0;
-    const arrive = () =>
-      sessions.open(InMemoryTransport.createLinkedPair()[0], "relay", registrationId);
+    const arrive = () => sessions.open(InMemoryTransport.createLinkedPair()[0], registrationId);
     ctx.db.function("arrive", () => {
       expect(arrive()).toBeUndefined();
       attempts++;
@@ -1670,7 +1656,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await send({ command: "heartbeat" })).toBeNull();
     expect(arrive()).toBeUndefined();
     await app.close();
-    const again = await start(dir, undefined, [billing]);
+    const again = await start(dir, [billing]);
     expect(get(again.ctx, waiting)?.state).toBe("rejected");
     expect(get(again.ctx, requestId)).toMatchObject({
       state: "rejected",
@@ -1698,7 +1684,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await app.client.callTool(label);
     expect(await active()).toBe(now);
     now += 1000;
-    const other = await connect(app, app.accesses.register("relay").secret);
+    const other = await connect(app, app.accesses.register().secret);
     await other.client.callTool(label);
     expect(await active()).toBe(now - 1000);
     await app.send({ ...mode, activation: null });
@@ -1823,7 +1809,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       decided: 1,
     });
     await app.close();
-    const next = await start(dir, undefined, [billing]);
+    const next = await start(dir, [billing]);
     expect(await next.send(status)).toMatchObject({ count: 3, alert: false });
     const pastHalf = now + Math.ceil(app.ctx.ttl / 2) + 100;
     next.ctx.db
@@ -1833,7 +1819,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     next.ctx.db.exec("UPDATE alerts SET last_alert_at=0");
     expect(await next.send(status)).toMatchObject({ count: 3, alert: true });
     await next.close();
-    const relaunch = await start(dir, undefined, [billing]);
+    const relaunch = await start(dir, [billing]);
     relaunch.ctx.db.exec("UPDATE alerts SET last_remind_at=0");
     expect(await relaunch.send(status)).toMatchObject({ count: 3, alert: false });
     await relaunch.answer("withdraw");
@@ -2490,7 +2476,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       approval: { source: "human", confirmed: true },
     });
     await app.close();
-    const next = await start(dir, undefined, [open, warehouse]);
+    const next = await start(dir, [open, warehouse]);
     // History reads the recorded verdict, never a later classification of the same SQL.
     next.ctx.db.prepare("UPDATE requests SET verdict = 'destructive' WHERE id = ?").run(recorded);
     const history = { command: "history", ...scopeOf(open) };
@@ -2562,8 +2548,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
 
   it("reports the saved protection and the current mode in connection information", async () => {
     const open = { ...billing, readOnly: false };
-    const app = await start(root(), undefined, [open]);
-    const { client } = await connect(app, app.accesses.register("relay").secret);
+    const app = await start(root(), [open]);
+    const { client } = await connect(app, app.accesses.register().secret);
     const scope = { profileId: "a", destinationRevision: "1" };
     const ask = async () => {
       const info = call(client, "get_connection_info", { target: billing.name });
@@ -2652,7 +2638,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     } else {
       app.peer.destroy();
       await vi.waitFor(() => expect(app.ctx.db.open).toBe(false));
-      active = await start(dir, undefined, [billing]);
+      active = await start(dir, [billing]);
     }
     const act = (action: object) => active.send({ command: "review", action });
     expect(await act(waiting)).toBeNull();
@@ -2736,7 +2722,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       "rowCount",
     );
     await app.close();
-    const next = await start(dir, undefined, [billing]);
+    const next = await start(dir, [billing]);
     expect(await next.send(archive)).toBe(archived);
     const { page, more } = await next.send(history);
     expect(more).toBe(true);
@@ -2808,7 +2794,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
   });
 
   it("exports the saved profile across revisions, only released decisions on selected days", async () => {
-    const app = await start(root(), undefined, [billing, warehouse]);
+    const app = await start(root(), [billing, warehouse]);
     const audit = (input: object, profile = billing) =>
       app.send({ command: "audit", ...scopeOf(profile), input });
     const insert = app.ctx.db.prepare(`INSERT INTO requests
@@ -2891,7 +2877,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
   });
 
   it("separates failed and unconfirmed changes and uses the window's local midnight", async () => {
-    const app = await start(root(), undefined, [billing]);
+    const app = await start(root(), [billing]);
     const audit = (input: object) => app.send({ command: "audit", ...scopeOf(billing), input });
     const insert = app.ctx.db.prepare(`INSERT INTO requests
       (id,created_at,session_id,sql,state,decided_at,expires_at,profile_id,destination_revision,
@@ -2924,7 +2910,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
   });
 
   it("streams a file beyond the result export limit and keeps each control reply bounded", async () => {
-    const app = await start(root(), undefined, [billing]);
+    const app = await start(root(), [billing]);
     const audit = (input: object) => app.send({ command: "audit", ...scopeOf(billing), input });
     const queries = 1200;
     app.ctx.db
@@ -2963,11 +2949,11 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       profileId: String(i).padStart(200, "\u0001"),
       destinationRevision: "\u0002".repeat(200),
     }));
-    const app = await start(root(), undefined, profiles);
+    const app = await start(root(), profiles);
     const add = app.ctx.db.prepare("INSERT INTO grants VALUES (?, ?, ?, ?, ?, 1)");
     const expected = [];
     for (let i = 0; i < 2; i++) {
-      const { registrationId } = app.accesses.register("relay");
+      const { registrationId } = app.accesses.register();
       for (const profile of profiles) {
         const generation = randomUUID();
         expected.push(generation);
@@ -2991,11 +2977,11 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
   });
 
   it("requires the live native owner and a complete directory before admission", async () => {
-    const app = await start(root(), undefined, null);
+    const app = await start(root(), null);
     const { send, launch, sessions, ctx } = app;
-    const access = app.accesses.register("relay");
+    const access = app.accesses.register();
     const open = () =>
-      sessions.open(InMemoryTransport.createLinkedPair()[0], "relay", access.registrationId);
+      sessions.open(InMemoryTransport.createLinkedPair()[0], access.registrationId);
     expect(open()).toBeUndefined();
     const attach = { command: "attach", profiles: [billing], operations: supported() };
     expect(await send({ command: "list" })).toBeNull();
@@ -3041,14 +3027,14 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await send(revoke)).toEqual({});
     expect(await app.grants()).toEqual([]);
     await app.close();
-    const next = await start(app.stateDir, undefined, [billing]);
+    const next = await start(app.stateDir, [billing]);
     expect(get(next.ctx, original.requestId)?.policy).toMatchObject({ targetRejection: "revoke" });
   });
 
   it("shares one prompt across sessions, isolates grants and revokes an entire access after EOF", async () => {
-    const app = await start(root(), undefined, [billing, warehouse]);
-    const a = app.accesses.register("relay");
-    const b = app.accesses.register("relay");
+    const app = await start(root(), [billing, warehouse]);
+    const a = app.accesses.register();
+    const b = app.accesses.register();
     const [first, second, other] = await Promise.all(
       [a, a, b].map((access) => connect(app, access.secret)),
     );
@@ -3158,9 +3144,9 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
 
   it("keeps a grant across idle roster removal, renewal and relaunch, reclaiming only unsent work", async () => {
     const dir = root();
-    const app = await start(dir, undefined, [billing, warehouse]);
+    const app = await start(dir, [billing, warehouse]);
     const { ctx } = app;
-    const { secret, registrationId } = app.accesses.register("relay");
+    const { secret, registrationId } = app.accesses.register();
     const { client } = await connect(app, secret);
     await client.callTool(label);
     await call(client, propose, proposal);
@@ -3182,7 +3168,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const renewed = await app.send({ command: "renew", registrationId });
     app.peer.end();
     await vi.waitFor(() => expect(ctx.db.open).toBe(false));
-    const next = await start(dir, undefined, [warehouse, { ...billing, name: "Invoices" }]);
+    const next = await start(dir, [warehouse, { ...billing, name: "Invoices" }]);
     expect(await next.send({ command: "grants" }, app.launch)).toBeNull();
     const fresh = await connect(next, renewed.secret);
     expect(await call(fresh.client, poll)).toEqual({ pending: 0, results: [] });
@@ -3203,7 +3189,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       generation: first.generation,
     });
     await next.close();
-    const replaced = await start(dir, undefined, [billing, warehouse], randomUUID());
+    const replaced = await start(dir, [billing, warehouse], randomUUID());
     expect(await replaced.grants()).toEqual([]);
     for (const { requestId } of [request, waiting])
       expect(get(replaced.ctx, requestId)?.state).toBe("rejected");
@@ -3239,7 +3225,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
   it("remembers closing or enabling Schema access per profile across restart", async () => {
     const dir = root();
     const other = { ...billing, profileId: "other", name: "Other", schemaAccess: true };
-    const app = await start(dir, undefined, [{ ...billing, schemaAccess: false }, other]);
+    const app = await start(dir, [{ ...billing, schemaAccess: false }, other]);
     const offers = async (server: typeof app) =>
       (await server.send({ command: "roster" })).modes.filter((m: { offer: number }) => m.offer);
     expect(await offers(app)).toMatchObject([{ profileId: billing.profileId }]);
@@ -3252,14 +3238,14 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     ).toEqual({});
     expect(await offers(app)).toEqual([]);
     await app.close();
-    const next = await start(dir, undefined, [billing, { ...other, schemaAccess: false }]);
+    const next = await start(dir, [billing, { ...other, schemaAccess: false }]);
     expect(await offers(next)).toEqual([]);
   });
 
   it("refuses an app.sqlite its migrations did not write and leaves the file as it was", async () => {
     const dir = root();
-    const app = await start(dir, undefined, [billing]);
-    const access = app.accesses.register("relay");
+    const app = await start(dir, [billing]);
+    const access = app.accesses.register();
     const { client } = await connect(app, access.secret);
     await client.callTool(label);
     const { requestId } = await call(client, propose, proposal);
@@ -3289,7 +3275,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       ALTER TABLE requests DROP COLUMN armed_mode`);
     previous.close();
     stamp(1);
-    const next = await start(dir, undefined, [billing]);
+    const next = await start(dir, [billing]);
     expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(5);
     expect(get(next.ctx, requestId)?.state).toBe("pending");
     expect(next.ctx.db.prepare("SELECT registration_id FROM request_targets").pluck().get()).toBe(
@@ -3446,15 +3432,23 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
 
   it("never accepts a saved registration from another channel on the relay", async () => {
     const dir = root();
-    const first = await start(dir);
-    const { registrationId, secret } = first.accesses.register("relay");
+    const first = await start(dir, [billing]);
+    const { registrationId, secret } = first.accesses.register();
+    const { client } = await connect(first, secret);
+    await client.callTool(label);
+    const { requestId } = await call(client, propose, proposal);
+    await first.answer("allow");
+    expect(await first.grants()).toMatchObject([{ registrationId, allowed: 1 }]);
     first.ctx.db.prepare("UPDATE registrations SET channel='https' WHERE id=?").run(registrationId);
     await first.close();
-    const app = await start(dir);
+    const app = await start(dir, [billing]);
     expect(await app.send({ command: "list" })).toEqual({
       accesses: [{ registrationId, channel: "https" }],
     });
-    expect(app.accesses.authenticate("relay", secret)).toBeUndefined();
+    expect(app.accesses.authenticate(secret)).toBeUndefined();
+    expect(await app.send({ command: "renew", registrationId })).toBeNull();
+    expect(await app.grants()).toEqual([]);
+    expect(get(app.ctx, requestId)?.state).toBe("rejected");
     await app.send({ command: "revoke", registrationId });
     expect(await app.send({ command: "list" })).toEqual({ accesses: [] });
   });
@@ -3463,6 +3457,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const app = await start(root());
     const { send } = app;
     for (const invalid of [
+      { command: "register", channel: "https" },
+      { command: "setIdentity", cert: "", key: "" },
       { command: "register", channel: "stdio" },
       { command: "list", extra: true },
       { command: "revoke", registrationId: "unknown" },
@@ -3493,7 +3489,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(app.sessions.registrationFor(fresh.sessionId)).toBe(registrationId);
     expect(await send({ command: "revoke", registrationId: upper })).toEqual({});
     expect(app.sessions.registrationFor(fresh.sessionId)).toBeUndefined();
-    expect(app.accesses.authenticate("relay", renewed.secret)).toBeUndefined();
+    expect(app.accesses.authenticate(renewed.secret)).toBeUndefined();
     expect(await send({ command: "revoke", registrationId })).toEqual({});
     expect(await send({ command: "renew", registrationId })).toBeNull();
     expect(await send(list)).toEqual({ accesses: [accesses[1]] });
@@ -3501,68 +3497,9 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect((await other.client.callTool(label)).isError).toBeFalsy();
   });
 
-  it.runIf(hasOpenSSL)(
-    "validates identity, retries a failed bind and keeps admin off HTTPS",
-    async () => {
-      const dir = root();
-      const { key, cert, ca } = await issueIdentity(dir);
-      const input = { command: "setIdentity", key, cert: cert.toString() };
-      const disabled = await start(dir);
-      expect(await disabled.send(input)).toBeNull();
-      await disabled.close();
-      const bind = vi.fn(listenHttp).mockRejectedValueOnce(new Error());
-      const { send, ctx, sessions, peer } = await start(dir, bind);
-      const wrong = await issueIdentity(dir, "127.0.0.2");
-      expect(await send({ ...input, key: wrong.key, cert: wrong.cert.toString() })).toBeNull();
-      expect(await send({ ...input, key: wrong.key })).toBeNull();
-      expect(bind).not.toHaveBeenCalled();
-      expect(await send(input)).toBeNull();
-      const { url } = await send(input);
-      expect(await send(input)).toEqual({ url });
-      expect(await send({ ...input, key: wrong.key })).toBeNull();
-      const replacement = await issueIdentity(dir);
-      expect(
-        await send({ ...input, key: replacement.key, cert: replacement.cert.toString() }),
-      ).toBeNull();
-      expect(bind).toHaveBeenCalledTimes(2);
-      const { secret, registrationId } = await send({ command: "register", channel: "https" });
-      const fetch = trustLocal(ca);
-      const client = new Client(info);
-      cleanup.push(() => client.close());
-      const headers = { authorization: `Bearer ${secret}` };
-      const transport = new StreamableHTTPClientTransport(new URL(url), {
-        requestInit: { headers },
-        fetch,
-      });
-      await client.connect(transport);
-      await checkTools(client);
-      const sessionId = ctx.db.prepare("SELECT session_id FROM sessions").pluck().get() as string;
-      const renewed = await send({ command: "renew", registrationId });
-      expect((await fetch(url, { headers })).status).toBe(401);
-      headers.authorization = `Bearer ${renewed.secret}`;
-      expect((await client.callTool(label)).isError).toBeFalsy();
-      expect(sessions.registrationFor(sessionId)).toBe(registrationId);
-      await send({ command: "revoke", registrationId });
-      expect((await fetch(url, { headers })).status).toBe(401);
-      expect(getSession(ctx, sessionId)?.leftAt).toEqual(expect.any(Number));
-      const pending = createConnection(Number(new URL(url).port), BROKER_HOST);
-      cleanup.push(() => pending.destroy());
-      await once(pending, "connect");
-      // Shutdown can reset the connection before the TLS handshake starts.
-      const closed = once(pending, "close").catch((error) =>
-        expect(error).toMatchObject({ code: "ECONNRESET" }),
-      );
-      pending.resume();
-      peer.end();
-      await closed;
-      await vi.waitFor(() => expect(ctx.db.open).toBe(false));
-      await expect(fetch(url)).rejects.toMatchObject({ code: "ECONNREFUSED" });
-    },
-  );
-
   it("keeps the host's numbered access name in history across restart and revocation", async () => {
     const dir = root();
-    const app = await start(dir, undefined, [billing]);
+    const app = await start(dir, [billing]);
     const agent = { harness: "claude-code", project: "Claude Code 2" };
     const { secret, registrationId } = await app.send({
       command: "register",
@@ -3583,7 +3520,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       .prepare("UPDATE sessions SET project=NULL, harness=? WHERE session_id=?")
       .run(info.name, sessionId);
     await app.close();
-    const next = await start(dir, undefined, null);
+    const next = await start(dir, null);
     await next.send({
       command: "attach",
       profiles: [billing],
@@ -3626,7 +3563,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
 
   it("registers presence once and checks the session binding on each call", async () => {
     const app = await start(root());
-    const access = app.accesses.register("relay");
+    const access = app.accesses.register();
     const { client, sessionId } = await connect(app, access.secret);
     const before = getSession(app.ctx, sessionId)!;
     vi.spyOn(app.ctx, "now").mockReturnValue(before.lastSeen + 1);
@@ -3640,7 +3577,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect((await client.callTool(label)).isError).toBeFalsy();
     const renewed = app.accesses.renew(access.registrationId)!;
     expect(app.sessions.registrationFor(sessionId)).toBeUndefined();
-    expect(app.accesses.authenticate("relay", access.secret)).toBeUndefined();
+    expect(app.accesses.authenticate(access.secret)).toBeUndefined();
     const fresh = await connect(app, renewed);
     expect(getSession(app.ctx, fresh.sessionId)?.sessionLabel).toBeNull();
     app.accesses.revoke(access.registrationId);
@@ -3657,13 +3594,13 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
 
     const first = await start(dir);
     expect(settings(first.ctx.db)).toEqual(expected);
-    const access = first.accesses.register("relay");
+    const access = first.accesses.register();
     const id = seed(first.ctx, "app");
     const own = canaries(first.ctx.db);
     expect(own.alerts).toEqual([1234]);
     for (const launch of [1, 2]) {
       const app = launch === 1 ? first : await start(dir);
-      expect(app.accesses.authenticate("relay", access.secret)).toBe(access.registrationId);
+      expect(app.accesses.authenticate(access.secret)).toBe(access.registrationId);
       expect(get(app.ctx, id)?.result).toMatchObject({ rows: ["app"] });
       expect(canaries(app.ctx.db)).toEqual(own);
       await app.close();
@@ -3778,7 +3715,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     });
     expect(queueBusy).toHaveBeenCalledTimes(1);
     await start(other);
-    const access = app.accesses.register("relay");
+    const access = app.accesses.register();
     await connect(app, access.secret);
     const pending = createConnection(app.socketPath);
     cleanup.push(() => pending.destroy());
@@ -3795,7 +3732,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const hooks = process.listeners("SIGCONT");
     const dir = root();
     const app = await start(dir);
-    const access = app.accesses.register("relay");
+    const access = app.accesses.register();
     const a = await connect(app, access.secret);
     const b = await connect(app, access.secret);
     expect(vi.getTimerCount()).toBe(1);

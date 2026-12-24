@@ -9,12 +9,12 @@ MCP server 1.3.1 are described in the
 
 ## Threat model
 
-Agents propose SQL on a connection the person controls. The agent is treated as untrusted
-input: it reaches the app only through a relay or listener registered for it, and it sees
-results, never credentials. Auto mode is an explicit delegation of eligible reads for one
-connection; everything else waits for the person. PostgreSQL enforces a read-only
-transaction for reads ([PostgreSQL reads](docs/APP-READS.md)), and a
-least-privileged login is the hard backstop. Gatekeeper does not defend against a compromised
+Gatekeeper treats agent input as untrusted. Agents propose SQL only through the relay
+over a private Unix socket. The service checks the relay credential on every message.
+Agents see results, never credentials. Auto mode delegates eligible reads on one
+connection. Everything else waits for the person. PostgreSQL enforces a
+[read-only transaction](docs/APP-READS.md) for reads. Limit the login's privileges.
+Gatekeeper does not defend against a compromised
 app, a malicious approver, or another process running as the same OS user with access to the
 app's private files and sockets.
 

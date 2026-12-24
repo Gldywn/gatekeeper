@@ -123,10 +123,10 @@ async function boot(dir: string, installationId: string) {
       return reply;
     };
     const connect = async (secret: string) => {
-      const id = accesses.authenticate("relay", secret);
+      const id = accesses.authenticate(secret);
       if (!id) throw new Error("Unregistered client.");
       const [remote, local] = InMemoryTransport.createLinkedPair();
-      const session = sessions.open(local, "relay", id);
+      const session = sessions.open(local, id);
       if (!session) throw new Error("Session refused.");
       await session.connected;
       const client = new Client({ name: "lifecycle", version: "1" });
@@ -487,7 +487,7 @@ class Run {
   }
 
   register() {
-    const { registrationId, secret } = this.service.accesses.register("relay");
+    const { registrationId, secret } = this.service.accesses.register();
     this.regs.push({ id: registrationId, secret, live: true });
   }
 

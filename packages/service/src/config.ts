@@ -19,4 +19,3 @@ export const ROSTER_IDLE_TTL_MS = 30 * 60_000;
 // One desktop alert per window: a burst of proposals, from one agent or several, is
 // one banner, not N.
 export const NOTIFY_COOLDOWN_MS = 10_000;
-export const BROKER_HOST = "127.0.0.1";
