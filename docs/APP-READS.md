@@ -187,27 +187,34 @@ a name refers to. For example, a function in `FROM` can supply a column
 with the same name as an outer column. Any mark on any of the tables
 or their dependencies then requires review, even on a different column.
 The card lists the marks that may apply. It offers no corrections while
-the columns are uncertain. If none of these tables has a mark, the read
-passes the permission check. The model, routine and view checks still apply.
+the columns are uncertain. If none of these tables has a mark or belongs to
+the PostgreSQL tables described below, the read passes the permission check.
+The model, routine and view checks still apply.
 
 PostgreSQL also keeps row values in its own tables. Examples are column
 statistics, TOAST pieces, large objects and the value it supplies for a
 column added to existing rows. Such a value does not say which marked column
-it came from. A read of it requires review even without saved marks. The
-driver keeps no list of these tables. In a schema whose name starts with
-`pg_`, a column passes only if PostgreSQL opened it to every login when the
-database was created and its type is not a pseudo-type. The driver reads this
-from `pg_init_privs` and `pg_type`, so a later grant changes nothing. The same
-rule holds password hashes and saved connection secrets. For example,
-`relname` and `reltuples` from `pg_class` pass. `SELECT * FROM pg_attribute`
-waits because of `attmissingval`, and naming the other columns passes.
+it came from. A read of it requires review even without saved marks. The card
+then shows the same warning as for unclear tables or columns. The driver keeps
+no list of these tables. In a schema whose name starts with `pg_`, a column
+passes only if PostgreSQL opened it to every login when the database was
+created and its type is not a pseudo-type. The driver reads this from
+`pg_init_privs` and `pg_type`. An ordinary grant changes nothing. A grant made
+by an extension's install script rewrites that record and can open a column.
+The same rule holds password hashes and saved connection secrets.
+
+For example, `relname` and `reltuples` from `pg_class` pass. `SELECT * FROM
+pg_attribute` waits because of `attmissingval`, and naming the other columns
+passes. If the driver cannot tell which columns a name refers to, a read of
+`pg_attribute` waits too. Write `a.attname` with its table alias to avoid this.
 
 A definition someone wrote does not wait. This covers defaults, constraints,
 index expressions, partition bounds, function bodies and comments. PostgreSQL
 does not supply it when it reads a row, but it can repeat a value of a marked
 column. For example, a list partition can be bound to one customer's name.
-The last number given by a sequence passes too. The model still checks these
-reads.
+The last number given by a sequence passes too. So does a copy of these values
+in a materialized view or another table, unless the copy itself is marked.
+The model still checks these reads.
 
 An unknown relation, unsupported syntax or a failed catalog check always
 requires review. The same applies past the lookup limits of 16 table

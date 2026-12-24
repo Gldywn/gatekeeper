@@ -411,8 +411,10 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       "../../service/src/postgres-input.ts"
     );
     expect(await loadPgParser()).toBe(true);
-    const unresolved = (sql: string) =>
-      nativeStructure(target, { plan: postgresPermissions(sql), marks: [] }).permissions.unresolved;
+    const email = { schema: "public", table: "users", column: "email", property: "personal_data" };
+    const check = (sql: string, marks: object[] = []) =>
+      nativeStructure(target, { plan: postgresPermissions(sql), marks }).permissions;
+    const unresolved = (sql: string) => check(sql).unresolved;
     const db = new pg.Client(target);
     const executor = native(target);
     await db.connect();
@@ -451,13 +453,26 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         "SELECT 1 AS x FROM pg_statistic WHERE stavalues1 IS NOT NULL",
         "WITH s AS (SELECT stavalues1 AS x FROM pg_statistic) SELECT x FROM s",
         "SELECT sku FROM products WHERE EXISTS (SELECT stavalues1 FROM pg_statistic)",
-        // The column stays uncertain.
-        "SELECT p.sku FROM (SELECT * FROM products) p JOIN pg_attribute USING(id)",
       ])
         expect(unresolved(sql), sql).toBe(true);
+      // A star hides the names it brings, so no column can be tied to its table.
+      const uncertain = async (table: string, key: string) => {
+        const sql = `SELECT sku FROM (SELECT p.*, 1::oid AS ${key} FROM products p) q JOIN ${table} USING(${key}) LIMIT 1`;
+        await db.query(sql);
+        return unresolved(sql);
+      };
+      expect(await uncertain("pg_attribute", "attrelid")).toBe(true);
+      expect(await uncertain("pg_class", "oid")).toBe(false);
+      // A saved mark neither replaces this hold nor extends it to other catalog reads.
+      const marks = [{ ...email, value: true }];
       expect(
-        unresolved("SELECT p.sku FROM (SELECT * FROM products) p JOIN pg_class USING(id)"),
-      ).toBe(false);
+        check("SELECT u.email, a.attmissingval FROM users u CROSS JOIN pg_attribute a", marks),
+      ).toEqual({ unresolved: true, hits: [email], columns: [] });
+      expect(check("SELECT attname FROM pg_attribute", marks)).toEqual({
+        unresolved: false,
+        hits: [],
+        columns: [],
+      });
       const auto = (sql: string) => {
         const request = {
           attemptId: crypto.randomUUID(),
@@ -474,7 +489,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       };
       const held = { ok: false, dispatched: false, kind: "permissions" };
       expect(await auto("SELECT stavalues1 FROM pg_statistic")).toMatchObject(held);
-      // A later grant does not change what the table holds.
+      // An ordinary grant does not change what the table holds.
       await db.query("GRANT SELECT ON pg_statistic TO PUBLIC");
       try {
         expect(await auto("SELECT stanumbers1 FROM pg_statistic")).toMatchObject(held);
