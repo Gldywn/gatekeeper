@@ -56,6 +56,8 @@ export const scenario = {
   health: params.get("health"),
   // With profiles=0 and view=test, exercise a failed connection test.
   cause: params.get("cause"),
+  invalid: params.get("invalid"),
+  tlsOff: params.has("tlsOff"),
   remote: params.has("remote"),
   commands: Math.max(0, Math.min(20, num("commands", 0))),
   changes: params.get("changes"),

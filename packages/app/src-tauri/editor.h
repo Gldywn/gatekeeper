@@ -123,6 +123,31 @@
 
 static GKControls *controls;
 
+static NSMenu *behavior_menu(id target,NSInteger row,NSNumber *current) {
+    NSMenu *menu = [NSMenu new];
+    for (NSString *title in @[@"Wait until it finishes",@"Keep running"]) {
+        // A boxed comparison is an int: JSON would carry 0 or 1, which the host refuses.
+        NSNumber *keep = menu.numberOfItems ? @YES : @NO;
+        NSMenuItem *item = [menu addItemWithTitle:title action:@selector(choose:) keyEquivalent:@""];
+        item.target = target;
+        item.tag = row;
+        item.representedObject = keep;
+        item.state = [current isEqual:keep];
+    }
+    return menu;
+}
+
+// Encodes the value behind a real menu entry the way send: does, so a test can
+// hand it to the host. The views need the main thread, which tests do not have.
+bool behavior_choice(size_t entry,char *text,size_t size) {
+    @autoreleasepool {
+        NSMenuItem *item = behavior_menu(nil,0,@NO).itemArray[entry];
+        NSData *data = [NSJSONSerialization dataWithJSONObject:@[item.representedObject] options:0 error:NULL];
+        return [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]
+            getCString:text maxLength:size encoding:NSUTF8StringEncoding];
+    }
+}
+
 @implementation GKControls
 - (BOOL)isFlipped { return YES; }
 - (NSView *)hitTest:(NSPoint)point {
@@ -263,16 +288,7 @@ static GKControls *controls;
         [self insert:@"" keep:NO at:self.lines.count];
     } else if (i>=self.lines.count) return;
     else if ([kind isEqual:@"choice"]) {
-        NSMenu *menu = [NSMenu new];
-        for (NSString *title in @[@"Wait until it finishes",@"Keep running"]) {
-            NSNumber *keep = @(menu.numberOfItems>0);
-            NSMenuItem *item = [menu addItemWithTitle:title action:@selector(choose:) keyEquivalent:@""];
-            item.target = self;
-            item.tag = i;
-            item.representedObject = keep;
-            item.state = [self.choices[i] isEqual:keep];
-        }
-        [menu popUpMenuPositioningItem:nil atLocation:NSZeroPoint inView:button];
+        [behavior_menu(self,i,self.choices[i]) popUpMenuPositioningItem:nil atLocation:NSZeroPoint inView:button];
     } else if ([kind isEqual:@"menu"]) {
         if (previous != i) self.menuIndex = i;
     } else if (previous == i) {
@@ -565,10 +581,7 @@ bool exercise_control(const char *action,uint16_t port) {
             [controls.lines[0] insertText:lines replacementRange:NSMakeRange(0,0)];
             ok = controls.lines.count == 2 && !controls.choices[0].boolValue && !controls.choices[1].boolValue;
         } else if ([key isEqual:@"keep"] && n==2) {
-            NSMenuItem *item = [NSMenuItem new];
-            item.tag = 1;
-            item.representedObject = @YES;
-            [controls choose:item];
+            [controls choose:behavior_menu(controls,1,controls.choices[1]).itemArray[1]];
             ok = YES;
         } else if ([key isEqual:@"check"] && n==3) {
             GKLine *line = controls.lines[2];

@@ -39,20 +39,47 @@ if (view) {
       fourth.focus();
       fourth.scrollIntoView({ block: "start" });
     } else if (view === "test") {
-      await click("main .btn");
-      const fields = {
-        name: "Books",
-        host: scenario.remote ? "db.example.com" : "localhost",
-        user: "analyst",
-        database: "books",
-        password: crypto.randomUUID().slice(0, 10),
-      };
+      const { invalid } = scenario;
+      const editing = invalid && scenario.profiles;
+      await click(editing ? ".cell .plain" : "main .btn");
+      const fields: Record<string, string> = editing
+        ? {}
+        : {
+            name: "Books",
+            host: scenario.remote || invalid ? "db.example.com" : "localhost",
+            user: "analyst",
+            database: "books",
+            password: crypto.randomUUID().slice(0, 10),
+          };
+      if (invalid === "url") {
+        document.querySelector<HTMLInputElement>(".profile [name=url]")!.value =
+          "postgres://analyst@db.example.com";
+        return click(".profile .import");
+      }
+      if (invalid === "host") fields.host = "db.example.com:5432";
+      if (invalid === "serverName") fields.serverName = "*.example.com";
+      if (invalid === "database") fields.database = "billing\teu";
+      if (invalid === "user") fields.user = "books\treader";
+      if (invalid === "name") fields.name = "Billing\tEU";
+      if (invalid === "password") fields.password = crypto.randomUUID().repeat(456);
+      if (invalid === "ca") {
+        const input = document.querySelector<HTMLInputElement>(".profile [type=file]")!;
+        const files = new DataTransfer();
+        files.items.add(new File([], "example.pem"));
+        input.files = files.files;
+        input.dispatchEvent(new Event("change"));
+        if (scenario.tlsOff) {
+          const mode = document.querySelector<HTMLSelectElement>(".profile select")!;
+          mode.value = "disable";
+          mode.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      }
       for (const [name, value] of Object.entries(fields)) {
         const input = document.querySelector<HTMLInputElement>(`.profile [name="${name}"]`)!;
         input.value = value;
         input.dispatchEvent(new Event("input", { bubbles: true }));
       }
-      if (!scenario.commands) await click(".profile .test");
+      if (!scenario.commands) await click(editing ? ".profile .btn" : ".profile .test");
     } else if (view === "audit" || view === "export") {
       await click('[aria-controls="listAudit"]');
       if (view === "export") {
