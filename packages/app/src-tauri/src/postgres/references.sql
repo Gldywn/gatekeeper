@@ -4,8 +4,9 @@
     ARRAY(SELECT a.attname::text FROM pg_attribute a
           WHERE a.attrelid=r.oid AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum) AS columns,
     -- PostgreSQL keeps row values in its own tables too, such as statistics, TOAST and large
-    -- objects. Trust only the columns it opened to every login when it created the database.
-    -- Only an extension script can rewrite that record. A pseudo-type can hold any column's value.
+    -- objects. Trust only the columns that pg_init_privs records as open to every login since
+    -- initdb. A grant leaves that record alone, but an extension script can change it. A
+    -- pseudo-type can hold a value of any column.
     ARRAY(SELECT a.attname::text FROM pg_attribute a JOIN pg_type t ON t.oid=a.atttypid
           WHERE r.nspname ~ '^pg_' AND a.attrelid=r.oid AND a.attnum>0 AND NOT a.attisdropped
             AND (t.typtype='p' OR NOT EXISTS (

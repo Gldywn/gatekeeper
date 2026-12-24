@@ -195,26 +195,27 @@ PostgreSQL also keeps row values in its own tables. Examples are column
 statistics, TOAST pieces, large objects and the value it supplies for a
 column added to existing rows. Such a value does not say which marked column
 it came from. A read of it requires review even without saved marks. The card
-then shows the same warning as for unclear tables or columns. The driver keeps
-no list of these tables. In a schema whose name starts with `pg_`, a column
-passes only if PostgreSQL opened it to every login when the database was
-created and its type is not a pseudo-type. The driver reads this from
-`pg_init_privs` and `pg_type`. An ordinary grant changes nothing. A grant made
-by an extension's install script rewrites that record and can open a column.
-The same rule holds password hashes and saved connection secrets.
+then shows the same warning as for unclear tables or columns.
+
+The driver keeps no list of these tables. In a schema whose name starts with
+`pg_`, a column requires review unless `pg_init_privs` records that database
+creation let every login read it and its type is not a pseudo-type. An
+ordinary grant leaves that record alone. An extension's install script can
+change it, and the driver cannot tell. The same rule holds password hashes and
+saved connection secrets.
 
 For example, `relname` and `reltuples` from `pg_class` pass. `SELECT * FROM
 pg_attribute` waits because of `attmissingval`, and naming the other columns
-passes. If the driver cannot tell which columns a name refers to, a read of
-`pg_attribute` waits too. Write `a.attname` with its table alias to avoid this.
+passes. If the driver cannot tell which columns the names refer to, a read of
+`pg_attribute` waits too. Qualifying each column with its table alias helps.
 
 A definition someone wrote does not wait. This covers defaults, constraints,
 index expressions, partition bounds, function bodies and comments. PostgreSQL
 does not supply it when it reads a row, but it can repeat a value of a marked
 column. For example, a list partition can be bound to one customer's name.
-The last number given by a sequence passes too. So does a copy of these values
-in a materialized view or another table, unless the copy itself is marked.
-The model still checks these reads.
+The state of a sequence passes too. The driver does not follow copies of
+statistics into a materialized view or another table. Mark the copy
+separately. The model and the other checks still apply to these reads.
 
 An unknown relation, unsupported syntax or a failed catalog check always
 requires review. The same applies past the lookup limits of 16 table
