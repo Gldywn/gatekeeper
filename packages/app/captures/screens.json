@@ -1,5 +1,12 @@
 {
   "app-settings": ["", "click .app-settings", "see .servicebox"],
+  "app-settings-return": [
+    "",
+    "click .app-settings",
+    "click .servicebox .close",
+    "see .app-settings",
+    "active .app-settings"
+  ],
   "settings-icon-hover": ["", "hover .app-settings"],
   "connection-icon-hover": ["", "hover .bar .gear"],
   "tables-rules": [
@@ -79,14 +86,16 @@
     "view=settings",
     "click [data-model]",
     "click .library .back",
-    "see .preferences [data-model]"
+    "see .preferences [data-model]",
+    "active .preferences [data-model]"
   ],
   "conn-tab-return": [
     "view=settings",
     "click [data-model]",
     "click .library .tabs .agents",
     "click .roster .back",
-    "see .preferences [data-model]"
+    "see .preferences [data-model]",
+    "active .preferences [data-model]"
   ],
   "issue-return": [
     "drafts=3",
@@ -101,13 +110,15 @@
     "click .database-table",
     "click .columns .back",
     "click .tables .back",
-    "see .preferences [data-permissions]"
+    "see .preferences [data-permissions]",
+    "active .preferences [data-permissions]"
   ],
   "connect-return": [
     "open=agents",
     "click .roster .connect",
     "click .setup .back",
-    "see .roster .connect"
+    "see .roster .connect",
+    "active .roster .connect"
   ],
   "ask-return": [
     "open=settings&agents=0",
@@ -115,7 +126,8 @@
     "click .ask-button",
     "click .connect-inline",
     "click .setup .back",
-    "see dialog.ask-window[open]"
+    "see dialog.ask-window[open]",
+    "active .ask-window .connect-inline"
   ],
   "add-return": ["view=add", "click .engine-list .btn", "click .profile .back", "see .engine-list"],
   "import-return": [
@@ -262,6 +274,14 @@
   ],
   "usage-detail": ["open=settings", "click .more-data", "see dialog.usage-detail[open]"],
   "quit-over-usage": ["open=settings&running=12&view=quit", "see dialog.quit[open]"],
+  "quit-return": [
+    "open=settings&running=12&view=quit",
+    "click .quit button[autofocus]",
+    "active .usage-detail .close",
+    "click .usage-detail .close",
+    "see .more-data",
+    "active .more-data"
+  ],
   "agent-access": ["open=agents", "click [data-agent]", "see [data-withdraw]"],
   "agent-revoke": [
     "open=agents",

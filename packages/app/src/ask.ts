@@ -177,11 +177,13 @@ export function askWindow(
       .catch(() => null)) as Grants;
     if (ticket !== checks || !popup.isConnected) return;
     const need = missing(target, roster);
+    const connected = document.activeElement === connect && !need.agent;
     control.checked = false;
     find<HTMLElement>("[role=alert]").hidden = true;
     connect.hidden = !need.agent;
     row.hidden = !need.schema;
     box.hidden = !need.agent && !need.schema;
+    if (connected) (need.schema ? control : pre).focus({ preventScroll: true });
   }
   function target(next: Profile) {
     profile = next;

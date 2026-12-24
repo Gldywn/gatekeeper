@@ -1050,6 +1050,7 @@ code.name strong {
 }
 .foreword {
   --crystal-edge: 77px;
+  --crystal-width: 144px;
   position: relative;
   display: flex;
   align-items: center;
@@ -1087,10 +1088,10 @@ code.name strong {
 }
 .foreword svg {
   grid-area: 1 / 1;
-  width: var(--crystal-width, 144px);
+  width: var(--crystal-width);
 }
 .foreword svg + svg {
-  width: 24px;
+  width: calc(var(--crystal-width) / 6);
   color: #ffe4ae;
   filter: drop-shadow(0 0 5px #f7b34866);
 }
@@ -1099,11 +1100,12 @@ code.name strong {
     --crystal-edge: 50px;
     --crystal-width: 120px;
     min-height: 84px;
-    padding-block: 13px;
+    padding-block: 14px;
     padding-right: 92px;
   }
   .foreword p {
     font-size: 13px;
+    line-height: 19px;
   }
 }
 .model .actions .passed {

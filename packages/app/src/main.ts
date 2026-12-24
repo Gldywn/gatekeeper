@@ -177,7 +177,11 @@ function mount(version: string, profiles: Profile[]) {
       "beforeend",
       `<div class="title-actions"><button class="plain setup-link" type="button" disabled></button><button type="button" class="plain app-settings" aria-label="Settings" title="Settings">${gearIcon}</button></div>`,
     );
-    title.querySelector<HTMLButtonElement>(".app-settings")!.onclick = () => showSettings();
+    const settings = title.querySelector<HTMLButtonElement>(".app-settings")!;
+    settings.onclick = () => {
+      settings.focus({ preventScroll: true });
+      showSettings();
+    };
     const opener = title.querySelector<HTMLButtonElement>(".setup-link")!;
     opener.onclick = async () => {
       if (!(await allowSetup())) return;

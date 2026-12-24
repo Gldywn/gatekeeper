@@ -89,7 +89,8 @@
         [NSGraphicsContext saveGraphicsState];
         [path addClip];
         [[NSColor.whiteColor colorWithAlphaComponent:save ? 0.6 : 0.086] setFill];
-        NSRectFill(NSMakeRect(0,self.isFlipped ? 0 : NSHeight(self.bounds)-1,NSWidth(self.bounds),1));
+        NSRect highlight = NSMakeRect(0,self.isFlipped ? 0 : NSHeight(self.bounds)-1,NSWidth(self.bounds),1);
+        NSRectFillUsingOperation(highlight, NSCompositingOperationSourceOver);
         [NSGraphicsContext restoreGraphicsState];
     }
     NSString *label = self.accessibilityLabel;

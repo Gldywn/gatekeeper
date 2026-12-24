@@ -191,13 +191,20 @@ export function accesses(
       const next = await invoke("accesses");
       if (!live || busy) return;
       roster = next;
-      paint(previous ? undefined : restore === undefined ? ".close" : ".connect");
+      paint();
     } finally {
       reading = false;
     }
   }
-  const timer = setInterval(() => void refresh().catch(() => {}), 1000);
-  void refresh().catch(() => exit(close));
+  let timer: ReturnType<typeof setInterval> | undefined;
+  void revealTogether(main, async () => {
+    const next = await invoke("accesses");
+    return () => {
+      roster = next;
+      paint(restore === undefined ? ".close" : ".connect");
+      timer = setInterval(() => void refresh().catch(() => {}), 1000);
+    };
+  }).catch(close);
 }
 
 export function activeSessions(

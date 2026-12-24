@@ -36,10 +36,13 @@ export function showSheet(dialog: HTMLDialogElement) {
   const id = String(++nextPlacement);
   dialog.dataset.placement = id;
   document.adoptedStyleSheets.push(placement);
+  let center = innerHeight / 2;
   const align = () => {
     const { top, height } = parent.getBoundingClientRect();
+    // The request underneath Quit can expire. Keep the buttons where they were.
+    if (height) center = top + height / 2;
     const h = dialog.getBoundingClientRect().height;
-    const y = top + (height - h) / 2;
+    const y = center - h / 2;
     const gap = Number.parseFloat(getComputedStyle(dialog).getPropertyValue("--confirm-inset"));
     const inset = Math.round(Math.max(gap, Math.min(y, innerHeight - h - gap)));
     placement.replaceSync(

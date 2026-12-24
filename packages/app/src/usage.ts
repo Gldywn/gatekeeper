@@ -118,7 +118,7 @@ function hints(root: HTMLDialogElement) {
   };
 }
 
-function details() {
+function details(root: HTMLElement) {
   const view = document.createElement("dialog");
   view.className = "sheet flow usage-detail";
   view.setAttribute("aria-labelledby", "usageTitle");
@@ -136,7 +136,10 @@ function details() {
   view.querySelector<HTMLButtonElement>(".docs")!.onclick = () =>
     window.__TAURI__.core.invoke("shell", { action: "usageCommand" });
   view.querySelector<HTMLButtonElement>(".close")!.onclick = () => view.close();
-  view.onclose = () => view.remove();
+  view.onclose = () => {
+    view.remove();
+    root.querySelector<HTMLButtonElement>(".more-data")?.focus({ preventScroll: true });
+  };
   showSheet(view);
 }
 
@@ -159,7 +162,7 @@ export function usageSettings(
 ) {
   const toggle = main.querySelector<HTMLInputElement>(".usage .switch")!;
   toggle.onchange = () => change(toggle, setUsage(toggle.checked));
-  main.querySelector<HTMLButtonElement>(".more-data")!.onclick = details;
+  main.querySelector<HTMLButtonElement>(".more-data")!.onclick = () => details(main);
 }
 
 export function invitation(dismiss: () => void) {
@@ -173,7 +176,7 @@ export function invitation(dismiss: () => void) {
     <p class="never">${shieldCheckIcon}Nothing about your databases is sent.</p>
     ${link}
     <div class="choices"><button>Turn off</button><button class="accept">Turn on</button></div>${failure}`;
-  box.querySelector<HTMLButtonElement>(".more-data")!.onclick = details;
+  box.querySelector<HTMLButtonElement>(".more-data")!.onclick = () => details(box);
   const buttons = box.querySelectorAll<HTMLButtonElement>(".choices button");
   for (const button of buttons)
     button.onclick = async () => {

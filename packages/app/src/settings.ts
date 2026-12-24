@@ -87,6 +87,7 @@ export function preferences(
     setText(bar.querySelector(".auto-value"), enabled ? "On" : "Off");
     const recipientName = panel.querySelector("[data-recipient]");
     if (recipientName && model && selected?.inUse) recipientName.innerHTML = recipient(model);
+    else setText(recipientName, catalog ? "" : "Unavailable");
     for (const toggle of panel.querySelectorAll<HTMLInputElement | HTMLButtonElement>(
       '#instant,[data-setting="automatic"]',
     )) {
@@ -191,7 +192,6 @@ export function preferences(
     automatic.disabled = true;
     explain(view.querySelector(".help-auto")!);
     if (state) update(state);
-    if (!catalog) view.querySelector("[data-recipient]")!.textContent = "Unavailable";
     view.oncancel = (event) => {
       event.preventDefault();
       if (!view.inert) close.click();
