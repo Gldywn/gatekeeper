@@ -551,6 +551,7 @@ export async function models(
           status.replaceChildren();
           status.className = "";
           test.textContent = "Test connection";
+          delete test.dataset.gesture;
           test.disabled = !/^[!-~]+$/.test(secret.value);
         };
       } else {
@@ -587,6 +588,8 @@ export async function models(
         if (connected && secret) {
           tested = true;
           test.textContent = "Save key";
+          // The second click of a double click on Test must not save.
+          test.dataset.gesture = JSON.stringify({ action: "saveModel" });
         }
       };
     }
