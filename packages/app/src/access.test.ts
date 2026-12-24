@@ -115,6 +115,14 @@ it("names a single session and numbers unnamed sessions just like duplicate labe
     [],
   );
   expect(numbers.size).toBe(0);
+  const pair = ["s3", "s4"].map((sessionId) => ({ ...session, sessionId, label: "Invoices" }));
+  refresh([{ ...current, sessions: pair }], []);
+  expect([...numbers.values()]).toEqual([1, 2]);
+  refresh(
+    [{ ...current, sessions: pair.map((s) => ({ ...s, sessionId: `new-${s.sessionId}` })) }],
+    [],
+  );
+  expect([...numbers.values()]).toEqual([1, 2]);
 });
 
 it("keeps separate session names and idle times for one grant", () => {

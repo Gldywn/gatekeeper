@@ -219,7 +219,6 @@ export function accesses(
 export function sessionNumbers() {
   const pinned = new Map<string, { number: number; expiresAt: number }>();
   const numbers = new Map<string, number>();
-  let next = 1;
   function refresh(agents: Agent[], reviews: { session: SessionMeta | null; expiresAt: number }[]) {
     const groups = new Map<string, Set<string>>();
     function add(id: string, client: string | null, label: string) {
@@ -230,29 +229,32 @@ export function sessionNumbers() {
     }
     for (const agent of agents)
       for (const s of agent.sessions) add(s.sessionId, agent.client, s.label?.trim() || agent.name);
-    for (const { session: s } of reviews)
-      if (s) add(s.sessionId, s.harness, s.sessionLabel?.trim() || s.project || s.sessionId);
+    const pending = new Map<string, number>();
+    for (const { session: s, expiresAt } of reviews) {
+      if (!s) continue;
+      add(s.sessionId, s.harness, s.sessionLabel?.trim() || s.project || s.sessionId);
+      pending.set(s.sessionId, Math.max(pending.get(s.sessionId) ?? 0, expiresAt));
+    }
     const now = Date.now();
     for (const [id, pin] of pinned) if (pin.expiresAt <= now) pinned.delete(id);
     const showing = new Set<string>();
-    for (const group of groups.values()) {
-      if (group.size < 2) continue;
-      for (const id of group) {
-        showing.add(id);
-        if (!numbers.has(id)) numbers.set(id, pinned.get(id)?.number ?? next++);
-      }
-    }
-    for (const { session, expiresAt } of reviews) {
-      if (!session) continue;
-      const id = session.sessionId;
-      const pin = pinned.get(id);
-      const number = pin?.number ?? (showing.has(id) ? numbers.get(id) : undefined);
-      if (!number) continue;
-      pinned.set(id, { number, expiresAt: Math.max(pin?.expiresAt ?? 0, expiresAt) });
-      numbers.set(id, number);
-      showing.add(id);
-    }
+    for (const group of groups.values())
+      if (group.size > 1) for (const id of group) showing.add(id);
+    for (const id of pending.keys()) if (pinned.has(id)) showing.add(id);
     for (const id of numbers.keys()) if (!showing.has(id)) numbers.delete(id);
+
+    const taken = new Set(numbers.values());
+    for (const pin of pinned.values()) taken.add(pin.number);
+    let next = 1;
+    for (const id of showing) {
+      const pin = pinned.get(id);
+      while (taken.has(next)) next++;
+      const number = pin?.number ?? numbers.get(id) ?? next++;
+      numbers.set(id, number);
+      const expiresAt = pending.get(id);
+      if (expiresAt)
+        pinned.set(id, { number, expiresAt: Math.max(pin?.expiresAt ?? 0, expiresAt) });
+    }
   }
   return { numbers, refresh };
 }
