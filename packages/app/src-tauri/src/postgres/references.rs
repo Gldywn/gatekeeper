@@ -7,6 +7,8 @@ struct Source<'a> {
     name: &'a str,
     nspname: &'a str,
     columns: Vec<&'a str>,
+    /// Columns of PostgreSQL's own tables that can hold a value of any table.
+    closed: Vec<&'a str>,
 }
 
 #[derive(Deserialize)]
@@ -243,10 +245,16 @@ pub(super) fn resolve(plan: &Value, resolved: &mut Value, marks: &Value) -> Resu
                 marked.push(m.clone());
             }
         }
-        resolved["unresolved"] = Value::Bool(incomplete || !marked.is_empty());
+        let closed = sources.iter().any(|s| s["closed"] != serde_json::json!([]));
+        resolved["unresolved"] = Value::Bool(incomplete || closed || !marked.is_empty());
         resolved["targets"] = Value::Array(marked);
         return Ok(());
     };
+    // Such a value does not say which marked column it came from.
+    let closed = uses
+        .iter()
+        .zip(&sources)
+        .any(|(used, s)| s.closed.iter().any(|c| used.contains_key(c)));
     let mut selected = vec![];
     for t in tables {
         // Merge repeated sources by real column, retaining direct uses even
@@ -274,6 +282,7 @@ pub(super) fn resolve(plan: &Value, resolved: &mut Value, marks: &Value) -> Resu
             selected.push(serde_json::json!({"schema":t.schema,"table":t.table,"column":column,"direct":direct,"editable":editable}));
         }
     }
+    resolved["unresolved"] = Value::Bool(closed);
     resolved["targets"] = Value::Array(selected);
     Ok(())
 }

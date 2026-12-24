@@ -116,7 +116,9 @@ such as `current_setting` and `pg_tablespace_location`, still depend on the mode
 For direct references the driver checks names in the same session
 before automatic dispatch. A matching permission, unknown relation or
 unsupported statement requires human review. If only column resolution
-fails, any mark on a referenced table or dependency requires review. The service
+fails, any mark on a referenced table or dependency requires review. A read of
+row values that PostgreSQL keeps in its own tables, such as statistics, requires
+review even without a mark. The service
 rechecks the settings revision at dispatch. Both modes return at most 10,000 rows
 and 8 MiB and report truncation. Quitting, changing
 the destination or saving the decision model settings ends the delegation.

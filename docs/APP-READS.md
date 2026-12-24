@@ -190,6 +190,25 @@ The card lists the marks that may apply. It offers no corrections while
 the columns are uncertain. If none of these tables has a mark, the read
 passes the permission check. The model, routine and view checks still apply.
 
+PostgreSQL also keeps row values in its own tables. Examples are column
+statistics, TOAST pieces, large objects and the value it supplies for a
+column added to existing rows. Such a value does not say which marked column
+it came from. A read of it requires review even without saved marks. The
+driver keeps no list of these tables. In a schema whose name starts with
+`pg_`, a column passes only if PostgreSQL opened it to every login when the
+database was created and its type is not a pseudo-type. The driver reads this
+from `pg_init_privs` and `pg_type`, so a later grant changes nothing. The same
+rule holds password hashes and saved connection secrets. For example,
+`relname` and `reltuples` from `pg_class` pass. `SELECT * FROM pg_attribute`
+waits because of `attmissingval`, and naming the other columns passes.
+
+A definition someone wrote does not wait. This covers defaults, constraints,
+index expressions, partition bounds, function bodies and comments. PostgreSQL
+does not supply it when it reads a row, but it can repeat a value of a marked
+column. For example, a list partition can be bound to one customer's name.
+The last number given by a sequence passes too. The model still checks these
+reads.
+
 An unknown relation, unsupported syntax or a failed catalog check always
 requires review. The same applies past the lookup limits of 16 table
 occurrences, 256 column references, 256 sources and joins, 64 query blocks,

@@ -2,7 +2,17 @@
 , sources AS (
   SELECT q.pos-1 AS source_id, r.oid, r.nspname, q.name,
     ARRAY(SELECT a.attname::text FROM pg_attribute a
-          WHERE a.attrelid=r.oid AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum) AS columns
+          WHERE a.attrelid=r.oid AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum) AS columns,
+    -- PostgreSQL keeps row values in its own tables too, such as statistics, TOAST and large
+    -- objects. Trust only the columns it opened to every login when it created the database,
+    -- whatever was granted since. A pseudo-type can hold a value of any column.
+    ARRAY(SELECT a.attname::text FROM pg_attribute a JOIN pg_type t ON t.oid=a.atttypid
+          WHERE r.nspname ~ '^pg_' AND a.attrelid=r.oid AND a.attnum>0 AND NOT a.attisdropped
+            AND (t.typtype='p' OR NOT EXISTS (
+              SELECT FROM pg_init_privs p CROSS JOIN LATERAL aclexplode(p.initprivs) g
+              WHERE p.classoid='pg_class'::regclass AND p.objoid=r.oid
+                AND p.objsubid IN (0,a.attnum) AND p.privtype='i'
+                AND g.grantee=0 AND g.privilege_type='SELECT'))) AS closed
   FROM ROWS FROM (jsonb_to_recordset($1::jsonb->'sources') AS (name text, schema text))
     WITH ORDINALITY AS q(name,schema,pos)
   LEFT JOIN LATERAL (

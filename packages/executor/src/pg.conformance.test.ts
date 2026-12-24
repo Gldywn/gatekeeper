@@ -405,6 +405,98 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     // About thirty reads in sequence, each with its own login and catalog check: 3 to 4 s
     // on a hosted runner, and past the 5 s default on a slower one.
   }, 20_000);
+  it("holds the row values PostgreSQL keeps in its own tables, with or without a mark", async () => {
+    const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
+    const { postgresPermissions, postgresRoutines } = await import(
+      "../../service/src/postgres-input.ts"
+    );
+    expect(await loadPgParser()).toBe(true);
+    const unresolved = (sql: string) =>
+      nativeStructure(target, { plan: postgresPermissions(sql), marks: [] }).permissions.unresolved;
+    const db = new pg.Client(target);
+    const executor = native(target);
+    await db.connect();
+    try {
+      const { rows } =
+        await db.query(`SELECT c.relname AS name, c.reltoastrelid::regclass::text AS toast,
+          array_agg(a.attname::text) AS columns
+        FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0
+        WHERE c.relnamespace='pg_catalog'::regnamespace AND c.relkind='r' GROUP BY c.oid`);
+      const all = rows.filter((r) => unresolved(`SELECT * FROM ${r.name}`)).map((r) => r.name);
+      // PostgreSQL 16. A new name here is a table PostgreSQL does not open to every login.
+      expect(all.sort()).toEqual([
+        "pg_attribute",
+        "pg_authid",
+        "pg_largeobject",
+        "pg_statistic",
+        "pg_statistic_ext_data",
+        "pg_subscription",
+        "pg_user_mapping",
+      ]);
+      // A table open to every login waits only for the column that holds such a value.
+      for (const [name, held] of [
+        ["pg_attribute", "attmissingval"],
+        ["pg_subscription", "subconninfo"],
+      ]) {
+        const columns: string[] = rows.find((r) => r.name === name).columns;
+        expect(columns).toContain(held);
+        expect(unresolved(`SELECT ${columns.filter((c) => c !== held)} FROM ${name}`)).toBe(false);
+        expect(unresolved(`SELECT ${held} FROM ${name}`)).toBe(true);
+      }
+      expect(unresolved(`SELECT chunk_data FROM ${rows.find((r) => r.toast !== "-").toast}`)).toBe(
+        true,
+      );
+      for (const sql of [
+        "SELECT s FROM pg_statistic s",
+        "SELECT 1 AS x FROM pg_statistic WHERE stavalues1 IS NOT NULL",
+        "WITH s AS (SELECT stavalues1 AS x FROM pg_statistic) SELECT x FROM s",
+        "SELECT sku FROM products WHERE EXISTS (SELECT stavalues1 FROM pg_statistic)",
+        // The column stays uncertain.
+        "SELECT p.sku FROM (SELECT * FROM products) p JOIN pg_attribute USING(id)",
+      ])
+        expect(unresolved(sql), sql).toBe(true);
+      expect(
+        unresolved("SELECT p.sku FROM (SELECT * FROM products) p JOIN pg_class USING(id)"),
+      ).toBe(false);
+      const auto = (sql: string) => {
+        const request = {
+          attemptId: crypto.randomUUID(),
+          access: "read" as const,
+          sql,
+          deadline: Date.now() + 10000,
+          timeoutMs: 5000,
+          maxRows: 10,
+          maxBytes: 100000,
+          permissionCheck: { plan: postgresPermissions(sql), marks: [] },
+          routineCheck: postgresRoutines(sql),
+        };
+        return executor.run(request);
+      };
+      const held = { ok: false, dispatched: false, kind: "permissions" };
+      expect(await auto("SELECT stavalues1 FROM pg_statistic")).toMatchObject(held);
+      // A later grant does not change what the table holds.
+      await db.query("GRANT SELECT ON pg_statistic TO PUBLIC");
+      try {
+        expect(await auto("SELECT stanumbers1 FROM pg_statistic")).toMatchObject(held);
+      } finally {
+        await db.query("REVOKE SELECT ON pg_statistic FROM PUBLIC");
+      }
+      for (const sql of [
+        "SELECT relname, relkind, reltuples::bigint, relpages FROM pg_class ORDER BY reltuples DESC",
+        "SELECT a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull FROM pg_attribute a WHERE a.attrelid = 'users'::regclass AND a.attnum > 0 AND NOT a.attisdropped",
+        "SELECT a.attname, pg_get_expr(d.adbin, d.adrelid) FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum",
+        "SELECT conname, contype, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'users'::regclass",
+        "SELECT i.relname, x.indisunique, pg_get_indexdef(x.indexrelid) FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid",
+        "SELECT c.relname, pg_get_expr(c.relpartbound, c.oid) FROM pg_class c JOIN pg_inherits i ON i.inhrelid = c.oid",
+        "SELECT n.nspname, t.typname FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace",
+        "SELECT feature_name FROM information_schema.sql_features",
+      ])
+        expect(await auto(sql), sql).toMatchObject({ ok: true });
+    } finally {
+      await executor.close();
+      await db.end();
+    }
+  }, 30000);
   it("allows incomplete column lookup only across known, unmarked relations", async () => {
     const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
     const { postgresPermissions } = await import("../../service/src/postgres-input.ts");
