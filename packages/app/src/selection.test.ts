@@ -44,7 +44,7 @@ type Stand = {
   value: string;
   onkeydown: (event: Pick<KeyboardEvent, "key" | "repeat" | "preventDefault">) => void;
   oninput: () => void;
-  onclick: () => Promise<void> | void;
+  onclick: (event: Pick<MouseEvent, "detail">) => Promise<void> | void;
 };
 const none = () => {};
 function later<T = Catalog>() {
@@ -139,7 +139,7 @@ async function open(host: Host, ids = [kev.id]) {
       field.oninput();
     },
     saves: () => actions.filter((action) => action === "saveModel").length,
-    click: (selector: string) => main.querySelector(selector)!.onclick(),
+    click: (selector: string, detail = 1) => main.querySelector(selector)!.onclick({ detail }),
     leave() {
       focused = false;
     },
@@ -368,8 +368,11 @@ it("tests and saves a draft on return to the foreground, leaving Use to the pers
   expect(page.active()).toBe('input[type="password"]');
   await page.click(".get-key");
   expect(requests.at(-1)).toEqual({ action: "openModelKeys", model: providers[0] });
-  page.paste(key);
+  await page.click(".get-key", 2);
+  expect(page.actions.filter((action) => action === "openModelKeys")).toHaveLength(1);
+  page.paste(`  ${key} `);
   void page.click(".test");
+  expect(requests.at(-1)).toMatchObject({ action: "testModel", key, model: providers[0] });
   page.leave();
   await vi.advanceTimersByTimeAsync(200);
   expect(page.saves()).toBe(0);

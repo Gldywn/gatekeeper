@@ -438,7 +438,8 @@ export async function models(
         const link = find(".get-key");
         const request = { action: "openModelKeys", model: model.id };
         link.dataset.gesture = JSON.stringify(request);
-        link.onclick = async () => {
+        link.onclick = async (event) => {
+          if (event.detail > 1) return;
           try {
             await invoke(request);
           } catch {
@@ -459,7 +460,7 @@ export async function models(
         secret.removeAttribute("aria-invalid");
         test.textContent = "Test and save key";
         test.onclick = check;
-        test.hidden = !secret.value;
+        test.hidden = !secret.value.trim();
       };
       secret.onkeydown = (event) => {
         if (event.key === "Enter" && !event.repeat && !event.isComposing && !test.hidden) {
@@ -468,10 +469,11 @@ export async function models(
         }
       };
       const check = async () => {
-        const key = secret.value;
+        const draft = secret.value;
+        const key = draft.trim();
         if (!key || test.hidden || main.inert) return;
         const token = ++attempt;
-        const current = () => secret.isConnected && attempt === token && secret.value === key;
+        const current = () => secret.isConnected && attempt === token && secret.value === draft;
         error.hidden = true;
         problem.replaceChildren();
         test.hidden = true;
