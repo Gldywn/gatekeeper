@@ -177,13 +177,18 @@ body:has(main > .flow) {
   color: var(--ok);
   font-size: 12px;
 }
+.library .lined .needs,
+.library .lined .current {
+  margin-right: -7px;
+}
 .library .lined .current {
   color: var(--honey);
   font-weight: 550;
-  margin-right: -7px;
+}
+.library .lined small + svg {
+  margin: 0;
 }
 .library .lined .current + svg {
-  margin: 0;
   color: var(--honey);
 }
 .library .bunch .soon {
@@ -323,7 +328,8 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
 }
 .model .titles,
 .model .actions,
-.model .actions .danger {
+.model .key .get-key,
+.model .key .actions > :is(p, span) {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -331,8 +337,7 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
 .model .titles {
   min-height: 28px;
 }
-.model .titles b,
-.model .field b {
+.model .titles b {
   font-weight: 605;
   font-size: 15px;
   letter-spacing: -0.025em;
@@ -390,15 +395,10 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
 }
 .model .field input {
   margin-top: 9px;
-}
-.model .field {
-  display: block;
-}
-.model .field input {
   display: block;
   width: 100%;
   height: 39px;
-  border: 1px solid #ec89847a;
+  border: 1px solid #ffffff30;
   border-radius: 9px;
   padding: 0 12px;
   color: var(--ink);
@@ -414,8 +414,7 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   flex: none;
   margin: 0;
 }
-.model .actions p,
-.model .actions .danger {
+.model .actions p {
   margin-right: auto;
   flex: 1;
   font-size: 12.5px;
@@ -951,8 +950,11 @@ code.name strong {
   .model .actions {
     gap: 7px;
   }
-  .model .actions .danger {
-    gap: 6px;
+  .library .lined .recommended {
+    display: block;
+    margin: 2px 0 0;
+  }
+  .library .lined .needs {
     font-size: 12px;
   }
   .model .actions button {
@@ -1108,14 +1110,6 @@ code.name strong {
     line-height: 19px;
   }
 }
-.model .actions .passed {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: #94dbb3;
-  margin-right: auto;
-  font-size: 12px;
-}
 @media (max-width: 600px) {
   .model .use-row .btn {
     padding-inline: 10px;
@@ -1217,7 +1211,8 @@ code.name strong {
   font-size: 12.5px;
   margin: 3px 0 0;
 }
-.resource .link {
+.resource .link,
+.key .link {
   color: var(--honey);
   border: 0;
   background: none;
@@ -1234,8 +1229,52 @@ code.name strong {
 .model .key {
   padding: 14px 16px;
 }
-.model .key .actions {
-  margin-top: 10px;
+.model .key .titles {
+  min-height: 21px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.model .key .get-key {
+  padding: 0;
+  gap: var(--s1);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.key .get-key:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.key input::placeholder {
+  font: 400 13px var(--font-ui);
+  color: #9699a5;
+  letter-spacing: 0;
+}
+.model .field input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.model #key-error:not(:empty) {
+  margin-top: var(--s2);
+  color: var(--danger);
+}
+.model .key .actions > :is(p, span) {
+  gap: 6px;
+}
+.key .actions p svg {
+  flex: none;
+}
+.model .key .actions span[role="status"] {
+  color: var(--honey);
+  font-size: 13px;
+}
+.model .key .test[hidden],
+.model .key .actions span[role="status"]:empty {
+  display: none;
+}
+.model .key-privacy {
+  padding: 14px var(--card-inset);
+  border-top: 1px solid var(--hair);
+  color: #c4c4cd;
+  background: #0001;
 }
 .sheet.flow .btn:disabled {
   background: #ffffff0b;
@@ -1293,15 +1332,18 @@ code.name strong {
   .model .use-row .privacy {
     font-size: 12.5px;
   }
-  .model .key {
+  .model .key,
+  .model .key-privacy {
     padding: 13px;
+  }
+  .model .key .get-key,
+  .model .key .actions p,
+  .model .key-privacy {
+    font-size: 12px;
   }
   .model .key .actions button {
     padding-inline: 8px;
   }
-}
-.model .key:not(:has(.danger)) .field input {
-  border-color: #ffffff30;
 }
 .flow.servicebox .lined > .plain {
   margin: 0;
@@ -2518,9 +2560,6 @@ code.name strong {
 .model .resource .passed {
   color: #94dbb3;
 }
-.model .actions [role="status"]:empty {
-  display: none;
-}
 [data-color="Graphite"] {
   --tone: #bdbfca;
 }
@@ -2581,9 +2620,6 @@ code.name strong {
   from {
     visibility: hidden;
   }
-}
-.model .actions .busy {
-  margin-right: auto;
 }
 /* Before the buttons, which stay where they are. */
 .commit .spin {

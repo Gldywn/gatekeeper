@@ -105,7 +105,6 @@ async function proveRead(mode: unknown) {
     secret.dispatchEvent(new Event("input"));
     await click(".model .test:enabled");
     await checkText('.model [role="status"].passed', "Connected");
-    await click(".model .test:enabled");
     await click(".model .use:enabled");
     await wait(".model .using");
   };

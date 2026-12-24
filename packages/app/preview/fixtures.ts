@@ -1,3 +1,4 @@
+import clouds from "../../service/src/cloud-models.json";
 import type { Proposal } from "../../service/src/marks";
 import type { FeedbackDraft } from "../../shared/src/feedback";
 import type { Agent } from "../src/access";
@@ -27,6 +28,8 @@ const automaticRead = num("judging", 0) > 0 && num("auto", 0) === 1;
 export const scenario = {
   manual: params.has("manual"),
   view: params.get("view") ?? (automaticRead ? "pending" : null),
+  model: params.get("model"),
+  stage: params.get("stage"),
   local: params.get("local") === "1",
   imports: params.get("imports") ?? (params.get("view") === "import" ? "standard" : null),
   invoices,
@@ -819,31 +822,30 @@ const kevId = "kev-4b-139fdd94-1001bb4d-mlx-bf16-r1";
 export function catalog(): Catalog {
   return {
     policy: "sql-v6",
-    selected: {
-      model:
-        scenario.kev === "stalled" || (scenario.judging && scenario.kev === "installed")
-          ? kevId
-          : "jev-1.13.0",
-      revision: "example",
-      inUse: true,
-      hasKey: scenario.kev !== "stalled",
-      thresholds: null,
-      needsUpdate: false,
-    },
+    selected:
+      scenario.view === "model"
+        ? undefined
+        : {
+            model:
+              scenario.kev === "stalled" || (scenario.judging && scenario.kev === "installed")
+                ? kevId
+                : clouds.jev.id,
+            revision: "example",
+            inUse: true,
+            hasKey: scenario.kev !== "stalled",
+            thresholds: null,
+            needsUpdate: false,
+          },
     available: [
       {
         ...cloud,
-        id: "jev-1.13.0",
-        name: "TypeSafe Jev",
-        provider: "TypeSafe",
+        ...clouds.jev,
         defaults: jevCutoffs,
       },
       {
         ...cloud,
-        id: "gemini-decision-2",
-        name: "Gemini Decision",
+        ...clouds.gemini,
         recommended: true,
-        provider: "Google",
         defaults: {
           personal_disclosure: 0.108568,
           organization_disclosure: 0.155109,

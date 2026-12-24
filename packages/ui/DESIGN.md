@@ -99,10 +99,14 @@ accent bars and strings of facts joined by dots.
 
 ### Page foreword
 
-Use [foreword](../app/src/appearance.ts) directly below the tabs when one
+Reserve the [foreword](../app/src/appearance.ts) for the main pages of Settings.
+Place it directly below the tabs when one
 or two sentences explain the whole page, as in Decision model and Permissions.
 Emphasize the key words. The crystal can hold a single icon for the page.
 Keep actions, alerts, field instructions and individual section details out.
+On a cloud model without a saved key, go straight from the heading to the key
+card. Pair the field label with the provider link. Test and save in one action.
+Show Use and Cutoffs only after saving. Choosing the model stays a separate action.
 
 ### Names and marks
 

@@ -175,8 +175,14 @@ it("keeps unavailable models out of the keyboard path and displays the selected 
 it("shows only the opened model's saved key and cutoffs", () => {
   const second = { ...cloud, name: "Gemini Decision", id: "gemini-decision-2" };
   const other = { ...catalog, available: [cloud, second] };
-  expect(fields(other, second)).toContain('type="password"');
-  expect(fields(other, second)).toContain("40%");
+  expect(library(other).match(/API key required/g)).toHaveLength(1);
+  const first = fields(other, second);
+  expect(first).toContain('type="password"');
+  expect(first).toContain("Paste your API key");
+  expect(first).toContain("Get a key in Google AI Studio");
+  expect(first).toContain("API keys are saved in macOS Keychain.");
+  expect(first).toContain("Test and save key");
+  expect(first).not.toMatch(/Cutoffs|Use Gemini Decision|foreword|Cancel|Test connection/);
   const saved = {
     ...catalog.selected!,
     model: second.id,
@@ -189,6 +195,9 @@ it("shows only the opened model's saved key and cutoffs", () => {
   expect(fields(both, second)).toContain("73%");
   expect(fields(both, cloud)).toContain("25%");
   expect(library(both).match(/In use/g)).toHaveLength(1);
+  expect(library(both)).not.toContain("API key required");
+  expect(fields(both, second, "key")).toMatch(/New API key.*Cancel/s);
+  expect(fields(both, second, "key")).not.toContain("Cutoffs");
 });
 
 it("keeps local setup separate from activation and uses the pinned byte count", () => {

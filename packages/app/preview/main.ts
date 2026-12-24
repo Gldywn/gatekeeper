@@ -1,6 +1,7 @@
 // The fixture host first: the window asks it for its version and profiles as it loads.
 import { desktop, invalidCommandReply } from "./host";
 import "../src/main";
+import clouds from "../../service/src/cloud-models.json";
 import { scenario } from "./fixtures";
 
 const { view } = scenario;
@@ -25,6 +26,20 @@ if (view) {
     if (view === "add" || view === "import") {
       if (scenario.profiles) await click(".add button");
       if (view === "import") await click(".import-offers button");
+    } else if (view === "model") {
+      // The offscreen fixture stands in for a foreground window during the save.
+      document.hasFocus = () => true;
+      await click(".tabs .models");
+      if (!scenario.model) return;
+      const model = scenario.model === "jev" ? clouds.jev : clouds.gemini;
+      await click(`[data-open="${model.id}"]`);
+      if (!scenario.stage) return;
+      const field = await find("#model-key");
+      field.value = crypto.randomUUID();
+      field.dispatchEvent(new Event("input"));
+      if (scenario.stage !== "pasted") await click(".model .test");
+      if (scenario.stage === "replace") await click(".model .replace");
+      if (scenario.stage === "use") await click(".model .use");
     } else if (view === "quit") {
       await click(".more-data");
       desktop("quit");

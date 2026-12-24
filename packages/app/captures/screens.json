@@ -266,6 +266,80 @@
     "click .tabs .models",
     "see .tabs .models[aria-pressed=true]"
   ],
+  "keys-list": ["open=settings&view=model", "see .library .needs"],
+  "gemini-empty": [
+    "open=settings&view=model&model=gemini",
+    "active #model-key",
+    "focus #model-key"
+  ],
+  "gemini-pasted": [
+    "open=settings&view=model&model=gemini&stage=pasted",
+    "see .key .test",
+    "focus #model-key"
+  ],
+  "gemini-checking": [
+    "open=settings&view=model&model=gemini&stage=test&wait=30000",
+    "see .key .spin"
+  ],
+  "gemini-refused": [
+    "open=settings&view=model&model=gemini&stage=test&cause=refused",
+    "see #key-error:not(:empty)",
+    "active #model-key",
+    "focus #model-key"
+  ],
+  "gemini-unreachable": [
+    "open=settings&view=model&model=gemini&stage=test&cause=unreachable",
+    "see #key-error:not(:empty)"
+  ],
+  "gemini-unknown": [
+    "open=settings&view=model&model=gemini&stage=test&cause=unknown",
+    "see #key-error:not(:empty)"
+  ],
+  "gemini-saved": [
+    "open=settings&view=model&model=gemini&stage=test",
+    "see .resource .passed",
+    "active .model .use"
+  ],
+  "gemini-use": ["open=settings&view=model&model=gemini&stage=use", "see .model .using"],
+  "gemini-replace": [
+    "open=settings&view=model&model=gemini&stage=replace",
+    "see .model .cancel",
+    "active #model-key",
+    "focus #model-key"
+  ],
+  "jev-empty": ["open=settings&view=model&model=jev", "active #model-key", "focus #model-key"],
+  "jev-pasted": [
+    "open=settings&view=model&model=jev&stage=pasted",
+    "see .key .test",
+    "focus #model-key"
+  ],
+  "jev-checking": ["open=settings&view=model&model=jev&stage=test&wait=30000", "see .key .spin"],
+  "jev-refused": [
+    "open=settings&view=model&model=jev&stage=test&cause=refused",
+    "see #key-error:not(:empty)",
+    "active #model-key",
+    "focus #model-key"
+  ],
+  "jev-unreachable": [
+    "open=settings&view=model&model=jev&stage=test&cause=unreachable",
+    "see #key-error:not(:empty)"
+  ],
+  "jev-unknown": [
+    "open=settings&view=model&model=jev&stage=test&cause=unknown",
+    "see #key-error:not(:empty)"
+  ],
+  "jev-saved": [
+    "open=settings&view=model&model=jev&stage=test",
+    "see .resource .passed",
+    "active .model .use"
+  ],
+  "jev-use": ["open=settings&view=model&model=jev&stage=use", "see .model .using"],
+  "jev-replace": [
+    "open=settings&view=model&model=jev&stage=replace",
+    "see .model .cancel",
+    "active #model-key",
+    "focus #model-key"
+  ],
   "settings-model": [
     "open=settings",
     "click .tabs .models",

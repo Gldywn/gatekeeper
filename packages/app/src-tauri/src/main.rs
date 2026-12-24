@@ -75,6 +75,23 @@ fn consume_gesture(body: &Value, pending: &mut Option<(Instant, Value)>) -> Resu
         .ok_or(())
 }
 
+fn key_page(body: &Value) -> Result<tauri::Url, ()> {
+    let id = body["model"].as_str().ok_or(())?;
+    if body != &serde_json::json!({"action":"openModelKeys","model":id}) {
+        return Err(());
+    }
+    let models: Value =
+        serde_json::from_str(include_str!("../../../service/src/cloud-models.json"))
+            .map_err(|_| ())?;
+    let model = models
+        .as_object()
+        .ok_or(())?
+        .values()
+        .find(|model| model["id"] == id)
+        .ok_or(())?;
+    tauri::Url::parse(model["keyPage"].as_str().ok_or(())?).map_err(|_| ())
+}
+
 // The person's own file. A test or proof build never gets its path.
 fn saved_connections(window: &WebviewWindow) -> Result<std::path::PathBuf, ()> {
     if cfg!(any(test, feature = "proof")) {
@@ -138,6 +155,7 @@ fn run(window: WebviewWindow, body: &Value) -> Result<Value, ()> {
                 | "copy"
                 | "feedback"
                 | "openIssue"
+                | "openModelKeys"
                 | "settings"
                 | "save"
                 | "setUsage"
@@ -313,6 +331,11 @@ fn run(window: WebviewWindow, body: &Value) -> Result<Value, ()> {
     if body["action"] == "openIssue" {
         return feedback::open(&host, body);
     }
+    if body["action"] == "openModelKeys" {
+        consume_gesture(body, &mut *GESTURE.lock().map_err(|_| ())?)?;
+        feedback::launch(key_page(body)?)?;
+        return Ok(true.into());
+    }
     if body["action"] == "permissions" {
         return Host::permissions(&host, &body["input"]);
     }
@@ -341,6 +364,35 @@ fn run(window: WebviewWindow, body: &Value) -> Result<Value, ()> {
         return Ok(status);
     }
     Ok(result)
+}
+
+#[test]
+fn key_pages_accept_only_the_model_and_its_own_gesture() {
+    use serde_json::json;
+    let page = |model: &str| json!({"action":"openModelKeys","model":model});
+    let gemini = page("gemini-decision-2");
+    let jev = page("jev-1.13.0");
+    assert_eq!(
+        key_page(&gemini).unwrap().as_str(),
+        "https://aistudio.google.com/apikey"
+    );
+    assert_eq!(
+        key_page(&jev).unwrap().as_str(),
+        "https://console.typesafe.ai/keys"
+    );
+    let mut extra = jev.clone();
+    extra["url"] = json!("https://example.org/");
+    for action in [
+        page("unknown"),
+        page("kev"),
+        extra,
+        json!({"model":"jev-1.13.0"}),
+    ] {
+        assert!(key_page(&action).is_err());
+    }
+    let mut pending = Some((Instant::now(), gemini));
+    assert!(consume_gesture(&jev, &mut pending).is_err());
+    assert!(consume_gesture(&jev, &mut None).is_err());
 }
 
 #[test]

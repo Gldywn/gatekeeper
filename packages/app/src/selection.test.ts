@@ -35,25 +35,29 @@ const list = (patch: Partial<Model> = {}, revision?: string): Catalog => ({
     },
   }),
 });
-type Host = (action: string) => object | Promise<object>;
+type Host = (action: string, args: object) => object | Promise<object>;
 type Stand = {
   isConnected: boolean;
   hidden: boolean;
   innerHTML: string;
+  textContent: string;
+  value: string;
+  onkeydown: (event: Pick<KeyboardEvent, "key" | "repeat" | "preventDefault">) => void;
+  oninput: () => void;
   onclick: () => Promise<void> | void;
 };
 const none = () => {};
-function later() {
-  let resolve!: (value: Catalog) => void;
+function later<T = Catalog>() {
+  let resolve!: (value: T) => void;
   let reject!: (reason: Error) => void;
-  const promise = new Promise<Catalog>((yes, no) => {
+  const promise = new Promise<T>((yes, no) => {
     resolve = yes;
     reject = no;
   });
   return { promise, resolve, reject };
 }
 
-async function open(host: Host) {
+async function open(host: Host, ids = [kev.id]) {
   const focus = new Set<() => void>();
   const actions: string[] = [];
   let focused = true;
@@ -61,17 +65,20 @@ async function open(host: Host) {
     addEventListener: (_: string, listener: () => void) => focus.add(listener),
     __TAURI__: {
       core: {
-        async invoke(_: string, { action }: { action: string }) {
+        async invoke(_: string, args: { action: string }) {
+          const { action } = args;
           actions.push(action);
-          if (action !== "models" && !focused) throw Error("not in front");
-          return host(action);
+          if (action !== "models" && action !== "modelStatus" && !focused)
+            throw Error("not in front");
+          return host(action, args);
         },
       },
     },
   });
   vi.stubGlobal("document", { querySelector: () => null, hasFocus: () => focused });
   const elements = new Map<string, Stand>();
-  const row = { dataset: { open: kev.id }, focus: none, onclick: none };
+  const rows = ids.map((id) => ({ dataset: { open: id }, focus: none, onclick: none }));
+  let active = "";
   const main = {
     inert: false,
     firstElementChild: {},
@@ -83,15 +90,27 @@ async function open(host: Host) {
       elements.clear();
     },
     querySelector(selector: string) {
-      if (selector === ".cancel" || selector.startsWith("input")) return null;
+      if (selector === ".cancel" && !this.rendered.includes("plain cancel")) return null;
+      if (selector.startsWith("input") && !this.rendered.includes('type="password"')) return null;
       const element = {
         isConnected: true,
         hidden: true,
         innerHTML: "",
-        focus: none,
+        dataset: {},
+        value: "",
+        textContent: "",
+        focus: () => {
+          if (!main.inert) active = selector;
+        },
+        setAttribute: none,
+        removeAttribute: none,
+        onkeydown: none,
+        oninput: none,
         after: none,
         onclick: none,
-        replaceChildren: none,
+        replaceChildren() {
+          this.innerHTML = this.textContent = "";
+        },
         insertAdjacentHTML(_: string, html: string) {
           this.innerHTML += html;
         },
@@ -103,15 +122,22 @@ async function open(host: Host) {
       return elements.get(selector)!;
     },
     querySelectorAll(selector: string) {
-      if (selector === "[data-open]") return [row];
+      if (selector === "[data-open]") return rows;
       return selector === ".meter" ? Array(5).fill({ style: { setProperty: none } }) : [];
     },
   };
   await models(main as unknown as HTMLElement, none, none, none, none);
-  row.onclick();
+  rows[0].onclick();
   return {
     main,
     actions,
+    active: () => active,
+    choose: (index: number) => rows[index].onclick(),
+    paste(value: string) {
+      const field = main.querySelector('input[type="password"]')!;
+      field.value = value;
+      field.oninput();
+    },
     saves: () => actions.filter((action) => action === "saveModel").length,
     click: (selector: string) => main.querySelector(selector)!.onclick(),
     leave() {
@@ -304,6 +330,163 @@ it("marks a download being cancelled until it is gone or the cancel failed", asy
   expect(page.main.rendered).toContain("Download</button>");
   expect(size()).toBe("");
 });
+
+const providers = ["gemini-decision-2", "jev-1.13.0"];
+const cloud: Catalog = {
+  policy: "test",
+  available: providers.map((id) => ({
+    ...kev,
+    id,
+    name: id,
+    location: "cloud",
+    credential: "apiKey",
+  })),
+};
+const configured = {
+  ...cloud,
+  saved: [
+    {
+      model: providers[0],
+      inUse: false,
+      revision: "saved",
+      hasKey: true,
+      thresholds: null,
+      needsUpdate: false,
+    },
+  ],
+};
+
+it("tests and saves a draft on return to the foreground, leaving Use to the person", async () => {
+  const key = crypto.randomUUID();
+  const requests: object[] = [];
+  const page = await open((action, args) => {
+    requests.push(args);
+    if (action === "testModel") return { token: "sample" };
+    if (action === "modelStatus") return { connected: true };
+    return action === "saveModel" ? configured : cloud;
+  }, providers);
+  expect(page.active()).toBe('input[type="password"]');
+  await page.click(".get-key");
+  expect(requests.at(-1)).toEqual({ action: "openModelKeys", model: providers[0] });
+  page.paste(key);
+  void page.click(".test");
+  page.leave();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(page.saves()).toBe(0);
+  await page.back();
+  expect(page.saves()).toBe(1);
+  expect(requests.at(-1)).toMatchObject({
+    action: "saveModel",
+    key,
+    model: providers[0],
+    activate: false,
+  });
+  expect(page.main.querySelector("[role=status]")!.innerHTML).toContain("Connected");
+  expect(page.active()).toBe(".use");
+  const preventDefault = vi.fn();
+  page.main.querySelector(".use")!.onkeydown({ key: "Enter", repeat: true, preventDefault });
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(page.main.rendered).not.toContain(key);
+  await page.click(".use");
+  expect(requests.at(-1)).toMatchObject({
+    action: "saveModel",
+    key: undefined,
+    revision: "saved",
+    activate: true,
+  });
+});
+
+it("retries a failed write only for the tested draft", async () => {
+  const page = await open((action) => {
+    if (action === "testModel") return { token: "sample" };
+    if (action === "modelStatus") return { connected: true };
+    if (action === "saveModel") throw Error();
+    return cloud;
+  }, providers);
+  page.paste(crypto.randomUUID());
+  void page.click(".test");
+  await vi.advanceTimersByTimeAsync(200);
+  expect(page.main.querySelector(".test")!.textContent).toBe("Save key");
+  await page.click(".test");
+  expect(page.saves()).toBe(2);
+  page.paste(crypto.randomUUID());
+  void page.click(".test");
+  expect(page.actions.at(-1)).toBe("testModel");
+  expect(page.saves()).toBe(2);
+});
+
+it.each(["refused", "unreachable", "unknown", "unexpected"])(
+  "keeps the previous key after a %s replacement failure",
+  async (reason) => {
+    let accepted = false;
+    const writes: object[] = [];
+    const page = await open((action, args) => {
+      if (action === "testModel") return { token: "sample" };
+      if (action === "modelStatus") return { connected: accepted, reason };
+      if (action === "saveModel") writes.push(args);
+      return configured;
+    }, providers);
+    await page.click(".replace");
+    const key = crypto.randomUUID();
+    page.paste(key);
+    void page.click(".test");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(writes).toHaveLength(0);
+    expect(page.main.querySelector('input[type="password"]')!.value).toBe(
+      reason === "refused" ? "" : key,
+    );
+    expect(page.main.querySelector("#key-error")!.textContent).toBe(
+      reason === "refused"
+        ? "Key not accepted. Paste another key."
+        : reason === "unreachable"
+          ? "Can’t connect. Check your internet connection and try again."
+          : "Connection failed. Try again.",
+    );
+    accepted = true;
+    const next = crypto.randomUUID();
+    page.paste(next);
+    void page.click(".test");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(writes).toEqual([
+      expect.objectContaining({
+        model: providers[0],
+        revision: "saved",
+        key: next,
+        activate: false,
+      }),
+    ]);
+  },
+);
+
+it.each(["edit", "close", "switch", "background"])(
+  "ignores a successful test after %s",
+  async (change) => {
+    const pending = later<{ connected: boolean }>();
+    const page = await open((action) => {
+      if (action === "testModel") return { token: "sample" };
+      return action === "modelStatus" ? pending.promise : cloud;
+    }, providers);
+    page.paste(crypto.randomUUID());
+    void page.click(".test");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(page.actions.at(-1)).toBe("modelStatus");
+    if (change === "background") {
+      page.leave();
+      pending.resolve({ connected: true });
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    if (change === "switch") {
+      await page.click(".back");
+      page.choose(1);
+    } else if (change === "close") page.main.innerHTML = "closed";
+    else page.paste(crypto.randomUUID());
+    const current = page.main.firstElementChild;
+    pending.resolve({ connected: true });
+    await page.back();
+    expect(page.saves()).toBe(0);
+    expect(page.main.firstElementChild).toBe(current);
+  },
+);
 
 it("marks a saved key being tested until the answer", async () => {
   for (const connected of [true, false]) {
