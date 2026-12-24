@@ -1,5 +1,5 @@
 // The fixture host first: the window asks it for its version and profiles as it loads.
-import { desktop } from "./host";
+import { desktop, invalidCommandReply } from "./host";
 import "../src/main";
 import { scenario } from "./fixtures";
 
@@ -80,6 +80,11 @@ if (view) {
         input.dispatchEvent(new Event("input", { bubbles: true }));
       }
       if (!scenario.commands) await click(editing ? ".profile .btn" : ".profile .test");
+      else if (invalid) {
+        const action = editing ? "save" : "test";
+        await find(`[data-control="${action}"]:enabled`);
+        invalidCommandReply(action);
+      }
     } else if (view === "audit" || view === "export") {
       await click('[aria-controls="listAudit"]');
       if (view === "export") {

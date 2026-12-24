@@ -297,7 +297,7 @@ export function askWindow(
         if (next) opener = next;
         leaving = false;
         document.body.append(popup);
-        popup.showModal();
+        showSheet(popup);
         lifetime.observe(document.body, { childList: true, subtree: true });
         body.scrollTop = top;
         pre.scrollTop = promptTop;

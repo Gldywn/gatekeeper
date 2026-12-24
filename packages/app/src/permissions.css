@@ -429,15 +429,6 @@
 .catalog .adjust[aria-expanded="true"] .stack small {
   color: #efc886;
 }
-.catalog .explain {
-  font: italic 13px / 1.5 var(--font-ui);
-  margin: 0 2px;
-  color: #cbccd6;
-  text-wrap: pretty;
-}
-.permissions .mailbox {
-  margin-top: -9px;
-}
 
 .meanings {
   display: flex;
@@ -522,8 +513,5 @@
   }
   .inherit {
     font-size: 11.5px;
-  }
-  .permissions .explain {
-    font-size: 12.5px;
   }
 }

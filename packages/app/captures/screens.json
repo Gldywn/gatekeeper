@@ -407,6 +407,14 @@
   "add-commands": ["profiles=0&view=test&commands=1", "see .test[data-control=test]:enabled"],
   "test-tls": ["profiles=0&view=test&cause=noTls", "see .failure .retry"],
   "test-ok": ["profiles=0&view=test", "see .testresult"],
+  "field-host-command": [
+    "profiles=0&view=test&invalid=host&commands=1",
+    "see .formrow:has([name=host][aria-invalid=true][aria-describedby~=field-error]) + #field-error.failure"
+  ],
+  "field-database-command": [
+    "profiles=1&view=test&invalid=database&commands=1",
+    "see .formrow:has([name=database][aria-invalid=true][aria-describedby~=field-error]) + #field-error.failure"
+  ],
   "field-host": [
     "profiles=0&view=test&invalid=host",
     "see .formrow:has([name=host][aria-invalid=true][aria-describedby~=field-error]) + #field-error.failure"

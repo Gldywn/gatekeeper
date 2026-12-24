@@ -59,7 +59,7 @@ describe("Audit Trail export", () => {
     find("[name=period]:checked").value = "all";
     find("[name=format]:checked").value = "md";
     const dialog = Object.assign(new EventTarget(), {
-      classList: { add: vi.fn() },
+      classList: { add: vi.fn(), contains: () => false },
       getBoundingClientRect: () => ({ left: 10, right: 80, top: 10, bottom: 90 }),
       open: true,
       showModal: vi.fn(),
@@ -69,7 +69,11 @@ describe("Audit Trail export", () => {
       removeAttribute: vi.fn(),
       remove: vi.fn(),
     }) as unknown as HTMLDialogElement;
-    vi.stubGlobal("document", { body: { append: vi.fn() }, createElement: () => dialog });
+    vi.stubGlobal("document", {
+      body: { append: vi.fn() },
+      createElement: () => dialog,
+      querySelectorAll: () => [],
+    });
     let finish!: (saved: boolean) => void;
     const write = new Promise<boolean>((resolve) => {
       finish = resolve;

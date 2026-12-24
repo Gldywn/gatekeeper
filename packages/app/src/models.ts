@@ -16,7 +16,15 @@ import {
 } from "../../ui/src/icons";
 import { reviewName } from "../../ui/src/render/queue";
 import release from "../kev/release.json";
-import { addBack, type Back, heading, lateSpinner, refreshIcon, spinner } from "./appearance";
+import {
+  addBack,
+  type Back,
+  foreword,
+  heading,
+  lateSpinner,
+  refreshIcon,
+  spinner,
+} from "./appearance";
 import { confirmChange } from "./profile";
 import { approved, evaluating } from "./swarm";
 
@@ -218,7 +226,7 @@ export function library(catalog: Catalog) {
       .join("");
   return `<section class="sheet flow library" aria-labelledby="heading">${heading("Settings")}
  <div class="flowbody">${tabs("models", !!catalog.policy)}
- <div class="assurance">${shieldCheckIcon}<p><span>The decision model checks every read for personal and client data.</span><br>When Auto mode is on, it also decides which reads can run without your approval.</p></div>
+ ${foreword("The decision model checks <strong>every read</strong> for personal and client data. When <strong>Auto mode</strong> is on, it also decides which reads can run without your approval.", shieldCheckIcon)}
  <section><h2>${cloud}Cloud</h2><p class="kind">Cloud models run on the provider’s servers. ${cloudData}</p><div class="bunch">${entries("cloud") || "Unavailable"}${soon(openaiIcon, "openai", "OpenAI Decisions")}</div></section>
  <section><h2>${mac}Local</h2><p class="kind">Local models run on this Mac. ${localData}</p><div class="bunch">${entries("local") || "Unavailable"}</div></section>
  </div></section>`;

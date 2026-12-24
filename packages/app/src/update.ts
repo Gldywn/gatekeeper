@@ -199,7 +199,7 @@ export async function showMisplaced() {
   if (quit) await shell({ action: "quit" });
 }
 
-// Setup hands out the relay's path, which disappears with a disk image.
+// Connect an agent hands out the relay's path, which disappears with a disk image.
 export async function allowSetup(
   misplaced: () => Promise<boolean> = misplacedHere,
   explain: () => Promise<unknown> = showMisplaced,

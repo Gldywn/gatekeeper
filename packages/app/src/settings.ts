@@ -179,7 +179,7 @@ export function preferences(
         configure(link.hasAttribute("data-model") ? "models" : "tables", () => {
           if (!opener.isConnected) return;
           panel.append(view);
-          view.showModal();
+          showSheet(view);
           view.querySelector<HTMLInputElement>('[data-setting="schemaAccess"]')!.checked =
             profile.settings.schemaAccess;
           if (state) update(state);

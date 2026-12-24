@@ -236,10 +236,25 @@ function windows() {
     expect(e, "width", box.width, token("--close-size"));
     expect(e, "height", box.height, token("--close-size"));
   }
-  const sheets = visible(
-    "dialog[open]:is(.sheet-host, .flow, .app-sheet):not(.confirm-change, .draft-list)",
-  );
-  for (const sheet of sheets) {
+  let parent: DOMRect | undefined;
+  for (const sheet of visible("dialog.app-sheet[open]")) {
+    const frameBox = sheet.getBoundingClientRect();
+    const confirm = sheet.matches(".confirm-change");
+    if (parent || confirm) {
+      const y = parent ? middle(parent) : innerHeight / 2;
+      const inset = token("--confirm-inset") + frameBox.height / 2;
+      expect(
+        sheet,
+        "vertical center",
+        middle(frameBox),
+        Math.max(inset, Math.min(y, innerHeight - inset)),
+      );
+      expect(sheet, "horizontal center", frameBox.left + frameBox.width / 2, innerWidth / 2);
+    } else {
+      expect(sheet, "top", frameBox.top, token("--sheet-top"));
+    }
+    parent = frameBox;
+    if (confirm) continue;
     const head = sheet.querySelector(".panel-head");
     const title = head?.querySelector(".panel-title");
     const close = head?.querySelector(".close");
@@ -253,24 +268,9 @@ function windows() {
     // The context may wrap. The first line must stay put.
     const center = head.matches(":has(.connection-token, .panel-title .destination)")
       ? middle(head.getBoundingClientRect())
-      : token("--sheet-top") + px(border.borderTopWidth) + token("--sheet-header") / 2;
-    expect(sheet, "top", box.top, token("--sheet-top"));
+      : frameBox.top + px(border.borderTopWidth) + token("--sheet-header") / 2;
     expect(title, "center", middle(title.getBoundingClientRect()), center);
     cross(close, box.right - px(border.borderRightWidth) - token("--pad"), center);
-  }
-
-  for (const dialog of visible("dialog.confirm-change[open]")) {
-    const box = dialog.getBoundingClientRect();
-    const parent = sheets.at(-1)?.getBoundingClientRect();
-    const y = parent ? middle(parent) : innerHeight / 2;
-    const inset = token("--confirm-inset") + box.height / 2;
-    expect(
-      dialog,
-      "vertical center",
-      middle(box),
-      Math.max(inset, Math.min(y, innerHeight - inset)),
-    );
-    expect(dialog, "horizontal center", box.left + box.width / 2, innerWidth / 2);
   }
 
   for (const tab of visible(".pane-tab.focus-visible, .tabs button.focus-visible")) {
@@ -457,6 +457,10 @@ const rules: Record<string, () => Broken[] | Promise<Broken[]>> = {
   windows,
   panels,
   connectionGaps,
+  fieldFocus: () =>
+    visible('[aria-invalid="true"][aria-describedby~="field-error"]')
+      .filter((field) => field !== document.activeElement)
+      .map((field) => ({ what: name(field), by: 1, detail: "invalid field lost focus" })),
   tableList: () =>
     visible(".tables .key-guide").flatMap((legend) => {
       const body = legend.closest(".flowbody")!;

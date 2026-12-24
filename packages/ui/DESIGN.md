@@ -26,11 +26,15 @@ Incoming requests, expiry and running queries keep their normal behavior.
 
 | Intent | Component | Placement and dismissal |
 | --- | --- | --- |
-| Complete a task, inspect or edit several facts | Sheet, `showSheet` | Center across the window at `--sheet-top`. Keep that top when content or tabs change. Close returns to the opener. Back goes up one level. |
+| Complete a task, inspect or edit several facts | Sheet, `showSheet` | Over the dashboard, center horizontally at `--sheet-top`. Keep that top when content or tabs change. Close returns to the opener. Back goes up one level. |
 | Confirm one consequential action | Confirmation, `showConfirmation` | Center on the visible parent sheet, otherwise on the dashboard. Respect `--confirm-inset` on resize. Cancel returns to the question's source. |
 | Inspect or choose something at a control | Hanging panel, `popup` or `showDialog` | Place against the trigger, with `--panel-gap` between them. Keep it on screen. No veil. Escape or a click outside dismisses it. |
 
 Use [sheet.ts](../app/src/sheet.ts) and [sheet.css](../app/src/sheet.css).
+When one window covers another, center it on its immediate parent. Recalculate
+when either window or the available space changes. Respect `--confirm-inset`
+and scroll inside the child. Keep menus attached to their controls.
+
 Add and edit, import, Connect an agent, Settings, permissions, Agent access,
 Issue draft and Audit Trail export use `--sheet-width`. Ask your agent and
 What we send use `--compact-width`. Respect the side gutters and `--limit`.
@@ -93,6 +97,13 @@ secondary facts under a name on its text edge. Keep one primary action and
 quiet alternatives. Use tone and spacing to group content. Avoid extra badges,
 accent bars and strings of facts joined by dots.
 
+### Page foreword
+
+Use [foreword](../app/src/appearance.ts) directly below the tabs when one
+or two sentences explain the whole page, as in Decision model and Permissions.
+Emphasize the key words. The crystal can hold a single icon for the page.
+Keep actions, alerts, field instructions and individual section details out.
+
 ### Names and marks
 
 Use [connectionName and mention](src/render/connection.ts) and
@@ -146,8 +157,8 @@ In Tables and columns, keep the search, schema selector and legend in view.
 Scroll the alphabetical list. With rules includes column overrides. Show
 rules on their rows and leave the default in the legend.
 
-Before an agent connects, Setup is the primary action in the title bar.
-Use its honey fill and subtle halo only for that invitation. Agents returns
+Before an agent connects, Connect an agent is the primary title bar action.
+Use its honey fill and pulsing halo with a pause only for that invitation. Agents returns
 to the ordinary treatment. Keep the version in Settings, General, under Usage
 statistics. The dashboard corner stays empty until Later leaves an update
 pending. Only then show the green arrow, which opens General.
@@ -299,4 +310,4 @@ saved preference while the switch is disabled.
   focus changes. Prefer opacity and transforms. Show progress beside the
   action. A layout change never replays an entrance. Under reduced motion,
   show the final state immediately. Keep status marks, the mode marker and
-  Setup still. Never make content depend on an animation finishing.
+  Connect an agent still. Never make content depend on an animation finishing.

@@ -356,6 +356,7 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   border-color: #ffda92;
   color: #281b0a;
   font-weight: 625;
+  box-shadow: 0 0 14px #f7b34868;
 }
 .mac header .setup-link.invite:enabled:hover {
   background: linear-gradient(#ffe4ac, #ffc76f);
@@ -365,16 +366,17 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
 }
 @media (prefers-reduced-motion: no-preference) {
   .mac header .setup-link.invite:enabled:not(:focus-visible) {
-    animation: setup-glow 3.2s ease-in-out infinite;
+    animation: setup-glow 4s ease-in-out infinite;
   }
 }
 @keyframes setup-glow {
   0%,
+  85%,
   100% {
-    box-shadow: 0 0 6px #f7b34821;
+    box-shadow: 0 0 7px #f7b34833;
   }
-  50% {
-    box-shadow: 0 0 14px #f7b34866;
+  43% {
+    box-shadow: 0 0 18px 1px #f7b3488f;
   }
 }
 .model .titles .plain,
@@ -1046,27 +1048,63 @@ code.name strong {
   justify-content: space-between;
   gap: var(--s3);
 }
-.assurance {
-  display: grid;
-  grid-template-columns: 20px auto;
-  gap: 7px 10px;
-  color: #c1c2cb;
-  font-size: 13px;
-  line-height: 1.5;
+.foreword {
+  --crystal-edge: 77px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 90px;
+  overflow: hidden;
+  margin: calc(-1 * var(--section-gap)) calc(-1 * var(--pad)) -2px;
+  padding: var(--s3) calc(2 * var(--crystal-edge)) var(--s3) var(--pad);
+  background:
+    radial-gradient(
+      ellipse 180px 110px at calc(100% - var(--crystal-edge)) 50%,
+      #f7b34818,
+      transparent
+    ),
+    #ffffff06;
+  box-shadow: inset 0 -1px var(--hair);
+}
+.foreword p {
+  margin: 0;
+  font: 400 13.5px / 20px var(--font-ui);
+  color: #d9dae3;
   text-wrap: pretty;
 }
-.assurance p {
-  grid-column: 2;
+.foreword p strong {
+  font-weight: 600;
+  color: var(--ink);
 }
-.assurance svg {
+.foreword span {
+  position: absolute;
+  right: var(--crystal-edge);
+  transform: translateX(50%);
+  display: grid;
+  place-items: center;
   color: var(--honey);
-  width: 20px;
-  height: 20px;
-  grid-row: span 2;
+  pointer-events: none;
 }
-.assurance span {
-  font-weight: 440;
-  color: #bfc1cb;
+.foreword svg {
+  grid-area: 1 / 1;
+  width: var(--crystal-width, 144px);
+}
+.foreword svg + svg {
+  width: 24px;
+  color: #ffe4ae;
+  filter: drop-shadow(0 0 5px #f7b34866);
+}
+@media (max-width: 600px) {
+  .foreword {
+    --crystal-edge: 50px;
+    --crystal-width: 120px;
+    min-height: 84px;
+    padding-block: 13px;
+    padding-right: 92px;
+  }
+  .foreword p {
+    font-size: 13px;
+  }
 }
 .model .actions .passed {
   display: flex;
@@ -1272,10 +1310,6 @@ code.name strong {
 }
 .model-mark.openai {
   background: linear-gradient(145deg, #40434a, #292a31);
-}
-.library .assurance p {
-  font-size: 12.5px;
-  line-height: 1.45;
 }
 .library h2 {
   margin-bottom: 5px;

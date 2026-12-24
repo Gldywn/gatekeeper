@@ -20,14 +20,21 @@ export function menuExit(main: HTMLElement) {
   };
 }
 
-export function showConfirmation(dialog: HTMLDialogElement) {
-  const parent = [...document.querySelectorAll(".app-sheet[open]:not(.confirm-change)")].at(-1);
-  showSheet(dialog);
+export function showSheet(dialog: HTMLDialogElement) {
+  const below = [...document.querySelectorAll<HTMLDialogElement>("dialog.app-sheet[open]")];
+  const parent = below.at(-1);
+  // Returning from another screen reuses the dialog and its dismissal handlers.
+  if (dialog.classList.contains("app-sheet")) dialog.showModal();
+  else {
+    dialog.classList.add("app-sheet");
+    showDialog(dialog);
+  }
   if (!parent) return;
 
   // A modal lives in the top layer. Its containing block is the viewport, even over a sheet.
   const placement = new CSSStyleSheet();
-  dialog.dataset.placement = String(++nextPlacement);
+  const id = String(++nextPlacement);
+  dialog.dataset.placement = id;
   document.adoptedStyleSheets.push(placement);
   const align = () => {
     const { top, height } = parent.getBoundingClientRect();
@@ -36,23 +43,28 @@ export function showConfirmation(dialog: HTMLDialogElement) {
     const gap = Number.parseFloat(getComputedStyle(dialog).getPropertyValue("--confirm-inset"));
     const inset = Math.round(Math.max(gap, Math.min(y, innerHeight - h - gap)));
     placement.replaceSync(
-      `.mac dialog.app-sheet.confirm-change[data-placement="${dialog.dataset.placement}"] { top: ${inset}px; bottom: auto; margin-block: 0 }`,
+      `.mac dialog.app-sheet[data-placement="${id}"] { top: ${inset}px; bottom: auto; margin-block: 0 }`,
     );
   };
   const resize = new ResizeObserver(align);
-  resize.observe(parent);
+  // A grandparent's resize can move the parent without changing its size.
+  for (const sheet of below) resize.observe(sheet);
   resize.observe(dialog);
+  window.addEventListener("resize", align);
   align();
-  dialog.addEventListener("close", () => {
-    resize.disconnect();
-    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== placement);
-  });
+  dialog.addEventListener(
+    "close",
+    () => {
+      resize.disconnect();
+      window.removeEventListener("resize", align);
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== placement);
+      if (dialog.dataset.placement === id) delete dialog.dataset.placement;
+    },
+    { once: true },
+  );
 }
 
-export function showSheet(dialog: HTMLDialogElement) {
-  dialog.classList.add("app-sheet");
-  showDialog(dialog);
-}
+export { showSheet as showConfirmation };
 
 // A press that starts inside the dialog can be a text selection ending outside.
 export function showDialog(dialog: HTMLDialogElement) {

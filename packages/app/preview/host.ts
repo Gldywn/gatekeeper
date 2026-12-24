@@ -28,6 +28,7 @@ import {
 type Body = { action: string; [key: string]: unknown };
 type Handler = (event: { payload: string }) => void;
 
+let editorSession: unknown;
 let directory: Profile[] = profiles();
 const roster = agents(directory);
 let pending = reviews(directory);
@@ -433,6 +434,7 @@ function shell(body: Body): unknown {
       return true;
     }
     case "editor":
+      editorSession = body.session;
       if (body.session) {
         const payload = JSON.stringify({
           ...body,
@@ -515,6 +517,16 @@ window.__TAURI__ = {
     },
   },
 };
+
+// The native footer submits through AppKit. A WebKit snapshot can exercise its reply only.
+export function invalidCommandReply(action: "save" | "test") {
+  const payload = JSON.stringify({
+    action,
+    session: editorSession,
+    result: { invalid: scenario.invalid },
+  });
+  for (const handler of listeners.get("controls") ?? []) handler({ payload });
+}
 
 export function desktop(payload: string) {
   for (const handler of listeners.get("desktop") ?? []) handler({ payload });

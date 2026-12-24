@@ -9,7 +9,7 @@ Already using the Beekeeper Studio plugin? See the [plugin guide](PLUGIN.md).
 [Download Gatekeeper.](https://github.com/Gldywn/gatekeeper/releases/latest) Choose the Mac disk image in GitHub Releases. The app is signed and notarized for Apple Silicon Macs running macOS 13.5 or later.
 
 1. Drag Gatekeeper to Applications and open it. Choose **Add connection** and enter your database connection details.
-2. Open **Connect an agent** on that connection or in **Settings > Agents**. Choose **Codex CLI**, **Claude Code**, **OpenCode**, or **Other**.
+2. Click **Connect an agent** in the title bar. If it says **Agents**, open it and choose **Connect an agent**. Choose **Codex CLI**, **Claude Code**, **OpenCode**, or **Other**.
 3. Copy the **Ask your agent** prompt into that agent’s chat. Keep it private. If a `gatekeeper` entry already exists, check what it connects to before replacing it.
 4. Restart the agent session. Ask it to run `SELECT 1` through Gatekeeper on the saved connection. Allow the agent on that connection, then approve the query in the **Queue**. The result should be one row containing `1`.
 

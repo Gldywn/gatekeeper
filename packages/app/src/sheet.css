@@ -31,7 +31,9 @@
   inset: 0;
   margin: auto;
   width: min(var(--confirm-width), 100% - 2 * var(--confirm-inset));
-  max-height: calc(100dvh - 2 * var(--confirm-inset));
+}
+.mac dialog.app-sheet:is(.confirm-change, [data-placement]) {
+  --limit: calc(100dvh - 2 * var(--confirm-inset));
 }
 dialog.sheet-host {
   background: none;

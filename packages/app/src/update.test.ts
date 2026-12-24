@@ -256,7 +256,7 @@ it("keeps the dialog through Cancel and Escape once the update is found", async 
   const dialog = {
     setAttribute() {},
     querySelector: () => ({}),
-    classList: { add: vi.fn() },
+    classList: { add: vi.fn(), contains: () => false },
     addEventListener: vi.fn(),
     showModal() {},
     close: vi.fn(),
@@ -398,7 +398,7 @@ it("finds the update again with a manual check after Later", async () => {
   expect(view.calls).toEqual(["updateOffer", "offer", "checkUpdate", "updateOffer", "offer"]);
 });
 
-it("explains the location instead of opening Setup from a disk image", async () => {
+it("explains the location instead of opening Connect an agent from a disk image", async () => {
   const shown: string[] = [];
   const explain = async () => void shown.push("Finish installing Gatekeeper");
   expect(await allowSetup(async () => true, explain)).toBe(false);
