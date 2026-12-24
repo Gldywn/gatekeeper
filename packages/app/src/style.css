@@ -155,9 +155,13 @@ main {
   }
 }
 
-header .plain {
+.title-actions {
   position: absolute;
-  right: 12px;
+  right: var(--s3);
+  display: flex;
+  gap: var(--s2);
+}
+.title-actions .plain {
   color: var(--text);
   font-weight: 500;
 }

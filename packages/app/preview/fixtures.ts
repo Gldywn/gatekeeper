@@ -36,6 +36,7 @@ export const scenario = {
   sessions: num("sessions", 1),
   tables: num("tables", 4),
   longNames: params.has("longNames"),
+  peers: params.has("peers"),
   queue: num("queue", automaticRead || invoices ? 1 : 3),
   history: num("history", invoices ? 5 : 12),
   audit: params.get("audit"),
@@ -190,14 +191,14 @@ const CONNECTIONS = [
 
 export function profiles(): Profile[] {
   return CONNECTIONS.slice(0, scenario.profiles).map((c, i) => ({
-    name: scenario.longNames && !i ? "Billing Operations" : c.name,
+    name: (scenario.longNames && !i) || (scenario.peers && i === 1) ? "Billing Operations" : c.name,
     host: `${c.database}.db.example.com`,
     port: 5432,
     database: c.database,
     user: "gatekeeper_test",
     tls: "verify-full",
     settings: {
-      color: c.color,
+      color: scenario.peers ? "Honey" : c.color,
       schemaAccess: i === 0 && !!scenario.sharing,
       recentlyResolved: 20,
       autoStopMinutes: scenario.autoStopMinutes,

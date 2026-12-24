@@ -4,9 +4,9 @@ import {
   checkIcon,
   chevronLeft,
   downloadIcon,
-  gearIcon,
   harnessIcon,
   historyIcon,
+  slidersIcon,
   terminalIcon,
   xIcon,
 } from "../../ui/src/icons";
@@ -85,7 +85,7 @@ export function queue(profile?: { name: string; database: string }) {
       <div class="bar"><span class="hive-wrap" aria-hidden="true">${relief}</span>
         ${profile ? `<span class="conn-chip"><button type="button" class="inspect" aria-expanded="false">${identity(profile)}<svg class="disclosure" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2.5 4.5 3.5 3.4 3.5-3.4"/></svg></button></span><div class="quick"></div><div class="auto-tools"><label class="auto-name" for="instant">Auto mode</label>${helpAuto}<button id="instant" class="auto-action rocker" role="switch" aria-label="Auto mode" aria-checked="false" disabled><span class="auto-value">Off</span><span class="slider"><span class="spark">${autoIcon}</span></span></button></div>` : ""}
         <span class="bar-right">
-          <button type="button" class="gear" aria-label="Settings" ${profile ? "" : "disabled"}>${gearIcon}</button>
+          <button type="button" class="gear" aria-label="Connection settings" title="Connection settings" ${profile ? "" : "disabled"}>${slidersIcon}</button>
         </span>
       </div>
       <section class="agents-strip"><span class="strip-label">Agents</span><div class="agents-empty"><span class="ae-marks" aria-hidden="true">${marks}</span><span class="ae-title">No agent connected</span></div></section>

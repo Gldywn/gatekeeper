@@ -344,6 +344,13 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   padding: 5px 10px;
   color: #d9d9df;
 }
+.mac header .app-settings {
+  padding: 6px;
+}
+.mac header .app-settings:enabled:hover {
+  background: var(--hi);
+  color: var(--ink);
+}
 .mac header .setup-link.invite:enabled {
   background: linear-gradient(#ffdb92, #efb75c);
   border-color: #ffda92;

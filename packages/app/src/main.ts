@@ -19,6 +19,7 @@ import { registerEngines } from "../../sql/src/engine";
 import { pgEngine } from "../../sql/src/pg/engine";
 import { loadPgParser } from "../../sql/src/pg/parse";
 import { wasmBytes } from "../../sql/src/pg/wasm";
+import { gearIcon } from "../../ui/src/icons";
 import { about } from "./about";
 import { accesses, presence, type Roster } from "./access";
 import type { Back } from "./appearance";
@@ -144,7 +145,7 @@ function mount(version: string, profiles: Profile[]) {
   setInterval(() => void refresh().catch(() => {}), 750);
   function showQueue(focus = true) {
     if (!profiles.length) return showConnection(focus);
-    title.querySelector(".setup-link")?.remove();
+    title.querySelector(".title-actions")?.remove();
     main.innerHTML = `${sidebar}<div class="gk"></div>`;
     const list = main.querySelector<HTMLElement>(".cells")!;
     const panel = main.querySelector<HTMLElement>(".gk")!;
@@ -174,8 +175,9 @@ function mount(version: string, profiles: Profile[]) {
     };
     title.insertAdjacentHTML(
       "beforeend",
-      '<button class="plain setup-link" type="button" disabled></button>',
+      `<div class="title-actions"><button class="plain setup-link" type="button" disabled></button><button type="button" class="plain app-settings" aria-label="Settings" title="Settings">${gearIcon}</button></div>`,
     );
+    title.querySelector<HTMLButtonElement>(".app-settings")!.onclick = () => showSettings();
     const opener = title.querySelector<HTMLButtonElement>(".setup-link")!;
     opener.onclick = async () => {
       if (!(await allowSetup())) return;
@@ -328,7 +330,7 @@ function mount(version: string, profiles: Profile[]) {
     if (!profiles.length) {
       active?.destroy();
       active = undefined;
-      title.querySelector(".setup-link")?.remove();
+      title.querySelector(".title-actions")?.remove();
     }
     const main = page();
     main.innerHTML = connection;

@@ -68,7 +68,7 @@ and skip unchanged text. Keep approval and expiry checks independent of painting
 
 Use [heading](../app/src/appearance.ts) for every sheet. Center the mark
 (`--sheet-mark`), title and round Close (`--close-size`) on the same line of
-`--sheet-header`. Back goes before the mark. The connection or engine goes on
+`--sheet-header`. Back goes before the mark. The connection mark or engine goes on
 a separate label before Close. If that label wraps, keep the first line fixed.
 Use the same close size in request details and enlarged results. Its right edge
 meets the right edge of the content. Center it on the first line, even when that
@@ -102,6 +102,11 @@ a two-line name and `--label-gap` in a sentence or compact label. Use normal
 word spaces around a mention. Quotes enclose the whole name. Punctuation keeps
 the sentence color. The decorative initial stays out of copied text and speech.
 
+When a connection is secondary to a sheet title, use the same hexagon and
+distinct letters as the rail. Show its full name and database on hover and
+focus, and include both in its accessible name. Let long table names wrap.
+Keep names visible when the person is choosing or confirming a connection.
+
 Leave the stroke of the hexagon visible at every size. Center an icon by the
 weight of its drawing within the frame. Correct the shared drawing once.
 Use whole pixels for frames and offsets. Keep honeycomb artwork subtle, clipped
@@ -133,6 +138,13 @@ Keep the same text and controls in local builds. When an action is
 unavailable, explain it beside that control when the person tries it.
 
 ## Dashboard and connections
+
+The title bar gear opens app settings. The sliders beside the connection
+open that connection's settings.
+
+In Tables and columns, keep the search, schema selector and legend in view.
+Scroll the alphabetical list. With rules includes column overrides. Show
+rules on their rows and leave the default in the legend.
 
 Before an agent connects, Setup is the primary action in the title bar.
 Use its honey fill and subtle halo only for that invitation. Agents returns

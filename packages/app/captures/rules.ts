@@ -251,7 +251,9 @@ function windows() {
     const box = frame.getBoundingClientRect();
     const border = getComputedStyle(frame);
     // The context may wrap. The first line must stay put.
-    const center = token("--sheet-top") + px(border.borderTopWidth) + token("--sheet-header") / 2;
+    const center = head.matches(":has(.connection-token, .panel-title .destination)")
+      ? middle(head.getBoundingClientRect())
+      : token("--sheet-top") + px(border.borderTopWidth) + token("--sheet-header") / 2;
     expect(sheet, "top", box.top, token("--sheet-top"));
     expect(title, "center", middle(title.getBoundingClientRect()), center);
     cross(close, box.right - px(border.borderRightWidth) - token("--pad"), center);
@@ -401,7 +403,16 @@ function connectionGaps(): Broken[] {
     range.selectNode(label);
     const first = range.getClientRects()[0];
     if (!first) return [];
-    const gap = first.left - mark.getBoundingClientRect().right;
+    const box = mark.getBoundingClientRect();
+    if (mark.closest(".connection-token")) {
+      const by = Math.max(
+        Math.abs(first.top - box.bottom - token("--s2")),
+        -first.left,
+        first.right - innerWidth,
+      );
+      return by > 0.5 ? [{ what: name(mark), by, detail: "connection hint outside its slot" }] : [];
+    }
+    const gap = first.left - box.right;
     const by = Math.min(Math.abs(gap - full), Math.abs(gap - compact));
     return by > 0.5
       ? [
@@ -446,6 +457,12 @@ const rules: Record<string, () => Broken[] | Promise<Broken[]>> = {
   windows,
   panels,
   connectionGaps,
+  tableList: () =>
+    visible(".tables .key-guide").flatMap((legend) => {
+      const body = legend.closest(".flowbody")!;
+      const by = legend.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom;
+      return by > 1 ? [{ what: name(legend), by, detail: "legend scrolls out of sight" }] : [];
+    }),
   editorButtons,
   space: () => {
     const front = sheet();

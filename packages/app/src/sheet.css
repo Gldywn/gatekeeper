@@ -183,7 +183,7 @@ dialog:is(.app-sheet, .results-overlay)::backdrop {
       width: 255px;
       right: -36px;
     }
-    &:has(.panel-context) {
+    &:has(.panel-context):not(:has(.connection-token)) {
       height: auto;
       flex-wrap: wrap;
       padding-block: calc((var(--sheet-header) - var(--sheet-mark)) / 2);
@@ -206,5 +206,34 @@ dialog:is(.app-sheet, .results-overlay)::backdrop {
       font-size: 12px;
       padding-inline: var(--s2);
     }
+  }
+}
+
+:is(.flow, .settings-card) > .panel-head:has(.connection-token, .panel-title .destination) {
+  height: auto;
+  min-height: var(--sheet-header);
+  padding-block: var(--s3);
+  overflow: visible;
+  z-index: 1;
+  & .panel-context {
+    flex: none;
+    margin-left: auto;
+    overflow: visible;
+    background: none;
+  }
+  & .relief {
+    clip-path: inset(0 0 42%);
+  }
+}
+.flow .panel-head .panel-title:has(> code),
+.flow .panel-head .panel-title > code {
+  white-space: normal;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  .columns .panel-head .toolmark {
+    display: none;
   }
 }

@@ -33,6 +33,13 @@ function mark(name: string, names: string[]) {
   return initial + (different ?? letters.slice(-2).join(""));
 }
 
+// Keep the rail's distinct letters and expose the full target without a delayed native tooltip.
+export function connectionContext(profile: Identity) {
+  const name = escapeName(profile.name);
+  const database = escapeName(profile.database);
+  return `<span class="connection-token${profile.label && Array.from(profile.label).length > 2 ? " wide-label" : ""}" role="img" aria-label="${name}, ${database}" tabindex="0">${identity(profile)}</span>`;
+}
+
 export function labeled<T extends Connection>(rows: T[]) {
   const names = rows.map((row) => row.name.trim().toUpperCase().normalize());
   const labels = names.map((name) => mark(name, names));

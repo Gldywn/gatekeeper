@@ -17,7 +17,7 @@ import { askButton, askRow, askWindow, type Connect, proposalHint } from "./ask"
 import { glyph, reviewIcon, rowIcons, tableGrid, tabs } from "./models";
 import type { Profile } from "./profile";
 import { tray } from "./queue";
-import { identity } from "./rail";
+import { connectionContext, identity } from "./rail";
 import { revealTogether } from "./readiness";
 
 type Table = { schema: string; table: string; columns: string[] };
@@ -45,7 +45,7 @@ const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
 const code = (name: string) => `<code>${escapeName(name)}</code>`;
 const quote = (name: string) =>
   /^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`;
-const identifier = (name: string) => escapeName(quote(name));
+const identifier = (name: string) => escapeName(quote(name)).replaceAll("_", "_<wbr>");
 export const qualified = ({ schema, table, column }: Target) =>
   `<code>${identifier(schema)}.${column ? `${identifier(table)}.<strong>${identifier(column)}</strong>` : `<strong>${identifier(table)}</strong>`}</code>`;
 const search = (text: string) =>
@@ -180,15 +180,36 @@ export function flyout(
   };
   return panel;
 }
-function groups(p: Proposal) {
+const tableKey = ({ schema, table }: Target) => JSON.stringify([schema, table]);
+
+export function byTable(changes: Change[]) {
   const tables = new Map<string, Change[]>();
-  for (const change of p.changes) {
-    const key = JSON.stringify([change.schema, change.table]);
+  for (const change of changes) {
+    const key = tableKey(change);
     const rows = tables.get(key) ?? [];
     rows.push(change);
     tables.set(key, rows);
   }
-  return [...tables.values()];
+  return tables;
+}
+
+export function ruleSummary(changes: Change[]) {
+  const columns = new Set(changes.flatMap((c) => (c.column ? [c.column] : [])));
+  const whole = changes.some((c) => !c.column);
+  const scope =
+    !whole && columns.size === 1
+      ? code([...columns][0])
+      : columns.size
+        ? count(columns.size, "column")
+        : "";
+  const flags = properties
+    .map((p, i) =>
+      changes.some((c) => c.property === p && c.value && (!whole || !c.column))
+        ? meaning(i + 1)
+        : "",
+    )
+    .join("");
+  return whole ? flags + scope : scope + flags;
 }
 const quoteMark =
   '<svg aria-hidden="true" viewBox="0 0 32 24" fill="currentColor"><path id="quote-mark" d="M14 1.5C6 3.5 1 9 1 16.3c0 4 2.8 6.7 6.7 6.7a6.4 6.4 0 0 0 .1-12.8c1.2-2.6 3.8-4.8 7.3-6.1z"/><use href="#quote-mark" x="16"/></svg>';
@@ -207,7 +228,7 @@ export function batch(p: Proposal) {
       : `You approved 3 reads held because ${name} was marked as ${labels[c.property].toLowerCase()}.`;
     return `<div class="bunch review"><div class="resource">${badge(p)}${stack("Remember mode", "1 change")}</div><p>${reason}</p><div class="delta">${qualified(c)}<div class="diff">${direction(c, false)}${shift(c)}</div></div><p class="missing" hidden>Unavailable</p>${actions("Reject proposal", "Accept change", true)}</div>`;
   }
-  const tables = groups(p);
+  const tables = [...byTable(p.changes).values()];
   const n = p.changes.length;
   const rows = tables
     .map(
@@ -268,7 +289,7 @@ export function permissionSettings(
     sheet(
       "proposal-detail",
       heading("Pending changes", {
-        context: identity(profile),
+        context: connectionContext(profile),
         back: "Pending changes",
         mark: mark(tray),
       }),
@@ -339,7 +360,7 @@ export function permissionSettings(
           ?.map((p, i) => {
             const profile = lookup(p);
             if (!profile) return "";
-            return `<button class="lined suggestion" data-index="${i}"><span class="proposal"><span class="rec-source">${identity(profile)}<span>${p.remember ? "Remember mode" : escapeName(p.agent)}</span>${badge(p)}</span>${p.remember ? `<span class="target">${qualified(p.changes[0])}</span><span class="why">${direction(p.changes[0])}</span>` : `<span class="target">${count(groups(p).length, "table")}</span>`}<span class="review-link">Review ${count(p.changes.length, "change")}${chevronRight}</span></span></button>`;
+            return `<button class="lined suggestion" data-index="${i}"><span class="proposal"><span class="rec-source">${identity(profile)}<span>${p.remember ? "Remember mode" : escapeName(p.agent)}</span>${badge(p)}</span>${p.remember ? `<span class="target">${qualified(p.changes[0])}</span><span class="why">${direction(p.changes[0])}</span>` : `<span class="target">${count(byTable(p.changes).size, "table")}</span>`}<span class="review-link">Review ${count(p.changes.length, "change")}${chevronRight}</span></span></button>`;
           })
           .join("");
         sheet(
@@ -455,7 +476,7 @@ export function permissionSettings(
           heading("Remember mode", {
             back: escapeName(profile.name),
             mark: mark(historyIcon),
-            context: identity(profile),
+            context: connectionContext(profile),
           }),
           rows
             ? group("Possible recommendations", false) + group("Muted recommendations", true)
@@ -510,7 +531,11 @@ export function permissionSettings(
         if (catalog) totals.set(profile, catalog.tables.length);
         if (!catalog) return sheet("tables", top, "<p>Unavailable</p>", back);
         let read = permissions(catalog.marks);
-        const schemas = [...new Set(catalog.tables.map((t) => t.schema))];
+        let marks = byTable(catalog.marks);
+        const ordered = [...catalog.tables].sort(
+          (a, b) => a.schema.localeCompare(b.schema) || a.table.localeCompare(b.table),
+        );
+        const schemas = [...new Set(ordered.map((t) => t.schema))];
         function tables() {
           const filter =
             schemas.length > 1
@@ -519,61 +544,61 @@ export function permissionSettings(
           sheet(
             "tables",
             top,
-            `${askRow(proposalHint)}<div class="tools">${search("Search tables or columns")}${filter}</div><section><h2></h2><div class="bunch"></div></section>${legend}`,
+            `${askRow(proposalHint)}<div class="tools">${search("Search tables or columns")}${filter}</div><section class="table-list"><h2><span></span><label><input type="checkbox">With rules</label></h2><div class="bunch"></div></section>${legend}`,
             back,
           );
           const ask = find(".ask-row");
           ask.onclick = () => askWindow(ask, { kind: "permissions", profile, connect });
           const input = find<HTMLInputElement>("input");
           const select = find<HTMLSelectElement>("select");
-          const viewport = find<HTMLElement>(".flowbody");
-          const group = find<HTMLElement>(".flowbody > section .bunch");
-          function update() {
+          const group = find<HTMLElement>(".table-list .bunch");
+          const toggle = find<HTMLInputElement>(".table-list input");
+          const heading = find<HTMLElement>(".table-list h2");
+          toggle.parentElement!.hidden = !ordered.length;
+          function update(restore = 0) {
             const query = input.value;
             const schema = select?.value ? schemas[Number(select.value)] : "";
             const needle = query.toLowerCase();
-            const rows = catalog!.tables.filter(
+            const rows = ordered.filter(
               (t) =>
+                (!toggle.checked || marks.has(tableKey(t))) &&
                 (!schema || schema === t.schema) &&
                 (!needle ||
                   `${t.schema}.${t.table}`.toLowerCase().includes(needle) ||
                   t.columns.some((s) => s.toLowerCase().includes(needle))),
             );
-            find("h2").textContent =
-              query || schema || !rows.length
-                ? count(rows.length, query || schema ? "matching table" : "table")
-                : "Table settings";
+            heading.firstElementChild!.textContent = count(rows.length, "table");
+            heading.querySelector(".memory-link")?.remove();
             if (!query && !schema && catalog!.hasMemory) {
-              const h = find("h2");
-              h.insertAdjacentHTML(
+              heading.insertAdjacentHTML(
                 "beforeend",
                 `<button class="memory-link">${historyIcon}Remember mode${chevronRight}</button>`,
               );
               const button = find(".memory-link");
               button.onclick = () => {
                 const page = main.firstElementChild!;
-                const scroll = viewport.scrollTop;
+                const scroll = group.scrollTop;
                 memory(profile, (hasMemory) => {
                   catalog!.hasMemory = hasMemory;
                   if (!hasMemory) button.remove();
                   main.replaceChildren(page);
-                  viewport.scrollTop = scroll;
+                  group.scrollTop = scroll;
                   (hasMemory ? button : input).focus({ preventScroll: true });
                 });
               };
             }
             group.hidden = !rows.length;
             group.replaceChildren();
-            function append() {
+            function append(limit = 100) {
               const start = group.childElementCount;
               if (start >= rows.length) return;
               group.insertAdjacentHTML(
                 "beforeend",
                 rows
-                  .slice(start, start + 100)
+                  .slice(start, start + limit)
                   .map(
                     (t, i) =>
-                      `<button class="lined database-table" data-index="${start + i}">${tableGrid}${stack(qualified(t), summary(t))}${chevronRight}</button>`,
+                      `<button class="lined database-table" data-index="${start + i}">${tableGrid}${qualified(t)}<small>${ruleSummary(marks.get(tableKey(t)) ?? [])}</small>${chevronRight}</button>`,
                   )
                   .join(""),
               );
@@ -586,30 +611,33 @@ export function permissionSettings(
                 { once: true },
               );
             }
-            append();
-            viewport.onscroll = () => {
-              if (viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 360)
-                append();
+            append(Math.max(100, restore + 1));
+            group.scrollTop = 0;
+            group.onscroll = () => {
+              if (group.scrollHeight - group.scrollTop - group.clientHeight < 360) append();
             };
             group.onclick = (event) => {
               const button = (event.target as Element).closest<HTMLButtonElement>(
                 ".database-table",
               );
               if (!button) return;
-              const table = rows[Number(button.dataset.index)];
+              const index = Number(button.dataset.index);
+              const table = rows[index];
               const page = main.firstElementChild!;
-              const scroll = viewport.scrollTop;
+              const scroll = group.scrollTop;
+              const previous = marks;
               columns(table, () => {
-                button.querySelector("small")!.innerHTML = summary(table);
-                if (!catalog!.hasMemory) page.querySelector(".memory-link")?.remove();
                 main.replaceChildren(page);
-                viewport.scrollTop = scroll;
-                button.focus({ preventScroll: true });
+                if (previous !== marks) update(index);
+                group.scrollTop = scroll;
+                const current = group.children[index] ?? group.lastElementChild ?? toggle;
+                (current as HTMLElement).focus({ preventScroll: true });
               });
             };
           }
-          input.oninput = update;
-          if (select) select.onchange = update;
+          input.oninput = () => update();
+          toggle.onchange = () => update();
+          if (select) select.onchange = () => update();
           update();
         }
         function summary(t: Target) {
@@ -621,7 +649,7 @@ export function permissionSettings(
             heading(qualified(table), {
               back: escapeName(profile.name),
               mark: mark(tableGrid),
-              context: identity(profile),
+              context: connectionContext(profile),
             }),
             `<div class="bunch"></div><div class="column-grid">${search("Search columns")}<div class="bunch"></div></div>`,
             back,
@@ -689,6 +717,7 @@ export function permissionSettings(
                 catalog!.revision = rules.revision;
                 catalog!.hasMemory = rules.hasMemory;
                 read = permissions(rules.marks);
+                marks = byTable(rules.marks);
               }
               return collapse;
             });

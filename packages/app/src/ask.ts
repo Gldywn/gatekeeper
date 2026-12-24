@@ -17,7 +17,7 @@ import type { Agent } from "./access";
 import { failure, heading } from "./appearance";
 import { tableGrid } from "./models";
 import type { Directory, Profile } from "./profile";
-import { identity } from "./rail";
+import { connectionContext, identity } from "./rail";
 import { saveSettings } from "./settings";
 import { showSheet } from "./sheet";
 
@@ -362,7 +362,7 @@ export function firstStep(
   profile: Profile,
   { keep, edit, connect }: { keep: () => void; edit: () => void; connect: Connect },
 ) {
-  main.innerHTML = `<section class="sheet flow catalog first-step" aria-labelledby="heading">${heading("Permissions", { mark: `<span class="toolmark">${keyIcon}</span>`, context: identity(profile) })}
+  main.innerHTML = `<section class="sheet flow catalog first-step" aria-labelledby="heading">${heading("Permissions", { mark: `<span class="toolmark">${keyIcon}</span>`, context: connectionContext(profile) })}
   <div class="flowbody"><div class="safe">${seal}<h1>Default permissions</h1><p>Agents need your approval for every read.</p><button type="button" class="btn keep">Keep defaults</button></div>
   <section><div class="bunch"><button type="button" class="lined manual"><span class="toolmark">${tableGrid}</span><span class="stack"><b>Edit permissions</b><small>Choose settings for individual tables and columns.</small></span>${chevronRight}</button></div>${askRow(proposalHint)}</section></div></section>`;
   const find = (selector: string) => main.querySelector<HTMLButtonElement>(selector)!;

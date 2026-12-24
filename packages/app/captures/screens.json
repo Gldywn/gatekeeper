@@ -1,4 +1,80 @@
 {
+  "app-settings": ["", "click .app-settings", "see .servicebox"],
+  "settings-icon-hover": ["", "hover .app-settings"],
+  "connection-icon-hover": ["", "hover .bar .gear"],
+  "tables-rules": [
+    "view=settings&tables=300",
+    "click [data-permissions]",
+    "see .flow.tables .tools",
+    "click .table-list input",
+    "see .table-list input:checked"
+  ],
+  "tables-rules-return": [
+    "view=settings&tables=300",
+    "click [data-permissions]",
+    "see .flow.tables .tools",
+    "click .table-list input",
+    "click .database-table",
+    "click .columns .back",
+    "see .table-list input:checked"
+  ],
+  "table-context": [
+    "view=settings&longNames",
+    "click [data-permissions]",
+    "see .flow.tables .tools",
+    "click .database-table",
+    "see .columns .adjust",
+    "hover .connection-token"
+  ],
+  "table-context-focus": [
+    "view=settings&longNames",
+    "click [data-permissions]",
+    "see .flow.tables .tools",
+    "click .database-table",
+    "see .columns .adjust",
+    "focus .connection-token"
+  ],
+  "connection-peers": ["open=settings&peers", "click .tabs .permissions", "see .mailbox"],
+  "peer-hover": ["view=settings&peers", "hover .connection-token"],
+  "peer-focus": ["view=settings&peers", "focus .connection-token"],
+  "ask-table-small": [
+    "view=settings&tables=0",
+    "click [data-permissions]",
+    "click .ask-row",
+    "see dialog.ask-window[open]"
+  ],
+  "long-settings": ["view=settings&longNames", "see .settings-card"],
+  "long-home": ["longNames"],
+  "long-permissions": ["open=settings&longNames", "click .tabs .permissions", "see .mailbox"],
+  "long-draft": ["drafts=3&longNames", "click .fb", "see .draft-list"],
+  "long-agent": ["open=agents&longNames", "click [data-agent]", "see .grantrow"],
+  "long-import": ["view=import&imports=partial&longNames", "see .imports"],
+  "long-pending": [
+    "open=settings&marks=1&longNames",
+    "click .tabs .permissions",
+    "click .mailbox button",
+    "see .suggestion"
+  ],
+  "long-review": [
+    "open=settings&marks=1&longNames",
+    "click .tabs .permissions",
+    "click .mailbox button",
+    "click .suggestion",
+    "see .proposal-detail"
+  ],
+  "ask-table": [
+    "view=settings&tables=300",
+    "click [data-permissions]",
+    "click .ask-row",
+    "see dialog.ask-window[open]"
+  ],
+  "ask-table-focus": [
+    "view=settings&tables=300",
+    "click [data-permissions]",
+    "click .ask-row",
+    "see dialog.ask-window[open]",
+    "focus .ask-window .close"
+  ],
   "conn-model-return": [
     "view=settings",
     "click [data-model]",
