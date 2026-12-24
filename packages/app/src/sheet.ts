@@ -1,4 +1,4 @@
-import { liftShade, signal } from "./motion";
+import { finishSignals, liftShade, signal } from "./motion";
 
 let nextPlacement = 0;
 
@@ -23,6 +23,7 @@ export function menuExit(main: HTMLElement) {
 }
 
 export function showSheet(dialog: HTMLDialogElement) {
+  finishSignals();
   const below = [...document.querySelectorAll<HTMLDialogElement>("dialog.app-sheet[open]")];
   const parent = below.at(-1);
   // Returning from another screen reuses the dialog and its dismissal handlers.

@@ -38,7 +38,7 @@ import {
   holdFinding,
 } from "./models";
 import { type ConnectionMode, confirmRun, protection as connectionProtection } from "./modes";
-import { signal, signalChoice, signalQueue, traceCheck } from "./motion";
+import { canHighlight, signal, signalChoice, signalQueue, traceCheck } from "./motion";
 import { type PermissionFinding, permissionFinding } from "./permissions";
 import type { Profile } from "./profile";
 import { tray, vignette } from "./queue";
@@ -583,7 +583,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     selected = id;
     arrived = false;
     paint();
-    if (chosen) signalChoice(list, event);
+    if (chosen && rows.some((r) => r.id === id && canHighlight(r, failed)))
+      signalChoice(list, event);
     if (back.offsetWidth) back.focus();
     else
       (audit.hidden ? list : audit)
@@ -923,7 +924,13 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       }));
       if (advance(afterDecision(rows, current, trail.find(selected)?.state), true)) return;
       paint();
-      if (before && audit.hidden) signalQueue(list, before, rows);
+      if (
+        before &&
+        audit.hidden &&
+        !trail.unavailable() &&
+        snapshot.ready.includes(profile.profileId)
+      )
+        signalQueue(list, before, rows, current, trail.empty() ? undefined : trail.find);
     },
     escape() {
       if (prompt) {

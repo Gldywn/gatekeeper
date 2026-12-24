@@ -65,7 +65,7 @@ The front window stays sharp. First setup and hanging panels add no veil.
 
 Filter the content itself. A backdrop filter can disappear in a WebKit capture.
 Use classes and stylesheet rules. The policy blocks inline style attributes.
-Pause decorative animations under the veil. Batch clock updates once a second
+Batch clock updates once a second
 and skip unchanged text. Keep approval and expiry checks independent of painting.
 
 ## Align the content
@@ -167,7 +167,7 @@ Scroll the alphabetical list. With rules includes column overrides. Show
 rules on their rows and leave the default in the legend.
 
 Before an agent connects, Connect an agent is the primary title bar action.
-Use its honey fill and pulsing halo with a pause only for that invitation. Agents returns
+Use its honey fill only for that invitation. Agents returns
 to the ordinary treatment. Keep the version in Settings, General, under Usage
 statistics. The dashboard corner stays empty until Later leaves an update
 pending. Only then show the green arrow, which opens General.
@@ -328,8 +328,24 @@ saved preference while the switch is disabled.
 - On the wide Queue, Close and Escape dismiss the item. On narrow windows,
   focus Back to the list on entry. Return to the row or the active tab when
   the row disappears. Do not let a background refresh steal focus.
-- Use the timing and easing tokens in `tokens.css` and `--veil-duration` for
-  focus changes. Prefer opacity and transforms. Show progress beside the
-  action. A layout change never replays an entrance. Under reduced motion,
-  show the final state immediately. Keep status marks, the mode marker and
-  Connect an agent still. Never make content depend on an animation finishing.
+
+## Motion
+
+Show the final text, icon, colour and actions in the first frame. Move one detail
+per change. Use `--dur-micro` (120 ms) for a switch or check, `--dur-short`
+(220 ms) for labels or the returning dashboard, `--dur-long` (420 ms) for an
+underline or header relief. Double the last for faint light, twice for the
+first background or a history boundary. Use `--ease` for direction, ease-out
+for a short response and ease-in-out for light. Prefer opacity and transform.
+
+Keep actions, mode controls, SQL, results, errors, losses, refusals and holds
+still. Never wait for an effect. Compare the same identifier before and after
+a state change. Initial data, refresh, reordering, scrolling and uncovering
+never replay it. Loop only one real wait in view. The paused halo on Connect
+an agent repeats until an agent connects. Stop motion behind a window and
+while hidden. Put keyframes and their uses inside
+`@media (prefers-reduced-motion: no-preference)`. The resting state stands alone.
+
+Check both ends in WebKit at 1200, 1000 and 440 px, also with reduced motion.
+Watch two refreshes, cover and uncover, try pointer and keyboard, then check
+`document.getAnimations()` at rest. Test large lists without per-frame layout.

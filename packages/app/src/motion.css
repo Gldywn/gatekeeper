@@ -56,7 +56,8 @@ body.mac {
 }
 
 /* The row keeps its status even when a running timer is already visible. */
-.mac #listQueue .spin {
+.mac #listQueue .pend:has(.spin) ~ .pend .spin,
+.mac .gk:has(#queue .spin, #queue .auto-hive, [data-mark="start"]) #listQueue .spin {
   animation: none;
 }
 :where(.ix-row[data-lit]) {
@@ -297,17 +298,38 @@ main[data-welcome]::before {
   }
 }
 .mac:has(> .app-sheet[open]) .sheet-host[open]::after,
-.mac > .app-sheet[open]:has(~ .app-sheet[open])::after,
-.app-sheet:has([role="alert"]:not([hidden], :empty))::after {
+.mac > .app-sheet[open]:has(~ .app-sheet[open])::after {
   opacity: 0;
   animation: none;
+}
+
+.mac .app-sheet:has(h2.failed, [role="alert"]:not([hidden], :empty))::after {
+  transition: none;
+  opacity: 0;
+  /* End the opening light now so clearing the alert cannot start it later. */
+  animation-duration: 0s;
+}
+.mac :is(.settings-card, .quick-settings):has([role="alert"]:not([hidden])) .switch::before {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mac,
+  .mac *,
+  .mac *::before,
+  .mac *::after {
+    /* biome-ignore lint/complexity/noImportantStyles: Include transitions on third-party controls. */
+    transition: none !important;
+  }
 }
 
 /* The results dialog lives inside .gk and stays in the foreground. */
 .mac[data-hidden],
 .mac[data-hidden] *,
-.mac:has(dialog[open]) > header *,
-.mac:has(dialog[open]) > main > .gk :not(dialog, dialog *),
+.mac :has(> .loading-cover) > :not(.loading-cover) *,
+.mac:has(:is(.app-sheet, .results-overlay)[open]) > header *,
+.mac:has(:is(.app-sheet, .results-overlay)[open]) > main[data-welcome],
+.mac:has(:is(.app-sheet, .results-overlay)[open]) > main > .gk :not(dialog, dialog *),
 .mac:has(> .app-sheet[open]) .sheet-host[open],
 .mac:has(> .app-sheet[open]) .sheet-host[open] *,
 .mac > .app-sheet[open]:has(~ .app-sheet[open]),

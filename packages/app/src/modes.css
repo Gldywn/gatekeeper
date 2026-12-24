@@ -926,15 +926,15 @@
   .mac [data-mark="start"] circle:nth-child(3) {
     animation-delay: 0.3s;
   }
-}
-@keyframes wait-dot {
-  0%,
-  55%,
-  100% {
-    opacity: 1;
-  }
-  28% {
-    opacity: 0.27;
+  @keyframes wait-dot {
+    0%,
+    55%,
+    100% {
+      opacity: 1;
+    }
+    28% {
+      opacity: 0.27;
+    }
   }
 }
 

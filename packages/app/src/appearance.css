@@ -369,15 +369,15 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   .mac header .setup-link.invite:enabled:not(:focus-visible) {
     animation: setup-glow 4s ease-in-out infinite;
   }
-}
-@keyframes setup-glow {
-  0%,
-  85%,
-  100% {
-    box-shadow: 0 0 7px #f7b34833;
-  }
-  43% {
-    box-shadow: 0 0 18px 1px #f7b3488f;
+  @keyframes setup-glow {
+    0%,
+    85%,
+    100% {
+      box-shadow: 0 0 7px #f7b34833;
+    }
+    43% {
+      box-shadow: 0 0 18px 1px #f7b3488f;
+    }
   }
 }
 .model .titles .plain,
@@ -2555,13 +2555,9 @@ code.name strong {
 .profile .field:is(:has([name="database"]), :has([name="user"])) input {
   font-family: var(--font-mono);
 }
-/* A wait that ends at once shows nothing, as with the loading cover. */
+/* Skip very short waits unless reduced motion calls for the immediate state. */
 .spin.late {
   display: inline-block;
-}
-.spin.late,
-.checking-read {
-  animation: late 0.16s step-end;
 }
 .checking-read {
   display: grid;
@@ -2581,15 +2577,18 @@ code.name strong {
   border-width: 1.5px;
 }
 @media (prefers-reduced-motion: no-preference) {
+  .checking-read {
+    animation: late 0.16s step-end;
+  }
   .spin.late {
     animation:
       late 0.16s step-end,
       spin 0.7s linear infinite;
   }
-}
-@keyframes late {
-  from {
-    visibility: hidden;
+  @keyframes late {
+    from {
+      visibility: hidden;
+    }
   }
 }
 /* Before the buttons, which stay where they are. */
