@@ -61,7 +61,8 @@ approval sooner. Gatekeeper never truncates the statement to make it fit.
 See the [long read measurements](../packages/service/evals/LONG-READS.md).
 
 Gatekeeper sends no rows, agent intent or catalog metadata. If the rewrite
-cannot preserve the statement structure, the request stays manual.
+cannot preserve the statement structure, the request stays manual. For example,
+a read with `varchar(10)` waits, because the grammar accepts only a literal there.
 The same applies if the model is unavailable,
 its answer is incomplete or any of its five questions raises a concern.
 Column alerts help human reviewers and have no vote in Auto mode.
@@ -117,9 +118,10 @@ parallel safe. On PostgreSQL 13 and 14, `AT TIME ZONE` also waits because
 one two-argument overload of `timezone` is volatile. The PostgreSQL project
 [no longer supports those versions](https://www.postgresql.org/support/versioning/).
 Some harmless built-ins that read session state also wait,
-such as `random()`, `current_schema()` and `pg_backend_pid()`. An expression
-such as `BETWEEN` can require review when the raw grammar does not identify the
-underlying operators. The model assesses the risks it can see in the rewritten SQL.
+such as `random()`, `current_schema()` and `pg_backend_pid()`. The driver checks
+`BETWEEN` as the comparisons it stands for. SQL/JSON and XML expressions, such as
+`JSON_VALUE` and `xmlforest`, require review, as does `TABLESAMPLE`.
+The model assesses the risks it can see in the rewritten SQL.
 Concurrent catalog changes between the lookup and dispatch remain possible.
 Tests on PostgreSQL 16 check the parallel markings and confirm that
 `pg_terminate_backend`, `pg_sleep` and `pg_read_file` require review.

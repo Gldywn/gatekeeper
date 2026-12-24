@@ -265,6 +265,9 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         "SELECT row_to_json(u) FROM users u",
         "SELECT (SELECT x FROM (SELECT phone FROM users) q(x) LIMIT 1)",
         "SELECT u.id FROM users u JOIN users v USING(phone)",
+        "SELECT id FROM users WHERE phone BETWEEN '0' AND '9'",
+        "SELECT id FROM orders WHERE status NOT BETWEEN 'a' AND (SELECT phone FROM users LIMIT 1)",
+        "SELECT id FROM orders WHERE status = (SELECT phone FROM users FETCH FIRST ROW ONLY)",
       ])
         expect(await auto(sql), sql).toMatchObject({
           ...held,
@@ -404,6 +407,37 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     }
     // About thirty reads in sequence, each with its own login and catalog check: 3 to 4 s
     // on a hosted runner, and past the 5 s default on a slower one.
+  }, 20_000);
+  it("runs the ordinary forms of a SELECT and holds the ones that wait", async () => {
+    const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
+    const { postgresPermissions, postgresRoutines } = await import(
+      "../../service/src/postgres-input.ts"
+    );
+    const { passes, waits } = await import("../../service/src/forms-fixture.ts");
+    expect(await loadPgParser()).toBe(true);
+    const executor = native(target);
+    const auto = (sql: string) => {
+      const request = {
+        attemptId: crypto.randomUUID(),
+        access: "read" as const,
+        sql,
+        deadline: Date.now() + 15000,
+        timeoutMs: 5000,
+        maxRows: 10,
+        maxBytes: 100000,
+        permissionCheck: { plan: postgresPermissions(sql), marks: [] },
+        routineCheck: postgresRoutines(sql),
+      };
+      return executor.run(request);
+    };
+    try {
+      for (const sql of passes) expect(await auto(sql), sql).toMatchObject({ ok: true });
+      for (const [sql, kind] of waits)
+        if (kind !== "input")
+          expect(await auto(sql), sql).toMatchObject({ ok: false, dispatched: false, kind });
+    } finally {
+      await executor.close();
+    }
   }, 20_000);
   it("allows incomplete column lookup only across known, unmarked relations", async () => {
     const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
