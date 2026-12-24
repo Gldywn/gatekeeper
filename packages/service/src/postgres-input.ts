@@ -29,6 +29,8 @@ function mask(value: unknown, parameters: Map<number, Node>): void {
   if (value.ParamRef) throw Error();
   if (node(value.A_Const)) {
     const at = value.A_Const.location;
+    // The grammar adds some constants itself, such as the 1 of FETCH FIRST ROW ONLY.
+    if (at === -1) return;
     if (typeof at !== "number" || parameters.has(at)) throw Error();
     parameters.set(at, value);
     return;
@@ -93,7 +95,13 @@ function dependencies(sql: string) {
       qualified("call", value.funcname, count);
     }
     if (key === "TypeName" || key === "typeName") qualified("type", value.names);
-    if (key === "A_Expr") qualified("operator", value.name);
+    if (key === "A_Expr") {
+      // Each form of BETWEEN keeps its keyword as the operator name. PostgreSQL resolves it to
+      // ordering comparisons. Any other name that is not an operator finds no candidate and waits.
+      if (String(value.kind).includes("BETWEEN"))
+        for (const name of ["<", "<=", ">", ">="]) add("operator", name);
+      else qualified("operator", value.name);
+    }
     if (value.useOp) qualified("operator", value.useOp);
     if (value.operName) qualified("operator", value.operName);
     // JOIN USING, simple CASE and IN (SELECT ...) imply equality.
@@ -200,7 +208,13 @@ const grammar = new Set([
   "Integer",
 ]);
 
+// The grammar stores some keywords as constants, such as the unit of an interval. Where it takes no
+// parameter in their place, a second pass keeps the keyword. A literal never stays in the copy.
 export function postgresInput(sql: string): ModelSql | null {
+  return rewrite(sql, false) ?? rewrite(sql, true);
+}
+
+function rewrite(sql: string, keepKeywords: boolean): ModelSql | null {
   try {
     const parsed = readPg(sql);
     if (!parsed || parsed === "ambiguous") return null;
@@ -217,7 +231,8 @@ export function postgresInput(sql: string): ModelSql | null {
     let number = 0;
     let negative = false;
     for (const { t, v, k } of tokens) {
-      const parameter = parameters.get(offset);
+      const start = offset;
+      const parameter = parameters.get(start);
       offset += Buffer.byteLength(v);
       if (t === "ws" || t === "comment") continue;
       // Both parses decode Unicode escapes and truncate long names identically.
@@ -231,9 +246,13 @@ export function postgresInput(sql: string): ModelSql | null {
       // PostgreSQL folds a leading minus into a numeric constant. Its
       // location points at the sign, but the scanner emits two tokens.
       const numeric = k === 260 || k === 266; // FCONST, ICONST
+      const constant = node(parameter?.A_Const) ? parameter.A_Const : undefined;
       if (negative) {
         if (!numeric || parameter) return null;
         negative = false;
+      } else if (keepKeywords && t === "word" && !numeric && (constant?.sval || constant?.ival)) {
+        parameters.delete(start);
+        words.push(v);
       } else if (parameter) {
         negative = v === "-";
         delete parameter.A_Const;

@@ -200,6 +200,8 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
         AS $$ BEGIN RAISE EXCEPTION 'must not plan'; END $$;
       CREATE FUNCTION ${schema}.plus(int,int) RETURNS int IMMUTABLE LANGUAGE sql AS 'SELECT $1 + $2';
       CREATE OPERATOR ${schema}.+ (FUNCTION=${schema}.plus, LEFTARG=int, RIGHTARG=int);
+      CREATE FUNCTION ${schema}.reaches(int,int) RETURNS boolean IMMUTABLE LANGUAGE sql AS 'SELECT true';
+      CREATE OPERATOR ${schema}.>= (FUNCTION=${schema}.reaches, LEFTARG=int, RIGHTARG=int);
       CREATE FUNCTION ${schema}.length(int, int, int) RETURNS int IMMUTABLE LANGUAGE sql AS 'SELECT 0';
       CREATE FUNCTION ${schema}.upper(text, int DEFAULT 0) RETURNS text IMMUTABLE LANGUAGE sql AS 'SELECT $1';
       CREATE FUNCTION ${schema}.initcap(VARIADIC text[]) RETURNS text IMMUTABLE LANGUAGE sql AS 'SELECT $1[1]';

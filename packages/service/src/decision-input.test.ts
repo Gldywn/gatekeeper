@@ -1,6 +1,10 @@
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { beforeAll, expect, it } from "vitest";
-import { loadPgParser } from "../../sql/src/pg/parse.js";
+import { loadPgParser, readPg } from "../../sql/src/pg/parse.js";
 import { fits } from "./decision-input.js";
+import { passes, waits } from "./forms-fixture.js";
 import {
   postgresInput,
   postgresPermissions,
@@ -46,6 +50,10 @@ it.each([
     "SELECT CASE WHEN x BETWEEN 17 AND 23 THEN 'hidden' END",
     "SELECT CASE WHEN x BETWEEN $1 AND $2 THEN $3 END",
   ],
+  [
+    "SELECT now() - interval '17' day, normalize(s, NFC), s::char, substring(s FOR 23) FROM t FETCH FIRST ROW ONLY",
+    "SELECT now ( ) - interval $1 day , normalize ( s , NFC ) , s :: char , substring ( s FOR $2 ) FROM t FETCH FIRST ROW ONLY",
+  ],
   ["SELECT id FROM people FOR UPDATE", "SELECT id FROM people FOR UPDATE"],
   ["DELETE FROM t WHERE id=123", "DELETE FROM t WHERE id = $1"],
   [
@@ -89,6 +97,42 @@ it.each([
 ])("keeps ordinary names exactly as written through 63 bytes (%s)", (sql) => {
   expect(postgresInput(sql)).toBe(sql);
 });
+
+it("accepts the ordinary forms of a SELECT and names the ones that wait", () => {
+  for (const sql of passes) {
+    expect(postgresVerdict(sql), sql).toBe("read");
+    expect(postgresInput(sql), sql).not.toBeNull();
+    expect(postgresPermissions(sql)?.unresolved, sql).toBe(false);
+  }
+  for (const [sql, check] of waits)
+    expect(postgresInput(sql) === null, sql).toBe(check === "input");
+});
+
+it("hands the driver a real operator for every kind of expression the parser declares", () => {
+  // Read from the parser itself, so a kind added by an update fails here until it has a read.
+  const parser = createRequire(new URL("../../sql/package.json", import.meta.url));
+  const wasm = readFileSync(join(dirname(parser.resolve("libpg-query")), "libpg-query.wasm"));
+  const kinds = new Set(wasm.toString("latin1").match(/AEXPR_[A-Z_]+/g));
+  expect(kinds).toContain("AEXPR_OP");
+  const trees = passes.map((sql) => JSON.stringify(readPg(sql)));
+  for (const kind of kinds)
+    expect(
+      trees.some((tree) => tree.includes(`"${kind}"`)),
+      kind,
+    ).toBe(true);
+  for (const { kind, name } of passes.flatMap((sql) => postgresRoutines(sql) ?? []))
+    if (kind === "operator") expect(name).toMatch(/^[-+*/<>=~!@#%^&|`?]+$/);
+});
+
+it.each(["BETWEEN", "NOT BETWEEN", "BETWEEN SYMMETRIC", "NOT BETWEEN SYMMETRIC"])(
+  "names every ordering comparison for %s",
+  (form) => {
+    // A missing name would let a comparison added to the database run without review.
+    expect(postgresRoutines(`SELECT x ${form} 1 AND 3`)).toEqual(
+      ["<", "<=", ">", ">="].map((name) => ({ kind: "operator", name })),
+    );
+  },
+);
 
 it("collects direct dependencies without interpreting values or guessing unknown syntax", () => {
   expect(postgresRoutines("SELECT 1")).toEqual([]);
