@@ -170,16 +170,18 @@
   flex: none;
 }
 .profile .tls-off,
-.profile:has(.transport option:last-child:checked)
-  :is(.transport .field:last-child, .transport + .field) {
+.profile:has(.transport option:last-child:checked) .transport ~ .field {
   display: none;
 }
 .profile:has(.transport option:last-child:checked) {
   & .tls-off {
     display: flex;
   }
-  & .transport {
+  & .transport:not(:has(.choose[aria-invalid])) {
     grid-template-columns: 1fr;
+    & .field:last-child {
+      display: none;
+    }
   }
   & .transport svg:first-child {
     visibility: hidden;

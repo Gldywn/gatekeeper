@@ -8,16 +8,16 @@ it("trims pasted identifiers but keeps unchanged saved destinations intact", () 
   expect(identifier(" analyst ", "analyst")).toBe("analyst");
   expect(identifier(" books ", " books ")).toBe(" books ");
   expect(identifier("books\teu")).toBe("books\teu");
+  expect(identifier(" \t ")).toBe("");
+  expect(identifier("\t\u00a0books\u00a0 ")).toBe("\u00a0books\u00a0");
 });
 
-it("stops on an oversized, binary or unreadable certificate before submission", async () => {
-  const file = new File(["sample"], "example.pem");
-  expect(await readCertificate(file)).toEqual({ name: file.name, pem: "sample" });
-  vi.spyOn(file, "arrayBuffer").mockRejectedValue(new Error());
+it("tolerates non-UTF-8 comments but stops on an oversized or unreadable certificate", async () => {
+  const file = new File(["# ", new Uint8Array([0xff]), "\nsample"], "example.pem");
+  expect(await readCertificate(file)).toEqual({ name: file.name, pem: "# \ufffd\nsample" });
+  vi.spyOn(file, "text").mockRejectedValue(new Error());
   expect(await readCertificate(file)).toBeNull();
-  for (const data of [new Uint8Array(262145), new Uint8Array([0xff])]) {
-    expect(await readCertificate(new File([data], file.name))).toBeNull();
-  }
+  expect(await readCertificate(new File([new Uint8Array(262145)], file.name))).toBeNull();
 });
 
 it("keeps the color picker in the connection forms and the saved color on the rail", () => {

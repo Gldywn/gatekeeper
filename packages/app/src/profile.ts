@@ -176,14 +176,18 @@ export function savedName(name: string) {
 
 // Changing a saved identifier, even by one space, can revoke access.
 export function identifier(value: string, saved?: string) {
-  return value === saved ? value : value.replace(/^[ \t]+|[ \t]+$/g, "");
+  if (value === saved) return value;
+  let start = 0;
+  let end = value.length;
+  while (value[start] === " " || value[start] === "\t") start++;
+  while (end > start && (value[end - 1] === " " || value[end - 1] === "\t")) end--;
+  return value.slice(start, end);
 }
 
 export async function readCertificate(file: File) {
   if (file.size > 262144) return null;
   try {
-    const pem = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
-    return { name: file.name, pem };
+    return { name: file.name, pem: await file.text() };
   } catch {
     return null;
   }
@@ -448,6 +452,7 @@ export function editProfile(
     find(".ca").innerHTML = `<code>${escapeName(chosen.name)}</code>`;
     find(".choose").textContent = "Change…";
     update();
+    if (mode.value === "disable") mode.focus();
   };
   function disableTls() {
     mode.value = "disable";
@@ -459,7 +464,7 @@ export function editProfile(
       failedAttempt = undefined;
     }
     if (withoutTls) disableTls();
-    const chosen = mode.value === "verify-full" && file.files?.[0];
+    const chosen = file.files?.[0];
     const ca = chosen ? await readCertificate(chosen) : undefined;
     if (ca === null) return { invalid: "ca" } as const;
     return {

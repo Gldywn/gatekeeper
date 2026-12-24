@@ -291,7 +291,9 @@ fn tls_changes_keep_the_destination_and_saved_password_checks_separate() {
     assert!(store.handle(&request, no_test).is_err());
     request["action"] = json!("save");
     request["password"] = json!(Uuid::new_v4());
+    request["ca"] = json!({"name":"example.pem","pem":"sample"});
     let next = store.handle(&request, no_test).unwrap();
+    assert_eq!(next["profiles"][0]["caName"], "example.pem");
     assert_ne!(
         first["destinationRevision"],
         next["profiles"][0]["destinationRevision"]

@@ -24,7 +24,8 @@ The app stores connection details, profile identities, destination revisions,
 passwords, custom roots and Before connecting commands in Keychain.
 Renaming preserves access. Changing the destination or any command, its
 position or its wait choice rotates the revision and withdraws access. An
-older build cannot open a directory with setup or a separate TLS identity.
+older build cannot open a directory with setup, a separate TLS identity
+or an underscore in Host or Server name.
 Saved passwords cannot be reused to test a different endpoint. The database
 driver starts with explicit parameters and an empty environment apart from
 the OpenSSL configuration override. TLS verifies the certificate against

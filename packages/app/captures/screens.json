@@ -211,6 +211,10 @@
     "profiles=0&view=test&invalid=ca",
     "see .formrow:has(.choose[aria-invalid=true][aria-describedby~=field-error]) + #field-error.failure"
   ],
+  "field-ca-disabled": [
+    "profiles=0&view=test&invalid=ca&tlsOff",
+    "see .transport:has(.choose[aria-invalid=true][aria-describedby~=field-error]) + #field-error.failure"
+  ],
   "field-url": [
     "profiles=0&view=test&invalid=url",
     "see .field:has([name=url][aria-invalid=true][aria-describedby~=field-error]) + #field-error.failure"

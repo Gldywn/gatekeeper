@@ -60,6 +60,11 @@ if (view) {
         files.items.add(new File([], "example.pem"));
         input.files = files.files;
         input.dispatchEvent(new Event("change"));
+        if (scenario.tlsOff) {
+          const mode = document.querySelector<HTMLSelectElement>(".profile select")!;
+          mode.value = "disable";
+          mode.dispatchEvent(new Event("input", { bubbles: true }));
+        }
       }
       for (const [name, value] of Object.entries(fields)) {
         const input = document.querySelector<HTMLInputElement>(`.profile [name="${name}"]`)!;
