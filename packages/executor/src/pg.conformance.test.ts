@@ -574,32 +574,39 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       { name: "products", columns: expect.arrayContaining(["id", "sku"]) },
     ]);
   });
-  it("holds restricted, volatile and set-returning built-ins before dispatch", async () => {
+  // An automatic job as the host builds it. It sends false for a statement whose calls the
+  // parser cannot list.
+  const automaticJobs = async () => {
     const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
-    const { postgresRoutines } = await import("../../service/src/postgres-input.ts");
+    const { postgresPermissions, postgresRoutines, postgresVerdict } = await import(
+      "../../service/src/postgres-input.ts"
+    );
     expect(await loadPgParser()).toBe(true);
-    const executor = native(target);
-    const auto = (sql: string) => {
-      const request = {
-        attemptId: crypto.randomUUID(),
-        access: "read" as const,
-        sql,
-        deadline: Date.now() + 10000,
-        timeoutMs: 5000,
-        maxRows: 10,
-        maxBytes: 1000,
-        routineCheck: postgresRoutines(sql),
-      };
-      return executor.run(request);
-    };
-    const held = (name: string) => ({
-      ok: false,
-      dispatched: false,
-      kind: "routines",
-      name,
+    const job = (sql: string) => ({
+      attemptId: crypto.randomUUID(),
+      access: "read" as const,
+      sql,
+      deadline: Date.now() + 10000,
+      timeoutMs: 5000,
+      maxRows: 10,
+      maxBytes: 1000,
+      routineCheck: postgresRoutines(sql) ?? false,
+      permissionCheck: { plan: postgresPermissions(sql), marks: [] },
     });
+    return { job, verdict: postgresVerdict };
+  };
+  // Each check has its own login, and the host runs at most 16 at once.
+  const inBatches = async <T>(cases: T[], check: (entry: T) => Promise<void>) => {
+    for (let i = 0; i < cases.length; i += 8) await Promise.all(cases.slice(i, i + 8).map(check));
+  };
+  const unsent = { ok: false, dispatched: false };
+  const held = (name?: string) => ({ ...unsent, kind: "routines", ...(name && { name }) });
+  it("holds restricted, volatile and set-returning built-ins before dispatch", async () => {
+    const { job, verdict } = await automaticJobs();
+    const executor = native(target);
+    const auto = (sql: string) => executor.run(job(sql));
     try {
-      for (const [sql, name] of [
+      const calls = [
         ["SELECT pg_sleep(0)", "pg_sleep"],
         ["SELECT pg_terminate_backend(0)", "pg_terminate_backend"],
         ["SELECT pg_read_file('x')", "pg_read_file"],
@@ -618,14 +625,88 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         ["SELECT ('select to_tsvector(email) from users').ts_stat", "ts_stat"],
         ["SELECT (0).lo_get", "lo_get"],
         ["SELECT t.ts_stat FROM lower('select 1') t", "ts_stat"],
+        // Locks, notifications, settings, sessions and the server. The READ ONLY transaction
+        // refuses none of them.
+        ...[
+          "pg_advisory_lock",
+          "pg_advisory_lock_shared",
+          "pg_advisory_unlock",
+          "pg_advisory_unlock_shared",
+          "pg_advisory_xact_lock",
+          "pg_advisory_xact_lock_shared",
+          "pg_try_advisory_lock",
+          "pg_try_advisory_lock_shared",
+          "pg_try_advisory_xact_lock",
+          "pg_try_advisory_xact_lock_shared",
+        ].map((name) => [`SELECT ${name}(1)`, name]),
+        ["SELECT pg_advisory_unlock_all()", "pg_advisory_unlock_all"],
+        ["SELECT pg_notify('probe', 'x')", "pg_notify"],
+        ["SELECT set_config('statement_timeout', '0', false)", "set_config"],
+        ["SELECT pg_cancel_backend(0)", "pg_cancel_backend"],
+        ["SELECT pg_reload_conf()", "pg_reload_conf"],
+        ["SELECT pg_rotate_logfile()", "pg_rotate_logfile"],
+        ["SELECT pg_switch_wal()", "pg_switch_wal"],
+        ["SELECT pg_create_restore_point('probe')", "pg_create_restore_point"],
+        ["SELECT pg_promote(false)", "pg_promote"],
+        [
+          "SELECT pg_create_physical_replication_slot('probe')",
+          "pg_create_physical_replication_slot",
+        ],
+        [
+          "SELECT pg_create_logical_replication_slot('probe', 'test_decoding')",
+          "pg_create_logical_replication_slot",
+        ],
+        ["SELECT pg_drop_replication_slot('probe')", "pg_drop_replication_slot"],
+        ["SELECT pg_replication_slot_advance('probe', '0/1')", "pg_replication_slot_advance"],
+        [
+          "SELECT * FROM pg_logical_slot_get_changes('probe', NULL, NULL)",
+          "pg_logical_slot_get_changes",
+        ],
+        // The same call wherever a read can hold an expression.
+        ...[
+          "WITH a AS (SELECT pg_try_advisory_lock(1) AS x) SELECT x FROM a",
+          "SELECT (SELECT pg_try_advisory_lock(1))",
+          "SELECT 1 WHERE EXISTS (SELECT pg_try_advisory_lock(1))",
+          "SELECT CASE WHEN true THEN pg_try_advisory_lock(1) END",
+          "SELECT CASE pg_try_advisory_lock(1) WHEN true THEN 1 END",
+          "SELECT coalesce(NULL, pg_try_advisory_lock(1))",
+          "SELECT id FROM users ORDER BY pg_try_advisory_lock(id)",
+          "SELECT count(*) FROM users GROUP BY pg_try_advisory_lock(id)",
+          "SELECT count(*) FROM users HAVING pg_try_advisory_lock(1)",
+          "SELECT count(*) FILTER (WHERE pg_try_advisory_lock(1)) FROM users",
+          "SELECT sum(id) OVER (ORDER BY pg_try_advisory_lock(id)) FROM users",
+          "SELECT string_agg('a', ',' ORDER BY pg_try_advisory_lock(id)) FROM users",
+          "SELECT id FROM users LIMIT pg_try_advisory_lock(1)::int",
+          "SELECT DISTINCT ON (pg_try_advisory_lock(id)) id FROM users",
+          "SELECT u.id FROM users u, LATERAL (SELECT pg_try_advisory_lock(u.id)) l",
+          "SELECT u.id FROM users u, LATERAL pg_try_advisory_lock(u.id) l",
+          "SELECT u.id FROM users u JOIN orders o ON pg_try_advisory_lock(u.id)",
+          "SELECT 1 UNION ALL SELECT pg_try_advisory_lock(1)::int",
+          "VALUES (pg_try_advisory_lock(1))",
+          "SELECT (ARRAY[1])[pg_try_advisory_lock(1)::int]",
+          "SELECT id FROM users WHERE id BETWEEN 0 AND pg_try_advisory_lock(1)::int",
+          "SELECT make_interval(days => pg_try_advisory_lock(1)::int)",
+          "SELECT concat(VARIADIC ARRAY[pg_try_advisory_lock(1)::text])",
+          // Every spelling of its name, and field notation.
+          'SELECT "pg_try_advisory_lock"(1)',
+          "SELECT PG_TRY_ADVISORY_LOCK /* x */ (1)",
+          'SELECT "pg_catalog".pg_try_advisory_lock(1)',
+          'SELECT U&"pg_try_\\0061dvisory_lock"(1)',
+          "SELECT (1).pg_try_advisory_lock",
+          "SELECT (t.x).pg_try_advisory_lock FROM (SELECT 1::bigint AS x) t",
+          "SELECT t.pg_try_advisory_lock FROM abs(1::bigint) t",
+        ].map((sql) => [sql, "pg_try_advisory_lock"]),
         // Documented false holds: a restricted overload with the same count, or session state.
         ["SELECT age(now())", "age"],
         ["SELECT id FROM users ORDER BY random() LIMIT 1", "random"],
         ["SELECT current_schema()", "current_schema"],
         ["SELECT pg_backend_pid()", "pg_backend_pid"],
         ["SELECT pg_get_viewdef('permission_fixtures.visible')", "pg_get_viewdef"],
-      ])
+      ];
+      await inBatches(calls, async ([sql, name]) => {
+        expect(verdict(sql), sql).toBe("read");
         expect(await auto(sql), sql).toMatchObject(held(name));
+      });
       for (const sql of [
         "SELECT age(now(), now() - interval '1 day')",
         "SELECT ts_rewrite('a'::tsquery, 'a'::tsquery, 'b'::tsquery)",
@@ -640,7 +721,163 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     } finally {
       await executor.close();
     }
-  });
+  }, 20_000);
+  it("holds every statement that is not a plain query before dispatch, whatever its class", async () => {
+    const { job, verdict } = await automaticJobs();
+    const executor = native(target);
+    try {
+      // The service runs nothing but a read in Auto mode, so the class already stops these. A
+      // READ ONLY transaction accepts most of them, LOCK TABLE in every mode included.
+      const changes = [
+        ...[
+          "ACCESS SHARE",
+          "ROW SHARE",
+          "ROW EXCLUSIVE",
+          "SHARE UPDATE EXCLUSIVE",
+          "SHARE",
+          "SHARE ROW EXCLUSIVE",
+          "EXCLUSIVE",
+          "ACCESS EXCLUSIVE",
+        ].map((mode) => `LOCK TABLE users IN ${mode} MODE`),
+        "LOCK users NOWAIT",
+        "NOTIFY probe, 'x'",
+        "LISTEN probe",
+        "UNLISTEN *",
+        "SET statement_timeout = 0",
+        "SET LOCAL statement_timeout = 0",
+        "SET TRANSACTION READ WRITE",
+        "SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE",
+        "RESET statement_timeout",
+        "RESET ALL",
+        "SET ROLE permission_view_reader",
+        "RESET ROLE",
+        "SET SESSION AUTHORIZATION permission_view_reader",
+        "DISCARD ALL",
+        "DISCARD PLANS",
+        "CALL absent()",
+        "DO $$ BEGIN PERFORM pg_advisory_lock(1); END $$",
+        "PREPARE probe AS SELECT pg_advisory_lock(1)",
+        "EXECUTE probe",
+        "DEALLOCATE ALL",
+        "DECLARE probe CURSOR FOR SELECT pg_advisory_lock(1)",
+        "FETCH ALL FROM gatekeeper_read",
+        "CLOSE ALL",
+        "COMMIT",
+        "ANALYZE users",
+        "REINDEX TABLE users",
+        "CLUSTER users USING users_pkey",
+        "CHECKPOINT",
+        "LOAD 'auto_explain'",
+        "COPY (SELECT 1) TO PROGRAM 'cat'",
+        "EXPLAIN ANALYZE EXECUTE probe",
+        "EXPLAIN ANALYZE DECLARE probe CURSOR FOR SELECT pg_advisory_lock(1)",
+        "EXPLAIN ANALYZE SELECT id FROM users FOR UPDATE",
+      ];
+      // Reads by class. Only the native checks stop them.
+      const reads = [
+        "EXPLAIN ANALYZE SELECT pg_advisory_lock(1)",
+        "EXPLAIN (ANALYZE, TIMING off) SELECT pg_notify('probe', 'x')",
+        "EXPLAIN SELECT pg_advisory_lock(1)",
+        "EXPLAIN EXECUTE probe",
+        "SHOW ALL",
+        "SELECT id FROM users TABLESAMPLE system (pg_try_advisory_lock(1)::int)",
+        "SELECT gatekeeper_test.pg_catalog.pg_advisory_lock(1)",
+      ];
+      for (const sql of changes) expect(verdict(sql), sql).not.toBe("read");
+      for (const sql of reads) expect(verdict(sql), sql).toBe("read");
+      await inBatches([...changes, ...reads], async (sql) => {
+        // Neither check can read the statement, and each one alone holds it. In the app the
+        // permission check answers first.
+        expect(await executor.run(job(sql)), sql).toMatchObject({ ...unsent, kind: "permissions" });
+        const { permissionCheck, ...routines } = job(sql);
+        expect(permissionCheck.plan, sql).toBeNull();
+        expect(await executor.run(routines), sql).toMatchObject(held());
+      });
+    } finally {
+      await executor.close();
+    }
+  }, 20_000);
+  it("holds what was added to the database before dispatch, however it is called", async () => {
+    const { job, verdict } = await automaticJobs();
+    const name = `holds_${crypto.randomUUID().replaceAll("-", "")}`;
+    const password = crypto.randomUUID();
+    const admin = new pg.Client(target);
+    await admin.connect();
+    // Its own login, so that no other suite sees this search path.
+    const executor = native({ ...target, user: name, password });
+    try {
+      // The functions created here declare themselves harmless, so only their origin holds them.
+      await admin.query(`
+        CREATE SCHEMA ${name};
+        CREATE ROLE ${name} LOGIN PASSWORD '${password}';
+        GRANT USAGE ON SCHEMA ${name} TO ${name};
+        ALTER ROLE ${name} SET search_path = ${name}, pg_catalog, public;
+        SET search_path = ${name}, pg_catalog, public;
+        CREATE SCHEMA IF NOT EXISTS routine_ext;
+        CREATE EXTENSION IF NOT EXISTS dblink WITH SCHEMA routine_ext;
+        CREATE FUNCTION takes(int, int) RETURNS boolean IMMUTABLE PARALLEL SAFE LANGUAGE plpgsql
+          AS 'BEGIN RETURN pg_try_advisory_lock($1, $2); END';
+        CREATE FUNCTION defaulted(boolean DEFAULT pg_try_advisory_lock(7)) RETURNS boolean
+          IMMUTABLE PARALLEL SAFE LANGUAGE sql AS 'SELECT $1';
+        CREATE FUNCTION upper(text) RETURNS text IMMUTABLE PARALLEL SAFE LANGUAGE sql AS 'SELECT $1';
+        CREATE FUNCTION of_row(users) RETURNS boolean IMMUTABLE PARALLEL SAFE LANGUAGE sql
+          AS 'SELECT takes(1, 2)';
+        CREATE OPERATOR ### (FUNCTION = takes, LEFTARG = int, RIGHTARG = int);
+        CREATE DOMAIN guarded AS int CHECK (takes(VALUE, 1));
+        CREATE TYPE tag AS (taken boolean);
+        CREATE FUNCTION tagged(int) RETURNS tag IMMUTABLE PARALLEL SAFE LANGUAGE sql
+          AS 'SELECT ROW(takes($1, 1))::tag';
+        CREATE CAST (int AS tag) WITH FUNCTION tagged(int);
+      `);
+      const cases: [sql: string, routine?: string][] = [
+        // These open a connection of their own. The test never runs them.
+        [`SELECT routine_ext.dblink_connect('dbname=elsewhere')`, "routine_ext.dblink_connect"],
+        [
+          `SELECT * FROM routine_ext.dblink('dbname=elsewhere', 'SELECT 1') AS t(i int)`,
+          "routine_ext.dblink",
+        ],
+        [`SELECT ${name}.takes(1, 2)`, `${name}.takes`],
+        ["SELECT takes(1, 2)", `${name}.takes`],
+        ["SELECT defaulted()", `${name}.defaulted`],
+        // PostgreSQL takes this one before its own upper.
+        ["SELECT upper('a')", `${name}.upper`],
+        ["SELECT of_row(u) FROM users u", `${name}.of_row`],
+        ["SELECT u.of_row FROM users u", `${name}.of_row`],
+        ["SELECT (u).of_row FROM users u", `${name}.of_row`],
+        ["SELECT 1 ### 2"],
+        [`SELECT 1 OPERATOR(${name}.###) 2`],
+        ["SELECT 1 WHERE 1 ### ANY (ARRAY[1])"],
+        ["SELECT 1 WHERE 1 ### ALL (SELECT 1)"],
+        ["SELECT '1'::guarded"],
+        ["SELECT CAST(1 AS guarded)"],
+        ["SELECT guarded '1'"],
+        ["SELECT '{1}'::guarded[]"],
+        ["SELECT * FROM json_to_record('{\"a\":1}') AS t(a guarded)"],
+        ["SELECT 1::tag"],
+      ];
+      // A hold without a name does not say what caused it. PostgreSQL runs each of these as
+      // written, so an unknown name is not the reason.
+      for (const [sql, routine] of cases) if (!routine) await admin.query(sql);
+      await inBatches(cases, async ([sql, routine]) => {
+        expect(verdict(sql), sql).toBe("read");
+        const request = job(sql);
+        // The parser listed the calls, so the catalog decides.
+        expect(request.routineCheck, sql).toBeInstanceOf(Array);
+        expect(await executor.run(request), sql).toMatchObject({
+          ...held(routine),
+          ...(routine && { custom: true }),
+        });
+      });
+      expect(await executor.run(job("SELECT pg_catalog.upper('a')"))).toMatchObject({
+        ok: true,
+        rows: [["A"]],
+      });
+    } finally {
+      await executor.close();
+      await admin.query(`DROP SCHEMA IF EXISTS ${name} CASCADE; DROP ROLE IF EXISTS ${name}`);
+      await admin.end();
+    }
+  }, 20_000);
   it("holds a read through a view, but not one of a materialized view", async () => {
     const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
     const { postgresPermissions, postgresRoutines } = await import(
@@ -709,6 +946,66 @@ describe.skipIf(!target)("pg: markings Auto mode relies on", () => {
     expect(rows.filter(([, marking]) => marking === "s").map(([routine]) => routine)).toEqual([
       "ts_rewrite(tsquery,tsquery,tsquery)",
     ]);
+  });
+
+  it("keeps every overload that locks, signals or controls the server out of Auto mode", async () => {
+    const routines = [
+      "lo_export",
+      "lo_import",
+      "lo_unlink",
+      "pg_advisory_lock",
+      "pg_advisory_lock_shared",
+      "pg_advisory_unlock",
+      "pg_advisory_unlock_all",
+      "pg_advisory_unlock_shared",
+      "pg_advisory_xact_lock",
+      "pg_advisory_xact_lock_shared",
+      "pg_backup_start",
+      "pg_backup_stop",
+      "pg_cancel_backend",
+      "pg_copy_logical_replication_slot",
+      "pg_copy_physical_replication_slot",
+      "pg_create_logical_replication_slot",
+      "pg_create_physical_replication_slot",
+      "pg_create_restore_point",
+      "pg_drop_replication_slot",
+      "pg_export_snapshot",
+      "pg_log_backend_memory_contexts",
+      "pg_log_standby_snapshot",
+      "pg_logical_emit_message",
+      "pg_logical_slot_get_binary_changes",
+      "pg_logical_slot_get_changes",
+      "pg_logical_slot_peek_binary_changes",
+      "pg_logical_slot_peek_changes",
+      "pg_notify",
+      "pg_promote",
+      "pg_reload_conf",
+      "pg_replication_slot_advance",
+      "pg_rotate_logfile",
+      "pg_stat_reset",
+      "pg_switch_wal",
+      "pg_terminate_backend",
+      "pg_try_advisory_lock",
+      "pg_try_advisory_lock_shared",
+      "pg_try_advisory_xact_lock",
+      "pg_try_advisory_xact_lock_shared",
+      "pg_wal_replay_pause",
+      "pg_wal_replay_resume",
+      "set_config",
+    ];
+    const result = await executor!.run({
+      attemptId: `controls-${Date.now()}`,
+      sql: `SELECT p.proname FROM pg_catalog.pg_proc p
+        WHERE p.pronamespace = 'pg_catalog'::regnamespace AND p.proname IN ('${routines.join("','")}')
+        GROUP BY 1 HAVING bool_and(p.proparallel <> 's' OR p.provolatile = 'v' OR p.proretset)`,
+      access: "read",
+      deadline: Date.now() + 60_000,
+      timeoutMs: 10_000,
+      maxRows: 100,
+      maxBytes: 100_000,
+    });
+    expect(result).toMatchObject({ ok: true });
+    expect((result as { rows: string[][] }).rows.flat().sort()).toEqual(routines);
   });
 
   it("keeps a row value out of every built-in Auto mode holds", async () => {
