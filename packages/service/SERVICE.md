@@ -204,7 +204,7 @@ again. No command, output or driver credential crosses the service channel.
 | `collected` | Destination, `batch` and `result` | `{}` or `null` for a stale batch |
 | `maintain` | Up to 256 request, lease and attempt IDs, optional `reviews` | Deadlines in order, `null` for each lost lease, or `deadlines` and `reviews` when requested |
 | `review` | Bound `action` | Evaluation status, reservation (including `routineCheck` and fresh `marks` for automatic reads), dispatch deadline, acknowledgment or `null` |
-| `history` | `profileId`, `destinationRevision`, optional `before` cursor | `page`, `more`, and optional `labelRevision` to refresh cached decisions after a rename |
+| `history` | `profileId`, `destinationRevision`, optional `before` cursor or `labelsFor` (up to 256 request IDs) | `page`, `more`, and optional `labelRevision` after a rename. With `labelsFor`, only session IDs and labels of released decisions on this profile |
 | `audit` | Destination and `input.kind` of `days`, `count`, `file`, `next` or `stop` | Day summaries, totals, a file chunk, completion or `null` |
 | `archive` | `profileId`, `destinationRevision`, `requestId` | Base64 sealed rows or database message, or `null` |
 

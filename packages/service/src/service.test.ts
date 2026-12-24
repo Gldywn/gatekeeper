@@ -3547,7 +3547,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
 
   it("keeps the host's numbered access name in history across restart and revocation", async () => {
     const dir = root();
-    const app = await start(dir, undefined, [billing]);
+    const app = await start(dir, undefined, [billing, warehouse]);
     const agent = { harness: "claude-code", project: "Claude Code 2" };
     const { secret, registrationId } = await app.send({
       command: "register",
@@ -3571,6 +3571,12 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const renamed = await app.send(history);
     expect(renamed.page).toMatchObject([entry]);
     expect(renamed.labelRevision).not.toBe(original.labelRevision);
+    expect(await app.send({ ...history, labelsFor: [requestId] })).toEqual([
+      { sessionId, label: entry.sessionLabel },
+    ]);
+    expect(await app.send({ ...history, ...scopeOf(warehouse), labelsFor: [requestId] })).toEqual(
+      [],
+    );
     await client.callTool({ name: label.name, arguments: { label: entry.sessionLabel } });
     expect((await app.send(history)).labelRevision).toBe(renamed.labelRevision);
 

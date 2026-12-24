@@ -833,6 +833,9 @@ impl Host {
             if let Some(cursor) = body.get("before") {
                 query["before"] = cursor.clone();
             }
+            if let Some(ids) = body.get("labelsFor") {
+                query["labelsFor"] = ids.clone();
+            }
             return self.service()?.call(query);
         }
         let reference: Uuid = serde_json::from_value(body["reference"].clone()).map_err(|_| ())?;

@@ -51,7 +51,9 @@ function riskIcon(cls: RiskClass): string {
 const HEAVY_MARK = `<span class="ix-risk heavy" title="Heavy query">${gaugeIcon}<span class="sr-only">Heavy query</span></span>`;
 
 export function sessionNameHtml(name: string, number?: number) {
-  const marker = number ? `<span class="session-number">#${number}</span> ` : "";
+  const marker = number
+    ? `<span class="session-number" role="img" aria-label="Session ${number}">#${number}</span> `
+    : "";
   return marker + escapeName(name);
 }
 

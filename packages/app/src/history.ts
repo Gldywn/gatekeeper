@@ -116,10 +116,7 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
         return [];
       }
       const count = profile.settings.recentlyResolved;
-      // The service joins each decision to its session. Re-read cached pages only on rename.
-      const renamed = result.labelRevision !== labelRevision;
-      const limit = renamed ? Math.max(count, entries.length) : count;
-      while (result.more && result.page.length < limit) {
+      while (result.more && result.page.length < count) {
         const cursor = result.page.at(-1);
         if (!cursor) break;
         const next = await fetchPage({ decidedAt: cursor.decidedAt, id: cursor.id });
@@ -127,14 +124,36 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
         result.page.push(...next.page);
         result.more = next.more;
       }
-      labelRevision = result.labelRevision;
       const seen = new Set(result.page.map((e) => e.id));
-      if (!renamed && entries.length && result.more && entries.some((e) => seen.has(e.id))) {
+      let labelsReady = true;
+      if (entries.length && result.more && entries.some((e) => seen.has(e.id))) {
+        // A new decision shifts page boundaries. Refresh names without replacing older SQL or the selection.
+        if (labelRevision !== result.labelRevision) {
+          const ids = [...new Map(entries.map((e) => [e.sessionId, e.id])).values()];
+          const labels = new Map<string, string>();
+          for (let i = 0; i < ids.length; i += 256) {
+            const batch = (await window.__TAURI__.core
+              .invoke("shell", {
+                action: "history",
+                id: profile.profileId,
+                labelsFor: ids.slice(i, i + 256),
+              })
+              .catch(() => null)) as { sessionId: string; label: string }[] | null;
+            if (!batch) {
+              labelsReady = false;
+              break;
+            }
+            for (const { sessionId, label } of batch) labels.set(sessionId, label);
+          }
+          if (labelsReady)
+            for (const e of entries) e.sessionLabel = labels.get(e.sessionId) ?? e.sessionLabel;
+        }
         entries = [...result.page, ...entries.filter((e) => !seen.has(e.id))];
       } else {
         entries = result.page;
         more = result.more;
       }
+      if (labelsReady) labelRevision = result.labelRevision;
       return result.page.slice(0, count).map(display);
     },
   };

@@ -14,7 +14,6 @@ import {
   queueRowHtml,
   recentRowHtml,
   sessionHtml,
-  sessionNameHtml,
 } from "../../ui/src/render/inbox";
 import {
   AUTO_EVALUATING,
@@ -524,19 +523,20 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       else if (item && entry) void showResult(item, entry);
       keep?.restore();
     }
-    // Update just the name. A new duplicate must not reset a draft or result grid.
+    // The accessible name of the mark depends on the adjacent text. Keep the
+    // controls, draft, SQL selection and result grid intact when either changes.
     const name = pane.querySelector<HTMLElement>(".pd-name");
     const session = (row ?? item)?.session;
     const label = session?.sessionLabel?.trim() || session?.project;
-    if (name && label) {
+    if (name && label && session) {
       const text = visibleControls(label);
       const number = session?.sessionNumber;
       if (
         name.title !== text ||
         name.querySelector(".session-number")?.textContent !== (number ? `#${number}` : undefined)
       ) {
-        name.innerHTML = sessionNameHtml(label, number);
-        name.title = text;
+        name.parentElement?.querySelector(".harness-badge")?.remove();
+        name.outerHTML = sessionHtml(session, session.sessionId, "pd-name");
       }
     }
     if (row && (redraw || finding !== modelHtml)) {

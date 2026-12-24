@@ -170,8 +170,9 @@ pending. Only then show the green arrow, which opens General.
   hover and for screen readers. Use that name when the label is missing.
   Keep the label from the host's claim through approval, with the session
   ID beside the request ID. Decisions show the last recorded label.
-  Number matching names for the same client across registrations. Reserve
-  each number while the session is visible or a request is outstanding.
+  Number matching names for the same client across registrations. Keep
+  any number already shown on a pending request through the decision,
+  even across a temporary service interruption within the window.
   Keep the full label on hover when it ends in an ellipsis.
 - Expand Connections on hover or focus. Inset the row highlight, give long names
   room and show only active modes. Keep the check on the hexagon between probes.

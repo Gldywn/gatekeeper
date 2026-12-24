@@ -143,7 +143,8 @@ describe("queueRowHtml", () => {
       T,
     );
     expect(literal).not.toContain("session-number");
-    expect(numbered).toContain('<span class="session-number">#1</span> Review');
+    expect(numbered).toContain('role="img" aria-label="Session 1">#1</span> Review');
+    expect(literal).not.toContain('aria-label="Session 1"');
   });
 
   it("uses the registered name instead of the icon's vendor title", () => {

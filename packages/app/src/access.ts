@@ -214,35 +214,47 @@ export function accesses(
   }).catch(close);
 }
 
-// Both the live name and the name held for approval can be visible at once.
-// Keep a number reserved while either surface still refers to that session.
-export function numberSessions(
-  agents: Agent[],
-  reviews: { session: SessionMeta | null }[],
-  numbers: Map<string, number>,
-) {
-  const present = new Set<string>();
-  const groups = new Map<string, Set<string>>();
-  function add(id: string, client: string | null, label: string) {
-    present.add(id);
-    const key = JSON.stringify([client, visibleControls(label).replace(/[ \t\r\n]+/g, " ")]);
-    const group = groups.get(key) ?? new Set<string>();
-    group.add(id);
-    groups.set(key, group);
-  }
-  for (const agent of agents)
-    for (const s of agent.sessions) add(s.sessionId, agent.client, s.label?.trim() || agent.name);
-  for (const { session: s } of reviews)
-    if (s) add(s.sessionId, s.harness, s.sessionLabel?.trim() || s.project || s.sessionId);
+// A restart can leave the window with an empty snapshot until the host
+// reclaims pending requests. Only pin numbers already shown on a request.
+export function sessionNumbers() {
+  const pinned = new Map<string, { number: number; expiresAt: number }>();
+  const numbers = new Map<string, number>();
   let next = 1;
-  for (const [id, number] of numbers) {
-    if (!present.has(id)) numbers.delete(id);
-    else next = Math.max(next, number + 1);
+  function refresh(agents: Agent[], reviews: { session: SessionMeta | null; expiresAt: number }[]) {
+    const groups = new Map<string, Set<string>>();
+    function add(id: string, client: string | null, label: string) {
+      const key = JSON.stringify([client, visibleControls(label).replace(/[ \t\r\n]+/g, " ")]);
+      const group = groups.get(key) ?? new Set<string>();
+      group.add(id);
+      groups.set(key, group);
+    }
+    for (const agent of agents)
+      for (const s of agent.sessions) add(s.sessionId, agent.client, s.label?.trim() || agent.name);
+    for (const { session: s } of reviews)
+      if (s) add(s.sessionId, s.harness, s.sessionLabel?.trim() || s.project || s.sessionId);
+    const now = Date.now();
+    for (const [id, pin] of pinned) if (pin.expiresAt <= now) pinned.delete(id);
+    const showing = new Set<string>();
+    for (const group of groups.values()) {
+      if (group.size < 2) continue;
+      for (const id of group) {
+        showing.add(id);
+        if (!numbers.has(id)) numbers.set(id, pinned.get(id)?.number ?? next++);
+      }
+    }
+    for (const { session, expiresAt } of reviews) {
+      if (!session) continue;
+      const id = session.sessionId;
+      const pin = pinned.get(id);
+      const number = pin?.number ?? (showing.has(id) ? numbers.get(id) : undefined);
+      if (!number) continue;
+      pinned.set(id, { number, expiresAt: Math.max(pin?.expiresAt ?? 0, expiresAt) });
+      numbers.set(id, number);
+      showing.add(id);
+    }
+    for (const id of numbers.keys()) if (!showing.has(id)) numbers.delete(id);
   }
-  for (const group of groups.values()) {
-    if (group.size < 2) continue;
-    for (const id of group) if (!numbers.has(id)) numbers.set(id, next++);
-  }
+  return { numbers, refresh };
 }
 
 export function activeSessions(

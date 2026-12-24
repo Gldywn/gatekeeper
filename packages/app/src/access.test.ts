@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { type Agent, activeSessions, detail, list, numberSessions, sessionEntries } from "./access";
+import { type Agent, activeSessions, detail, list, sessionEntries, sessionNumbers } from "./access";
 import { serviceSheet } from "./service";
 
 it("keeps login approval, stopped, startup failure and SQLite contention distinct", () => {
@@ -103,12 +103,17 @@ it("names a single session and numbers unnamed sessions just like duplicate labe
     ...current,
     sessions: ["s1", "s2"].map((sessionId) => ({ ...session, sessionId, label: null })),
   };
-  const numbers = new Map<string, number>();
-  numberSessions([unnamed], [], numbers);
+  const { numbers, refresh } = sessionNumbers();
+  refresh([unnamed], []);
   const html = sessionEntries(unnamed, profile, numbers)[0];
-  expect(html).toContain(">#1</span> Codex CLI 2<");
+  expect(html).toContain('aria-label="Session 1">#1</span> Codex CLI 2<');
   expect(html).toContain('aria-hidden="true" title="Codex CLI 2"');
   expect(detail(unnamed, [], numbers)).toContain(">#2</span> Codex CLI 2<");
+  refresh(
+    [{ ...unnamed, sessions: unnamed.sessions.map((s) => ({ ...s, label: s.sessionId })) }],
+    [],
+  );
+  expect(numbers.size).toBe(0);
 });
 
 it("keeps separate session names and idle times for one grant", () => {
@@ -131,8 +136,8 @@ it("keeps separate session names and idle times for one grant", () => {
       { ...live, sessionId: "s3", label: "Other", targets: ["old"] },
     ],
   };
-  const numbers = new Map<string, number>();
-  numberSessions([current], [], numbers);
+  const { numbers, refresh } = sessionNumbers();
+  refresh([current], []);
   const rows = sessionEntries(current, profile, numbers);
   expect(rows).toHaveLength(2);
   expect(rows[0]).toMatch(/#1<\/span> &lt;task&gt;.*Active/);

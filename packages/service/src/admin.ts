@@ -126,6 +126,7 @@ const command = z.discriminatedUnion("command", [
     .object({
       command: z.literal("history"),
       ...destination,
+      labelsFor: z.array(value).max(256).optional(),
       before: z.object({ decidedAt: z.number().int(), id: z.string() }).strict().optional(),
     })
     .strict(),
@@ -398,6 +399,15 @@ export async function serveAdmin(
       }
       case "history": {
         if (!hasProfile.get(input.profileId, input.destinationRevision)) return null;
+        if (input.labelsFor) {
+          // Use one already visible request per session. Never reveal another profile's labels.
+          return ctx.db
+            .prepare(`SELECT r.session_id AS sessionId, s.session_label AS label
+              FROM requests r JOIN sessions s USING(session_id)
+              WHERE r.id IN (SELECT value FROM json_each(?)) AND r.profile_id=?
+              AND r.released=1 AND r.decided_at IS NOT NULL`)
+            .all(JSON.stringify(input.labelsFor), input.profileId);
+        }
         const entries = listActivity(ctx, input, 21, input.before);
         let remaining = MAX_INPUT - 256;
         const page = [];
