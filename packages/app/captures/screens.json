@@ -199,6 +199,38 @@
     "focus #palette button"
   ],
   "test-ok": ["profiles=0&view=test", "see .testresult"],
+  "field-host": [
+    "profiles=0&view=test&invalid=host",
+    "see .formrow:has([name=host][aria-invalid=true][aria-describedby~=field-error]) + #field-error.failure"
+  ],
+  "field-serverName": [
+    "profiles=0&view=test&invalid=serverName",
+    "see .field:has([name=serverName][aria-invalid=true][aria-describedby~=field-error]) + #field-error.failure"
+  ],
+  "field-ca": [
+    "profiles=0&view=test&invalid=ca",
+    "see .formrow:has(.choose[aria-invalid=true][aria-describedby~=field-error]) + #field-error.failure"
+  ],
+  "field-url": [
+    "profiles=0&view=test&invalid=url",
+    "see .field:has([name=url][aria-invalid=true][aria-describedby~=field-error]) + #field-error.failure"
+  ],
+  "field-name": [
+    "profiles=1&view=test&invalid=name",
+    "see .formrow:has([name=name][aria-invalid=true][aria-describedby~=field-error]) + #field-error.failure"
+  ],
+  "field-database": [
+    "profiles=1&view=test&invalid=database",
+    "see .formrow:has([name=database][aria-invalid=true][aria-describedby~=field-error]) + #field-error.failure"
+  ],
+  "field-user": [
+    "profiles=0&view=test&invalid=user",
+    "see .formrow:has([name=user][aria-invalid=true][aria-describedby~=field-error]) + #field-error.failure"
+  ],
+  "field-password": [
+    "profiles=0&view=test&invalid=password",
+    "see .field:has([name=password][aria-invalid=true][aria-describedby~=field-error]) + #field-error.failure"
+  ],
   "test-failed": ["profiles=0&view=test&cause=password", "see .warning.failure"],
   "first-step": [
     "profiles=0&view=test",

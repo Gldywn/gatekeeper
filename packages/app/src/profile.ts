@@ -16,6 +16,8 @@ import {
   type ConnectionFailure,
   commandRows,
   connectionError,
+  fieldErrors,
+  type InvalidField,
   layout,
   opening,
   type Reply,
@@ -172,6 +174,21 @@ export function savedName(name: string) {
   return name.trim().replace(/^./u, (first) => first.toUpperCase());
 }
 
+// Changing a saved identifier, even by one space, can revoke access.
+export function identifier(value: string, saved?: string) {
+  return value === saved ? value : value.replace(/^[ \t]+|[ \t]+$/g, "");
+}
+
+export async function readCertificate(file: File) {
+  if (file.size > 262144) return null;
+  try {
+    const pem = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+    return { name: file.name, pem };
+  } catch {
+    return null;
+  }
+}
+
 export function nameInUse(name: string, profiles: Profile[], profile?: Profile) {
   const saved = savedName(name);
   return profiles.some((p) => p.profileId !== profile?.profileId && p.name === saved);
@@ -199,6 +216,8 @@ export function editProfile(
   const find = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
     form.querySelector<T>(selector)!;
   const field = (name: string) => find<HTMLInputElement>(`[name="${name}"]`);
+  const identifierValue = (key: "user" | "database") =>
+    identifier(field(key).value, profile?.[key]);
   const { candidate, url } = sourceOf(imported);
   const token = url?.token;
   const selectedColor = palette(form, color ?? candidate?.color ?? profile?.settings.color);
@@ -247,7 +266,7 @@ export function editProfile(
         (mode.value !== "disable" &&
           field("serverName").value.trim() !== (source.serverName ?? "")) ||
         Number(field("port").value) !== source.port ||
-        field("user").value !== source.user ||
+        identifierValue("user") !== source.user ||
         (profile && mode.value !== source.tls) ||
         file.files?.length)
     ) {
@@ -261,6 +280,12 @@ export function editProfile(
       Number(port) <= 65535 &&
       (!profile?.hasPassword || !field("password") || !!field("password").value);
     form.querySelector(".failure:not(#name-conflict)")?.remove();
+    const invalid = form.querySelector<HTMLElement>('[aria-describedby~="field-error"]');
+    if (invalid) {
+      invalid.removeAttribute("aria-invalid");
+      if (invalid === field("password")) invalid.setAttribute("aria-describedby", "password-note");
+      else invalid.removeAttribute("aria-describedby");
+    }
     password.classList.remove("failed");
     const duplicate = nameInUse(name.value, profiles, profile);
     if (duplicate && !conflict.isConnected) {
@@ -289,8 +314,26 @@ export function editProfile(
     update();
     field("password").focus();
   }
-  function failed({ cause, local }: ConnectionFailure, route?: Route) {
+  function failed(reply: ConnectionFailure | InvalidField, route?: Route) {
     update();
+    if ("invalid" in reply) {
+      const key = reply.invalid;
+      const control = key === "ca" ? find(".choose") : field(key);
+      const row = control.closest(".formrow") ?? control.closest(".field")!;
+      const alert = failure(fieldErrors[key]);
+      alert.id = "field-error";
+      row.after(alert);
+      control.setAttribute("aria-invalid", "true");
+      control.setAttribute(
+        "aria-describedby",
+        key === "password" ? "password-note field-error" : alert.id,
+      );
+      control.focus({ preventScroll: true });
+      row.scrollIntoView({ block: "nearest" });
+      alert.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    const { cause, local } = reply;
     if (route?.hasOutput) opening(find(".before"), route);
     const alert = failure(
       connectionError(cause, {
@@ -343,7 +386,10 @@ export function editProfile(
     find(".import").onclick = () =>
       run(async () => {
         const url = field("url").value;
-        const parsed = (await invoke("shell", { action: "useUrl", url })) as ParsedUrl;
+        const parsed = (await invoke("shell", { action: "useUrl", url })) as
+          | ParsedUrl
+          | InvalidField;
+        if ("invalid" in parsed) return () => failed(parsed);
         if (field("name").value.trim()) parsed.name = field("name").value;
         return () => {
           editProfile(main, undefined, close, profiles, parsed, selectedColor());
@@ -413,8 +459,9 @@ export function editProfile(
       failedAttempt = undefined;
     }
     if (withoutTls) disableTls();
-    const chosen = file.files?.[0];
-    if (chosen && chosen.size > 262144) throw Error();
+    const chosen = mode.value === "verify-full" && file.files?.[0];
+    const ca = chosen ? await readCertificate(chosen) : undefined;
+    if (ca === null) return { invalid: "ca" } as const;
     return {
       editId: profile?.editId,
       token,
@@ -423,21 +470,28 @@ export function editProfile(
         host: field("host").value.trim(),
         serverName: mode.value === "verify-full" ? field("serverName").value.trim() : "",
         port: Number(field("port").value),
-        database: field("database").value,
-        user: field("user").value,
+        database: identifierValue("database"),
+        user: identifierValue("user"),
         tls: mode.value,
       },
       color: selectedColor(),
       readOnly: find<HTMLInputElement>(".switch").checked,
       password: field("password")?.value,
-      ca: chosen ? { name: chosen.name, pem: await chosen.text() } : undefined,
+      ca,
     };
   }
   function submit(action: "test" | "save", confirmed = false) {
     if (native) return;
     run(async () => {
-      const request = { ...(await read()), action, confirmed };
-      const reply = (await invoke("shell", request)) as { weak: true } | TestResult | SaveResult;
+      const draft = await read();
+      if (draft.invalid) return () => failed(draft);
+      const request = { ...draft, action, confirmed };
+      const reply = (await invoke("shell", request)) as
+        | { weak: true }
+        | TestResult
+        | SaveResult
+        | InvalidField;
+      if ("invalid" in reply) return () => failed(reply);
       if ("running" in reply) return running;
       if ("weak" in reply)
         return async () => {
@@ -463,6 +517,7 @@ export function editProfile(
   }
   async function finish(action: string, reply: Reply) {
     if (!form.isConnected) return;
+    if ("invalid" in reply) return failed(reply);
     if ("running" in reply) {
       reset();
       return running();

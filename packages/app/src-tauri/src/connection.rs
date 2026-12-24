@@ -69,7 +69,7 @@ pub(crate) fn tcp_host(host: &str) -> bool {
                 && !label.ends_with('-')
                 && label
                     .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         })
 }
 
@@ -88,15 +88,30 @@ impl Fields {
     }
 
     pub fn valid(&self) -> bool {
-        tcp_host(&self.host)
-            && (self.server_name.is_empty()
-                || (self.tls == Tls::VerifyFull && tcp_host(&self.server_name)))
-            && self.port > 0
-            && !self.database.trim().is_empty()
-            && !self.user.trim().is_empty()
-            && self.name.encode_utf16().count() <= 200
-            && [&self.name, &self.user, &self.database]
-                .iter()
-                .all(|s| plain(s))
+        self.invalid_field().is_none()
+    }
+
+    pub(crate) fn invalid_field(&self) -> Option<&'static str> {
+        if !plain(&self.name) || self.name.encode_utf16().count() > 200 {
+            return Some("name");
+        }
+        if !tcp_host(&self.host) {
+            return Some("host");
+        }
+        if self.port == 0 {
+            return Some("port");
+        }
+        if self.database.trim().is_empty() || !plain(&self.database) {
+            return Some("database");
+        }
+        if self.user.trim().is_empty() || !plain(&self.user) {
+            return Some("user");
+        }
+        if !self.server_name.is_empty()
+            && (self.tls != Tls::VerifyFull || !tcp_host(&self.server_name))
+        {
+            return Some("serverName");
+        }
+        None
     }
 }

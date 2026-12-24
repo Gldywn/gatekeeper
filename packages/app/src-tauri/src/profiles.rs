@@ -393,14 +393,16 @@ impl Profiles {
             .strip_prefix('[')
             .and_then(|v| v.strip_suffix(']'))
             .unwrap_or(&host);
-        let database = decode(url.path().strip_prefix('/').ok_or(())?)?;
+        let database = decode(url.path().strip_prefix('/').ok_or(())?)?
+            .trim_matches([' ', '\t'])
+            .to_owned();
         let mut fields = Fields {
             name: database.clone(),
             database,
             host: host.to_owned(),
             server_name: String::new(),
             port: url.port().unwrap_or(5432),
-            user: decode(url.username())?,
+            user: decode(url.username())?.trim_matches([' ', '\t']).to_owned(),
             tls: Tls::VerifyFull,
         };
         let mut ignored = Vec::new();
@@ -600,7 +602,9 @@ impl Profiles {
                 next.profiles.get_mut(&id).ok_or(())?.edit_id = Uuid::new_v4();
                 self.commit(next, Some(id))
             }
-            Command::UseUrl { url } => self.use_url(url),
+            Command::UseUrl { url } => Ok(self
+                .use_url(url)
+                .unwrap_or_else(|()| json!({"invalid":"url"}))),
             Command::Discard { token } => {
                 if self.imported.as_ref().is_some_and(|(id, _)| *id == token) {
                     self.imported = None;
@@ -664,16 +668,17 @@ impl Profiles {
             let first = chars.next().ok_or(())?;
             fields.name = format!("{}{}", first.to_uppercase(), chars.as_str());
         }
-        if !fields.valid()
-            || ca.as_ref().is_some_and(|cert| {
-                cert.pem.is_empty()
-                    || cert.pem.len() > 262144
-                    || cert.pem.contains('\0')
-                    || cert.name.len() > 255
-                    || cert.name.contains(char::is_control)
-            })
-        {
-            return Err(());
+        if let Some(field) = fields.invalid_field() {
+            return Ok(Response::Done(json!({"invalid":field})));
+        }
+        if ca.as_ref().is_some_and(|cert| {
+            cert.pem.is_empty()
+                || cert.pem.len() > 262144
+                || cert.pem.contains('\0')
+                || cert.name.len() > 255
+                || cert.name.contains(char::is_control)
+        }) {
+            return Ok(Response::Done(json!({"invalid":"ca"})));
         }
         let id = edit_id
             .map(|key| self.directory.lookup(key))
@@ -717,7 +722,7 @@ impl Profiles {
             _ => return Err(()),
         };
         if conn.password.len() > 16384 || conn.password.contains('\0') {
-            return Err(());
+            return Ok(Response::Done(json!({"invalid":"password"})));
         }
         if !confirmed && !reused && !conn.password.is_empty() && conn.password.chars().count() < 8 {
             return Ok(Response::Done(json!({"weak":true})));

@@ -123,7 +123,10 @@ fn certificate_identity_is_bound_to_the_password_and_revision() {
     assert_eq!(next["profiles"][0]["serverName"], "db.example.com");
     request["editId"] = next["profiles"][0]["editId"].clone();
     request["fields"]["serverName"] = json!("server,other");
-    assert!(store.prepare(&request, |_| false).is_err());
+    assert_eq!(
+        store.handle(&request, no_test).unwrap(),
+        json!({"invalid":"serverName"})
+    );
 }
 
 #[test]
@@ -219,7 +222,7 @@ fn import_hides_password_and_ignored_values_and_does_not_save() {
     let secret = Uuid::new_v4().to_string();
     let result = store
         .use_url(format!(
-            "postgres://a%40b:{secret}@db.example.com/ledger%20eu?options={secret}&sslcert={secret}"
+            "postgres://%20a%40b%09:{secret}@db.example.com/%09ledger%20eu%20?options={secret}&sslcert={secret}"
         ))
         .unwrap();
     assert_eq!(result["user"], "a@b");
@@ -443,21 +446,77 @@ fn rename_replacement_and_stale_edits() {
 }
 
 #[test]
+fn rejected_drafts_identify_only_the_field_and_never_probe_or_save() {
+    let mut store = store();
+    let setup = Setup {
+        steps: vec![Step {
+            line: "true".into(),
+            keep: false,
+        }],
+    };
+    for (field, value) in [
+        ("name", json!("A\tB")),
+        ("host", json!("db.example.com:5432")),
+        ("database", json!("d".repeat(1025))),
+        ("user", json!("a\tb")),
+        ("serverName", json!("*.example.com")),
+        ("ca", json!({"name":"example.pem","pem":""})),
+        ("ca", json!({"name":"example.der","pem":"a\0b"})),
+        ("password", json!("a".repeat(16385))),
+    ] {
+        let mut request = draft();
+        if matches!(field, "password" | "ca") {
+            request[field] = value;
+        } else {
+            request["fields"][field] = value;
+        }
+        for action in ["test", "save"] {
+            request["action"] = json!(action);
+            let expected = json!({"invalid":field});
+            assert_eq!(store.handle(&request, no_test).unwrap(), expected);
+            let native = store
+                .prepare_editor(&request, Some(setup.clone()), |_| false)
+                .unwrap();
+            assert_eq!(native.finish(no_test), expected);
+        }
+    }
+    let mut request = draft();
+    request["fields"]["name"] = json!(format!("ß{}", "a".repeat(199)));
+    assert_eq!(
+        store.handle(&request, no_test).unwrap(),
+        json!({"invalid":"name"})
+    );
+    assert!(store.vault.read().unwrap().is_none());
+}
+
+#[test]
 fn retry_after_failed_write_and_reject_bad_endpoints() {
     let mut store = store();
     let mut request = draft();
     for host in ["", "/tmp", "a,b", "host:80", "host\0x", "db.example.com/x"] {
         request["fields"]["host"] = json!(host);
-        assert!(store.handle(&request, no_test).is_err());
+        assert_eq!(
+            store.handle(&request, no_test).unwrap(),
+            json!({"invalid":"host"})
+        );
     }
     for raw in [
         "https://user@host/db",
+        "postgres://user@host",
+        "postgres://host/db",
+        "postgres://user@-host/db",
         "postgres://user@host/%FF",
         "postgres://user@host/db%00",
         "postgres://user@host/db?sslmode=disable&sslmode=verify-full",
     ] {
-        assert!(store.use_url(raw.to_owned()).is_err());
+        let body = json!({"action":"useUrl","url":raw});
+        assert_eq!(
+            store.handle(&body, no_test).unwrap(),
+            json!({"invalid":"url"})
+        );
     }
+    let imported = store.use_url("postgres://user@my_db/db".into()).unwrap();
+    assert_eq!(imported["host"], "my_db");
     request["fields"]["host"] = json!("::1");
     request["password"] = json!(&Uuid::new_v4().to_string()[..4]);
     assert_eq!(

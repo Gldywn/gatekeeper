@@ -21,7 +21,7 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
       tls(index) {
         if (index === 10) return undefined;
         if (index === 14) return "stall";
-        return index === 1 || index === 7 ? forName : forIp;
+        return index === 1 || index === 7 || index >= 18 ? forName : forIp;
       },
       beforeAuth(seen, reply) {
         const code = seen.index === 5 ? "28P01" : ["3D000", "53300", "XX000"][seen.index - 11];
@@ -131,6 +131,9 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
       expect(server.connections[15].password).toBeUndefined();
       expect(await check(ca, "", "", "health")).toBe("login");
       expect(await check(null, "", "", "opening")).toBe("login");
+      expect(await check(ca, secret, "my_db.example.com")).toBe(true);
+      expect(await check(ca, secret, "other_db.example.com")).toBe("verification");
+      expect(server.connections[19].password).toBeUndefined();
     } finally {
       await server.close();
     }

@@ -185,6 +185,8 @@ function settle(body: Body) {
 }
 
 function shell(body: Body): unknown {
+  if (scenario.invalid && ["test", "save", "useUrl"].includes(body.action))
+    return { invalid: scenario.invalid };
   switch (body.action) {
     case "version":
       return scenario.local

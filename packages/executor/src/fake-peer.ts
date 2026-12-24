@@ -317,7 +317,7 @@ export interface Certificates {
   ca: string;
   // A CA nothing was signed with.
   otherCa: string;
-  // Both signed by `ca`: one for the address 127.0.0.1, one for the name localhost.
+  // Both signed by `ca`: one for 127.0.0.1, one for localhost and my_db.example.com.
   forIp: { key: string; cert: string };
   forName: { key: string; cert: string };
 }
@@ -380,7 +380,7 @@ export async function makeCertificates(): Promise<Certificates> {
     );
     for (const [name, san] of [
       ["ip", "IP:127.0.0.1"],
-      ["name", "DNS:localhost"],
+      ["name", "DNS:localhost,DNS:my_db.example.com"],
     ] as const) {
       await writeFile(join(dir, `${name}.ext`), LEAF_EXTENSIONS(san));
       await openssl(

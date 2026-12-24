@@ -299,6 +299,7 @@ fn an_absurd_value_empties_its_field_and_nothing_else() {
         ("name", "NULL", "name", json!("")),
         ("name", "42", "name", json!("42")),
         ("host", "'db.example.com,other'", "host", json!("")),
+        ("host", "'my_db'", "host", json!("my_db")),
         ("host", "'/var/run/postgresql'", "host", json!("")),
         ("host", "printf('%.300c', 'x')", "host", json!("")),
         ("username", "'a' || char(0) || 'b'", "user", json!("")),

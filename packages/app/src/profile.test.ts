@@ -1,7 +1,24 @@
-import { expect, it } from "vitest";
-import { type Profile, sheet } from "./profile";
+import { expect, it, vi } from "vitest";
+import { identifier, type Profile, readCertificate, sheet } from "./profile";
 import { cells, labeled } from "./rail";
 import { settingsHtml } from "./settings";
+
+it("trims pasted identifiers but keeps unchanged saved destinations intact", () => {
+  expect(identifier(" \tbooks eu\t ")).toBe("books eu");
+  expect(identifier(" analyst ", "analyst")).toBe("analyst");
+  expect(identifier(" books ", " books ")).toBe(" books ");
+  expect(identifier("books\teu")).toBe("books\teu");
+});
+
+it("stops on an oversized, binary or unreadable certificate before submission", async () => {
+  const file = new File(["sample"], "example.pem");
+  expect(await readCertificate(file)).toEqual({ name: file.name, pem: "sample" });
+  vi.spyOn(file, "arrayBuffer").mockRejectedValue(new Error());
+  expect(await readCertificate(file)).toBeNull();
+  for (const data of [new Uint8Array(262145), new Uint8Array([0xff])]) {
+    expect(await readCertificate(new File([data], file.name))).toBeNull();
+  }
+});
 
 it("keeps the color picker in the connection forms and the saved color on the rail", () => {
   const profile: Profile = {
