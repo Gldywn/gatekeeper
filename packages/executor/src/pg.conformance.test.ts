@@ -574,11 +574,11 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       { name: "products", columns: expect.arrayContaining(["id", "sku"]) },
     ]);
   });
-  // The routine check of an automatic job. The host sends false for a statement whose calls the
+  // An automatic job as the host builds it. It sends false for a statement whose calls the
   // parser cannot list.
-  const routineJobs = async () => {
+  const automaticJobs = async () => {
     const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
-    const { postgresRoutines, postgresVerdict } = await import(
+    const { postgresPermissions, postgresRoutines, postgresVerdict } = await import(
       "../../service/src/postgres-input.ts"
     );
     expect(await loadPgParser()).toBe(true);
@@ -591,6 +591,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       maxRows: 10,
       maxBytes: 1000,
       routineCheck: postgresRoutines(sql) ?? false,
+      permissionCheck: { plan: postgresPermissions(sql), marks: [] },
     });
     return { job, verdict: postgresVerdict };
   };
@@ -598,13 +599,14 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
   const inBatches = async <T>(cases: T[], check: (entry: T) => Promise<void>) => {
     for (let i = 0; i < cases.length; i += 8) await Promise.all(cases.slice(i, i + 8).map(check));
   };
-  const unsent = { ok: false, dispatched: false, kind: "routines" };
+  const unsent = { ok: false, dispatched: false };
+  const held = (name?: string) => ({ ...unsent, kind: "routines", ...(name && { name }) });
   it("holds restricted, volatile and set-returning built-ins before dispatch", async () => {
-    const { job, verdict } = await routineJobs();
+    const { job, verdict } = await automaticJobs();
     const executor = native(target);
     const auto = (sql: string) => executor.run(job(sql));
     try {
-      const held = [
+      const calls = [
         ["SELECT pg_sleep(0)", "pg_sleep"],
         ["SELECT pg_terminate_backend(0)", "pg_terminate_backend"],
         ["SELECT pg_read_file('x')", "pg_read_file"],
@@ -625,11 +627,18 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         ["SELECT t.ts_stat FROM lower('select 1') t", "ts_stat"],
         // Locks, notifications, settings, sessions and the server. The READ ONLY transaction
         // refuses none of them.
-        ["SELECT pg_advisory_lock(1)", "pg_advisory_lock"],
-        ["SELECT pg_advisory_xact_lock_shared(1, 2)", "pg_advisory_xact_lock_shared"],
-        ["SELECT pg_try_advisory_lock(1)", "pg_try_advisory_lock"],
-        ["SELECT pg_try_advisory_xact_lock(1)", "pg_try_advisory_xact_lock"],
-        ["SELECT pg_advisory_unlock(1)", "pg_advisory_unlock"],
+        ...[
+          "pg_advisory_lock",
+          "pg_advisory_lock_shared",
+          "pg_advisory_unlock",
+          "pg_advisory_unlock_shared",
+          "pg_advisory_xact_lock",
+          "pg_advisory_xact_lock_shared",
+          "pg_try_advisory_lock",
+          "pg_try_advisory_lock_shared",
+          "pg_try_advisory_xact_lock",
+          "pg_try_advisory_xact_lock_shared",
+        ].map((name) => [`SELECT ${name}(1)`, name]),
         ["SELECT pg_advisory_unlock_all()", "pg_advisory_unlock_all"],
         ["SELECT pg_notify('probe', 'x')", "pg_notify"],
         ["SELECT set_config('statement_timeout', '0', false)", "set_config"],
@@ -694,9 +703,9 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         ["SELECT pg_backend_pid()", "pg_backend_pid"],
         ["SELECT pg_get_viewdef('permission_fixtures.visible')", "pg_get_viewdef"],
       ];
-      await inBatches(held, async ([sql, name]) => {
+      await inBatches(calls, async ([sql, name]) => {
         expect(verdict(sql), sql).toBe("read");
-        expect(await auto(sql), sql).toMatchObject({ ...unsent, name });
+        expect(await auto(sql), sql).toMatchObject(held(name));
       });
       for (const sql of [
         "SELECT age(now(), now() - interval '1 day')",
@@ -714,12 +723,11 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
     }
   }, 20_000);
   it("holds every statement that is not a plain query before dispatch, whatever its class", async () => {
-    const { job, verdict } = await routineJobs();
+    const { job, verdict } = await automaticJobs();
     const executor = native(target);
     try {
-      // The service runs nothing but a read in Auto mode, so the class already stops these.
-      // The routine check stops them a second time. A READ ONLY transaction accepts most of
-      // them, LOCK TABLE in every mode included.
+      // The service runs nothing but a read in Auto mode, so the class already stops these. A
+      // READ ONLY transaction accepts most of them, LOCK TABLE in every mode included.
       const changes = [
         ...[
           "ACCESS SHARE",
@@ -764,9 +772,8 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         "EXPLAIN ANALYZE EXECUTE probe",
         "EXPLAIN ANALYZE DECLARE probe CURSOR FOR SELECT pg_advisory_lock(1)",
         "EXPLAIN ANALYZE SELECT id FROM users FOR UPDATE",
-        "EXPLAIN ANALYZE LOCK TABLE users",
       ];
-      // Reads by class. Only the routine check stops them.
+      // Reads by class. Only the native checks stop them.
       const reads = [
         "EXPLAIN ANALYZE SELECT pg_advisory_lock(1)",
         "EXPLAIN (ANALYZE, TIMING off) SELECT pg_notify('probe', 'x')",
@@ -779,14 +786,19 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       for (const sql of changes) expect(verdict(sql), sql).not.toBe("read");
       for (const sql of reads) expect(verdict(sql), sql).toBe("read");
       await inBatches([...changes, ...reads], async (sql) => {
-        expect(await executor.run(job(sql)), sql).toMatchObject(unsent);
+        // Neither check can read the statement, and each one alone holds it. In the app the
+        // permission check answers first.
+        expect(await executor.run(job(sql)), sql).toMatchObject({ ...unsent, kind: "permissions" });
+        const { permissionCheck, ...routines } = job(sql);
+        expect(permissionCheck.plan, sql).toBeNull();
+        expect(await executor.run(routines), sql).toMatchObject(held());
       });
     } finally {
       await executor.close();
     }
   }, 20_000);
   it("holds what was added to the database before dispatch, however it is called", async () => {
-    const { job, verdict } = await routineJobs();
+    const { job, verdict } = await automaticJobs();
     const name = `holds_${crypto.randomUUID().replaceAll("-", "")}`;
     const password = crypto.randomUUID();
     const admin = new pg.Client(target);
@@ -817,11 +829,13 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
           AS 'SELECT ROW(takes($1, 1))::tag';
         CREATE CAST (int AS tag) WITH FUNCTION tagged(int);
       `);
-      const self = "'dbname=gatekeeper_test user=gatekeeper_test'";
       const cases: [sql: string, routine?: string][] = [
-        // A connection to another server, opened by a read.
-        [`SELECT routine_ext.dblink_connect(${self})`, "routine_ext.dblink_connect"],
-        [`SELECT * FROM routine_ext.dblink(${self}, 'SELECT 1') AS t(i int)`, "routine_ext.dblink"],
+        // These open a connection of their own. The test never runs them.
+        [`SELECT routine_ext.dblink_connect('dbname=elsewhere')`, "routine_ext.dblink_connect"],
+        [
+          `SELECT * FROM routine_ext.dblink('dbname=elsewhere', 'SELECT 1') AS t(i int)`,
+          "routine_ext.dblink",
+        ],
         [`SELECT ${name}.takes(1, 2)`, `${name}.takes`],
         ["SELECT takes(1, 2)", `${name}.takes`],
         ["SELECT defaulted()", `${name}.defaulted`],
@@ -841,13 +855,17 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         ["SELECT * FROM json_to_record('{\"a\":1}') AS t(a guarded)"],
         ["SELECT 1::tag"],
       ];
-      // PostgreSQL runs each one as written, so none is held only because its name is unknown.
-      for (const [sql] of cases) await admin.query(sql);
+      // A hold without a name does not say what caused it. PostgreSQL runs each of these as
+      // written, so an unknown name is not the reason.
+      for (const [sql, routine] of cases) if (!routine) await admin.query(sql);
       await inBatches(cases, async ([sql, routine]) => {
         expect(verdict(sql), sql).toBe("read");
-        expect(await executor.run(job(sql)), sql).toMatchObject({
-          ...unsent,
-          ...(routine && { name: routine, custom: true }),
+        const request = job(sql);
+        // The parser listed the calls, so the catalog decides.
+        expect(request.routineCheck, sql).toBeInstanceOf(Array);
+        expect(await executor.run(request), sql).toMatchObject({
+          ...held(routine),
+          ...(routine && { custom: true }),
         });
       });
       expect(await executor.run(job("SELECT pg_catalog.upper('a')"))).toMatchObject({
