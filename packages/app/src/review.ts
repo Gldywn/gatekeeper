@@ -533,10 +533,10 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       const number = session?.sessionNumber;
       if (
         name.firstChild?.textContent !== text ||
-        name.querySelector(".session-number")?.textContent !== (number ? `#${number}` : undefined)
+        name.querySelector(".session-number")?.textContent !== (number ? ` #${number}` : undefined)
       ) {
         name.parentElement?.querySelector(".harness-badge")?.remove();
-        name.outerHTML = sessionHtml(session, session.sessionId, "pd-name");
+        name.outerHTML = sessionHtml(session, session.sessionId, row ? "approval" : "pd-name");
       }
     }
     if (row && (redraw || finding !== modelHtml)) {
@@ -612,7 +612,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     const card = proposal(row);
     if (failed === row.reference) card.notRun = true;
     Object.assign(card, assessment(card.sql, row.facts));
-    queue.innerHTML = `<div class="pd-who">${sessionHtml(card.session, card.sessionId, "pd-name")}</div>${reviewCard(card, row, protection)}`;
+    queue.innerHTML = `<div class="pd-who">${sessionHtml(card.session, card.sessionId, "approval")}</div>${reviewCard(card, row, protection)}`;
     find("#queue .pd-who").append(close);
     const note = find(".cs-auto");
     const legend = find(".cs-legend");

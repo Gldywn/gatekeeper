@@ -6,7 +6,7 @@
   ],
   "session-single": [
     "agents=1&view=pending",
-    "see #queue .pd-name[title='Quarterly revenue']",
+    "see #queue .pd-name[title='Quarterly revenue · Claude Code · sess_8f2c1d07']",
     "see .agent-chip .harness-badge[aria-label='Claude Code']"
   ],
   "session-audit": ["agents=1&sessions=3&view=audit", "see .act-sess-name[title='Invoice review']"],

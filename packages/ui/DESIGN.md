@@ -168,11 +168,13 @@ pending. Only then show the green arrow, which opens General.
 - In every session view, put the agent mark before the session label,
   even for a single session. Give the mark the registered agent name on
   hover and for screen readers. Use that name when the label is missing.
-  Keep the label from the host's claim through approval, with the session
-  ID beside the request ID. Decisions show the last recorded label.
+  Keep the label from the host's claim through approval. On the open
+  request, show the registered agent name and full session ID when the
+  person hovers over the label. Decisions show the last recorded label.
   Number matching names for the same client across registrations. Keep
   any number already shown on a pending request through the decision,
   even across a temporary service interruption within the window.
+  Use the same type and colour for the name and number, one space apart.
   Put the number after the name, including on hover and for screen readers.
   Truncate only the name. Keep the full name on hover.
 - Expand Connections on hover or focus. Inset the row highlight, give long names

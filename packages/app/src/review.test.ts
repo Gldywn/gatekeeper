@@ -322,7 +322,7 @@ it("holds the claim label and session numbers through rename, reorder and discon
   const claims = localReviews(pending, pending[0], numbers);
   expect(claims.map((c) => c.session?.sessionNumber)).toEqual([1, 2, 3]);
   expect(claims[1].session?.sessionLabel).toBe("Quarterly revenue");
-  expect(reviewCard(claims[1])).toContain('title="b"');
+  expect(reviewCard(claims[1])).toContain('<span class="sr-only">b </span>Requested');
   refresh([], pending.slice(1));
   expect([...numbers.values()]).toEqual([2, 3]);
   refresh([], []);

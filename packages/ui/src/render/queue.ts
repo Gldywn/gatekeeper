@@ -233,8 +233,7 @@ export function renderCard(card: Card, databaseType: string, gate: CardGate): st
   const matrix = accessMatrix(card.sql, databaseType, gate.cls, card.schema, load);
   const meta = [
     escapeHtml(card.id),
-    `<span title="${escapeName(card.sessionId)}">${escapeName(shortSession(card.sessionId))}</span>`,
-    `Requested ${relAge(card.createdAt)}`,
+    `<span class="sr-only">${escapeName(shortSession(card.sessionId))} </span>Requested ${relAge(card.createdAt)}`,
   ];
   // Nothing the card would otherwise show (class, tables, flags, load) can be told without a parse.
   const unread =

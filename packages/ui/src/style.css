@@ -1430,15 +1430,10 @@ body {
 .numbered {
   display: flex;
   align-items: center;
-  gap: 4px;
 }
 .session-number {
   flex: none;
-  font-variant-numeric: tabular-nums;
-  padding: 0 3px;
-  border: 1px solid currentColor;
-  border-radius: 4px;
-  font-size: 0.9em;
+  white-space: pre;
 }
 .act-sess-name {
   font-size: 12px;

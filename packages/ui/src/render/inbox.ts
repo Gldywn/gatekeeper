@@ -54,23 +54,30 @@ export function sessionNameHtml(
   name: string,
   number: number | undefined,
   cls: "ix-who" | "pd-name" | "act-sess-name" | "ac-name" | "access-session",
+  context?: string,
 ) {
   const text = escapeName(name);
-  if (!number) return `<span class="${cls}" title="${text}">${text}</span>`;
-  return `<span class="${cls} numbered" title="${text} #${number}"><span class="session-text">${text}</span> <span class="session-number" role="img" aria-label="Session ${number}">#${number}</span></span>`;
+  const title = text + (number ? ` #${number}` : "") + (context ? ` · ${escapeName(context)}` : "");
+  if (!number) return `<span class="${cls}" title="${title}">${text}</span>`;
+  return `<span class="${cls} numbered" title="${title}"><span class="session-text">${text}</span><span class="session-number" role="img" aria-label="Session ${number}"> #${number}</span></span>`;
 }
 
 export function sessionHtml(
   session: Card["session"],
   fallback: string,
-  cls: "ix-who" | "pd-name" | "act-sess-name",
+  cls: "ix-who" | "pd-name" | "act-sess-name" | "approval",
 ): string {
   // The host puts the registered agent name, including its number, in project.
   const harness = session?.harness?.trim() || null;
   const agent = session?.project?.trim() || harness || undefined;
   const name = session?.sessionLabel?.trim() || agent || fallback;
+  const context =
+    cls === "approval" && session
+      ? [agent !== name && agent, session.sessionId].filter(Boolean).join(" · ")
+      : undefined;
   return (
-    agentBadge(harness, agent, agent === name) + sessionNameHtml(name, session?.sessionNumber, cls)
+    agentBadge(harness, agent, agent === name) +
+    sessionNameHtml(name, session?.sessionNumber, cls === "approval" ? "pd-name" : cls, context)
   );
 }
 

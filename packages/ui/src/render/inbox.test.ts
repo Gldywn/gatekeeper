@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { ActivityEntry, Card, HistItem } from "../types";
-import { auditItem, emptyListHtml, paneEmptyHtml, queueRowHtml, recentRowHtml } from "./inbox";
+import {
+  auditItem,
+  emptyListHtml,
+  paneEmptyHtml,
+  queueRowHtml,
+  recentRowHtml,
+  sessionHtml,
+} from "./inbox";
 import { AUTO_EVALUATING } from "./queue";
 
 const T = new Date("2026-01-01T00:00:00Z").getTime();
@@ -129,7 +136,7 @@ describe("auditItem", () => {
 });
 
 describe("queueRowHtml", () => {
-  it("keeps a session number outside the shrinking name, distinct from a literal suffix", () => {
+  it("keeps a session number outside the shrinking name and announces it separately", () => {
     const literal = queueRowHtml(
       card({ session: entry({ sessionLabel: "Review #1" }) }),
       "read",
@@ -144,9 +151,27 @@ describe("queueRowHtml", () => {
     );
     expect(literal).not.toContain("session-number");
     expect(numbered).toContain(
-      'title="Review #1"><span class="session-text">Review</span> <span class="session-number" role="img" aria-label="Session 1">#1</span>',
+      'title="Review #1"><span class="session-text">Review</span><span class="session-number" role="img" aria-label="Session 1"> #1</span>',
     );
     expect(literal).not.toContain('aria-label="Session 1"');
+  });
+
+  it("puts the agent and full session ID in the approval name's tooltip only", () => {
+    const session = entry({
+      sessionId: 'sess_long_"<id>\u200b_1234',
+      project: 'Other "2"',
+      sessionLabel: "Check <b>\u202e",
+      sessionNumber: 2,
+    });
+    const html = sessionHtml(session, session.sessionId, "approval");
+    expect(html).toContain(
+      'title="Check &lt;b&gt;[U+202E] #2 · Other &quot;2&quot; · sess_long_&quot;&lt;id&gt;[U+200B]_1234"',
+    );
+    expect(html).not.toMatch(/[\u200b\u202e]|<id>/);
+    expect(sessionHtml(session, session.sessionId, "pd-name")).not.toContain("sess_long");
+    expect(sessionHtml({ ...session, sessionLabel: null }, "s", "approval")).toContain(
+      'title="Other &quot;2&quot; #2 · sess_long_',
+    );
   });
 
   it("uses the registered name instead of the icon's vendor title", () => {

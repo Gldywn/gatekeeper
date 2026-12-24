@@ -107,7 +107,7 @@ it("names a single session and numbers unnamed sessions just like duplicate labe
   refresh([unnamed], []);
   const html = sessionEntries(unnamed, profile, numbers)[0];
   expect(html).toContain('title="Codex CLI 2 #1"');
-  expect(html).toMatch(/>Codex CLI 2<\/span> .*aria-label="Session 1">#1<\/span>/);
+  expect(html).toMatch(/>Codex CLI 2<\/span>.*aria-label="Session 1"> #1<\/span>/);
   expect(html).toContain('aria-hidden="true" title="Codex CLI 2"');
   expect(detail(unnamed, [], numbers)).toContain('title="Codex CLI 2 #2"');
   refresh(
@@ -149,8 +149,8 @@ it("keeps separate session names and idle times for one grant", () => {
   refresh([current], []);
   const rows = sessionEntries(current, profile, numbers);
   expect(rows).toHaveLength(2);
-  expect(rows[0]).toMatch(/&lt;task&gt;<\/span> .*#1<\/span>.*Active/);
-  expect(rows[1]).toMatch(/&lt;task&gt;<\/span> .*#2<\/span>.*Idle for 7 min/);
+  expect(rows[0]).toMatch(/&lt;task&gt;<\/span>.* #1<\/span>.*Active/);
+  expect(rows[1]).toMatch(/&lt;task&gt;<\/span>.* #2<\/span>.*Idle for 7 min/);
 });
 
 it("keeps a single access selectable and shows stale grants nowhere", () => {

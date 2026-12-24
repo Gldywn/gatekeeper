@@ -88,7 +88,7 @@ describe("render/queue", () => {
     expect(html).toContain('<div class="card " data-card="q_ab12">');
     expect(html).toContain('<span class="intent">Check a user\'s email</span>');
     expect(html).toContain(
-      '<div class="meta parts"><code>q_ab12</code><span><span title="s1">s1</span></span><span>Requested 12s ago</span></div>',
+      '<div class="meta parts"><code>q_ab12</code><span><span class="sr-only">s1 </span>Requested 12s ago</span></div>',
     );
     // Tables by role, before the SQL; the read's table comes from the column analysis.
     expect(html).toContain('<div class="cs-matrix" id="cm-q_ab12"><table class="mx">');
