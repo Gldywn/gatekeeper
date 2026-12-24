@@ -106,14 +106,16 @@ direct call must also resolve only to parallel-safe built-ins that are
 neither volatile nor set-returning. PostgreSQL 16 marks built-ins that
 interpret masked arguments as SQL or relation names as parallel restricted
 or unsafe. A test pins those markings.
-Auto mode runs a read only if every relation it names holds data stored in the
-connected database: an ordinary or partitioned table, a materialized view or a
-sequence. Partitions and inheritance children count too. Any other kind waits
-for review, such as a foreign table, or a view, since the checks cannot see
-what its definition runs. Row security policies, operator classes and the
-expressions of indexes, constraints, extended statistics and partition keys
-can still conceal calls, and a read they hide can escape Always ask or a data
-mark. A type named in a masked argument can also run user code during
+Auto mode runs a read only if every relation it names is of a kind stored in
+the connected database: an ordinary or partitioned table, a materialized view
+or a sequence. Partitions and inheritance children count too. Any other kind
+waits for review, such as a foreign table, or a view, since the checks cannot
+see what its definition runs. The kind does not show an extension that keeps
+the rows of an ordinary table elsewhere. Row security policies, operator
+classes and the expressions of indexes, constraints, extended statistics and
+partition keys can still conceal calls, and a read they hide can escape Always
+ask or a data mark. A policy can also read a view or a foreign table. A type
+named in a masked argument can also run user code during
 conversion. Some stable built-ins that read server settings or file metadata,
 such as `current_setting` and `pg_tablespace_location`, still depend on the model.
 For direct references the driver checks names in the same session

@@ -126,16 +126,18 @@ Concurrent catalog changes between the lookup and dispatch remain possible.
 Tests on PostgreSQL 16 check the parallel markings and confirm that
 `pg_terminate_backend`, `pg_sleep` and `pg_read_file` require review.
 
-Auto mode runs a read only if every relation it names holds data stored in the
-connected database: an ordinary or partitioned table, a materialized view or a
-sequence. The driver reads the kind in the live catalog, and any other kind
-waits for review. The checks cannot see what a view's definition runs, nor
-what a foreign table reaches. A foreign partition or inheritance child also
-holds a read of its parent, even with `ONLY`. The Functions, Views or Tables
-line explains why the read needs review even when the model flags no
-concerns. The checks do not cover row
+Auto mode runs a read only if every relation it names is of a kind stored in
+the connected database: an ordinary or partitioned table, a materialized view
+or a sequence. The driver reads the kind in the live catalog, and any other
+kind waits for review. The checks cannot see what a view's definition runs,
+nor what a foreign table reaches. A foreign partition or inheritance child
+also holds a read of its parent, even with `ONLY`. The Functions, Views or
+Tables line explains why the read needs review even when the model flags no
+concerns. The kind does not show an extension that keeps the rows of an
+ordinary table elsewhere. The checks do not cover row
 security policies, nor the expressions of indexes, constraints, extended
-statistics or partition keys, nor operator classes. A function added to
+statistics or partition keys, nor operator classes. A policy can also read a
+view or a foreign table. A function added to
 the database can run there without review, for example when planning
 evaluates an index predicate.
 
