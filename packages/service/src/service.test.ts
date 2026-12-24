@@ -3444,6 +3444,21 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     ).toBeGreaterThan(6_000_000);
   });
 
+  it("never accepts a saved registration from another channel on the relay", async () => {
+    const dir = root();
+    const first = await start(dir);
+    const { registrationId, secret } = first.accesses.register("relay");
+    first.ctx.db.prepare("UPDATE registrations SET channel='https' WHERE id=?").run(registrationId);
+    await first.close();
+    const app = await start(dir);
+    expect(await app.send({ command: "list" })).toEqual({
+      accesses: [{ registrationId, channel: "https" }],
+    });
+    expect(app.accesses.authenticate("relay", secret)).toBeUndefined();
+    await app.send({ command: "revoke", registrationId });
+    expect(await app.send({ command: "list" })).toEqual({ accesses: [] });
+  });
+
   it("accepts only strict commands and isolates registrations with identical client names", async () => {
     const app = await start(root());
     const { send } = app;
@@ -3765,7 +3780,12 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await start(other);
     const access = app.accesses.register("relay");
     await connect(app, access.secret);
+    const pending = createConnection(app.socketPath);
+    cleanup.push(() => pending.destroy());
+    await once(pending, "connect");
+    const closed = once(pending, "close");
     app.peer.end();
+    await closed;
     await vi.waitFor(() => expect(app.ctx.db.open).toBe(false));
     expect(fs.existsSync(app.socketPath)).toBe(false);
   });

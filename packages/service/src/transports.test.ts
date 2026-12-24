@@ -158,30 +158,35 @@ async function http() {
   return { connect, post, auth, access, ...listener };
 }
 
-it("keeps the registration across restart and renewal, never across revocation", () => {
-  const { dir } = socketPath();
-  const path = join(dir, "registry");
-  const original = new Database(path);
-  migrate(original);
-  const first = new AccessRegistry(original).register("https");
-  original.close();
-  const db = new Database(path);
-  cleanup.push(() => db.close());
-  const registry = new AccessRegistry(db);
-  expect(registry.authenticate("https", first.secret)).toBe(first.registrationId);
-  expect(registry.authenticate("relay", first.secret)).toBeUndefined();
-  expect(registry.authenticate("https", first.registrationId)).toBeUndefined();
-  const renewed = registry.renew(first.registrationId);
-  expect(registry.authenticate("https", first.secret)).toBeUndefined();
-  expect(registry.authenticate("https", renewed)).toBe(first.registrationId);
-  registry.revoke(first.registrationId);
-  expect(registry.authenticate("https", renewed)).toBeUndefined();
-  expect(registry.renew(first.registrationId)).toBeUndefined();
-  expect(registry.register("https").registrationId).not.toBe(first.registrationId);
-  const result = spawnSync(process.execPath, [helper, first.registrationId], { input: "" });
-  expect(result.status).toBe(1);
-  expect(result.stdout.length).toBe(0);
-});
+it.each(["https", "relay"] as const)(
+  "keeps the %s registration across restart and renewal, never across revocation",
+  (channel) => {
+    const { dir } = socketPath();
+    const path = join(dir, "registry");
+    const original = new Database(path);
+    migrate(original);
+    const first = new AccessRegistry(original).register(channel);
+    original.close();
+    const db = new Database(path);
+    cleanup.push(() => db.close());
+    const registry = new AccessRegistry(db);
+    expect(registry.authenticate(channel, first.secret)).toBe(first.registrationId);
+    expect(
+      registry.authenticate(channel === "relay" ? "https" : "relay", first.secret),
+    ).toBeUndefined();
+    expect(registry.authenticate(channel, first.registrationId)).toBeUndefined();
+    const renewed = registry.renew(first.registrationId);
+    expect(registry.authenticate(channel, first.secret)).toBeUndefined();
+    expect(registry.authenticate(channel, renewed)).toBe(first.registrationId);
+    registry.revoke(first.registrationId);
+    expect(registry.authenticate(channel, renewed)).toBeUndefined();
+    expect(registry.renew(first.registrationId)).toBeUndefined();
+    expect(registry.register(channel).registrationId).not.toBe(first.registrationId);
+    const result = spawnSync(process.execPath, [helper, first.registrationId], { input: "" });
+    expect(result.status).toBe(1);
+    expect(result.stdout.length).toBe(0);
+  },
+);
 
 httpsTest("discards the issuer and refuses a new CA on the same port", async () => {
   identity ??= await issueIdentity();
@@ -603,27 +608,43 @@ httpsTest("skips stale presence after sleep and ends the pending call", async ()
 });
 
 it("keeps streams on one registration independent and drops presence with the last stream", async () => {
-  async function connect() {
-    const client = new Client(clientInfo);
+  async function connect(access = relayAccess, info = clientInfo) {
+    const client = new Client(info);
     cleanup.push(() => client.close());
     const [remote, local] = InMemoryTransport.createLinkedPair();
-    const session = service.open(local, "relay", relayAccess.registrationId)!;
+    const session = service.open(local, "relay", access.registrationId)!;
     await Promise.all([session.connected, client.connect(remote)]);
     await client.callTool(label);
     return { client, sessionId: session.sessionId };
   }
   const a = await connect();
   const b = await connect();
+  const other = register("relay");
+  const c = await connect(other);
+  const d = await connect(relayAccess, { name: "renamed", version: "2" });
   const ids = await checkOwners(
-    [a.client, b.client],
-    [relayAccess.registrationId, relayAccess.registrationId],
+    [a.client, b.client, c.client, d.client],
+    [
+      relayAccess.registrationId,
+      relayAccess.registrationId,
+      other.registrationId,
+      relayAccess.registrationId,
+    ],
   );
+  await c.client.close();
+  await d.client.close();
   await a.client.close();
   await vi.waitFor(() => expect(service.registrationFor(a.sessionId)).toBeUndefined());
   expect(getSession(ctx, a.sessionId)?.leftAt).toEqual(expect.any(Number));
   expect(service.registrationFor(b.sessionId)).toBe(relayAccess.registrationId);
   expect(getSession(ctx, b.sessionId)?.leftAt).toBeNull();
   expect(get(ctx, ids[0])?.state).toBe("approved");
+  const fresh = await connect();
+  expect((await call(fresh.client, { name: "poll_results" })).results).toEqual([]);
+  expect(
+    await call(fresh.client, { name: "get_query_result", arguments: { request_id: ids[0] } }),
+  ).toEqual(unavailable);
+  await fresh.client.close();
   // The next heartbeat refreshes the surviving stream's presence alone, never its activity.
   const seen = (id: string) =>
     ctx.db.prepare("SELECT last_seen, last_active FROM sessions WHERE session_id = ?").get(id) as {
@@ -689,6 +710,20 @@ it("caps sessions per registration and expires idle HTTP sessions", async () => 
   await next.close();
 });
 
+it("counts incomplete relay handshakes against their registration until closed", async () => {
+  const open = (id: string = relayAccess.registrationId) =>
+    service.open(InMemoryTransport.createLinkedPair()[1], "relay", id);
+  expect(open("")).toBeUndefined();
+  const first = open()!;
+  await first.connected;
+  for (let i = 1; i < MAX_SESSIONS_PER_ACCESS; i++) await open()!.connected;
+  expect(open()).toBeUndefined();
+  await open(register("relay").registrationId)!.connected;
+  await first.close();
+  await open()!.connected;
+  expect(open()).toBeUndefined();
+});
+
 httpsTest.each([0, "", 10])(
   "releases a disconnected POST with ID %j without closing the session",
   async (id) => {
@@ -748,6 +783,89 @@ function stream(
   );
   return { socket, read: async () => (await reader.next()).value };
 }
+
+async function connectedRelay() {
+  const { path } = socketPath();
+  const listener = await startSocket(path);
+  cleanup.push(listener.close);
+  const { socket, read } = stream(path, 1);
+  await read();
+  expect(await read()).toBe("Gatekeeper/1");
+  expect(JSON.parse(await read()).result.protocolVersion).toBe("2025-06-18");
+  const send = (message: object) => socket.write(`${JSON.stringify(message)}\n`);
+  send({ ...proposal, params: label });
+  expect(JSON.parse(await read()).result.isError).toBeFalsy();
+  return { socket, read, send };
+}
+
+it.skipIf(process.platform === "win32").each([
+  ["cancel", 10],
+  ["revoke", 10],
+  ["disconnect", 0],
+  ["disconnect", ""],
+  ["disconnect", 10],
+] as const)("releases the relay wait on %s with ID %j and keeps the proposal", async (end, id) => {
+  const { socket, read, send } = await connectedRelay();
+  send(proposal);
+  const { requestId } = JSON.parse(JSON.parse(await read()).result.content[0].text);
+  const signals = waitSignals();
+  send(end === "revoke" ? waitFor(requestId) : waiting(id));
+  await vi.waitFor(() => expect(ctx.waiters.size).toBe(1));
+  if (end === "cancel") {
+    send(cancel(id));
+    send({ jsonrpc: "2.0", method: "ping", id: 11 });
+    expect(JSON.parse(await read())).toMatchObject({ id: 11, result: {} });
+  } else {
+    if (end === "revoke") accesses.revoke(relayAccess.registrationId);
+    else socket.end();
+    await once(socket, "close");
+  }
+  await vi.waitFor(() => expect(ctx.waiters.size).toBe(0));
+  expectReleased(signals);
+  expect(get(ctx, requestId)?.state).toBe("pending");
+  expect(submissions()).toBe(1);
+});
+
+it.skipIf(process.platform === "win32")(
+  "keeps the relay credential out of SDK tool metadata",
+  async () => {
+    const connect = McpServer.prototype.connect;
+    vi.spyOn(McpServer.prototype, "connect").mockImplementationOnce(function (this: McpServer, t) {
+      this.registerTool("probe", {}, async ({ requestInfo, authInfo }) => ({
+        content: [{ type: "text", text: JSON.stringify({ requestInfo, authInfo }) }],
+      }));
+      return connect.call(this, t);
+    });
+    const { send, read } = await connectedRelay();
+    send({ ...proposal, params: { name: "probe" } });
+    expect(JSON.parse(await read()).result.content[0].text).toBe("{}");
+  },
+);
+
+it.skipIf(process.platform === "win32")("forgets a cancelled relay metadata wait", async () => {
+  const { send } = await connectedRelay();
+  const signals = waitSignals();
+  send({ ...waiting(10), params: { name: "get_connection_info", arguments: { target: "test" } } });
+  await vi.waitFor(() => expect(ctx.waiters.size).toBe(1));
+  send(cancel(10));
+  await vi.waitFor(() => expect(ctx.waiters.size).toBe(0));
+  expectReleased(signals);
+  expect(ctx.db.prepare("SELECT id FROM metadata").get()).toBeUndefined();
+});
+
+it.skipIf(process.platform === "win32")(
+  "checks the saved channel before each relay call",
+  async () => {
+    const { socket, send } = await connectedRelay();
+    ctx.db
+      .prepare("UPDATE registrations SET channel='https' WHERE id=?")
+      .run(relayAccess.registrationId);
+    send(proposal);
+    await once(socket, "close");
+    expect(submissions()).toBe(0);
+    expect(accesses.authenticate("relay", relayAccess.secret)).toBeUndefined();
+  },
+);
 
 it.skipIf(process.platform === "win32")(
   "keeps the relay socket private and bounds the first line before authentication",
