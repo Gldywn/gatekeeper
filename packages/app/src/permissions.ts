@@ -12,14 +12,13 @@ import {
 import { escapeName } from "../../ui/src/html";
 import { agentBadge, chevronDown, chevronRight, historyIcon, keyIcon } from "../../ui/src/icons";
 import { reviewName } from "../../ui/src/render/queue";
-import { failure, heading, lateSpinner } from "./appearance";
-import { askButton, askRow, askWindow, proposalHint } from "./ask";
+import { addBack, type Back, failure, heading, lateSpinner } from "./appearance";
+import { askButton, askRow, askWindow, type Connect, proposalHint } from "./ask";
 import { glyph, reviewIcon, rowIcons, tableGrid, tabs } from "./models";
 import type { Profile } from "./profile";
 import { tray } from "./queue";
 import { identity } from "./rail";
 import { revealTogether } from "./readiness";
-import { connectAgent } from "./setup";
 
 type Table = { schema: string; table: string; columns: string[] };
 type Settings = Rules & { hasMemory: boolean };
@@ -232,14 +231,13 @@ export function permissionSettings(
   agents: Action,
   models: Action,
   close: Action,
-  // Without returnTo, current only preselects the connection in Ask your agent.
+  connect: Connect,
   current?: Profile,
-  returnTo?: Action,
-  returnLabel = "Settings",
+  returnTo?: Back,
+  direct = false,
 ) {
   const find = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
     main.querySelector<T>(selector)!;
-  const connect = connectAgent(main, service);
   function sheet(style: string, title: string, content: string, back?: Action) {
     main.innerHTML = `<section class="sheet flow catalog ${style}" aria-labelledby="heading">${title}<div class="flowbody">${content}</div></section>`;
     find(".close").onclick = close;
@@ -262,7 +260,11 @@ export function permissionSettings(
     profiles.find(
       (row) => row.profileId === p.profileId && row.destinationRevision === p.destinationRevision,
     );
+  let pendingScroll = 0;
+  let selectedProposal: string | undefined;
   function detail(p: Proposal, profile: Profile) {
+    pendingScroll = find(".flowbody").scrollTop;
+    selectedProposal = p.id;
     sheet(
       "proposal-detail",
       heading("Pending changes", {
@@ -355,11 +357,15 @@ export function permissionSettings(
         main.querySelectorAll<HTMLButtonElement>(".suggestion").forEach((button) => {
           const p = rows![Number(button.dataset.index)];
           button.onclick = () => detail(p, lookup(p)!);
+          if (p.id === selectedProposal) button.focus({ preventScroll: true });
         });
+        find(".flowbody").scrollTop = pendingScroll;
       };
     });
   }
   const totals = new Map<Profile, number | null>();
+  let overviewTop = 0;
+  let selectedProfile: Profile | undefined;
   function overview() {
     const link = (icon: string, name: string, desc: string) =>
       `<button class="lined">${mark(icon)}${stack(name, desc)}<span class="count"></span>${chevronRight}</button>`;
@@ -368,6 +374,7 @@ export function permissionSettings(
       heading("Settings"),
       `${tabs("permissions")}<p class="explain">Choose which reads Auto mode can approve and which data Gatekeeper should flag as sensitive.</p><div class="bunch mailbox">${link(tray, "Pending changes", "Review recommendations across databases")}</div><section><h2>${tableGrid}Tables and columns${profiles.length ? askButton : ""}</h2><div class="bunch">${profiles.map((p) => `<button class="lined">${identity(p)}<span class="count">${lateSpinner}</span>${chevronRight}</button>`).join("")}</div></section>`,
     );
+    if (returnTo) addBack(main, returnTo);
     find(".service").onclick = service;
     find(".agents").onclick = agents;
     find(".models").onclick = models;
@@ -377,18 +384,21 @@ export function permissionSettings(
         profile,
         choices: profiles,
         // Counts and polling stop while setup covers this screen, so it is rebuilt on return.
-        connect: (chosen) =>
+        connect: (chosen, reopen) =>
           connect(chosen, () => {
             overview();
-            ask(chosen);
+            reopen(find(".ask-button"));
           }),
       });
     const button = main.querySelector<HTMLButtonElement>(".ask-button");
     if (button)
       button.onclick = () => ask((current && profiles.find((p) => p === current)) || profiles[0]);
     const mailbox = find(".mailbox button");
-    mailbox.onclick = pending;
-    mailbox.focus();
+    mailbox.onclick = () => {
+      overviewTop = find(".flowbody").scrollTop;
+      selectedProfile = undefined;
+      pending();
+    };
     async function refresh() {
       const items = await list();
       if (!mailbox.isConnected) return;
@@ -400,7 +410,15 @@ export function permissionSettings(
     void refresh();
     const buttons = main.querySelectorAll<HTMLButtonElement>(".flowbody section .bunch button");
     buttons.forEach((button, i) => {
-      button.onclick = () => open(profiles[i], overview);
+      button.onclick = () => {
+        selectedProfile = profiles[i];
+        overviewTop = find(".flowbody").scrollTop;
+        open(profiles[i], overview);
+      };
+    });
+    find(".flowbody").scrollTop = overviewTop;
+    (selectedProfile ? buttons[profiles.indexOf(selectedProfile)] : mailbox).focus({
+      preventScroll: true,
     });
     // Bound simultaneous logins, including when many profiles use the same server.
     let index = 0;
@@ -479,9 +497,9 @@ export function permissionSettings(
       };
     });
   }
-  function open(profile: Profile, back: Action) {
+  function open(profile: Profile, back: Action, label = "Permissions") {
     const top = heading(identity(profile), {
-      back: back === returnTo ? returnLabel : "Permissions",
+      back: label,
       mark: "",
     });
     sheet("tables", top, "", back);
@@ -691,7 +709,7 @@ export function permissionSettings(
       };
     });
   }
-  if (current && returnTo) open(current, returnTo);
+  if (direct && current && returnTo) open(current, returnTo.go, returnTo.label);
   else overview();
 }
 

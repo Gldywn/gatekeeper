@@ -53,7 +53,7 @@
   border: none;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--s1);
   padding: 4px 0;
   margin: 3px 0 0;
   font: 540 12.5px / 1.35 var(--font-ui);

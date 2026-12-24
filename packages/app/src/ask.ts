@@ -1,6 +1,7 @@
 import { escapeHiddenJson } from "../../sql/src/sanitize";
 import { escapeHtml, escapeName } from "../../ui/src/html";
 import {
+  arrowUpRight,
   botIcon,
   checkIcon,
   chevronDown,
@@ -26,8 +27,8 @@ const title = "Ask your agent";
 export const proposalHint = "Get a proposal to review in Pending changes.";
 export const setupHint = "Connect to Gatekeeper and test the connection.";
 export const askRow = (description: string) =>
-  `<div class="bunch"><button type="button" class="lined ask-row" aria-haspopup="dialog">${mark}<span class="stack"><b>${title}</b><small>${description}</small></span>${chevronRight}</button></div>`;
-export const askButton = `<button type="button" class="ask-button" aria-haspopup="dialog">${mark}${title}</button>`;
+  `<div class="bunch"><button type="button" class="lined ask-row" aria-haspopup="dialog">${mark}<span class="stack"><b>${title}</b><small>${description}</small></span>${arrowUpRight}</button></div>`;
+export const askButton = `<button type="button" class="ask-button" aria-haspopup="dialog">${mark}${title}${arrowUpRight}</button>`;
 
 export function snippet(text: string) {
   const html = text
@@ -108,7 +109,7 @@ export async function switchSchemaAccess(profile: Profile, on: boolean) {
   }
 }
 
-export type Connect = (profile: Profile, reopen: () => void) => void;
+export type Connect = (profile: Profile, reopen: (opener?: HTMLElement) => void) => void;
 export type Request =
   | { kind: "setup"; profile: Profile; intro: string; prompt: ReturnType<typeof instruction> }
   | { kind: "permissions"; profile: Profile; choices?: Profile[]; connect: Connect };
@@ -289,9 +290,20 @@ export function askWindow(
     };
     find(".connect-inline").onclick = () => {
       leaving = true;
-      const chosen = profile;
+      const top = body.scrollTop;
+      const promptTop = pre.scrollTop;
       popup.close();
-      request.connect(chosen, () => askWindow(opener, { ...request, profile: chosen }, closed));
+      request.connect(profile, (next) => {
+        if (next) opener = next;
+        leaving = false;
+        document.body.append(popup);
+        popup.showModal();
+        lifetime.observe(document.body, { childList: true, subtree: true });
+        body.scrollTop = top;
+        pre.scrollTop = promptTop;
+        find(".connect-inline").focus({ preventScroll: true });
+        void check();
+      });
     };
   }
   copy.onclick = async () => {
@@ -319,6 +331,7 @@ export function askWindow(
     if (!opener.isConnected) popup.close();
   });
   popup.onclose = () => {
+    if (popup.open) return;
     lifetime.disconnect();
     clearTimeout(timer);
     checks++;

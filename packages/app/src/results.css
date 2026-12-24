@@ -24,6 +24,13 @@
   width: 15px;
   height: 15px;
 }
+.open-row svg:last-child,
+.results-card .open-row svg:first-child {
+  display: none;
+}
+.results-card .open-row svg:last-child {
+  display: block;
+}
 .tabulator-row:hover .open-row,
 .reading .open-row {
   color: var(--honey);

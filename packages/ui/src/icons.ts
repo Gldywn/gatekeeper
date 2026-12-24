@@ -129,6 +129,8 @@ export const keyIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColo
 
 // Lucide "chevron-left"/"chevron-right" (lucide.dev, ISC License), the result pager.
 export const chevronLeft = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>`;
+export const arrowUpRight =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>';
 export const chevronRight = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>`;
 
 // Lucide "circle-arrow-up" and "circle-help" (lucide.dev, ISC License), a newer release and a

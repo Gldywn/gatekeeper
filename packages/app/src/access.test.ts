@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { type Agent, activeSessions, detail, list } from "./access";
+import { type Agent, activeSessions, detail, list, sessionEntries } from "./access";
 import { serviceSheet } from "./service";
 
 it("keeps login approval, stopped, startup failure and SQLite contention distinct", () => {
@@ -82,6 +82,27 @@ it("counts a session only against the grant it used", () => {
   expect(activeSessions(current, { ...profile, destinationRevision: "new" })).toHaveLength(0);
   expect(activeSessions(current)).toHaveLength(0);
 });
+it("keeps separate session names and idle times for one grant", () => {
+  const profile = { profileId: "p", destinationRevision: "r" };
+  const now = Date.now();
+  const live = { label: "<task>", active: now, seen: now, version: null, targets: ["g"] };
+  const rows = sessionEntries(
+    {
+      ...agent,
+      allowed: [{ ...profile, generation: "g" }],
+      sessions: [
+        live,
+        { ...live, active: now - 7 * 60000 },
+        { ...live, label: "Other", targets: ["old"] },
+      ],
+    },
+    profile,
+  );
+  expect(rows).toHaveLength(2);
+  expect(rows[0]).toMatch(/#1 &lt;task&gt;.*Active/);
+  expect(rows[1]).toMatch(/#2 &lt;task&gt;.*Idle for 7 min/);
+});
+
 it("keeps a single access selectable and shows stale grants nowhere", () => {
   expect(list([agent]).match(/data-agent=/g)).toHaveLength(1);
   expect(

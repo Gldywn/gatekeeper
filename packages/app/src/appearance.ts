@@ -43,13 +43,22 @@ type Heading = {
   close?: string;
 };
 
+export type Back = { label: string; go: () => void };
+
+const backButton = (label: string) =>
+  `<button type="button" class="plain back" aria-label="Back to ${label}">${chevronLeft}</button>`;
+
+export function addBack(root: HTMLElement, { label, go }: Back) {
+  const head = root.querySelector(".panel-head")!;
+  head.insertAdjacentHTML("afterbegin", backButton(label));
+  head.querySelector<HTMLButtonElement>(".back")!.onclick = go;
+}
+
 export function heading(
   name: string,
   { back, mark = brand, context, actions = "", id = "heading", close = "Close" }: Heading = {},
 ) {
-  const previous = back
-    ? `<button type="button" class="plain back" aria-label="Back to ${back}">${chevronLeft}</button>`
-    : "";
+  const previous = back ? backButton(back) : "";
   return `<div class="panel-head">${relief}${previous}${mark}
     <span class="panel-title" id="${id}">${name}</span>${actions}
     ${context ? `<small class="panel-context">${context}</small>` : ""}

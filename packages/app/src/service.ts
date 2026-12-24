@@ -1,7 +1,15 @@
 import { escapeName } from "../../ui/src/html";
 import { alertTriangleIcon, checkIcon, shieldCheckIcon } from "../../ui/src/icons";
 import { switchInput } from "../../ui/src/render/controls";
-import { type Color, failure, heading, refreshIcon, spinner } from "./appearance";
+import {
+  addBack,
+  type Back,
+  type Color,
+  failure,
+  heading,
+  refreshIcon,
+  spinner,
+} from "./appearance";
 import { tabs } from "./models";
 import { confirmChange, type Message, runningHeading } from "./profile";
 import { delay } from "./readiness";
@@ -87,6 +95,7 @@ export function service(
   models: () => void,
   permissions: () => void,
   restart = false,
+  returnTo?: Back,
 ) {
   let last = "",
     live = true,
@@ -193,6 +202,7 @@ export function service(
       last = html;
       const switchFocused = (document.activeElement as HTMLElement | null)?.dataset.setting;
       main.innerHTML = html;
+      if (returnTo) addBack(main, { label: returnTo.label, go: () => exit(returnTo.go) });
       usageSettings(main, change);
       const sound = main.querySelector<HTMLInputElement>(".alerts .switch")!;
       sound.onchange = () =>

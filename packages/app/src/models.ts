@@ -16,7 +16,7 @@ import {
 } from "../../ui/src/icons";
 import { reviewName } from "../../ui/src/render/queue";
 import release from "../kev/release.json";
-import { heading, lateSpinner, refreshIcon, spinner } from "./appearance";
+import { addBack, type Back, heading, lateSpinner, refreshIcon, spinner } from "./appearance";
 import { confirmChange } from "./profile";
 import { approved, evaluating } from "./swarm";
 
@@ -202,11 +202,15 @@ export function library(catalog: Catalog) {
   const entries = (location: Model["location"]) =>
     catalog.available
       .filter((model) => model.location === location)
+      .sort((a, b) => Number(!!b.recommended) - Number(!!a.recommended))
       .map((model) => {
         // Proof builds supply their own helper and report its download size.
         if (location === "local" && release === null && model.downloadBytes === null)
           return soon(cube, "", localModelName);
-        const label = `${modelMark(model)}<b>${modelName(model)}</b>`;
+        const recommendation = model.recommended
+          ? '<small class="recommended">Recommended</small>'
+          : "";
+        const label = `${modelMark(model)}<b>${modelName(model)}${recommendation}</b>`;
         if (model.state === "unavailable" && !model.failed && !model.checking)
           return `<div class="lined soon">${label}<small>${model.memory ? `Needs ${model.memory} GB of memory` : "Unavailable"}</small></div>`;
         return `<button class="lined" data-open="${escapeName(model.id)}">${label}${savedFor(catalog, model)?.inUse ? inUseLabel : ""}${chevronRight}</button>`;
@@ -322,9 +326,11 @@ export async function models(
   agents: () => void,
   close: () => void,
   permissions: () => void,
+  returnTo?: Back,
 ) {
   const find = <T extends HTMLElement = HTMLButtonElement>(s: string) => main.querySelector<T>(s)!;
   main.innerHTML = `<section class="sheet flow library">${heading("Settings")}</section>`;
+  if (returnTo) addBack(main, returnTo);
   find(".close").onclick = close;
   const initial = main.firstElementChild;
   let catalog: Catalog = await getModels().catch(() => ({ available: [], policy: "" }));
@@ -335,9 +341,13 @@ export async function models(
   let chosen: string | undefined;
   const choice = () =>
     JSON.stringify([model.id, savedFor(catalog, model)?.revision, catalog.selected?.revision]);
+  let top = 0;
   function overview() {
     chosen = undefined;
     main.innerHTML = library(catalog);
+    if (returnTo) addBack(main, returnTo);
+    const body = find<HTMLElement>(".flowbody");
+    body.scrollTop = top;
     find(".service").onclick = service;
     find(".agents").onclick = agents;
     find(".permissions").onclick = permissions;
@@ -345,10 +355,13 @@ export async function models(
     const buttons = Array.from(main.querySelectorAll<HTMLButtonElement>("[data-open]"));
     for (const button of buttons)
       button.onclick = () => {
+        top = body.scrollTop;
         model = catalog.available.find((m) => m.id === button.dataset.open)!;
         detail();
       };
-    (buttons.find((b) => b.dataset.open === model?.id) ?? buttons[0] ?? find(".close")).focus();
+    (buttons.find((b) => b.dataset.open === model?.id) ?? buttons[0] ?? find(".close")).focus({
+      preventScroll: !!model,
+    });
   }
   function detail(edit?: Edit): Promise<void> | undefined {
     // A new edit replaces the pending choice, even while the catalog is being read again.

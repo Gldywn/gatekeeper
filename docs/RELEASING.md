@@ -127,8 +127,7 @@ contacts Apple only for the signature timestamps, builds no plugin files and ref
 macOS requires notarization only for files marked with the `com.apple.quarantine` attribute,
 which browsers and AirDrop add. Never share this image: another Mac would block it. The app
 uses the same data and Keychain items and checks for updates. Like a
-[local install](#run-the-latest-main-before-a-release), it shows
-the commit beside its version and sends no [usage data](USAGE-DATA.md).
+[local install](#run-the-latest-main-before-a-release), it sends no [usage data](USAGE-DATA.md).
 
 ### Run the latest main before a release
 
@@ -141,7 +140,7 @@ On first use and after reviewing lockfile changes, run `pnpm install --frozen-lo
 From the repository root, `pnpm run app:install` builds and signs the checked-out commit,
 asks Gatekeeper to quit, replaces it in Applications and reopens it with your connections and history.
 It refuses unknown or newer builds and keeps the previous copy if the app or service fails to start.
-The app shows its commit, sends no [usage data](USAGE-DATA.md) and still receives published updates.
+The app sends no [usage data](USAGE-DATA.md) and still receives published updates.
 
 ## PostgreSQL TLS roots
 

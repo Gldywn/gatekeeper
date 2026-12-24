@@ -31,6 +31,14 @@ const icons = {
   "Feature idea": glyph("M9 17c0-3.5-4-3.5-4-7.5a7 7 0 0 1 14 0c0 4-4 4-4 7.5zM10 20h4m-3 2h2"),
   Feedback: glyph("M21.5 16a2 2 0 0 1-2 2H8l-4 4V6a2 2 0 0 1 2-2h13.5a2 2 0 0 1 2 2z"),
 };
+const examples = {
+  "Bug report": [
+    "The queue stays empty",
+    "I received an alert, but no request appeared in the queue.",
+  ],
+  "Feature idea": ["Filter requests by agent", "I’d like to see only the requests from one agent."],
+  Feedback: ["The new colors help", "I can tell my connections apart at a glance."],
+};
 const monitor = glyph("M4 3h16q2 0 2 2v11q0 2-2 2H4q-2 0-2-2V5q0-2 2-2M12 18v4m-4 0h8");
 const invoke = (args: object) => window.__TAURI__.core.invoke("shell", args);
 const request = (input: object) => invoke({ action: "feedback", input });
@@ -65,7 +73,7 @@ export function feedback(main: HTMLElement, version: string) {
     badge.textContent = String(n);
   }
 
-  async function choose(bubble: HTMLButtonElement) {
+  async function choose(bubble: HTMLButtonElement, restore?: { id?: number; top: number }) {
     const dialog = document.createElement("dialog");
     dialog.className = "draft-list flow";
     dialog.setAttribute("aria-labelledby", "drafts");
@@ -82,6 +90,7 @@ export function feedback(main: HTMLElement, version: string) {
       list.insertAdjacentHTML(
         "beforeend",
         page
+          .map((row) => unsaved.get(row.id) ?? row)
           .map(
             (row) => `<button data-draft="${row.id}">
         <span class="model-mark">${icons[row.kind]}</span>
@@ -104,6 +113,14 @@ export function feedback(main: HTMLElement, version: string) {
     dialog.onclose = () => dialog.remove();
     document.body.append(dialog);
     showDialog(dialog);
+    if (restore) {
+      list.scrollTop = restore.top;
+      dialog
+        .querySelector<HTMLButtonElement>(
+          restore.id ? `[data-draft="${restore.id}"]` : ":scope > button",
+        )
+        ?.focus({ preventScroll: true });
+    }
   }
 
   async function edit(bubble: HTMLButtonElement, id?: number, menu?: HTMLDialogElement) {
@@ -114,6 +131,7 @@ export function feedback(main: HTMLElement, version: string) {
         : undefined,
     ]);
     if (menu && !menu.open) return;
+    const top = menu?.querySelector(".flowbody")?.scrollTop ?? 0;
     menu?.close();
     if (!bubble.isConnected || document.querySelector("dialog[open]")) return;
     const versions = `Gatekeeper ${version} on macOS ${system}`;
@@ -123,7 +141,7 @@ export function feedback(main: HTMLElement, version: string) {
     dialog.setAttribute("aria-labelledby", "heading");
     const source = draft ? `Proposed by ${agentName(draft)}` : "";
     const copyLabel = `${copyIcon}Copy text`;
-    dialog.innerHTML = `${heading("Issue draft", { context: source })}
+    dialog.innerHTML = `${heading("Issue draft", { context: source, back: menu ? "Feedback drafts" : undefined })}
       <div class="flowbody">
         <div class="issue-types" role="radiogroup" aria-label="Issue type">
           ${feedbackKinds.map((kind) => `<label><input type="radio" name="kind" value="${kind}" ${initial.kind === kind ? "checked" : ""}>${icons[kind]}${kind}</label>`).join("")}
@@ -166,6 +184,7 @@ export function feedback(main: HTMLElement, version: string) {
     description.onscroll = fade;
     function render() {
       const data = fields();
+      [title.placeholder, description.placeholder] = examples[data.kind];
       find<HTMLElement>(".issue-versions").hidden = data.kind !== "Bug report";
       const warn = issue(data, versions).overflow;
       const error = failed || copyFailed;
@@ -188,7 +207,7 @@ export function feedback(main: HTMLElement, version: string) {
       copy.innerHTML = copyLabel;
       render();
     };
-    async function act(action: "copy" | "continue" | "discard" | "save") {
+    async function act(action: "copy" | "continue" | "discard" | "save", back = false) {
       if (busy) return;
       busy = true;
       const data = fields();
@@ -244,7 +263,9 @@ export function feedback(main: HTMLElement, version: string) {
       }
       dialog.close();
       bubble.focus({ preventScroll: true });
+      if (back) void choose(bubble, { id, top }).catch(unavailable);
     }
+    if (menu) find(".back").onclick = () => void act("save", true);
     find(".close").onclick = () => void act("save");
     dialog.oncancel = (event) => {
       event.preventDefault();

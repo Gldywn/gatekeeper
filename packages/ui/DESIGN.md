@@ -129,14 +129,20 @@ gray, a hue in `oklch` can turn an accent blue in WebKit.
   linked with `aria-describedby`. Keep raw database errors with their request.
   Never guess an actor, time, count or delivery. Unknown and zero are different.
 
+Keep the same text and controls in local builds. When an action is
+unavailable, explain it beside that control when the person tries it.
+
 ## Dashboard and connections
 
 Before an agent connects, Setup is the primary action in the title bar.
-Use its honey fill and subtle halo only for that invitation. Sessions returns
+Use its honey fill and subtle halo only for that invitation. Agents returns
 to the ordinary treatment. Keep the version in Settings, General, under Usage
 statistics. The dashboard corner stays empty until Later leaves an update
 pending. Only then show the green arrow, which opens General.
 
+- In the connection's Agents row, show each session with its own status.
+  Use the session label to tell sessions of the same agent apart. Keep the
+  row scrollable when the names no longer fit.
 - Expand Connections on hover or focus. Inset the row highlight, give long names
   room and show only active modes. Keep the check on the hexagon between probes.
   Use amber for early failures and red for repeated failure. Show retries,
@@ -253,13 +259,17 @@ saved preference while the switch is disabled.
 
 ## Interaction
 
+- Show Back only when another sheet led here. Restore its tab, values,
+  scroll position and keyboard focus. Use a right chevron to go deeper
+  and an arrow pointing up and right to open a window over the current one.
 - Hover changes a tab's text, an icon button's fill or a row's background.
   Leave the selected underline in place. Reserve `--tab-inset` on both sides
   of every tab for its focus ring. Never move or filter an icon on hover.
   Disabled controls remain legible and have no hover, halo or action.
 - Use real buttons, labels and native selects. Keep the shared chevron and
   room for its full width. Keyboard focus draws one 2 px honey ring on the
-  control or its visible wrapper. Keep close buttons round. Opening a dialog
+  control or its visible wrapper. Follow the corners of the group on its
+  first and last rows. Keep close buttons round. Opening a dialog
   with the pointer should leave its buttons unmarked until keyboard use.
   Arrow keys move among modes. Enter or Space chooses. Provide focus
   access to information available on hover.

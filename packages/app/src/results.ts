@@ -2,7 +2,7 @@ import "./results.css";
 import type { RowComponent } from "tabulator-tables";
 import { unnamedPg } from "../../sql/src/pg/inspect";
 import { formatCount } from "../../ui/src/html";
-import { checkIcon, chevronRight, xCircleIcon } from "../../ui/src/icons";
+import { arrowUpRight, checkIcon, chevronRight, xCircleIcon } from "../../ui/src/icons";
 import { resultsDialogHtml } from "../../ui/src/render/detail";
 import { mountResultGrid } from "../../ui/src/render/grid";
 import { resultCsv, resultMarkdown } from "../../ui/src/render/resultexport";
@@ -71,7 +71,7 @@ export function showGrid(
         button.type = "button";
         button.className = "open-row";
         button.title = "Open row";
-        button.innerHTML = chevronRight;
+        button.innerHTML = arrowUpRight + chevronRight;
         label(button, row);
         button.onclick = () => openRow(row);
         button.onkeydown = (e) => {

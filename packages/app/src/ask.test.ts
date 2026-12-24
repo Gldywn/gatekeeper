@@ -125,7 +125,11 @@ it("sends the person to the service controls when setup cannot load", async () =
   const invoke = vi.fn().mockResolvedValue({ state: "stopped" });
   vi.stubGlobal("window", { __TAURI__: { core: { invoke } } });
   const page = {};
-  const main = { childNodes: [page], firstChild: page } as unknown as HTMLElement;
+  const main = {
+    childNodes: [page],
+    firstChild: page,
+    querySelector: () => null,
+  } as unknown as HTMLElement;
   const unavailable = vi.fn();
   const reopen = vi.fn();
   await connectAgent(main, unavailable)(profile("a"), reopen);

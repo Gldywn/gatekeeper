@@ -31,6 +31,11 @@
     inset 0 1px #fff1,
     0 1px 3px #0001;
 }
+.flow h2 .ask-button > svg {
+  width: 14px;
+  height: 14px;
+  color: inherit;
+}
 .ask-button:hover {
   background-color: #f8cc6f0b;
 }

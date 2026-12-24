@@ -297,6 +297,8 @@ function windows() {
     const y =
       middle(line.getBoundingClientRect()) + (px(style.paddingTop) - px(style.paddingBottom)) / 2;
     cross(close, content.getBoundingClientRect().right, y);
+    if (line.matches('.request-title:has(+ #detailBody .rq-row[aria-expanded="true"])'))
+      expect(line, "header center", y, middle(line.getBoundingClientRect()));
   }
   return issues;
 }
@@ -341,6 +343,15 @@ function focusRings(): Broken[] {
     }
     if (rings !== 1)
       issues.push({ what: name(node), by: 1, detail: `${rings} visible honey focus rings` });
+    if (node.matches(".bunch > button.lined")) {
+      const row = getComputedStyle(node);
+      const card = getComputedStyle(node.parentElement!);
+      if (
+        (node.matches(":first-child") && row.borderTopLeftRadius !== card.borderTopLeftRadius) ||
+        (node.matches(":last-child") && row.borderBottomLeftRadius !== card.borderBottomLeftRadius)
+      )
+        issues.push({ what: name(node), by: 1, detail: "focus ring misses the card corners" });
+    }
     if (node.matches("dialog button")) {
       document.body.toggleAttribute("data-pointer", true);
       if (getComputedStyle(node).outlineStyle !== "none")
@@ -355,6 +366,9 @@ function focusRings(): Broken[] {
   document.dispatchEvent(new PointerEvent("pointerdown"));
   if (!document.body.hasAttribute("data-pointer"))
     issues.push({ what: "body", by: 1, detail: "pointerdown did not set pointer mode" });
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Meta", metaKey: true }));
+  if (!document.body.hasAttribute("data-pointer"))
+    issues.push({ what: "body", by: 1, detail: "modifier alone showed keyboard focus" });
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
   if (document.body.hasAttribute("data-pointer"))
     issues.push({ what: "body", by: 1, detail: "Tab did not restore keyboard mode" });
@@ -401,6 +415,22 @@ function connectionGaps(): Broken[] {
   });
 }
 
+// AppKit ignores a press when another native control intersects the button.
+// Commands outside the form body are clipped before the footer is laid out.
+function editorButtons(): Broken[] {
+  const button = document.querySelector<HTMLElement>(".profile footer [data-control=test]");
+  if (!button) return [];
+  const { top, width, height } = button.getBoundingClientRect();
+  const form = document.querySelector(".profile .formbody")!;
+  const body = form.getBoundingClientRect();
+  if (form.querySelector(".command:nth-child(20)") && form.scrollTop === 0)
+    return [{ what: name(form), by: 1, detail: "command list did not scroll" }];
+  const by = Math.max(body.bottom - top, 16 - height, 5 * button.innerText.length - width);
+  return by > 0
+    ? [{ what: name(button), by, detail: "native button overlaps the body or is too small" }]
+    : [];
+}
+
 const rules: Record<string, () => Broken[] | Promise<Broken[]>> = {
   policy: () => blocked.map((directive) => ({ what: directive, by: 1, detail: "an inline style" })),
   motion: () => {
@@ -416,6 +446,7 @@ const rules: Record<string, () => Broken[] | Promise<Broken[]>> = {
   windows,
   panels,
   connectionGaps,
+  editorButtons,
   space: () => {
     const front = sheet();
     if (!(front instanceof HTMLElement)) return [];

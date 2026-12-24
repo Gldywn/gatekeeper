@@ -1,7 +1,7 @@
 import { showSheet } from "./sheet";
 import "./usage.css";
 import {
-  chevronRight,
+  arrowUpRight,
   externalLinkIcon,
   helpCircleIcon,
   shieldCheckIcon,
@@ -10,7 +10,7 @@ import { switchInput } from "../../ui/src/render/controls";
 import { failure, heading } from "./appearance";
 import emblem from "./assets/usage.svg?raw";
 
-const link = `<button type="button" class="more-data" aria-haspopup="dialog">What we send${chevronRight}</button>`;
+const link = `<button type="button" class="more-data" aria-haspopup="dialog">What we send${arrowUpRight}</button>`;
 const title = "Usage statistics";
 const events = [
   [
@@ -120,26 +120,21 @@ function hints(root: HTMLDialogElement) {
 
 function details() {
   const view = document.createElement("dialog");
-  const local = document.body.hasAttribute("data-local-build");
   view.className = "sheet flow usage-detail";
   view.setAttribute("aria-labelledby", "usageTitle");
   view.innerHTML = `${heading("What we send", { mark: `<span class="crest">${emblem}</span>`, id: "usageTitle" })}
     <div class="flowbody">
       <section class="service-note">
-        ${
-          local
-            ? "<p>This local build sends no usage data. Your choice applies to published versions.</p>"
-            : `<p>Gatekeeper sends its version once per day of use. It marks new installs and the first use each month.</p>
-        <i>To turn this off, run <button class="docs">the command${externalLinkIcon}</button> or ask your agent to run it.</i>`
-        }
+        <p>Gatekeeper sends its version once per day of use. It marks new installs and the first use each month.</p>
+        <i>To turn this off, run <button class="docs">the command${externalLinkIcon}</button> or ask your agent to run it.</i>
       </section>
       <section><h2>${title}<small>Only if you opt in</small></h2><div class="signals">${events.map(record).join("")}</div></section>
       <p class="never">${shieldCheckIcon}We never send user IDs, device IDs or anything about your databases.</p>
     </div>`;
   document.body.append(view);
   hints(view);
-  const docs = view.querySelector<HTMLButtonElement>(".docs");
-  if (docs) docs.onclick = () => window.__TAURI__.core.invoke("shell", { action: "usageCommand" });
+  view.querySelector<HTMLButtonElement>(".docs")!.onclick = () =>
+    window.__TAURI__.core.invoke("shell", { action: "usageCommand" });
   view.querySelector<HTMLButtonElement>(".close")!.onclick = () => view.close();
   view.onclose = () => view.remove();
   showSheet(view);

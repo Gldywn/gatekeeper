@@ -54,8 +54,7 @@ export function preferences(
   panel: HTMLElement,
   profile: Profile,
   changed: () => void,
-  models: () => void,
-  permissions: () => void,
+  configure: (tab: "models" | "tables", back: () => void) => void,
   edit: () => void,
   refresh: () => void,
 ) {
@@ -171,16 +170,24 @@ export function preferences(
       '[data-setting]:not([data-setting="automatic"])',
     );
     const automatic = view.querySelector<HTMLInputElement>('[data-setting="automatic"]')!;
-    const change = view.querySelector<HTMLButtonElement>("[data-model]")!;
     const error = view.querySelector<HTMLElement>("[role=alert]")!;
-    change.onclick = () => {
-      close.click();
-      models();
-    };
-    view.querySelector<HTMLButtonElement>("[data-permissions]")!.onclick = () => {
-      close.click();
-      permissions();
-    };
+    const body = view.querySelector<HTMLElement>(".settings-body")!;
+    for (const link of view.querySelectorAll<HTMLButtonElement>(".model-link")) {
+      link.onclick = () => {
+        const top = body.scrollTop;
+        close.click();
+        configure(link.hasAttribute("data-model") ? "models" : "tables", () => {
+          if (!opener.isConnected) return;
+          panel.append(view);
+          view.showModal();
+          view.querySelector<HTMLInputElement>('[data-setting="schemaAccess"]')!.checked =
+            profile.settings.schemaAccess;
+          if (state) update(state);
+          body.scrollTop = top;
+          link.focus({ preventScroll: true });
+        });
+      };
+    }
     automatic.disabled = true;
     explain(view.querySelector(".help-auto")!);
     if (state) update(state);

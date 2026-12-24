@@ -15,6 +15,7 @@ const context = 262_144;
 export const geminiAdapter: Adapter = {
   id: geminiId,
   name: "Gemini Decision",
+  recommended: true,
   provider: "Google",
   location: "cloud",
   disclosure: "sql",

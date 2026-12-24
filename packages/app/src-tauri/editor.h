@@ -56,25 +56,47 @@
 // The renderer positions these controls, so it must not be able to put a
 // transparent Test, Save or Retry over a different visible action.
 @interface GKAction : NSButton
+@property NSFont *labelFont;
 @end
 
 @implementation GKAction
+- (void)mouseEntered:(NSEvent *)event { self.needsDisplay = YES; }
+- (void)mouseExited:(NSEvent *)event { self.needsDisplay = YES; }
+
 - (void)drawRect:(NSRect)dirty {
     if (!self.enabled) return;
     BOOL save = [self.identifier isEqual:@"save"];
     BOOL test = [self.identifier isEqual:@"test"];
     BOOL tlsRetry = test && self.tag == 1;
     BOOL retry = [self.identifier isEqual:@"retry"];
-    BOOL narrow = self.window.contentView.bounds.size.width <= 500;
+    BOOL footer = save || (test && !tlsRetry);
     NSColor *(^color)(int) = ^NSColor *(int rgb) {
         return [NSColor colorWithSRGBRed:(rgb>>16)/255.0 green:((rgb>>8)&255)/255.0 blue:(rgb&255)/255.0 alpha:1];
     };
-    [color(save ? 0xf0c040 : tlsRetry ? 0x232025 : test ? 0x121415 : 0x17181c) setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:save?5:0 yRadius:save?5:0] fill];
+    // Even the corners must cover the page. These are the composited
+    // backgrounds of the footer, TLS warning and opening banner.
+    [color(tlsRetry ? 0x231f24 : footer ? (save ? 0x16171c : 0x18181e) : 0x222329) setFill];
+    NSRectFill(self.bounds);
+    if (footer || retry) {
+        CGFloat radius = retry ? 7 : 8;
+        NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:radius yRadius:radius];
+        BOOL hover = save && [self mouse:[self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil]
+                                  inRect:self.bounds];
+        NSColor *top = color(save ? (hover ? 0xffe1a3 : 0xffda90) : retry ? 0x393a40 : 0x303136);
+        NSColor *bottom = color(save ? (hover ? 0xf8c46a : 0xf2b95b) : retry ? 0x303137 : 0x26272c);
+        NSGradient *fill = [[NSGradient alloc] initWithStartingColor:top endingColor:bottom];
+        [fill drawInBezierPath:path angle:self.isFlipped ? 90 : -90];
+        [NSGraphicsContext saveGraphicsState];
+        [path addClip];
+        [[NSColor.whiteColor colorWithAlphaComponent:save ? 0.6 : 0.086] setFill];
+        NSRectFill(NSMakeRect(0,self.isFlipped ? 0 : NSHeight(self.bounds)-1,NSWidth(self.bounds),1));
+        [NSGraphicsContext restoreGraphicsState];
+    }
     NSString *label = self.accessibilityLabel;
     NSDictionary *style = @{
-        NSFontAttributeName: [NSFont systemFontOfSize:narrow && !test && !save ? 11 : 12 weight:NSFontWeightMedium],
-        NSForegroundColorAttributeName: color(save ? 0x241900 : tlsRetry ? 0xf4f3f1 : test ? 0xe7eaee : retry ? 0xfcc748 : 0xa2a6b0)
+        NSFontAttributeName: self.labelFont,
+        NSKernAttributeName: @(-0.01 * self.labelFont.pointSize),
+        NSForegroundColorAttributeName: color(save ? 0x281c0b : tlsRetry || retry ? 0xf4f3f1 : test ? 0xf1f1f4 : 0xffd17d)
     };
     NSSize size = [label sizeWithAttributes:style];
     [label drawAtPoint:NSMakePoint(round(NSMidX(self.bounds)-size.width/2),
@@ -88,6 +110,8 @@
 @property NSMutableArray<NSNumber *> *choices;
 @property NSMutableDictionary<NSString *, NSButton *> *buttons;
 @property NSFont *mono;
+@property NSFont *footerFont;
+@property NSFont *actionFont;
 @property NSScrollView *output;
 @property id edit;
 @property id attempt;
@@ -338,6 +362,11 @@ static GKControls *controls;
             btn = [(native ? GKAction.class : NSButton.class) buttonWithTitle:@"" target:self action:@selector(press:)];
             btn.transparent = !native;
             btn.identifier = kind;
+            if ([kind isEqual:@"save"]) {
+                [btn addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+                    options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
+                    owner:btn userInfo:nil]];
+            }
             btn.tag = i;
             NSDictionary *labels = @{@"save":@"Save",@"test":@"Test connection",@"retry":@"Try again",
                 @"output":@"Show output",@"disconnect":@"Disconnect",@"choice":@"Command behavior",
@@ -352,6 +381,8 @@ static GKControls *controls;
         [unused removeObject:key];
         btn.enabled = ![item[@"disabled"] boolValue];
         if ([btn isKindOfClass:GKAction.class]) {
+            ((GKAction *)btn).labelFont = ([kind isEqual:@"test"] && !i) || [kind isEqual:@"save"]
+                ? self.footerFont : self.actionFont;
             if (rect.size.height < 16 || rect.size.width < btn.accessibilityLabel.length * 5) btn.enabled = NO;
             btn.needsDisplay = YES;
         }
@@ -369,7 +400,7 @@ static GKControls *controls;
 }
 @end
 
-void layout_controls(void *ptr,const void *bytes,size_t size,const void *font,size_t len,void (*invoke)(const void *,size_t)) {
+void layout_controls(void *ptr,const void *bytes,size_t size,const void *font,size_t len,const void *uiFont,size_t uiLen,void (*invoke)(const void *,size_t)) {
     @autoreleasepool {
         NSDictionary *form = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:bytes length:size] options:0 error:NULL];
         WKWebView *web = (__bridge WKWebView *)ptr;
@@ -390,6 +421,18 @@ void layout_controls(void *ptr,const void *bytes,size_t size,const void *font,si
                     CFRelease(descriptor);
                 }
                 if (!controls.mono) controls.mono = [NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightRegular];
+                NSData *ui = [NSData dataWithBytes:uiFont length:uiLen];
+                CTFontDescriptorRef face = CTFontManagerCreateFontDescriptorFromData((__bridge CFDataRef)ui);
+                NSFont *(^labelFont)(CGFloat) = ^NSFont *(CGFloat size) {
+                    if (!face) return [NSFont systemFontOfSize:size weight:NSFontWeightMedium];
+                    CTFontDescriptorRef medium = CTFontDescriptorCreateCopyWithVariation(face,(__bridge CFNumberRef)@('wght'),540);
+                    NSFont *result = CFBridgingRelease(CTFontCreateWithFontDescriptor(medium,size,NULL));
+                    CFRelease(medium);
+                    return result;
+                };
+                controls.footerFont = labelFont(12.5);
+                controls.actionFont = labelFont(12);
+                if (face) CFRelease(face);
                 [root addSubview:controls];
                 void (^clear)(NSNotification *) = ^(NSNotification *note) {
                     [controls.output removeFromSuperview];

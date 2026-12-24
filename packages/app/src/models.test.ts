@@ -121,6 +121,14 @@ const catalog: Catalog = {
   },
 };
 
+it("puts the recommended model first without changing the saved selection or catalog", () => {
+  const suggested = { ...cloud, name: "Another cloud", id: "other", recommended: true };
+  const available = [cloud, suggested];
+  const html = library({ ...catalog, available });
+  expect(html).toMatch(/Another cloud.*Recommended.*Example Remote.*In use/s);
+  expect(available[0]).toBe(cloud);
+});
+
 it("keeps OpenAI Decisions out of the keyboard path and an empty local list readable", () => {
   const list = library({ ...catalog, available: [cloud] });
   expect(list).toContain('<div class="bunch">Unavailable</div>');

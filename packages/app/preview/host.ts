@@ -17,6 +17,7 @@ import {
   SQL,
   scenario,
   TABLES,
+  tableMarks,
   voidDuplicates,
 } from "./fixtures";
 
@@ -393,7 +394,7 @@ function shell(body: Body): unknown {
     case "permissions": {
       const input = body.input as { kind: string };
       if (input.kind === "get")
-        return { revision: null, marks: [], hasMemory: false, tables: TABLES };
+        return { revision: null, marks: tableMarks, hasMemory: false, tables: TABLES };
       if (input.kind === "count") return TABLES.length;
       if (input.kind === "pending") return suggestions;
       if (input.kind === "rules" || input.kind === "correct") return { revision: "r", marks: [] };
@@ -430,7 +431,7 @@ function shell(body: Body): unknown {
         const payload = JSON.stringify({
           ...body,
           editId: body.editId ?? null,
-          choices: [],
+          choices: Array.from({ length: scenario.commands }, () => false),
           valid: true,
           menu: -1,
         });
