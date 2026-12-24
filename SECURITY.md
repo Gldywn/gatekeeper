@@ -137,7 +137,9 @@ the request pending and prevents automatic dispatch on that request.
 
 The app stores the model key in its Keychain vault. Saving the first key
 does not activate the model. Only selecting the model lets the private
-service send reads for evaluation. The connection test requests model metadata only.
+service send reads for evaluation. The connection test never sends a proposed read.
+It asks Google for model metadata. It sends TypeSafe the masked form of `SELECT 1`
+with the same five questions as a read.
 The selected model checks reads across connections, even when Auto mode is
 off. A cloud provider receives SQL structure and identifiers, including
 aliases, routine names and unknown names. Identifiers themselves can be
@@ -271,6 +273,7 @@ The app makes the following outbound requests.
 | Destination | When |
 | --- | --- |
 | The configured database server | Connection tests, schema and catalog reads, and approved queries. Before connecting commands you configure can also open their own connections. |
+| `api.typesafe.ai` | Testing a TypeSafe key or evaluating reads with TypeSafe Jev selected, as described above. |
 | `generativelanguage.googleapis.com` | Testing a Gemini key or evaluating reads with Gemini Decision selected, as described above. |
 | Hugging Face and GitHub Releases | Explicit downloads of local models and helpers, including the redirects listed above. |
 | This repository's GitHub Releases | Update checks and installation. The app can also open the repository, releases page and usage instructions in your browser on request. |

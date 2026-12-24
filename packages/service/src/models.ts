@@ -4,6 +4,7 @@ import {
   type Adapter,
   concerns,
   concernsFor,
+  type DecisionModel,
   type Evaluation,
   evaluate,
   policy,
@@ -56,6 +57,14 @@ function configured({ model, key }: z.infer<typeof credentials>) {
 const REVIEW_MS = 30_000;
 // The host gives up on a load after the same time.
 const LOAD_MS = 60_000;
+const TEST_MS = 6000;
+
+// Only a decision proves that the key reaches this model version. A provider's
+// list can leave out a version that still answers.
+async function decides(model: DecisionModel, signal: AbortSignal) {
+  const result = await evaluate(model, postgresInput("SELECT 1"), Date.now() + TEST_MS, signal);
+  return result.status === "complete";
+}
 
 type Check = {
   profileId: string;
@@ -116,12 +125,11 @@ export class ModelReviews {
         const adapter = configured(input);
         if (!adapter?.credential) return null;
         const model = adapter.connect(input.key);
-        if (!model.check) return null;
         this.probe?.controller.abort();
         const test = { token: randomUUID(), controller: new AbortController() };
         this.probe = test;
-        void model
-          .check(AbortSignal.any([test.controller.signal, AbortSignal.timeout(6000)]))
+        const limit = AbortSignal.any([test.controller.signal, AbortSignal.timeout(TEST_MS)]);
+        void (model.check?.(limit) ?? decides(model, limit))
           .catch(() => false)
           .then((connected) => {
             if (this.probe === test) this.probe.connected = connected;

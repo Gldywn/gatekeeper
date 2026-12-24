@@ -63,7 +63,9 @@ const server = createServer(async (req, res) => {
   res.writeHead(status);
   if (!hang) res.end(req.method === "GET" ? metadata : content);
 });
-let metadata = JSON.stringify({ models: [{ name: jevId }] });
+// TypeSafe lists only its aliases. The pinned version answers without being listed.
+const aliases = JSON.stringify({ models: [{ name: "jev-latest" }, { name: "jev-preview" }] });
+let metadata = aliases;
 let content = JSON.stringify(reply);
 let status = 200;
 let hang = false;
@@ -85,7 +87,7 @@ afterEach(async () => {
   server.closeAllConnections();
   if (server.listening) await new Promise<void>((done) => server.close(() => done()));
   requests.length = 0;
-  metadata = JSON.stringify({ models: [{ name: jevId }] });
+  metadata = aliases;
   content = JSON.stringify(reply);
   status = 200;
   hang = false;
@@ -95,7 +97,7 @@ const sample = () =>
 const deadline = () => Date.now() + 5000;
 const signal = () => new AbortController().signal;
 
-it("tests account metadata without SQL, ignores superseded tests and requires the pinned model", async () => {
+it("tests a key with one fixed decision, ignores superseded tests and requires the pinned model", async () => {
   await local();
   const checks = new ModelReviews();
   expect(checks.settings({ kind: "list" })).toEqual({
@@ -137,19 +139,32 @@ it("tests account metadata without SQL, ignores superseded tests and requires th
   const settings = { kind: "test", model: jevId, key } as const;
   expect(checks.settings({ ...settings, model: "unknown" })).toBeNull();
   expect(requests).toHaveLength(0);
-  metadata = JSON.stringify({ models: [{ name: "other" }] });
+  content = JSON.stringify({ ...reply, model: "other" });
   const first = checks.settings(settings) as { token: string };
-  const status = (token: string) => checks.settings({ kind: "status", token });
-  await vi.waitFor(() => expect(status(first.token)).toEqual({ connected: false }));
-  metadata = JSON.stringify({ models: [{ name: jevId }] });
+  const result = (token: string) => checks.settings({ kind: "status", token });
+  await vi.waitFor(() => expect(result(first.token)).toEqual({ connected: false }));
+  // The highest scores flag every concern. They still prove that the key works.
+  content = JSON.stringify(reply).replaceAll("0.1", "1");
   const second = checks.settings(settings) as { token: string };
-  expect(status(first.token)).toBeNull();
-  await vi.waitFor(() => expect(status(second.token)).toEqual({ connected: true }));
+  expect(result(first.token)).toBeNull();
+  await vi.waitFor(() => expect(result(second.token)).toEqual({ connected: true }));
+  for (status of [302, 400, 401, 422, 429, 500]) {
+    const { token } = checks.settings(settings) as { token: string };
+    await vi.waitFor(() => expect(result(token)).toEqual({ connected: false }));
+  }
+  const last = checks.settings(settings) as { token: string };
   checks.clear();
-  expect(status(second.token)).toBeNull();
-  expect(requests).toEqual(
-    Array(2).fill({ method: "GET", url: "/v1/models", body: "", authorized: true }),
-  );
+  expect(result(last.token)).toBeNull();
+  for (const { method, url, body, authorized } of requests) {
+    expect({ method, url, authorized }).toEqual({
+      method: "POST",
+      url: "/v1/systemone",
+      authorized: true,
+    });
+    const sent = JSON.parse(body);
+    expect(sent).toMatchObject({ model: jevId, state: { sql: "SELECT $1" } });
+    expect(Object.keys(sent.questions)).toEqual(concerns);
+  }
 });
 
 it.each([jevId, geminiId])(
@@ -344,16 +359,14 @@ it("withdraws a manual evaluation independently of Auto mode on the same connect
   expect(() => checks.automatic("auto", row.sql)).toThrow();
 });
 
-it("sends the five named questions with only the sanitized SQL, and tests metadata separately", async () => {
+it("sends the five named questions with only the sanitized SQL", async () => {
   const model = await local();
-  expect(await model.check(signal())).toBe(true);
   const evaluation = await evaluate(model, sample(), deadline(), signal());
   expect(evaluation).toEqual({ status: "complete", model: jevId, policy, scores });
   expect(requests).toEqual([
-    { method: "GET", url: "/v1/models", body: "", authorized: true },
     { method: "POST", url: "/v1/systemone", body: expect.any(String), authorized: true },
   ]);
-  const wire = JSON.parse(requests[1].body);
+  const wire = JSON.parse(requests[0].body);
   expect(wire).toEqual({
     model: jevId,
     state: { sql: "SELECT count ( * ) FROM public . account WHERE email = $1" },
@@ -367,7 +380,7 @@ it("sends the five named questions with only the sanitized SQL, and tests metada
     expect(wire.questions[id].instructions).toContain("Placeholders alone are not missing context");
   }
   expect(wire.questions.action_danger.instructions).toContain("arbitrarily large");
-  expect(requests[1].body).not.toContain("marker");
+  expect(requests[0].body).not.toContain("marker");
   expect(concernsFor(evaluation, jevId, thresholds)).toEqual([]);
   expect(concernsFor(evaluation, jevId, scores)).toEqual(concerns);
   expect(concernsFor(evaluation, jevId, { ...thresholds, personal_disclosure: NaN })).toBeNull();
@@ -400,7 +413,6 @@ it("rejects malformed, stale, refused, duplicate and partial answers without lea
     });
   }
   for (status of [302, 401, 429, 500]) {
-    expect(await model.check(signal())).toBe(false);
     expect((await evaluate(model, sample(), deadline(), signal())).status).toBe("unavailable");
   }
   expect(requests.some((r) => r.url === "/redirect")).toBe(false);
