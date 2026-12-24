@@ -9,6 +9,7 @@ import { identity } from "./rail";
 import { revealTogether } from "./readiness";
 
 type Session = {
+  sessionId: string;
   label: string | null;
   version: string | null;
   active: number;
@@ -68,10 +69,10 @@ export function detail(agent: Agent, profiles: Profile[]) {
         `<div class="grantrow lined">${identity(p)}<button type="button" class="plain danger" data-withdraw="${i}">Revoke</button></div>`,
     )
     .join("");
-  const sessions = agent.sessions
+  const sessions = namedSessions(agent)
     .map(
       (s) =>
-        `<div class="lined"><b>${escapeName(s.label || agent.name)}</b>${status(s.active)}</div>`,
+        `<div class="lined">${agentBadge(agent.client, agent.name)}<b>${escapeName(s.name)}</b>${status(s.active)}</div>`,
     )
     .join("");
   return `<section class="sheet flow access" aria-labelledby="heading">${heading("Agent access", { back: "Agents" })}
@@ -207,6 +208,15 @@ export function accesses(
   }).catch(close);
 }
 
+export function namedSessions(agent: Agent) {
+  const names = agent.sessions.map((s) => s.label?.trim() || agent.name);
+  return agent.sessions.map((session, i) => {
+    const name = names[i];
+    const duplicate = names.indexOf(name) !== names.lastIndexOf(name);
+    return { ...session, name: duplicate ? `#${i + 1} ${name}` : name };
+  });
+}
+
 export function activeSessions(
   agent: Agent,
   profile?: Pick<Profile, "profileId" | "destinationRevision">,
@@ -216,20 +226,16 @@ export function activeSessions(
     (g) =>
       g.profileId === profile.profileId && g.destinationRevision === profile.destinationRevision,
   );
-  return grant ? agent.sessions.filter((s) => s.targets?.includes(grant.generation)) : [];
+  return grant ? namedSessions(agent).filter((s) => s.targets?.includes(grant.generation)) : [];
 }
 
 export function sessionEntries(
   agent: Agent,
   profile?: Pick<Profile, "profileId" | "destinationRevision">,
 ) {
-  const sessions = activeSessions(agent, profile);
-  const names = sessions.map((s) => s.label?.trim() || agent.name);
-  return sessions.map((s, i) => {
-    const name = names[i];
-    const duplicate = names.indexOf(name) !== names.lastIndexOf(name);
-    const label = sessions.length === 1 ? agent.name : duplicate ? `#${i + 1} ${name}` : name;
-    return `<span class="agent-chip" data-harness="${escapeName(agent.client)}" title="${escapeName(agent.name)}${s.label ? `&#10;${escapeName(s.label)}` : ""}">${agentBadge(agent.client)}<span class="ac-name">${escapeName(label)}</span>${status(s.active, "ac-meta")}</span>`;
+  return activeSessions(agent, profile).map((s) => {
+    const name = escapeName(s.name);
+    return `<span class="agent-chip" data-harness="${escapeName(agent.client)}" title="${escapeName(agent.name)}&#10;${name}">${agentBadge(agent.client, agent.name)}<span class="ac-name">${name}</span>${status(s.active, "ac-meta")}</span>`;
   });
 }
 

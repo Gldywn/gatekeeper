@@ -101,6 +101,9 @@ describe("render/activity", () => {
 
   it("shows no count or export in the session head", () => {
     const html = activityGroupHtml("s1", [approved], null, "postgresql");
+    expect(html).toContain('aria-label="gatekeeper" title="gatekeeper"');
+    expect(html).toContain('class="act-sess-name" title="audit review">audit review</span>');
+    expect(html).not.toContain(">gatekeeper</span>");
     expect(html).not.toContain('class="act-sess-n"');
     expect(html).not.toContain("data-flyout-trigger");
   });

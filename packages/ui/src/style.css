@@ -1414,7 +1414,7 @@ body {
   border-radius: 3px;
 }
 
-/* Session group: a one-line head (agent, session task) over its rows, as a full-width band one
+/* Session group: a one-line head over its rows, as a full-width band one
    tone darker than the list, so it never reads as hover or selection (both lighten). */
 .act-group-head {
   display: flex;
@@ -1428,15 +1428,13 @@ body {
   margin-top: 6px;
 }
 .act-sess-name {
-  flex: none;
   font-size: 12px;
   font-weight: 600;
   color: var(--muted);
 }
-.act-sess-title {
-  flex: 1 1 auto;
-  font-size: 11.5px;
-  color: var(--muted);
+.act-sess-name,
+.ix-who,
+.pd-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2546,9 +2544,6 @@ code.tool {
   height: 12px;
   color: inherit;
 }
-.ix-who {
-  flex: none;
-}
 /* A pending row's end: the class icon, then the clock that ticks on its own. */
 .ix-end {
   display: inline-flex;
@@ -2669,19 +2664,9 @@ code.tool {
   height: 17px;
 }
 .pd-name {
-  flex: none;
   font-size: 14px;
   font-weight: 650;
   letter-spacing: -0.01em;
-}
-.pd-task {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12.5px;
-  color: var(--faint);
-  letter-spacing: -0.012em;
 }
 
 /* The decided request, result first: the status and who decided, the receipt and its rows, a

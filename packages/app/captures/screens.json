@@ -1,4 +1,31 @@
 {
+  "session-queue": [
+    "agents=1&sessions=3&history=3",
+    "see .pend .ix-who[title='Quarterly revenue']",
+    "see .done .ix-who[title='Invoice review']"
+  ],
+  "session-single": [
+    "agents=1&view=pending",
+    "see #queue .pd-name[title='Quarterly revenue']",
+    "see .agent-chip .harness-badge[aria-label='Claude Code']"
+  ],
+  "session-audit": ["agents=1&sessions=3&view=audit", "see .act-sess-name[title='Invoice review']"],
+  "session-access": [
+    "open=agents&sessions=2",
+    "click [data-agent]",
+    "see .access .lined .harness-badge"
+  ],
+  "session-none": [
+    "agents=1&sessions=2&labels=none&queue=2&history=0",
+    "see .pend .ix-who[title='#1 Claude Code']"
+  ],
+  "session-same": [
+    "agents=1&sessions=2&labels=same&queue=2&history=0",
+    "see .pend .ix-who[title='#2 Quarterly revenue']"
+  ],
+  "session-long": ["view=pending&longNames", "see #queue .pd-who"],
+  "session-long-audit": ["view=audit&longNames", "see .act-group-head"],
+  "session-long-result": ["view=recent&longNames&changes=error", "see #detail .pd-name[title]"],
   "app-settings": ["", "click .app-settings", "see .servicebox"],
   "app-settings-return": [
     "",

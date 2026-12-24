@@ -194,7 +194,7 @@ again. No command, output or driver credential crosses the service channel.
 | `mode` | Destination, `mode` (`read`, `write` or `destructive`) and optional `expected` generation | `mode` and a new `generation`, or `null` on a stale generation, an unknown profile or a raise on a protected one |
 | `dismissSchema` | Destination | `{}` after dismissal, `null` for a stale destination |
 | `setProfiles` | `profiles` (full replacement) | `{}` |
-| `roster` | None | `sessions` with registration ID, version, label, active and seen timestamps, plus `drafts` and per-profile `modes` with `generation` and schema suggestion `offer` |
+| `roster` | None | `sessions` with registration ID, session ID, version, label, active and seen timestamps, plus `drafts` and per-profile `modes` with `generation` and schema suggestion `offer` |
 | `feedback` | `input.action` of `list` (optional `after`), `get`, `save` or `discard` by draft ID | `page` of summaries and `more`, one draft, or `{}` after a change |
 | `grants` | Optional `after` | `grants` with registration, profile, revision, generation and flags, optional `next` |
 | `decide` | `generation`, `decision` (`allow`, `decline` or `withdraw`) | `{}` |
@@ -204,7 +204,7 @@ again. No command, output or driver credential crosses the service channel.
 | `collected` | Destination, `batch` and `result` | `{}` or `null` for a stale batch |
 | `maintain` | Up to 256 request, lease and attempt IDs, optional `reviews` | Deadlines in order, `null` for each lost lease, or `deadlines` and `reviews` when requested |
 | `review` | Bound `action` | Evaluation status, reservation (including `routineCheck` and fresh `marks` for automatic reads), dispatch deadline, acknowledgment or `null` |
-| `history` | `profileId`, `destinationRevision`, optional `before` cursor | `page`, `more` |
+| `history` | `profileId`, `destinationRevision`, optional `before` cursor | `page`, `more`, and `held` with current session labels for claimed requests on the first page |
 | `audit` | Destination and `input.kind` of `days`, `count`, `file`, `next` or `stop` | Day summaries, totals, a file chunk, completion or `null` |
 | `archive` | `profileId`, `destinationRevision`, `requestId` | Base64 sealed rows or database message, or `null` |
 

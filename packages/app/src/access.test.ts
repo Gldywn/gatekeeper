@@ -69,31 +69,63 @@ const agent: Agent = {
 };
 it("counts a session only against the grant it used", () => {
   const profile = { profileId: "p", destinationRevision: "active" };
-  const session = { label: null, active: 1, seen: 1, version: null };
+  const session = { sessionId: "s1", label: null, active: 1, seen: 1, version: null };
   const current = {
     ...agent,
     allowed: [{ ...profile, generation: "current" }],
     sessions: [
       { ...session, targets: ["old"] },
-      { ...session, targets: ["current"] },
+      { ...session, sessionId: "s2", targets: ["current"] },
     ],
   };
   expect(activeSessions(current, profile)).toHaveLength(1);
   expect(activeSessions(current, { ...profile, destinationRevision: "new" })).toHaveLength(0);
   expect(activeSessions(current)).toHaveLength(0);
 });
+it("names a single session and numbers unnamed sessions just like duplicate labels", () => {
+  const profile = { profileId: "p", destinationRevision: "r" };
+  const now = Date.now();
+  const session = {
+    sessionId: "s1",
+    label: 'a<"\u200b',
+    active: now,
+    seen: now,
+    version: null,
+    targets: ["g"],
+  };
+  const current = { ...agent, allowed: [{ ...profile, generation: "g" }], sessions: [session] };
+  for (const html of [sessionEntries(current, profile)[0], detail(current, [])]) {
+    expect(html).toContain('aria-label="Codex CLI 2" title="Codex CLI 2"');
+    expect(html).toContain(">a&lt;&quot;[U+200B]<");
+    expect(html).not.toContain("\u200b");
+  }
+  const unnamed = {
+    ...current,
+    sessions: ["s1", "s2"].map((sessionId) => ({ ...session, sessionId, label: null })),
+  };
+  expect(sessionEntries(unnamed, profile)[0]).toContain(">#1 Codex CLI 2<");
+  expect(detail(unnamed, [])).toContain(">#2 Codex CLI 2<");
+});
+
 it("keeps separate session names and idle times for one grant", () => {
   const profile = { profileId: "p", destinationRevision: "r" };
   const now = Date.now();
-  const live = { label: "<task>", active: now, seen: now, version: null, targets: ["g"] };
+  const live = {
+    sessionId: "s1",
+    label: "<task>",
+    active: now,
+    seen: now,
+    version: null,
+    targets: ["g"],
+  };
   const rows = sessionEntries(
     {
       ...agent,
       allowed: [{ ...profile, generation: "g" }],
       sessions: [
         live,
-        { ...live, active: now - 7 * 60000 },
-        { ...live, label: "Other", targets: ["old"] },
+        { ...live, sessionId: "s2", active: now - 7 * 60000 },
+        { ...live, sessionId: "s3", label: "Other", targets: ["old"] },
       ],
     },
     profile,
@@ -123,8 +155,8 @@ it("escapes untrusted session text and preserves unknown clients and idle labels
       ...agent,
       client: "report-bot",
       sessions: [
-        { label: "<b>Work", active: now, seen: now, version: "<script>" },
-        { label: "Other", active: now - 480000, seen: now, version: null },
+        { sessionId: "s1", label: "<b>Work", active: now, seen: now, version: "<script>" },
+        { sessionId: "s2", label: "Other", active: now - 480000, seen: now, version: null },
       ],
     },
     [],

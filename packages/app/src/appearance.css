@@ -2060,6 +2060,17 @@ code.name strong {
   border: 0;
   background: none;
 }
+.access .lined .harness-badge {
+  width: 15px;
+  height: 15px;
+  color: #a0cdfc;
+  background: none;
+  box-shadow: none;
+}
+.access .lined .harness-badge svg {
+  width: 100%;
+  height: 100%;
+}
 .access .lined .activity {
   margin-left: auto;
   flex-shrink: 0;

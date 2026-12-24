@@ -1,8 +1,9 @@
 import type { AccessMode } from "@gatekeeper/shared";
 import type { RiskClass } from "../../sql/src/risk";
+import { visibleControls } from "../../sql/src/sanitize";
 import { recordedSensitivity } from "../../sql/src/schema";
-import { capitalize, clock, escapeHtml } from "../../ui/src/html";
-import { agentBadge, checkIcon, historyIcon, terminalIcon, xCircleIcon } from "../../ui/src/icons";
+import { clock } from "../../ui/src/html";
+import { checkIcon, historyIcon, terminalIcon, xCircleIcon } from "../../ui/src/icons";
 import { overflowCue, SCROLL_NOTE } from "../../ui/src/overflow-cue";
 import { detailHtml } from "../../ui/src/render/detail";
 import {
@@ -12,6 +13,7 @@ import {
   paneEmptyHtml,
   queueRowHtml,
   recentRowHtml,
+  sessionHtml,
 } from "../../ui/src/render/inbox";
 import {
   AUTO_EVALUATING,
@@ -22,6 +24,7 @@ import {
   verdictGate,
 } from "../../ui/src/render/queue";
 import type { Card, HistItem } from "../../ui/src/types";
+import type { Roster } from "./access";
 import { setText } from "./appearance";
 import { assessment, type TableFacts } from "./assessment";
 import { openExport } from "./audit-export";
@@ -397,8 +400,15 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       setText(badge.querySelector(".n"), String(pending));
     }
     const key = JSON.stringify([
-      rows.map((r) => [r.reference, r.startedAt, r.waiting, checks.visible(r) && r.judging?.name]),
-      history.map((h) => h.id),
+      rows.map((r) => [
+        r.reference,
+        r.session?.sessionLabel,
+        r.startedAt,
+        r.waiting,
+        checks.visible(r) && r.judging?.name,
+      ]),
+      history.map((h) => [h.id, h.session?.sessionLabel]),
+      [...trail.names],
       trail.unavailable(),
       trail.empty(),
       selected,
@@ -506,6 +516,14 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       else if (item && entry) void showResult(item, entry);
       keep?.restore();
     }
+    // A rename must not replace the draft, SQL selection or result grid.
+    const name = pane.querySelector<HTMLElement>(".pd-name");
+    const label = (row ?? item)?.session?.sessionLabel?.trim();
+    if (name && label) {
+      const text = visibleControls(label);
+      setText(name, text);
+      if (name.title !== text) name.title = text;
+    }
     if (row && (redraw || finding !== modelHtml)) {
       // The verdict must not replace the SQL selection, a draft or the focused action.
       const card = find("#queue .card");
@@ -579,8 +597,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     const card = proposal(row);
     if (failed === row.reference) card.notRun = true;
     Object.assign(card, assessment(card.sql, row.facts));
-    const who = card.session;
-    queue.innerHTML = `<div class="pd-who">${agentBadge(who?.harness ?? null)}<span class="pd-name">${escapeHtml(who?.project ?? card.sessionId)}</span><span class="pd-task">${escapeHtml(capitalize(who?.sessionLabel ?? ""))}</span></div>${reviewCard(card, row, protection)}`;
+    queue.innerHTML = `<div class="pd-who">${sessionHtml(card.session, card.sessionId, "pd-name")}</div>${reviewCard(card, row, protection)}`;
     find("#queue .pd-who").append(close);
     const note = find(".cs-auto");
     const legend = find(".cs-legend");
@@ -854,8 +871,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       paint();
       refresh();
     },
-    async update(snapshot: Snapshot) {
-      const recent = await trail.refresh();
+    async update(snapshot: Snapshot & Roster) {
+      const recent = await trail.refresh(snapshot.agents);
       if (!live || !panel.isConnected) return;
       const current = rows.find((r) => r.id === selected);
       forgetClosed(new Set(snapshot.reviews.map((row) => row.reference)));
@@ -864,7 +881,9 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           profile,
           snapshot.modes?.find((mode) => mode.profileId === profile.profileId),
         )?.text ?? false;
-      rows = localReviews(snapshot.reviews, profile);
+      rows = localReviews(snapshot.reviews, profile).map((row) =>
+        row.session ? { ...row, session: trail.display(row.session) } : row,
+      );
       if (rows.length && !ticker) ticker = setInterval(tick, 1000);
       if (!rows.length && ticker) {
         clearInterval(ticker);

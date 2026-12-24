@@ -1,9 +1,9 @@
 import { textSchema } from "../../../sql/src/output";
-import { capitalize, clockTime, dayKey, dayLabel, escapeHtml } from "../html";
-import { agentBadge, alertTriangleIcon, chevronDown } from "../icons";
+import { clockTime, dayKey, dayLabel, escapeHtml, escapeName } from "../html";
+import { alertTriangleIcon, chevronDown } from "../icons";
 import type { ActivityEntry } from "../types";
 import { entryFlags } from "./activity-export";
-import { auditItem, doneRowHtml } from "./inbox";
+import { auditItem, doneRowHtml, sessionHtml } from "./inbox";
 
 // The days of one feed, newest first: the current month's days stand on their own, and every
 // earlier day goes under its month, which arrives folded.
@@ -168,17 +168,10 @@ export function activityGroupHtml(
   selected: string | null,
   databaseType: string,
 ): string {
-  const first = entries[0];
-  const harness = first.harness?.trim() || null;
-  const name = first.project?.trim() || harness || shortSession(sessionId);
-  const title = first.sessionLabel?.trim();
-  const titleText = title ? escapeHtml(capitalize(title)) : "";
   return `
         <section class="act-group">
-          <div class="act-group-head" title="${escapeHtml(sessionId)}">
-            ${agentBadge(harness)}
-            <span class="act-sess-name">${escapeHtml(name)}</span>
-            ${title ? `<span class="act-sess-title" title="${titleText}">${titleText}</span>` : ""}
+          <div class="act-group-head" title="${escapeName(sessionId)}">
+            ${sessionHtml(entries[0], shortSession(sessionId), "act-sess-name")}
           </div>
           <div class="act-entries">${entries.map((e) => activityEntryHtml(e, selected === e.id, databaseType)).join("")}</div>
         </section>`;

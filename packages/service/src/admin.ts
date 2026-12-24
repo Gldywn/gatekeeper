@@ -399,7 +399,17 @@ export async function serveAdmin(
       case "history": {
         if (!hasProfile.get(input.profileId, input.destinationRevision)) return null;
         const entries = listActivity(ctx, input, 21, input.before);
-        let remaining = 1024 * 1024 - 256;
+        // A claimed card can outlive its relay. The roster then loses the session,
+        // and the host still has the label from when it claimed the card.
+        const held = input.before
+          ? []
+          : ctx.db
+              .prepare(`SELECT DISTINCT r.session_id AS sessionId, s.session_label AS label
+          FROM requests r JOIN sessions s USING(session_id)
+          WHERE r.profile_id=? AND r.destination_revision=? AND r.released=1
+          AND r.state IN ('leased','executing') AND s.session_label IS NOT NULL`)
+              .all(input.profileId, input.destinationRevision);
+        let remaining = MAX_INPUT - 256 - Buffer.byteLength(JSON.stringify(held));
         const page = [];
         for (const entry of entries.slice(0, 20)) {
           const meta = ctx.db
@@ -420,7 +430,7 @@ export async function serveAdmin(
           if (remaining < 0) break;
           page.push(item);
         }
-        return { page, more: entries.length > page.length };
+        return { page, more: entries.length > page.length, held };
       }
       case "maintain": {
         const deadlines = host.update(() => maintainLeases(ctx, host.reviewer, input.leases));
@@ -477,7 +487,7 @@ export async function serveAdmin(
             WHERE t.session_id=? AND g.registration_id=? AND g.allowed`)
               .pluck()
               .all(session_id, registrationId);
-            return [{ registrationId, ...row, targets }];
+            return [{ registrationId, sessionId: session_id, ...row, targets }];
           }),
         };
       }

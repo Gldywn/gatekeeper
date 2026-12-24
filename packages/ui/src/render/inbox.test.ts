@@ -129,6 +129,36 @@ describe("auditItem", () => {
 });
 
 describe("queueRowHtml", () => {
+  it("uses the registered name instead of the icon's vendor title", () => {
+    const html = queueRowHtml(
+      card({ session: entry({ project: "Claude Code 2" }) }),
+      "read",
+      false,
+      T,
+    );
+    expect(html).toContain('aria-label="Claude Code 2" title="Claude Code 2"');
+    expect(html).not.toContain("<title>");
+  });
+
+  it("shows the same safe session label before and after a decision", () => {
+    const session = entry({
+      project: 'Other "2"',
+      harness: "other",
+      sessionLabel: '  fix <draft>\u202e & "retry"  ',
+    });
+    for (const html of [
+      queueRowHtml(card({ session }), "read", false, T),
+      recentRowHtml(auditItem(session, null), false),
+    ]) {
+      expect(html).toContain(
+        'role="img" aria-label="Other &quot;2&quot;" title="Other &quot;2&quot;"',
+      );
+      const name = "fix &lt;draft&gt;[U+202E] &amp; &quot;retry&quot;";
+      expect(html).toContain(`class="ix-who" title="${name}">${name}</span>`);
+      expect(html).not.toContain("\u202e");
+    }
+  });
+
   it("shows a ready proposal's lease, amber once it runs low", () => {
     expect(queueRowHtml(card({}), "read", false, T)).toContain(
       '<span class="ix-side" data-lease>1:30</span>',
@@ -209,7 +239,7 @@ describe("recentRowHtml", () => {
       false,
       "postgresql",
     );
-    expect(html).toContain('<span class="ix-who">billing</span>');
+    expect(html).toContain('<span class="ix-who" title="billing">billing</span>');
     expect(html).toContain('<span class="ix-fact">2 affected</span>');
     expect(html).toContain('<span class="act-flag pii">PII</span>');
     expect(html).toContain('<span class="act-flag client">Client</span>');

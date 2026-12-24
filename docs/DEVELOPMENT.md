@@ -81,6 +81,7 @@ The homepage runs `story=invoices`, so changes to its fixtures affect the public
 starts no service, opens no socket and reads no Keychain item, so an agent can screenshot and
 drive a screen without building the app. URL parameters set the scenario: `profiles` (0 to 3,
 0 opens the first connection screen), `queue` and `agents` for the selected connection,
+`sessions` per agent, `labels=same` for duplicate names or `labels=none` for missing names,
 `history` for its decided reads, `running=1` for a read already running, `delay` for how long an
 approved read runs, `auto=1` for Auto mode, `service` for the service state (`stopped`,
 `permission`, `busy`...) and `open` for a menu command sent once the window is up (`settings`,

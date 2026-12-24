@@ -2,7 +2,9 @@ import { expect, it, vi } from "vitest";
 import { registerEngines } from "../../sql/src/engine";
 import { pgEngine } from "../../sql/src/pg/engine";
 import { loadPgParser } from "../../sql/src/pg/parse";
+import { agents, history, profiles, session } from "../preview/fixtures";
 import { assessment } from "./assessment";
+import { historyList } from "./history";
 import { type ConnectionMode, connectionMark, nextCheck } from "./modes";
 import { positional } from "./result-row";
 import { formatted } from "./results";
@@ -297,6 +299,45 @@ it("always flags personal and client columns independently of the load estimate"
   expect(second.schema).toMatchObject({ pii: ["email"], client: ["company"] });
   expect(second.loadResult.heavy).toBe(false);
   expect(assessment(sql, null).schema?.complete).toBe(false);
+});
+
+it("keeps the same live name on a claim, its decisions and older pages after disconnect", async () => {
+  const list = profiles();
+  const [agent] = agents(list);
+  const claim = session(0);
+  const [first, second] = history(list);
+  const older = { ...first, id: "older" };
+  const invoke = vi
+    .fn()
+    .mockResolvedValueOnce({ page: [second, older], more: false })
+    .mockResolvedValueOnce({ page: [second], more: true })
+    .mockResolvedValueOnce({
+      page: [second],
+      more: true,
+      held: [{ sessionId: claim.sessionId, label: "Renamed" }],
+    })
+    .mockResolvedValueOnce({ page: [second], more: true });
+  vi.stubGlobal("window", { __TAURI__: { core: { invoke } } });
+  try {
+    const trail = historyList(
+      new EventTarget() as HTMLElement,
+      { ...list[0], settings: { ...list[0].settings, recentlyResolved: 1 } },
+      () => "",
+    );
+    const current = { ...agent.sessions[0], label: "Renamed" };
+    expect(claim.project).toBe("Claude Code");
+    await trail.refresh([agent]);
+    expect(trail.find("older")?.sessionLabel).toBe(claim.sessionLabel);
+    await trail.refresh([{ ...agent, sessions: [current, { ...current, sessionId: "another" }] }]);
+    expect(trail.display(claim).sessionLabel).toBe("#1 Renamed");
+    expect(trail.find("older")?.sessionLabel).toBe("#1 Renamed");
+    await trail.refresh([]);
+    expect(trail.display(claim).sessionLabel).toBe("Renamed");
+    await trail.refresh([]);
+    expect(trail.find("older")?.sessionLabel).toBe("Renamed");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("keeps the active profile and revision separate", () => {
