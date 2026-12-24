@@ -182,7 +182,6 @@ const localData = "All data stays on this Mac.";
 const info = glyph("M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v5m0-9h.01");
 const privacy = (title: string, text: string) =>
   `<p class="privacy">${info}<span><b>${title}</b>${text}</span></p>`;
-const connectionFailed = "Connection failed";
 const mark = (icon: string, kind: string) =>
   `<span class="model-mark ${kind}" aria-hidden="true">${icon}</span>`;
 const description = (id: string) => Object.values(clouds).find((item) => item.id === id);
@@ -236,8 +235,8 @@ export function library(catalog: Catalog) {
   return `<section class="sheet flow library" aria-labelledby="heading">${heading("Settings")}
  <div class="flowbody">${tabs("models", !!catalog.policy)}
  ${foreword("The decision model checks <strong>every read</strong> for personal and client data. When <strong>Auto mode</strong> is on, it also decides which reads can run without your approval.", shieldCheckIcon)}
- <section><h2>${cloud}Cloud</h2>${privacy("Cloud models run on the provider’s servers.", cloudData)}<div class="bunch">${entries("cloud") || "Unavailable"}${soon(openaiIcon, "openai", "OpenAI Decisions")}</div></section>
- <section><h2>${mac}Local</h2>${privacy("Local models run on this Mac.", localData)}<div class="bunch">${entries("local") || "Unavailable"}</div></section>
+ <section><h2>${cloud}Cloud</h2><p class="kind">Cloud models run on the provider’s servers. ${cloudData}</p><div class="bunch">${entries("cloud") || "Unavailable"}${soon(openaiIcon, "openai", "OpenAI Decisions")}</div></section>
+ <section><h2>${mac}Local</h2><p class="kind">Local models run on this Mac. ${localData}</p><div class="bunch">${entries("local") || "Unavailable"}</div></section>
  </div></section>`;
 }
 
@@ -293,7 +292,7 @@ export function fields(catalog: Catalog, model: Model, edit?: Edit) {
  <div class="titles"><label for="model-key"><b>${saved?.hasKey ? "New API key" : "API key"}</b></label>${link}</div>
  <div class="field"><input id="model-key" class="confirm-input" type="password" maxlength="4096" autocomplete="off" placeholder="Paste your API key" aria-describedby="key-error key-storage"></div>
  <p role="alert" id="key-error"></p>${failure}
- <div class="actions"><p id="key-storage">${rowIcons[3]}API keys are saved in macOS Keychain.</p>${saved?.hasKey ? buttons : ""}<span role="status"></span><button class="btn approve write test" hidden>Test and save key</button></div></div>
+ <div class="actions"><span class="set-note" id="key-storage">API keys are saved in macOS Keychain.</span>${saved?.hasKey ? buttons : ""}<span role="status"></span><button class="btn approve write test" hidden>Test and save key</button></div></div>
  ${useRow()}</div></div></section>`;
   }
   const missing = model.state !== "available" || model.failed || model.checking || !model.defaults;
@@ -345,7 +344,9 @@ async function testConnection(args: object, current: () => boolean) {
     };
     if (connected === true) return true;
     if (connected !== null)
-      return connected === false && reason === "refused" ? "refused" : "unknown";
+      return connected === false && (reason === "refused" || reason === "unreachable")
+        ? reason
+        : "unknown";
   }
   return "unknown";
 }
@@ -512,7 +513,10 @@ export async function models(
           problem.textContent = "Please enter a valid API key.";
         } else {
           test.hidden = false;
-          problem.textContent = connectionFailed;
+          problem.textContent =
+            result === "unreachable"
+              ? "Can’t connect. Check your internet connection and try again."
+              : "Connection failed. Try again.";
         }
       };
       secret.focus();
@@ -655,7 +659,7 @@ export async function models(
       const status = find("[role=status]");
       const result = (ok: boolean) => {
         status.className = ok ? "passed" : "danger";
-        status.innerHTML = ok ? `${checkIcon}Connected` : `${rowIcons[2]}${connectionFailed}`;
+        status.innerHTML = ok ? `${checkIcon}Connected` : `${rowIcons[2]}Connection failed`;
       };
       if (connected) result(true);
       find(".replace").onclick = () => detail("key");

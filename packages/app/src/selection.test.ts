@@ -434,6 +434,7 @@ it("retries a failed write only for the tested draft", async () => {
 
 it.each([
   ["refused", false],
+  ["unreachable", false],
   ["unknown", false],
   ["unexpected", false],
   ["refused", true],
@@ -458,7 +459,11 @@ it.each([
       reason === "refused" ? "" : key,
     );
     expect(page.main.querySelector("#key-error")!.textContent).toBe(
-      reason === "refused" ? "Please enter a valid API key." : "Connection failed",
+      reason === "refused"
+        ? "Please enter a valid API key."
+        : reason === "unreachable"
+          ? "Can’t connect. Check your internet connection and try again."
+          : "Connection failed. Try again.",
     );
     accepted = true;
     const next = crypto.randomUUID();
@@ -515,7 +520,7 @@ it("marks a saved key being tested until the answer", async () => {
       action === "testModel"
         ? { token: "test" }
         : action === "modelStatus"
-          ? { connected }
+          ? { connected, reason: connected ? undefined : "unreachable" }
           : catalog,
     );
     const name = () => page.main.querySelector(".resource b")!.innerHTML;
@@ -523,8 +528,8 @@ it("marks a saved key being tested until the answer", async () => {
     expect(name()).toBe(lateSpinner);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(name()).toBe("");
-    expect(page.main.querySelector("[role=status]")!.innerHTML).toContain(
-      connected ? "Connected" : "Connection failed",
+    expect(page.main.querySelector("[role=status]")!.innerHTML).toMatch(
+      connected ? /Connected$/ : /Connection failed$/,
     );
   }
 });

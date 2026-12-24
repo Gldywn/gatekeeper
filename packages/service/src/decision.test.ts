@@ -202,7 +202,7 @@ it.each([jevId, geminiId])("returns only a closed reason for a failed %s probe",
   for (status of [400, 401, 403, 429, 503]) await check(status === 401 ? "refused" : "unknown");
   server.closeAllConnections();
   await new Promise<void>((done) => server.close(() => done()));
-  await check("unknown");
+  await check("unreachable");
   vi.stubGlobal("fetch", async () => {
     throw Error(key);
   });

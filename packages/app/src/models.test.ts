@@ -151,7 +151,13 @@ it("keeps unavailable models out of the keyboard path and displays the selected 
   expect(list.match(/Coming soon/g)).toHaveLength(1);
   expect(list.match(/data-open/g)).toHaveLength(2);
   expect(list).toContain("In use");
-  expect(list).toContain("Rows and values are never sent.");
+  expect(list).toContain(
+    '<p class="kind">Cloud models run on the provider’s servers. Only the SQL structure with table and column names is sent. Rows and values are never sent.</p>',
+  );
+  expect(list).toContain(
+    '<p class="kind">Local models run on this Mac. All data stays on this Mac.</p>',
+  );
+  expect(list).not.toContain('class="privacy"');
   const content = fields(catalog, cloud);
   expect(content).toContain("Saved in Keychain");
   expect(content).toContain("Example Remote is a cloud model.");
@@ -180,7 +186,9 @@ it("shows only the opened model's saved key and cutoffs", () => {
   expect(first).toContain('type="password"');
   expect(first).toContain("Paste your API key");
   expect(first).toContain("Get a key in Google AI Studio");
-  expect(first).toContain("API keys are saved in macOS Keychain.");
+  expect(first).toContain(
+    '<span class="set-note" id="key-storage">API keys are saved in macOS Keychain.</span>',
+  );
   expect(first).toContain("Test and save key");
   expect(first).toContain(disclosure(second));
   expect(first).not.toMatch(/Cutoffs|Use Gemini Decision|foreword|Cancel|Test connection/);

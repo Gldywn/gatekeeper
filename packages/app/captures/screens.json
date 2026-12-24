@@ -287,6 +287,10 @@
     "active #model-key",
     "focus #model-key"
   ],
+  "gemini-unreachable": [
+    "open=settings&view=model&model=gemini&stage=test&cause=unreachable",
+    "see #key-error:not(:empty)"
+  ],
   "gemini-unknown": [
     "open=settings&view=model&model=gemini&stage=test&cause=unknown",
     "see #key-error:not(:empty)"
@@ -325,6 +329,10 @@
     "see #key-error:not(:empty)",
     "active #model-key",
     "focus #model-key"
+  ],
+  "jev-unreachable": [
+    "open=settings&view=model&model=jev&stage=test&cause=unreachable",
+    "see #key-error:not(:empty)"
   ],
   "jev-unknown": [
     "open=settings&view=model&model=jev&stage=test&cause=unknown",

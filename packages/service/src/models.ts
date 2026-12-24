@@ -66,19 +66,34 @@ async function decides(model: DecisionModel, signal: AbortSignal) {
   return result.status === "complete";
 }
 
+type Failure = "refused" | "unreachable" | "unknown";
+
+function unreachable(error: unknown): boolean {
+  if (error instanceof AggregateError)
+    return error.errors.length > 0 && error.errors.every(unreachable);
+  return (
+    error instanceof Error &&
+    "syscall" in error &&
+    (error.syscall === "getaddrinfo" || error.syscall === "connect")
+  );
+}
+
 // Inspect only probes. Read evaluations deliberately collapse provider errors.
 async function probe(adapter: Adapter, key: string, signal: AbortSignal) {
-  let refused = false;
+  let reason: Failure = "unknown";
   const model = adapter.connect(key, async (url, options) => {
-    const response = await fetch(url, options);
+    const response = await fetch(url, options).catch((error: unknown) => {
+      if (error instanceof Error && unreachable(error.cause)) reason = "unreachable";
+      throw Error();
+    });
     if (response.ok) return response;
-    refused = (await adapter.invalidKey?.(response)) === true;
+    if ((await adapter.invalidKey?.(response)) === true) reason = "refused";
     if (!response.bodyUsed) await response.body?.cancel();
     throw Error();
   });
   const connected = await (model.check?.(signal) ?? decides(model, signal)).catch(() => false);
-  if (connected && !signal.aborted) return { connected };
-  return { connected: false, reason: refused && !signal.aborted ? "refused" : "unknown" };
+  if (signal.aborted) return { connected: false, reason: "unknown" as const };
+  return connected ? { connected } : { connected, reason };
 }
 
 type Check = {

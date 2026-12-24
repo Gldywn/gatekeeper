@@ -44,6 +44,7 @@
   --card-inset: var(--s4);
   --section-gap: 20px;
   --field-gap: 6px;
+  --form-gap: 10px;
   --polish: inset 0 1px #ffffff0f, 0 1px 3px #0003;
 }
 body:has(main > .flow) {
@@ -324,7 +325,7 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
 .model .titles,
 .model .actions,
 .model .key .get-key,
-.model .key .actions > :is(p, span) {
+.model .key .actions [role="status"] {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -402,17 +403,12 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   letter-spacing: 2px;
 }
 .model .actions {
-  margin-top: 12px;
+  margin-top: var(--form-gap);
   justify-content: flex-end;
 }
 .model .actions > * {
   flex: none;
   margin: 0;
-}
-.model .actions p {
-  margin-right: auto;
-  flex: 1;
-  font-size: 12.5px;
 }
 .model .cutoffs {
   border-top: 1px solid var(--hair);
@@ -935,11 +931,11 @@ code.name strong {
     gap: 0;
     justify-content: space-between;
   }
-  .model .actions:has(p) {
+  .model .key .actions {
     flex-wrap: wrap;
     row-gap: 9px;
   }
-  .model .actions p {
+  .model .actions .set-note {
     flex-basis: 100%;
   }
   .model .actions {
@@ -1240,13 +1236,8 @@ code.name strong {
   margin-top: var(--s2);
   color: var(--danger);
 }
-.model .key .actions > :is(p, span) {
-  gap: 6px;
-}
-.key .actions p svg {
-  flex: none;
-}
 .model .key .actions span[role="status"] {
+  gap: 6px;
   color: var(--honey);
   font-size: 13px;
 }
@@ -1316,8 +1307,7 @@ code.name strong {
   .model .key {
     padding: 13px;
   }
-  .model .key .get-key,
-  .model .key .actions p {
+  .model .key .get-key {
     font-size: 12px;
   }
   .model .key .actions button {
@@ -1342,38 +1332,39 @@ code.name strong {
 .library h2 svg {
   color: var(--honey);
 }
-.library .privacy {
+.library .kind {
+  font: 12.5px / 1.45 var(--font-ui);
+  color: #b7b9c3;
   margin: 0 2px 10px;
+  text-wrap: pretty;
 }
-:is(.model, .library) .privacy {
+.model .privacy {
   display: flex;
   gap: var(--s2);
-  font: 400 13px / 1.5 var(--font-ui);
   color: #c4c4cd;
-  text-wrap: pretty;
 }
 .model .privacy span {
   max-width: 365px;
 }
-.privacy > svg {
+.model .privacy > svg {
   width: 16px;
   height: 16px;
   margin-top: 1px;
   flex: none;
   color: var(--sub);
 }
-:is(.model, .library) .privacy b {
+.model .privacy b {
   display: block;
   font-weight: 560;
   color: var(--ink);
   margin-bottom: 3px;
 }
-.library .bunch .lined {
-  min-height: 56px;
-  padding-block: 9px;
-}
 @media (max-width: 600px) {
-  :is(.model, .library) .privacy {
+  .library .bunch .lined {
+    min-height: 56px;
+    padding-block: 9px;
+  }
+  .model .privacy {
     font-size: 12px;
     line-height: 1.44;
   }
@@ -1949,13 +1940,17 @@ code.name strong {
 }
 .profile .formbody {
   padding: 0 var(--pad) var(--s4);
-  gap: 10px;
+  gap: var(--form-gap);
   line-height: 1.32;
 }
-.profile .formbody .set-note {
-  font-style: normal;
+.model .actions .set-note {
+  align-self: flex-start;
+  margin-right: auto;
+}
+.profile .formbody .set-note,
+.model .key .set-note {
+  font: 400 11.5px / 1.32 var(--font-ui);
   color: var(--sub);
-  margin-top: 0;
 }
 .profile :is(.field > .confirm-input, .choice, .saved, .paste, .command .terminal) {
   background: #121318;

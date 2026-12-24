@@ -145,7 +145,8 @@ service send reads for evaluation. The connection test never sends a proposed re
 It asks Google for model metadata. It sends TypeSafe the masked form of `SELECT 1`
 with the same five questions as a read. The test reports only success or a fixed
 failure reason. A 401 or Google's explicit `API_KEY_INVALID` detail on a 400
-indicates a rejected key. Other failures leave the reason unknown.
+indicates a rejected key. DNS and connection failures indicate an unreachable
+provider. Other failures leave the reason unknown.
 The host opens the model's fixed key page only on a matching foreground gesture.
 The window sends the model ID alone, never an address or credential for that link.
 The selected model checks reads across connections, even when Auto mode is

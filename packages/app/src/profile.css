@@ -111,11 +111,6 @@
 .result:empty {
   display: none;
 }
-.formbody .set-note {
-  margin-top: -7px;
-  color: var(--muted);
-  font-size: 11.5px;
-}
 .rule {
   display: flex;
   align-items: center;
