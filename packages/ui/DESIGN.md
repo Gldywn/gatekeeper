@@ -149,6 +149,9 @@ pending. Only then show the green arrow, which opens General.
   test by the fields that can fix it. Only a refused login replaces Password
   with the alert. Keep User editable. Offer an explicit retry without TLS only
   for a local host with no TLS support. Never downgrade automatically.
+- Show a rejected connection field’s error directly below its row. Focus the
+  field and link the message with `aria-describedby`. Keep both in view.
+  Never repeat a password, certificate or connection URL in an error.
 - The header menu and the single sliding marker in connection settings use
   the same Read, Write and Destructive tones. Keep the bin red before selection.
   Explain a locked Read. Lower immediately. Confirm a raise before moving the

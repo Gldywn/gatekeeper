@@ -24,13 +24,25 @@ export type Route = {
   hasOutput: boolean;
 };
 type Rows = { choices: boolean[]; menu: number; valid: boolean; editId: string | null };
-export type Reply = Route | SaveResult | TestResult | { error: true };
+export const fieldErrors = {
+  host: "Enter a host name or IP address without a port.",
+  serverName: "Enter the exact server name or IP address.",
+  port: "Enter a port from 1 to 65535.",
+  ca: "Choose a CA certificate in PEM format.",
+  url: "Enter a PostgreSQL URL with a user, host and database.",
+  name: "Check the connection name for tabs or extra characters.",
+  database: "Check the database name for tabs or extra characters.",
+  user: "Check the user name for tabs or extra characters.",
+  password: "Enter a shorter password.",
+};
+export type InvalidField = { invalid: keyof typeof fieldErrors };
+export type Reply = Route | SaveResult | TestResult | InvalidField | { error: true };
 type Editor = {
   form: HTMLElement;
   session: string;
   busy?: boolean;
   editId?: string;
-  read: (withoutTls?: boolean) => Promise<object>;
+  read: (withoutTls?: boolean) => Promise<{ fields: object } | InvalidField>;
   rows: (value: Rows) => void;
   finish: (action: string, value: Reply) => void;
 };
@@ -135,10 +147,15 @@ export async function controls() {
         return null;
       current.busy = true;
       current.form.inert = true;
-      const snapshot = await current
-        .read(action === "test" && index === 1)
-        .catch(() => ({ editId: current.editId }));
+      const snapshot = await current.read(action === "test" && index === 1).catch(() => null);
       if (current !== editor || !current.form.isConnected) return null;
+      if (!snapshot || "invalid" in snapshot) {
+        // AppKit sends no reply for a null draft.
+        current.busy = false;
+        current.form.inert = false;
+        current.finish(action, snapshot ?? { error: true });
+        return null;
+      }
       return JSON.stringify(snapshot);
     },
   });
