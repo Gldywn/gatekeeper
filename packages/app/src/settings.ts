@@ -3,6 +3,7 @@ import { switchInput } from "../../ui/src/render/controls";
 import { type Color, failure, heading, setText } from "./appearance";
 import { getModels, recipient } from "./models";
 import { connectionControls, explain, helpAuto, modeDescription } from "./modes";
+import { canSignal } from "./motion";
 import type { Directory, Profile } from "./profile";
 import { connectionContext } from "./rail";
 import type { Snapshot } from "./review";
@@ -69,6 +70,7 @@ export function preferences(
   const { profileId, destinationRevision } = profile;
   function update(snapshot: Snapshot) {
     if (!bar.isConnected) return;
+    const synced = !!state;
     state = snapshot;
     controls(snapshot);
     const enabled = !!snapshot.automatic?.includes(profileId);
@@ -83,6 +85,8 @@ export function preferences(
       revision: selected?.revision,
       enabled: !enabled,
     };
+    if (bar.getAttribute("aria-checked") !== String(enabled))
+      bar.closest(".bar")?.toggleAttribute("data-sky", synced && canSignal(bar));
     bar.setAttribute("aria-checked", String(enabled));
     setText(bar.querySelector(".auto-value"), enabled ? "On" : "Off");
     const recipientName = panel.querySelector("[data-recipient]");

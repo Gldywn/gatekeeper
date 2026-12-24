@@ -171,10 +171,12 @@ function mount(version: string, profiles: Profile[]) {
       void revealTogether(panel, async () => {
         const content = queue(profile);
         return () => {
+          const changed = selected !== profile.profileId;
           panel.innerHTML = content;
           selected = profile.profileId;
           load(panel, profile);
           renderPresence();
+          if (changed) signal(panel.querySelector(".bar .mini-cell"), "destination-light");
           list.querySelector("[aria-current]")?.removeAttribute("aria-current");
           button.setAttribute("aria-current", "true");
         };

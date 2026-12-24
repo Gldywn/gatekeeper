@@ -275,7 +275,7 @@ main[data-welcome]::before {
 .mac[data-hidden],
 .mac[data-hidden] *,
 .mac:has(dialog[open]) > header *,
-.mac:has(dialog[open]) > main > .gk :not(.results-overlay, .results-overlay *),
+.mac:has(dialog[open]) > main > .gk :not(dialog, dialog *),
 .mac:has(> .app-sheet[open]) .sheet-host[open],
 .mac:has(> .app-sheet[open]) .sheet-host[open] *,
 .mac > .app-sheet[open]:has(~ .app-sheet[open]),
@@ -285,5 +285,64 @@ main[data-welcome]::before {
   &::after {
     /* biome-ignore lint/complexity/noImportantStyles: A covered view must pause even high-specificity progress styles. */
     animation-play-state: paused !important;
+  }
+}
+
+.hive-wrap::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 75% -70%, #2fd3e65c, transparent 70%);
+  opacity: 0;
+}
+.bar:has(#instant[aria-checked="true"]) .hive-wrap::before {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Without data-sky, changing connection would replay the change of light. */
+  .bar[data-sky] .hive-wrap::before {
+    transition: opacity var(--beat) ease-in-out;
+  }
+  .emblem[data-lit="ring"]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: 1px solid #74d6a4;
+    border-radius: 50%;
+    pointer-events: none;
+    opacity: 0;
+    --spread: 1.8;
+    animation: ring var(--beat) var(--ease);
+  }
+  .agent-chip[data-lit="facets"] .signal .facet {
+    animation: facets var(--beat) ease-in-out;
+  }
+  .bar .mini-cell[data-lit="destination-light"]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: -1;
+    clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+    background: linear-gradient(145deg, currentColor, transparent 58%);
+    opacity: 0;
+    animation: destination-light var(--beat) ease-in-out;
+  }
+  @keyframes facets {
+    0% {
+      opacity: 0.38;
+    }
+    65% {
+      opacity: 1;
+    }
+  }
+  @keyframes destination-light {
+    0%,
+    100% {
+      opacity: 0;
+    }
+    32% {
+      opacity: 0.35;
+    }
   }
 }

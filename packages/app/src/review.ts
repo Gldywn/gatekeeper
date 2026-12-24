@@ -44,7 +44,6 @@ import type { Profile } from "./profile";
 import { tray, vignette } from "./queue";
 import { delay } from "./readiness";
 import { positional, type Result } from "./result-row";
-import { swarm } from "./swarm";
 import { invitation } from "./usage";
 
 const engine = "postgresql";
@@ -509,10 +508,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     const finding = row ? concernText(row.decision, check, beat) : "";
     const keep = next !== shown ? pendingRefresh(queue, pane, row) : undefined;
     const redraw = next !== shown && keep !== "defer";
-    const returning =
-      !!row?.decision &&
-      !running &&
-      queue.querySelector<HTMLElement>('[data-beat="judging"]')?.dataset.card === row.id;
+    const approved =
+      running && queue.querySelector<HTMLElement>('[data-beat="judging"]')?.dataset.card === row.id;
     if (redraw) {
       // Refresh late findings without taking focus or losing a change request.
       const draft = keep?.draft ?? null;
@@ -549,9 +546,9 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       const card = find("#queue .card");
       const note = find('.cs-auto[role="status"]');
       if (!redraw) note.innerHTML = finding;
-      if (beat || returning) card.dataset.beat = beat ?? "review";
+      if (beat) card.dataset.beat = beat;
       else delete card.dataset.beat;
-      if (returning) note.insertAdjacentHTML("beforeend", swarm);
+      if (approved) signal(note.querySelector(".auto-signal"), "settle");
       if (evaluating && !card.querySelector(".sql-trace"))
         card
           .querySelector(".sql")!

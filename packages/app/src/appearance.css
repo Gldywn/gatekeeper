@@ -2397,34 +2397,6 @@ code.name strong {
 .glow {
   opacity: 0.24;
 }
-@keyframes glint {
-  0%,
-  55%,
-  100% {
-    opacity: 0.42;
-  }
-  76% {
-    opacity: 0.95;
-  }
-}
-@keyframes shine {
-  0%,
-  68%,
-  100% {
-    opacity: 0.24;
-  }
-  84% {
-    opacity: 0.72;
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  :where(:not(.rest)) > .signal .facet {
-    animation: glint 4.8s ease-in-out infinite;
-  }
-  :where(:not(.rest)) > .signal .glow {
-    animation: shine 4.8s ease-in-out infinite;
-  }
-}
 .mac .agent-chip .activity,
 .mac .access .activity {
   display: inline-flex;

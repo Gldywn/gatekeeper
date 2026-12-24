@@ -1090,9 +1090,7 @@ export async function prove() {
   });
   await snapshot("captureRail");
   await check(76);
-  const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 0.19;
-  if (Number.parseFloat(getComputedStyle(rail).transitionDuration) !== duration)
-    return fail("timing");
+  if (Number.parseFloat(getComputedStyle(rail).transitionDuration) !== 0) return fail("timing");
   get(".select").focus();
   const escaped = new Promise<boolean>((resolve) => {
     setTimeout(() => resolve(false), 5000);

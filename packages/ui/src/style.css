@@ -2089,21 +2089,10 @@ code.tool {
 .hstate.auto {
   color: var(--auto);
 }
-/* The queue row's held dot, cyan while Auto mode evaluates: it pulses and never fades out
-   entirely. */
+/* The held dot stays cyan throughout evaluation. */
 .ix-dot.eval {
   background: var(--auto);
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--auto) 22%, transparent);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .ix-dot.eval {
-    animation: eval-pulse 0.9s var(--ease-in-out) infinite;
-  }
-  @keyframes eval-pulse {
-    50% {
-      opacity: 0.45;
-    }
-  }
 }
 
 /* ---- The update button of the status line ---- */
