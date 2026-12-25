@@ -119,12 +119,12 @@ type. A cast on the row type of a table counts too. A range type created in the
 database always waits. An enum alone does not make a read wait.
 The driver also checks for casts added between built-in types.
 
-An extension can add an operator under a built-in name, such as `=`. The driver
-rules it out when it takes an added base type that the read cannot
+An extension can add an operator or a function under a built-in name, such as `=` or
+`max`. The driver rules it out when it takes an added base type that the read cannot
 supply. A read that uses such a type already waits. A bare string or `NULL` can
 supply it, and so can a built-in type with an implicit cast to it. For example, with
-`hstore` on the search path, `id = 1` runs and `'a' = 'b'` waits. An operator
-added for built-in types, enums, domains or arrays always counts.
+`hstore` on the search path, `id = 1` runs and `'a' = 'b'` waits. An operator or a
+function added for built-in types, enums, domains or arrays always counts.
 
 A missing routine, a possible user overload, unknown call
 syntax or a failed check requires manual review.

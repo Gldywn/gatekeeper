@@ -370,12 +370,13 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
             ["SELECT id FROM orders WHERE status = 'good'::mood", ["1"]],
             ["SELECT id FROM orders WHERE tags = '{good,bad}'::mood[]", ["1"]],
             ["SELECT '(b,good)'::place, 'y'::label", ["(b,good)", "y"]],
-            // hstore, citext and token bring operators of these names for their
+            // hstore, citext and token bring operators and functions of these names for their
             // own types.
             ["SELECT id FROM plain WHERE id = 1 AND t = 'x' AND t LIKE 'x%'", ["1"]],
             ["SELECT j -> 'k', t || 'y', id - 1 FROM plain WHERE id < 2", ["1", "xy", "0"]],
             ["SELECT id FROM plain WHERE id IN (SELECT id FROM plain)", ["1"]],
             ["SELECT CASE t WHEN 'x' THEN 1 END FROM plain", ["1"]],
+            ["SELECT max(t), min(id), replace(max(t), 'x', 'z') FROM plain", ["x", "1", "z"]],
             // The read leaves the column that would hold it.
             ["SELECT id FROM tokens WHERE id = 1", ["1"]],
             ["SELECT count(*) FROM tokens", ["1"]],
@@ -512,6 +513,22 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
         "CREATE CAST (mood AS token) WITH INOUT AS IMPLICIT",
         "SELECT m ## m FROM moods",
         "moods",
+      ],
+      ["a function on a literal", code("shout", "token", "text", "''"), "SELECT shout('x')"],
+      [
+        "a function on a column and a literal",
+        code("shout", "int, token", "text", "''"),
+        "SELECT shout(id, 'x') FROM plain",
+      ],
+      [
+        "a function with a default of an added type",
+        code("shout", "int, token DEFAULT 'x'::text::token", "text", "''"),
+        "SELECT shout(id) FROM plain",
+      ],
+      [
+        "a function reached by an implicit cast",
+        `${code("shout", "token", "text", "''")} CREATE CAST (int AS token) WITH INOUT AS IMPLICIT`,
+        "SELECT shout(id) FROM plain",
       ],
     ])("holds a read that can run %s", async (_name, added, sql, table) => {
       await inSchema(added, async (schema) => {

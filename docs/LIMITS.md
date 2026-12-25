@@ -40,7 +40,7 @@ These are cases few people meet, and Gatekeeper does not handle them yet. If you
 - A read that uses a range type you created, or a domain with a `CHECK`.
 - A read that compares two rows or two texts, such as `(a, b) = (1, 2)` or `'a' = 'b'`, if an
   extension adds that operator.
-- A read with an operator that an extension also adds, if the database turns ordinary
+- A read with an operator or a function that an extension also adds, if the database turns ordinary
   values into the type of that extension by itself.
 
 ## Large databases and renamed tables

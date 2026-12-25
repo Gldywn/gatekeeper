@@ -55,7 +55,7 @@ type Reference = {
   name: string;
   schema?: string;
   args?: number;
-  // Positions of the operands, from the left, that have a type of their own.
+  // Positions of the arguments, or operands from the left, that have a type of their own.
   typed?: number[];
 };
 
@@ -124,7 +124,7 @@ function dependencies(sql: string) {
       const args = value.args ?? [];
       if (!Array.isArray(args)) throw Error();
       const count = value.func_variadic || value.agg_within_group ? undefined : args.length;
-      qualified("call", value.funcname, count);
+      qualified("call", value.funcname, count, typedAt(...args));
     }
     if (key === "TypeName" || key === "typeName") qualified("type", value.names);
     if (key === "A_Expr") {
@@ -155,7 +155,7 @@ function dependencies(sql: string) {
     // Any expression can be the base of an indirection.
     if (key === "A_Indirection" && Array.isArray(value.indirection)) {
       for (const part of value.indirection)
-        if (part.String) add("field", part.String.sval, undefined, 1);
+        if (part.String) add("field", part.String.sval, undefined, 1, typedAt(value.arg));
     }
     for (const [k, child] of Object.entries(value)) {
       if (k[0] >= "A" && k[0] <= "Z" && !grammar.has(k)) throw Error();
@@ -168,7 +168,7 @@ function dependencies(sql: string) {
     const statement = read.tree.stmts[0].stmt;
     if (!node(statement)) return null;
     walk(statement);
-    for (const name of columns) add("field", name, undefined, scalar ? 1 : undefined);
+    for (const name of columns) add("field", name, undefined, scalar ? 1 : undefined, [1]);
     return { statement, refs: [...refs.values()], unbound };
   } catch {
     return null;

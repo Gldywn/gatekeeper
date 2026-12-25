@@ -160,6 +160,18 @@ it.each([
   });
 });
 
+it.each([
+  ["f(a, 'x', 1)", [1, 3]],
+  ["f(NULL)", []],
+  // A named argument can fill any position.
+  ["f(a, y => a)", [1]],
+  ["(a.b).f", [1]],
+  ["('x').f", []],
+])("tells which arguments of %s cannot be a bare literal", (expression, typed) => {
+  const refs = postgresRoutines(`SELECT ${expression} FROM a`);
+  expect(refs?.find((ref) => ref.name === "f")?.typed).toEqual(typed);
+});
+
 it("collects direct dependencies without interpreting values or guessing unknown syntax", () => {
   expect(postgresRoutines("SELECT 1")).toEqual([]);
   expect(postgresRoutines("SELECT * FROM t TABLESAMPLE sample_method(1)")).toBeNull();
@@ -171,14 +183,17 @@ it("collects direct dependencies without interpreting values or guessing unknown
     expect.arrayContaining([
       { kind: "type", schema: "lab", name: "counter" },
       { kind: "operator", schema: "lab", name: "+", typed: [1, 2] },
-      { kind: "call", name: "sum", args: 1 },
+      { kind: "call", name: "sum", args: 1, typed: [1] },
       { kind: "relation", schema: "lab", name: "orders" },
     ]),
   );
 });
 
 it("counts call arguments from the grammar and leaves VARIADIC and WITHIN GROUP open", () => {
-  const calls = (sql: string) => postgresRoutines(sql)?.filter((ref) => ref.kind === "call");
+  const calls = (sql: string) =>
+    postgresRoutines(sql)
+      ?.filter((ref) => ref.kind === "call")
+      .map(({ typed: _, ...ref }) => ref);
   expect(calls("SELECT count(*), now(), age(now()), age(now(), now()) FROM t")).toEqual([
     { kind: "call", name: "count", args: 0 },
     { kind: "call", name: "now", args: 0 },
@@ -200,7 +215,10 @@ it("counts call arguments from the grammar and leaves VARIADIC and WITHIN GROUP 
 });
 
 it("treats field notation as a one-argument call unless its base is a table row", () => {
-  const fields = (sql: string) => postgresRoutines(sql)?.filter((ref) => ref.kind === "field");
+  const fields = (sql: string) =>
+    postgresRoutines(sql)
+      ?.filter((ref) => ref.kind === "field")
+      .map(({ typed: _, ...ref }) => ref);
   expect(fields("SELECT t.age FROM people t")).toEqual([{ kind: "field", name: "age" }]);
   expect(fields("SELECT ('x').ts_stat, (t.c).f FROM people t")).toEqual([
     { kind: "field", name: "ts_stat", args: 1 },

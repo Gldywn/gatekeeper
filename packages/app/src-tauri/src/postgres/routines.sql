@@ -55,7 +55,7 @@ WITH RECURSIVE refs AS (
       WHERE c.casttarget=t.oid AND c.castcontext='i' AND c.castsource<16384)
 ), named AS (
   -- Defaults can fill trailing arguments and a variadic parameter takes one or more.
-  SELECT s.*,p.oid AS id,p.oid AS implementation,true AS is_proc,NULL::oid[] AS inputs
+  SELECT s.*,p.oid AS id,p.oid AS implementation,true AS is_proc,p.proargtypes::oid[] AS inputs
   FROM scope s JOIN pg_proc p ON p.pronamespace=s.ns AND p.proname=s.name
   WHERE s.kind IN ('call','field') AND (s.args IS NULL OR p.pronargs=s.args
     OR s.args<p.pronargs AND s.args+p.pronargdefaults>=p.pronargs
