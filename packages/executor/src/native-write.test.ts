@@ -84,26 +84,29 @@ function peer(
 }
 
 describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native change", () => {
-  it("commits one unchanged statement in a read-write transaction as the saved login", async () => {
-    const server = await peer({ onStatement: (_sql, reply) => reply.send(...updated(2)) });
-    try {
-      const req = change();
-      expect(await once(server.port, req)).toEqual({
-        ok: true,
-        fields: [],
-        rows: [],
-        truncated: false,
-        rowCount: 0,
-        affectedRows: 2,
-      });
-      const [seen] = server.connections;
-      expect(seen?.startup?.options).toContain("default_transaction_read_only=on");
-      expect(seen?.simple).toEqual([...setup(), "COMMIT"]);
-      expect(seen?.parsed).toEqual([req.sql]);
-    } finally {
-      await server.close();
-    }
-  });
+  it.each([300_000, 0])(
+    "commits the unchanged statement as the saved login with a %i ms limit",
+    async (timeoutMs) => {
+      const server = await peer({ onStatement: (_sql, reply) => reply.send(...updated(2)) });
+      try {
+        const req = change({ timeoutMs });
+        expect(await once(server.port, req)).toEqual({
+          ok: true,
+          fields: [],
+          rows: [],
+          truncated: false,
+          rowCount: 0,
+          affectedRows: 2,
+        });
+        const [seen] = server.connections;
+        expect(seen?.startup?.options).toContain("default_transaction_read_only=on");
+        expect(seen?.simple).toEqual([...setup(timeoutMs), "COMMIT"]);
+        expect(seen?.parsed).toEqual([req.sql]);
+      } finally {
+        await server.close();
+      }
+    },
+  );
 
   it("keeps the contract's run read-only and a change off the read path", async () => {
     const server = await peer();
@@ -542,6 +545,7 @@ describe.runIf(!!disposable)("disposable PostgreSQL change", () => {
         for (const read of [executor, reference]) {
           for (const [timeoutMs, expected] of [
             [0, roleLimit],
+            [300_000, ["500ms", "2s"].includes(roleLimit) ? roleLimit : "5min"],
             [250, "250ms"],
             [172_800_000, roleLimit === "0" ? "2d" : roleLimit],
           ] as const) {
@@ -571,6 +575,26 @@ describe.runIf(!!disposable)("disposable PostgreSQL change", () => {
       await reference.close();
     }
   }, 15_000);
+
+  it.each([
+    [300_000, "5min"],
+    [0, "0"],
+  ] as const)(
+    "sets the effective limit of %i ms on reads and writes",
+    async (timeoutMs, expected) => {
+      await observer.query(`ALTER ROLE ${login} SET statement_timeout='0'`);
+      try {
+        const sql = "SELECT current_setting('statement_timeout')";
+        const receipt = { ok: true, rows: [[expected]] };
+        expect(await executor.run({ ...change({ sql, timeoutMs }), access: "read" })).toMatchObject(
+          receipt,
+        );
+        expect(await write(sql, { timeoutMs })).toMatchObject(receipt);
+      } finally {
+        await observer.query(`ALTER ROLE ${login} RESET statement_timeout`);
+      }
+    },
+  );
 
   it("only shortens a role's statement timeout, including on changes", async () => {
     await observer.query(`ALTER ROLE ${login} SET statement_timeout='2s'`);

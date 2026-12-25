@@ -557,11 +557,13 @@ fn a_person_can_reject_but_not_approve_during_an_automatic_check() {
     assert_eq!(cold.judging("SELECT 2"), Cold::judge(true));
     cold.decide(rejected, "reject").unwrap();
     assert_eq!(cold.decide(held, "approve").unwrap(), "waiting");
+    assert_eq!(cold.host.review_command(&json!({"action":"review","decision":"approve","reference":held,"withoutAutoStop":true})).unwrap(), "waiting");
     assert_eq!(cold.judging("SELECT 2"), Cold::judge(true));
     cold.release();
     cold.until("never approved", |c| c.approvals == 1);
     assert!(cold.view("SELECT 1").is_none());
     assert_eq!(cold.view("SELECT 2").unwrap()["automatic"], true);
+    assert_eq!(cold.view("SELECT 2").unwrap()["limitMs"], 300_000);
     cold.until("never returned", |c| {
         c.view("SELECT 2").is_none_or(|v| v["automatic"].is_null())
     });
@@ -797,6 +799,7 @@ fn turning_auto_mode_off_and_on_never_covers_a_read_already_waiting() {
 #[ignore = "uses the bundled service and Unix sockets"]
 fn a_run_names_auto_mode_until_it_ends_or_returns_with_its_reason() {
     let mut cold = Cold::new();
+    disable_auto_stop(&mut cold.host);
     cold.release();
     let failed = |kind: &str| json!({"ok":false,"dispatched":false,"kind":kind});
     let mut permissions = failed("permissions");
@@ -824,6 +827,7 @@ fn a_run_names_auto_mode_until_it_ends_or_returns_with_its_reason() {
         let reply = c.host.reviews.mock_result(reference);
         let running = row(c, sql).unwrap();
         assert_eq!(running["automatic"], true);
+        assert_eq!(running["limitMs"], 0);
         assert!(running["startedAt"].is_u64() && running["judging"].is_null());
         assert_eq!(running["decision"]["concerns"], json!([]));
         (reference, reply)
@@ -833,6 +837,7 @@ fn a_run_names_auto_mode_until_it_ends_or_returns_with_its_reason() {
         let page = c.host.review_command(&history).unwrap()["page"].take();
         let entry = page.as_array().unwrap().iter().find(|e| e["sql"] == sql);
         let entry = entry.unwrap();
+        assert!(entry["approval"].get("withoutAutoStop").is_none());
         (entry["state"].clone(), entry["approval"]["source"].clone())
     };
     let done = json!({"ok":true,"fields":[],"rows":[],"truncated":false});
@@ -1996,6 +2001,87 @@ fn with_statements(statements: &[&str]) -> (PathBuf, Host, Uuid) {
     (root, host, profile)
 }
 
+fn disable_auto_stop(host: &mut Host) {
+    let mut profiles = host
+        .handle(&json!({"action":"profiles"}))
+        .unwrap()
+        .finish(|_| panic!());
+    profiles[0]["settings"]["autoStopMinutes"] = json!(0);
+    host.handle(&json!({"action":"settings","editId":profiles[0]["editId"],"settings":profiles[0]["settings"]})).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn only_the_selected_manual_approval_waives_the_connection_limit() {
+    let (root, mut host, profile) = with_statements(&["SELECT 1", "SELECT 2", "SELECT 3"]);
+    let mut replies = Vec::new();
+    for (i, (reference, _, _)) in host.reviews.waiting().into_iter().enumerate() {
+        let mut approve = json!({"action":"review","reference":reference,"decision":"approve"});
+        let mut exempt = approve.clone();
+        exempt["withoutAutoStop"] = json!(true);
+        if i == 0 {
+            for invalid in [json!(false), json!("true"), json!(null)] {
+                approve["withoutAutoStop"] = invalid;
+                assert!(host.review_command(&approve).is_err());
+            }
+            for decision in ["stop", "takeOver", "reject"] {
+                let mut wrong = exempt.clone();
+                wrong["decision"] = json!(decision);
+                assert!(host.review_command(&wrong).is_err());
+            }
+            approve = exempt;
+        } else if i == 2 {
+            disable_auto_stop(&mut host);
+            assert!(host.review_command(&exempt).is_err());
+        }
+        host.review_command(&approve).unwrap();
+        assert!(host.review_command(&approve).is_err());
+        let (_, bound, running) = host
+            .reviews
+            .waiting()
+            .into_iter()
+            .find(|c| c.0 == reference)
+            .unwrap();
+        assert!(running);
+        assert!(bound.get("withoutAutoStop").is_none());
+        let card = host
+            .reviews
+            .snapshot()
+            .into_iter()
+            .find(|v| v["sql"] == bound["sql"])
+            .unwrap();
+        assert_eq!(card["limitMs"], if i == 1 { 300_000 } else { 0 });
+        host.dispatch(reference, &bound).unwrap();
+        replies.push((
+            bound["requestId"].clone(),
+            host.reviews.mock_result(reference),
+        ));
+    }
+    for (_, reply) in &replies {
+        reply
+            .send(json!({"ok":true,"fields":[],"rows":[],"truncated":false}))
+            .unwrap();
+    }
+    host.update_reviews().unwrap();
+    let history = host
+        .review_command(&json!({"action":"history","id":profile}))
+        .unwrap();
+    for (i, (id, _)) in replies.iter().enumerate() {
+        let entry = history["page"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] == *id)
+            .unwrap();
+        assert_eq!(
+            entry["approval"]["withoutAutoStop"],
+            if i == 0 { json!(true) } else { Value::Null }
+        );
+    }
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
 fn a_refused_outcome_does_not_cancel_other_queries() {
@@ -2157,6 +2243,14 @@ fn an_unknown_in_read_requires_a_current_second_action() {
     host.review_command(&dismiss).unwrap();
     let mut run = json!({"action":"review","reference":reference,"decision":"run","token":first});
     assert!(host.review_command(&run).is_err());
+    let mut exempt = confirm.clone();
+    exempt["withoutAutoStop"] = json!(true);
+    run["token"] = host.review_command(&exempt).unwrap();
+    assert!(host.review_command(&run).is_err());
+    run["token"] = host.review_command(&confirm).unwrap();
+    let mut changed = run.clone();
+    changed["withoutAutoStop"] = json!(true);
+    assert!(host.review_command(&changed).is_err());
     run["token"] = host.review_command(&confirm).unwrap();
     assert!(host.review_command(&dismiss).is_err());
     host.review_command(&run).unwrap();
@@ -2249,6 +2343,7 @@ fn mode_changes_fence_confirmations_and_unsent_approvals() {
     host.finish_probe(id, Err(()));
     assert!(!host.can_write(id, revision));
     assert_ne!(reference(&host, statements[0]), before_loss);
+    assert!(host.review_command(&json!({"action":"review","decision":"approve","reference":before_loss,"withoutAutoStop":true})).is_err());
     assert_eq!(snapshot(&mut host)["modes"][0]["mode"], "read");
     host.finish_probe(id, Ok(json!({"readOnly":false})));
     assert!(host.can_write(id, revision));
@@ -2271,6 +2366,7 @@ fn mode_changes_fence_confirmations_and_unsent_approvals() {
         let r = reference(&host, sql);
         let mut action = json!({"action":"review","reference":r,"decision":"approve"});
         if sql == "SELEKT 1" {
+            action["withoutAutoStop"] = json!(true);
             action["decision"] = json!("confirm");
             let token = host.review_command(&action).unwrap();
             action["decision"] = json!("run");
@@ -2286,6 +2382,13 @@ fn mode_changes_fence_confirmations_and_unsent_approvals() {
             .unwrap();
         assert!(running);
         assert_eq!(bound["access"], "write");
+        let view = host
+            .reviews
+            .snapshot()
+            .into_iter()
+            .find(|v| v["sql"] == sql)
+            .unwrap();
+        assert_eq!(view["limitMs"], if sql == "SELEKT 1" { 0 } else { 300_000 });
         assert_eq!(snapshot(&mut host)["modes"][0]["mode"], "write");
     }
     host.handle(

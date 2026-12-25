@@ -183,7 +183,12 @@ export function exportReader(ctx: StoreContext, profileId: string) {
       ...entry,
       approval:
         approval?.source === "automatic" || approval?.source === "human"
-          ? { source: approval.source, ...(approval.confirmed === true && { confirmed: true }) }
+          ? {
+              source: approval.source,
+              ...(approval.confirmed === true && { confirmed: true }),
+              ...(approval.source === "human" &&
+                approval.withoutAutoStop === true && { withoutAutoStop: true }),
+            }
           : undefined,
     };
   };

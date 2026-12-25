@@ -241,7 +241,7 @@ export function withdrawExecution(
     .prepare(
       `UPDATE requests SET state = 'leased', attempt_id = NULL, access = NULL, armed_mode = NULL,
        lease_expires_at = CASE WHEN ? THEN min(lease_expires_at, expires_at) ELSE lease_expires_at END,
-       policy_json = json_remove(policy_json, '$.approval.confirmed', '$.reservation')
+       policy_json = json_remove(policy_json, '$.approval.confirmed', '$.approval.withoutAutoStop', '$.reservation')
        WHERE id = ? AND lease_id = ? AND state = 'executing'`,
     )
     .run(Number(review), id, leaseId);

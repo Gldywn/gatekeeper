@@ -9,6 +9,8 @@ export function approvalLabel(approval?: ApprovalAttribution): string {
   return approval?.source === "automatic"
     ? AUTO_APPROVED
     : approval?.source === "human"
-      ? "Approved by you"
+      ? approval.withoutAutoStop === true
+        ? "Approved by you without auto-stop"
+        : "Approved by you"
       : "Approval source not recorded";
 }
