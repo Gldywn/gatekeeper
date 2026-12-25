@@ -45,14 +45,30 @@ const request = (input: object) => invoke({ action: "feedback", input });
 const agentName = ({ agent, harness }: Summary) =>
   `<span class="draft-agent" data-harness="${escapeHtml(harness ?? "")}"><span aria-hidden="true">${agentBadge(harness)}</span>${escapeHtml(agent)}</span>`;
 const unavailable = () => console.error("Feedback drafts unavailable");
+const databaseName = "[database name]";
+const defaults: Record<"feedback" | "database", FeedbackFields> = {
+  feedback: { kind: "Feedback", title: "", description: "", includeVersions: true },
+  database: {
+    kind: "Feature idea",
+    title: `Add support for ${databaseName}`,
+    description: "I’d like to use this database with Gatekeeper.",
+    includeVersions: false,
+  },
+};
+
+function missingDatabase(title: string) {
+  const name = title.trim().replace(/^Add support for\s*/i, "");
+  return (
+    defaults.database.title.startsWith(title.trim()) ||
+    title.includes(databaseName) ||
+    !/[\p{L}\p{N}]/u.test(name)
+  );
+}
 
 export function feedback(main: HTMLElement, version: string) {
   const unsaved = new Map<number, FeedbackDraft>();
   let total = 0;
-  let personal = blank();
-  function blank(): FeedbackFields {
-    return { kind: "Feedback", title: "", description: "", includeVersions: true };
-  }
+  const personal = { ...defaults };
   function count(n: number) {
     total = n;
     const bubble = main.querySelector<HTMLButtonElement>(".fb");
@@ -123,7 +139,9 @@ export function feedback(main: HTMLElement, version: string) {
     }
   }
 
-  async function edit(bubble: HTMLButtonElement, id?: number, menu?: HTMLDialogElement) {
+  async function edit(opener: HTMLButtonElement, id?: number, menu?: HTMLDialogElement) {
+    const picker = opener.closest(".engine-list");
+    const slot = picker ? "database" : "feedback";
     const [system, draft] = await Promise.all([
       invoke({ action: "systemVersion" }),
       id
@@ -133,15 +151,19 @@ export function feedback(main: HTMLElement, version: string) {
     if (menu && !menu.open) return;
     const top = menu?.querySelector(".flowbody")?.scrollTop ?? 0;
     menu?.close();
-    if (!bubble.isConnected || document.querySelector("dialog[open]")) return;
+    if (
+      !opener.isConnected ||
+      [...document.querySelectorAll("dialog[open]")].some((d) => !d.contains(opener))
+    )
+      return;
     const versions = `Gatekeeper ${version} on macOS ${system}`;
-    const initial = draft ?? personal;
+    const initial = draft ?? personal[slot];
     const dialog = document.createElement("dialog");
     dialog.className = "issue-draft sheet flow";
-    dialog.setAttribute("aria-labelledby", "heading");
+    dialog.setAttribute("aria-labelledby", "issue-heading");
     const source = draft ? `Proposed by ${agentName(draft)}` : "";
     const copyLabel = `${copyIcon}Copy text`;
-    dialog.innerHTML = `${heading("Issue draft", { context: source, back: menu ? "Feedback drafts" : undefined })}
+    dialog.innerHTML = `${heading("Issue draft", { id: "issue-heading", context: source, back: menu ? "Feedback drafts" : undefined })}
       <div class="flowbody">
         <div class="issue-types" role="radiogroup" aria-label="Issue type">
           ${feedbackKinds.map((kind) => `<label><input type="radio" name="kind" value="${kind}" ${initial.kind === kind ? "checked" : ""}>${icons[kind]}${kind}</label>`).join("")}
@@ -199,7 +221,10 @@ export function feedback(main: HTMLElement, version: string) {
       notice.classList.toggle("error", error);
       if (message && notice.querySelector("b")?.textContent !== message)
         notice.innerHTML = `${error ? xCircleIcon : alertTriangleIcon}<span><b>${message}</b>${copyFailed ? "Select the text to copy it." : "Manually paste the first line as the title and the rest as the description."}</span>`;
-      go.disabled = copy.disabled = !title.value.trim() || !description.value.trim();
+      go.disabled = copy.disabled =
+        !title.value.trim() ||
+        !description.value.trim() ||
+        (!!picker && missingDatabase(title.value));
       fade();
     }
     dialog.oninput = () => {
@@ -244,7 +269,7 @@ export function feedback(main: HTMLElement, version: string) {
         } else if (id) {
           await request(action === "save" ? { action, id, ...data } : { action, id });
         }
-        if (!id) personal = action === "save" ? data : blank();
+        if (!id) personal[slot] = action === "save" ? data : defaults[slot];
         else {
           unsaved.delete(id);
           if (action !== "save") count(Math.max(0, total - 1));
@@ -262,8 +287,8 @@ export function feedback(main: HTMLElement, version: string) {
         }
       }
       dialog.close();
-      bubble.focus({ preventScroll: true });
-      if (back) void choose(bubble, { id, top }).catch(unavailable);
+      opener.focus({ preventScroll: true });
+      if (back) void choose(opener, { id, top }).catch(unavailable);
     }
     if (menu) find(".back").onclick = () => void act("save", true);
     find(".close").onclick = () => void act("save");
@@ -281,12 +306,17 @@ export function feedback(main: HTMLElement, version: string) {
       dialog.remove();
     };
     document.body.append(dialog);
-    showSheet(dialog);
+    showSheet(dialog, picker);
     render();
     if (!id) title.focus();
+    const start = title.value.indexOf(databaseName);
+    if (picker && start >= 0) title.setSelectionRange(start, start + databaseName.length);
   }
   return {
     count,
+    requestDatabase(link: HTMLButtonElement) {
+      void edit(link).catch(unavailable);
+    },
     bind(panel: HTMLElement) {
       const bubble = panel.querySelector<HTMLButtonElement>(".fb")!;
       count(total);

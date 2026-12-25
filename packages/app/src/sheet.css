@@ -65,6 +65,7 @@ dialog:is(.app-sheet, .results-overlay)::backdrop {
   }
 }
 /* A second dialog covers its parent without filtering the dashboard a second time. */
+.mac:has(> .issue-draft[open]) main > .engine-list,
 .mac:has(> .app-sheet[open]) .sheet-host[open],
 .mac > .app-sheet[open]:has(~ .app-sheet[open]) {
   filter: var(--veil-covered);

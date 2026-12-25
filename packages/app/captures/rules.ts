@@ -236,7 +236,9 @@ function windows() {
     expect(e, "width", box.width, token("--close-size"));
     expect(e, "height", box.height, token("--close-size"));
   }
-  let parent: DOMRect | undefined;
+  let parent = document
+    .querySelector("body:has(> .issue-draft[open]) main > .engine-list")
+    ?.getBoundingClientRect();
   for (const sheet of visible("dialog.app-sheet[open]")) {
     const frameBox = sheet.getBoundingClientRect();
     const confirm = sheet.matches(".confirm-change");

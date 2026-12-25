@@ -35,6 +35,7 @@ it("offers Continue for PostgreSQL and keeps unavailable engines out of the keyb
   expect(connection.match(/Coming soon/g)).toHaveLength(2);
   expect(connection.match(/<button[^>]*>/g)).toEqual([
     expect.stringContaining('aria-label="Close"'),
+    expect.stringContaining('aria-haspopup="dialog"'),
     expect.stringContaining("approve"),
   ]);
   expect(connection).not.toContain("disabled");

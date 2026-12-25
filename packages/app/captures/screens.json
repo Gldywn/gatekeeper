@@ -643,6 +643,32 @@
   ],
   "add-engine": ["view=add", "see .engine-list"],
   "add-first": ["profiles=0", "see .engine-list"],
+  "request-first": [
+    "profiles=0",
+    "click .engine-list .more-data",
+    "see .issue-draft .btn:disabled",
+    "active .issue-draft [name=title]"
+  ],
+  "request-later": [
+    "view=add",
+    "click .engine-list .more-data",
+    "see .issue-draft .copy:disabled",
+    "active .issue-draft [name=title]"
+  ],
+  "request-close": [
+    "view=add&imports=one",
+    "click .engine-list .more-data",
+    "click .issue-draft .close",
+    "see .engine-list .import-offers",
+    "active .engine-list .more-data"
+  ],
+  "request-discard": [
+    "profiles=0",
+    "click .engine-list .more-data",
+    "click .issue-draft .discard",
+    "see .engine-list",
+    "active .engine-list .more-data"
+  ],
   "add-form": ["view=add", "see .engine-list", "click main .btn", "see .sheet.profile"],
   "import": ["view=import", "see .imports"],
   "import-many": ["view=import&imports=partial", "see .imports .filter"],
