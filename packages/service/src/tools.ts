@@ -306,7 +306,7 @@ export function registerTools(
     "get_schema",
     {
       description:
-        "Read tables, columns, types and keys when Schema access is on. On insert, a required column needs a value and the database fills an automatic one. Use exact table names and pass the schema separately.",
+        "Read tables, columns, types and keys when Schema access is on. Enum columns list their labels in enum.values. Check enum.incomplete for a partial list. On insert, a required column needs a value and the database fills an automatic one. Use exact table names and pass the schema separately.",
       inputSchema: z
         .object({
           target,

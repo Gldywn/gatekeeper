@@ -43,6 +43,27 @@ describe("sanitizeSchema", () => {
     ]);
   });
 
+  it("keeps only whole enum labels and marks gaps on the list alone", () => {
+    const values = Array.from({ length: 100 }, (_, i) => String(i));
+    const columns = [
+      { enum: { values } },
+      { enum: { values: [...values, "extra"] } },
+      { enum: { values: ["", false, {}, "x".repeat(513), " paid "] } },
+      { enum: { values: "invalid" } },
+      { enum: { values: [], incomplete: true } },
+    ];
+    const schema = sanitizeSchema({ tables: [{ columns }], complete: true });
+    expect(schema.complete).toBe(true);
+    expect(schema.tables[0].incomplete).toBeUndefined();
+    expect(schema.tables[0].columns.map((c) => c.enum)).toEqual([
+      { values },
+      { values, incomplete: true },
+      { values: ["", " paid "], incomplete: true },
+      undefined,
+      { values: [], incomplete: true },
+    ]);
+  });
+
   it("reads the host's silence about completeness as unknown", () => {
     expect(sanitizeSchema({ tables: [] }).complete).toBeNull();
     expect(sanitizeSchema({ tables: [], complete: true }).complete).toBe(true);
@@ -194,6 +215,34 @@ describe("schemaPayload", () => {
     expect(res.returned).toBeLessThan(3000);
     expect(res.hint).toContain(`Only ${res.returned} of 3000 tables are listed`);
     expect(JSON.stringify(res).length).toBeLessThanOrEqual(40_000);
+  });
+
+  it("keeps the same index and detailed tables when enum labels compete for space", () => {
+    const tables = Array.from({ length: 300 }, (_, i) => table("public", `orders_${i}`, 20));
+    for (const t of tables)
+      t.columns[0] = { name: "status", type: "shop.state", primaryKey: false };
+    const plain = { complete: true, tables };
+    const state = { values: ["pending", "paid", "shipped", "cancelled", "refunded", "void"] };
+    const labeled = sanitizeSchema({
+      complete: true,
+      tables: tables.map((t) => ({
+        ...t,
+        columns: t.columns.map((c, i) => (i ? c : { ...c, enum: state })),
+      })),
+    });
+    expect(served(labeled)).toEqual(served(plain));
+    expect(served(labeled)).toMatchObject({ mode: "index", returned: 300 });
+    const filter = { tables: tables.slice(0, 100).map((t) => t.name) };
+    const detail = served(labeled, filter);
+    expect(names(detail)).toEqual(names(served(plain, filter)));
+    expect(detail.hint).toContain("enum list(s) did not fit");
+    expect(detail.tables[0]).toMatchObject({
+      columns: expect.arrayContaining([expect.objectContaining({ enum: state })]),
+    });
+    expect(JSON.stringify(detail).length).toBeLessThanOrEqual(40_000);
+    expect(served(labeled, { tables: ["orders_26"] }).tables[0]).toMatchObject({
+      columns: expect.arrayContaining([expect.objectContaining({ enum: state })]),
+    });
   });
 
   it("returns requested tables in detail up to the budget and counts the rest", () => {
