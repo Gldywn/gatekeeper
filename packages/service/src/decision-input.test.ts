@@ -147,7 +147,6 @@ it.each([
   ["CASE a WHEN 'x' THEN 1 END", [1]],
   ["'x' = a", [2]],
   ["'x' COLLATE \"C\" = a", [2]],
-  ["'x'::unknown = a", [2]],
   ["'x' IN (SELECT b FROM t)", [2]],
   ["'x' = 'y'", []],
   ["ROW('x') = ROW('y')", []],

@@ -15,7 +15,8 @@ WITH RECURSIVE refs AS (
 ), types(oid, relation, whole) AS (
   -- Added types a value in the read can have: the row type of a relation, the columns it uses
   -- and a type it names, then their elements, arrays, domain bases and fields. The fields of a
-  -- relation's row type are its columns.
+  -- relation's row type are its columns. Reading a partitioned table compares the keys of its
+  -- partitions, so all its columns count.
   SELECT r.reltype, r.oid, false
   FROM scope s JOIN pg_class r ON r.relnamespace=s.ns AND r.relname=s.name
   WHERE s.kind='relation' AND r.reltype>=16384
@@ -24,7 +25,8 @@ WITH RECURSIVE refs AS (
   FROM scope s JOIN pg_class r ON r.relnamespace=s.ns AND r.relname=s.name
   JOIN pg_namespace n ON n.oid=s.ns JOIN pg_attribute a ON a.attrelid=r.oid
   WHERE s.kind='relation' AND a.attnum>0 AND NOT a.attisdropped AND a.atttypid>=16384
-    AND (NOT EXISTS (SELECT FROM used u WHERE (u.schema,u.name)=(n.nspname,r.relname))
+    AND (r.relkind='p' OR NOT EXISTS (
+        SELECT FROM used u WHERE (u.schema,u.name)=(n.nspname,r.relname))
       OR EXISTS (SELECT FROM used u WHERE (u.schema,u.name)=(n.nspname,r.relname)
         AND a.attname=ANY(u.columns)))
   UNION
@@ -65,8 +67,9 @@ WITH RECURSIVE refs AS (
   FROM scope s JOIN pg_operator o ON o.oprnamespace=s.ns AND o.oprname=s.name
   WHERE s.kind='operator'
   UNION ALL
-  -- A type name in function or field notation can coerce to that type.
-  SELECT s.*,t.oid,t.typinput::oid,false,NULL
+  -- A type name in function or field notation can coerce to that type. A pseudo-type leaves a
+  -- literal bare, whatever typed says, so it gets no implementation and the read waits.
+  SELECT s.*,t.oid,CASE WHEN t.typtype<>'p' THEN t.typinput::oid END,false,NULL
   FROM scope s JOIN pg_type t ON t.typnamespace=s.ns AND t.typname=s.name
   WHERE s.kind IN ('type','call') OR s.kind='field' AND s.args IS NOT NULL
 ), candidates AS (

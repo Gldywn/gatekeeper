@@ -112,11 +112,11 @@ requires review even when the result would fit in one row.
 
 A read can also run added code through a type. The driver checks the types created
 in the database that the read names, and those of the columns it uses. If it cannot
-tell which columns a read uses, it checks them all. It follows arrays, domains and
-composites. The read waits if one of these types has its own output function,
-operator class or `CHECK`, or a cast that uses a function or leads to another added
-type. A cast on the row type of a table counts too. A range type created in the
-database always waits. An enum alone does not make a read wait.
+tell which columns a read uses, or if the table is partitioned, it checks them all.
+It follows arrays, domains and composites. The read waits if one of these types has
+its own output function, operator class or `CHECK`, or a cast that uses a function or
+leads to another added type. A cast on the row type of a table counts too. A range
+type created in the database always waits. An enum alone does not make a read wait.
 The driver also checks for casts added between built-in types.
 
 An extension can add an operator or a function under a built-in name, such as `=` or

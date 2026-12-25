@@ -316,7 +316,7 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
       ${code("same", "token, token", "boolean", "true")}
       CREATE OPERATOR = (FUNCTION = same, LEFTARG = token, RIGHTARG = token);
       CREATE OPERATOR ## (FUNCTION = same, LEFTARG = token, RIGHTARG = token);
-      CREATE OPERATOR <=> (FUNCTION = same, LEFTARG = token, RIGHTARG = token);`;
+      CREATE OPERATOR |/ (FUNCTION = same, LEFTARG = token, RIGHTARG = token);`;
     let auto: (sql: string) => Promise<RunOutcome>;
     // The names resolve in this schema, as in a public schema that holds everything.
     const inSchema = async (added: string, check: (schema: string) => Promise<void>) => {
@@ -408,8 +408,10 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
       });
     }, 20_000);
 
-    // `table` is the one the card names. Without it a function or an operator holds the read.
-    it.each<[name: string, added: string, sql: string, table?: string]>([
+    // `holder` is what the card names: a table, or a function the read calls. A read held by an
+    // operator, or by a type it names, has none. Every operator here shares its name with one of
+    // PostgreSQL's, so a query that ignored the added one would let the read through.
+    it.each<[name: string, added: string, sql: string, holder?: string, called?: true]>([
       ["an output function", "", "SELECT v FROM tokens", "tokens"],
       [
         "an output function in an array",
@@ -445,6 +447,17 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
          CREATE OPERATOR CLASS own DEFAULT FOR TYPE mood USING btree AS FUNCTION 1 compare(mood, mood)`,
         "SELECT greatest(m, m) FROM moods",
         "moods",
+      ],
+      [
+        "the comparison of a partition key the read leaves out",
+        `${code("compare", "mood, mood", "int", "enum_cmp($1, $2)")}
+         CREATE OPERATOR CLASS own FOR TYPE mood USING btree AS
+           OPERATOR 3 pg_catalog.=(anyenum, anyenum), FUNCTION 1 compare(mood, mood);
+         CREATE TABLE t (id int, m mood) PARTITION BY LIST (m own);
+         CREATE TABLE t1 PARTITION OF t FOR VALUES IN ('good');
+         CREATE TABLE t2 PARTITION OF t FOR VALUES IN ('bad')`,
+        "SELECT count(*) FROM t",
+        "t",
       ],
       [
         "a cast to JSON",
@@ -496,7 +509,16 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
         `${code("convert", "mood", "json", "'1'")} CREATE CAST (mood AS json) WITH FUNCTION convert(mood)`,
         "SELECT to_json('good'::mood)",
       ],
-      ["an operator on two literals", "", "SELECT 'x' <=> 'y'"],
+      ["an operator on two literals", "", "SELECT 'x' |/ 'y'"],
+      ["an operator on a literal cast to unknown", "", "SELECT 'x'::unknown |/ 'y'"],
+      // PostgreSQL gives a literal back untyped from a pseudo-type, in each notation.
+      ["an operator on a literal passed to unknown", "", "SELECT unknown('x') |/ 'y'"],
+      ["an operator on the field unknown of a literal", "", "SELECT ('x').unknown |/ 'y'"],
+      [
+        "a function on a literal cast to anyelement",
+        code("shown", "token", "text", "''"),
+        "SELECT ('x'::anyelement).shown",
+      ],
       [
         "an operator on a literal and a built-in type",
         `${code("same", "json, token", "boolean", "true")}
@@ -514,29 +536,43 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
         "SELECT m ## m FROM moods",
         "moods",
       ],
-      ["a function on a literal", code("shout", "token", "text", "''"), "SELECT shout('x')"],
+      [
+        "a function on a literal",
+        code("shout", "token", "text", "''"),
+        "SELECT shout('x')",
+        "shout",
+        true,
+      ],
       [
         "a function on a column and a literal",
         code("shout", "int, token", "text", "''"),
         "SELECT shout(id, 'x') FROM plain",
+        "shout",
+        true,
       ],
       [
         "a function with a default of an added type",
         code("shout", "int, token DEFAULT 'x'::text::token", "text", "''"),
         "SELECT shout(id) FROM plain",
+        "shout",
+        true,
       ],
       [
         "a function reached by an implicit cast",
         `${code("shout", "token", "text", "''")} CREATE CAST (int AS token) WITH INOUT AS IMPLICIT`,
         "SELECT shout(id) FROM plain",
+        "shout",
+        true,
       ],
-    ])("holds a read that can run %s", async (_name, added, sql, table) => {
+    ])("holds a read that can run %s", async (_name, added, sql, holder, called) => {
       await inSchema(added, async (schema) => {
         const held = await auto(sql);
         expect(held).toMatchObject({
           ok: false,
           dispatched: false,
-          ...(table ? { kind: "relations", name: `${schema}.${table}` } : { kind: "routines" }),
+          kind: holder && !called ? "relations" : "routines",
+          ...(holder && { name: `${schema}.${holder}` }),
+          ...(called && { custom: true }),
         });
         // Once a person approves it, the added code does run: it raises, or a shell function does.
         const approved = await read(sql);

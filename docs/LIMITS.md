@@ -39,6 +39,7 @@ These are cases few people meet, and Gatekeeper does not handle them yet. If you
 - Every read, if the database has an added cast between two built-in types.
 - A read that uses a column of a type an extension added, such as `citext` or `hstore`.
 - A read that uses a range type you created, or a domain with a `CHECK`.
+- A read that names a pseudo-type, such as `'x'::unknown` or `NULL::record`.
 - A read that compares two rows or two texts, such as `(a, b) = (1, 2)` or `'a' = 'b'`, if an
   extension adds that operator.
 - A read with an operator or a function that an extension also adds, if the database turns ordinary

@@ -64,6 +64,7 @@ type Reference = {
 const typedForms = new Set([
   "ColumnRef",
   "FuncCall",
+  "TypeCast",
   "A_Expr",
   "A_Indirection",
   "CaseExpr",
@@ -76,8 +77,6 @@ function isTyped(value: unknown): boolean {
   if (!node(value)) return false;
   const constant = value.A_Const;
   if (node(constant)) return ["ival", "fval", "boolval", "bsval"].some((k) => k in constant);
-  const cast = node(value.TypeCast) && value.TypeCast.typeName;
-  if (node(cast)) return Array.isArray(cast.names) && cast.names.at(-1).String.sval !== "unknown";
   return typedForms.has(Object.keys(value)[0]);
 }
 
@@ -213,6 +212,7 @@ const grammar = new Set([
   "WindowDef",
   "LockingClause",
   "FuncCall",
+  "TypeCast",
   "NamedArgExpr",
   "TypeCast",
   "TypeName",
