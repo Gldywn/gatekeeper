@@ -68,8 +68,8 @@ allows COMMIT. The decision uses the executor's attempt state without waiting
 for the host mutex. Losing the commit reply leaves the outcome unknown.
 
 A fixed read probe checks a connected profile every 15 seconds while someone can see the window,
-while Write, Destructive or Auto mode is on, or while a request waits. After a pause, it runs every
-three seconds until it succeeds, and only then can a change run. The PostgreSQL
+while Write, Destructive or Auto mode is on, or while a request waits. After a pause, it runs every few
+seconds until it succeeds, and only then can a change run. The PostgreSQL
 adapter checks recovery. The first three failures warn the user. A further
 failure returns the connection to Read and starts retries every three seconds.
 Disconnect also resets the mode. Neither reset clears the Auto mode setting.
