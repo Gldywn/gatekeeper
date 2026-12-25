@@ -299,6 +299,8 @@ impl Trust {
                     server: server(&trial.connection.fields),
                     candidate,
                 });
+            } else if trial.check == Check::Proof {
+                self.kept = None;
             }
             return reply;
         };

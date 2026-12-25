@@ -66,6 +66,10 @@ database name. It also gets an answer to test guesses against, offline and at a
 cost it chooses, so a short or common password can fall in seconds. If the name
 leads to several servers, more than one can get that answer.
 
+If the check fails, the server that failed chose the names you see.
+Confirm the address with your provider before typing it yourself. The next
+test uses an ordinary login, which can send your password.
+
 A success proves that the server holds what PostgreSQL stores for this
 password. It does not prove who runs the signer, that the server is healthy or
 that it is the same database. Someone who knows the password, or has a copy of

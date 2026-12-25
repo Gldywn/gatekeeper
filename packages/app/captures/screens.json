@@ -644,6 +644,12 @@
     "see .proved",
     "active .profile footer .btn"
   ],
+  "name-default": [
+    "profiles=1&trusted&view=test&trust=name-default",
+    "click .allow[data-offer]",
+    "see .proved + .impact",
+    "active .profile footer .btn"
+  ],
   "name-trusted": [
     "profiles=0&view=test&trust=name-pair",
     "click .allow",

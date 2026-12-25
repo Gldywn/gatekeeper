@@ -239,9 +239,9 @@ export function authority({
     return profile?.trusted ?? undefined;
   };
   // Without its server, a saved signer leaves the default roots, as the host decides too.
-  const named = () => {
-    const { kind } = current();
-    return kind === "saved" && profile?.trusted && !signer() ? "none" : kind;
+  const effective = (): Choice => {
+    const now = current();
+    return now.kind === "saved" && profile?.trusted && !signer() ? { kind: "none" } : now;
   };
   const changed = () => current() !== saved;
 
@@ -264,11 +264,11 @@ export function authority({
       ? "Trusted by you"
       : choice.kind === "file"
         ? `<code>${escapeName(choice.name)}</code>`
-        : named() === "saved"
+        : effective().kind === "saved"
           ? `<code>${escapeName(profile!.caName!)}</code>`
           : "Default roots";
-    choose.textContent = named() === "none" ? "Choose…" : "Change…";
-    form.querySelector(".ca-again")?.toggleAttribute("hidden", named() !== "none");
+    choose.textContent = effective().kind === "none" ? "Choose…" : "Change…";
+    form.querySelector(".ca-again")?.toggleAttribute("hidden", effective().kind !== "none");
     // The row also carries its own rejected-file error, which the form owns.
     if (/^(ca-error|trust-title)$/.test(choose.getAttribute("aria-describedby") ?? ""))
       choose.removeAttribute("aria-describedby");
@@ -283,7 +283,7 @@ export function authority({
           : pinned
             ? trustedHtml(pinned, view, proven)
             : proven
-              ? `<section class="trust"><p class="proved">${proved}</p>${impact(view.editing, true)}</section>`
+              ? `<section class="trust"><p class="proved">${proved}</p>${impact(view.editing, !changed())}</section>`
               : changed() && view.editing
                 ? `<section class="trust">${impact(true)}</section>`
                 : "";
@@ -399,9 +399,14 @@ export function authority({
       shown = undefined;
       paint();
     },
-    connected(trusted?: Trusted, filled = false) {
+    connected(trusted?: Trusted, serverName?: string) {
       shown = undefined;
-      proven = filled;
+      proven = !!serverName;
+      if (serverName) {
+        // Restoring an old name must not restore a signer the proof did not use.
+        if (!trusted) choice = effective();
+        find<HTMLInputElement>('[name="serverName"]').value = serverName;
+      }
       if (trusted) {
         choice = { kind: "trusted", trusted, address: address() };
         proven = true;

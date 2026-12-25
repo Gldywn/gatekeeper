@@ -76,6 +76,10 @@ if (view) {
             password:
               trust === "blank" || trust === "name-blank" ? "" : crypto.randomUUID().slice(0, 10),
           };
+      if (trust === "name-default") {
+        fields.serverName = "";
+        fields.password = crypto.randomUUID().slice(0, 10);
+      }
       if (invalid === "url") {
         document.querySelector<HTMLInputElement>(".profile [name=url]")!.value =
           "postgres://analyst@db.example.com";

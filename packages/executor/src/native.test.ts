@@ -623,6 +623,11 @@ it.runIf(native)(
         certificate: { offered: { pem: root } },
       });
       expect(count()).toBe(5);
+      // A certificate for the loopback address itself still offers the signer alone.
+      expect(await ask(server.port, "names", { host: "" })).toMatchObject({
+        cause: "untrusted",
+        certificate: { offered: { pem: root } },
+      });
       expect(server.connections.every((seen) => !seen.startup)).toBe(true);
       // The proof demands the binding. An ordinary login under the same signer does without it.
       expect(await trusting.probe()).toBe(true);

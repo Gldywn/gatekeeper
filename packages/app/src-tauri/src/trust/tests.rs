@@ -175,6 +175,52 @@ fn a_proposed_name_does_not_change_the_draft_or_the_file_until_proven() {
         assert_eq!(profile["trusted"].is_object(), both);
         if !both {
             assert_eq!(profile["caName"], "example.pem");
+            let mut edit = tunnel();
+            edit["editId"] = profile["editId"].clone();
+            let offer = name_offer(&mut store, &edit, false);
+            let proof = trial(&mut store, &pick(&edit, &offer, 1)).unwrap();
+            assert_eq!(proof.connection.ca.as_ref().unwrap().pem, "file");
+            edit["fields"]["serverName"] = store.settle(proof, Ok(()))["serverName"].clone();
+            edit["action"] = json!("save");
+            let saved = done(&mut store, &edit).unwrap();
+            assert_eq!(saved["profiles"][0]["caName"], "example.pem");
+        }
+    }
+}
+
+#[test]
+fn proving_a_name_under_default_roots_does_not_restore_a_previous_signer() {
+    for saved in [false, true] {
+        let (mut store, ..) = store();
+        let mut original = tunnel();
+        original["fields"]["serverName"] = json!(SERVERS[1]);
+        let click = offered(&mut store, &original);
+        let id = proven(&mut store, &click);
+        let mut test = tunnel();
+        let mut revision = Value::Null;
+        if saved {
+            original["action"] = json!("save");
+            original["trusted"] = id.clone();
+            let before = done(&mut store, &original).unwrap();
+            let row = &before["profiles"][0];
+            test["editId"] = row["editId"].clone();
+            revision = row["destinationRevision"].clone();
+        }
+        let offer = name_offer(&mut store, &test, false);
+        let proof = trial(&mut store, &pick(&test, &offer, 1)).unwrap();
+        assert!(proof.connection.ca.is_none());
+        let reply = store.settle(proof, Ok(()));
+        test["action"] = json!("save");
+        test["fields"]["serverName"] = reply["serverName"].clone();
+        if saved {
+            test["forgetCa"] = json!(true);
+            let after = done(&mut store, &test).unwrap();
+            let row = &after["profiles"][0];
+            assert!(row["caName"].is_null() && row["trusted"].is_null());
+            assert_ne!(row["destinationRevision"], revision);
+        } else {
+            test["trusted"] = id;
+            assert!(done(&mut store, &test).is_err());
         }
     }
 }

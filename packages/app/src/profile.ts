@@ -610,8 +610,7 @@ export function editProfile(
     }, action === "save");
   }
   function celebrate(trusted?: Trusted, serverName?: string) {
-    if (serverName) field("serverName").value = serverName;
-    trust.connected(trusted, !!serverName);
+    trust.connected(trusted, serverName);
     result.innerHTML = connected;
     trust.reveal(result);
   }
