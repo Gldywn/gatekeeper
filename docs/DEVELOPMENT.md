@@ -62,7 +62,7 @@ From `packages/app/src-tauri`, run `cargo clippy --locked --offline --all-target
 and `cargo test --locked --offline`.
 Run `cargo test --locked --offline --lib service::tests:: -- --ignored`
 from `src-tauri` to exercise the service and built relay on private Unix sockets.
-After a release build, run
+After a release build and `cargo build --locked --offline --example conformance`, run
 `GATEKEEPER_TEST_NATIVE=1 pnpm --filter @gatekeeper/executor test src/native.test.ts`
 from the workspace root to check the native connection probe against a temporary
 loopback peer with generated certificates. It needs OpenSSL 3.4 or later on the path.

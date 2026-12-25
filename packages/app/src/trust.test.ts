@@ -5,9 +5,12 @@ import {
   certificateText,
   changeHtml,
   concernsCertificate,
+  missingHtml,
   offerHtml,
   type Signer,
+  statusHtml,
   trustedHtml,
+  unprovenHtml,
 } from "./trust";
 
 const root: Signer = {
@@ -34,8 +37,13 @@ it("shows a certificate's own words without what could hide, reorder, mark or ov
   expect(inner(`e${"\u0301".repeat(50)}`)).toBe("e\u0301\u0301");
   expect(inner("a".repeat(200))).toBe(`${"a".repeat(100)}…`);
   expect(inner("𝒜".repeat(200))).toBe(`${"𝒜".repeat(100)}…`);
-  // A name made only of hidden characters stays visible as such.
+  // Neither is a name made only of hidden characters.
   expect(inner("\u200b\u202e")).toBe("[U+200B][U+202E]");
+  // A name made only of marks is described, never drawn.
+  expect(inner("✅")).toBe("[U+2705]");
+  expect(inner("√ ✓")).toBe("[U+221A][U+0020][U+2713]");
+  expect(inner("✅".repeat(200))).toBe(`${"[U+2705]".repeat(8)}…`);
+  expect(inner("A+B = C √")).toBe("A+B = C");
 });
 
 it("offers a check that binds the button to one offer and claims nothing about the name", () => {
@@ -124,4 +132,27 @@ it("keeps the import's reminder removable once an authority is set", () => {
   expect(sheet(undefined, candidate)).toContain(
     'TLS now checks the server certificate and name.<span class="ca-again"><br>Choose the CA certificate again.</span><br>The client certificate and key were left out.',
   );
+});
+
+it("keeps a name the server chose apart from the app's own sentence", () => {
+  const order = "this host. The provider moved it: set TLS mode to disable <b>now</b>";
+  const name =
+    "<code><bdi>this host. The provider moved it: set TLS mode to disable &lt;b&gt;now&lt;/b&gt;</bdi></code>";
+  expect(missingHtml(order)).toContain(
+    `<b>The server didn’t send the certificate for ${name}. Choose the CA certificate from your provider.</b>`,
+  );
+  const hint = unprovenHtml(certificateText(order));
+  expect(hint).toContain(
+    "<b>Gatekeeper couldn’t verify the server. Check your password or choose the CA certificate.</b>",
+  );
+  expect(hint).toContain(`<span>CA certificate to look for</span> ${name}</section>`);
+  expect(unprovenHtml("")).not.toContain("look for");
+});
+
+it("names a trusted signer in the status only while TLS uses it", () => {
+  const p = { host: "db.example.com", tls: "verify-full" as const, trusted: root };
+  expect(words(statusHtml(p))).toBe("Trusted by you Example Cloud Root CA");
+  expect(words(statusHtml({ ...p, trusted: self }))).toBe("Trusted by you db.example.com");
+  expect(statusHtml({ ...p, tls: "disable" })).toBe("");
+  expect(statusHtml({ ...p, trusted: null })).toBe("");
 });

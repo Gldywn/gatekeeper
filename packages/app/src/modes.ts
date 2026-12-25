@@ -18,7 +18,7 @@ import { signal } from "./motion";
 import { confirmChange, type Profile } from "./profile";
 import { identity } from "./rail";
 import type { Snapshot } from "./review";
-import { concernsCertificate, signerName } from "./trust";
+import { concernsCertificate, statusHtml } from "./trust";
 
 export type ConnectionMode = {
   profileId: string;
@@ -430,10 +430,7 @@ function connectionStatus(
         ? `<div class="full-name"><strong>${escapeName(p.name)}</strong><code>${escapeName(p.database)}</code></div>`
         : "";
       const reason = cause ? `<div class="check-line">${escapeName(cause)}</div>` : "";
-      const own =
-        p.trusted && p.tls === "verify-full" && !lost
-          ? `<div class="personal"><small>Trusted by you</small><span>${signerName(p.trusted, p.serverName || p.host)}</span></div>`
-          : "";
+      const own = lost ? "" : statusHtml(p);
       const change = own
         ? `<button class="link-command edit-trust">${pencilIcon}Edit connection</button>`
         : "";

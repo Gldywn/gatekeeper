@@ -4,7 +4,7 @@ use crate::{
     connection::{Cause, Connection, Presented, Tls},
     executor::Probes,
     profiles::Setup,
-    trust::Check,
+    trust::{Check, Refusal},
 };
 use std::ffi::CString;
 use std::io::{self, Read};
@@ -453,18 +453,29 @@ impl Attempt {
     pub fn launch(root: PathBuf, setup: Setup, conn: Connection, check: Option<Check>) -> Self {
         let probes = Arc::new(Probes::default());
         let driver = probes.clone();
+        let mut attempt = Self::ask(root, setup, conn, check, move |route, check| match check {
+            Some(check) => driver.check(route, check),
+            None => driver.test(route).map_err(Refusal::from),
+        });
+        attempt.probes = probes;
+        attempt
+    }
+
+    pub(crate) fn ask(
+        root: PathBuf,
+        setup: Setup,
+        conn: Connection,
+        check: Option<Check>,
+        answer: impl FnOnce(Connection, Option<Check>) -> Result<(), Refusal> + Send + 'static,
+    ) -> Self {
         let certificate = Arc::new(Mutex::new(None));
         let shown = certificate.clone();
         let mut attempt = Self::spawn(root, setup, conn, check.is_some(), move |route| {
-            let Some(check) = check else {
-                return driver.test(route);
-            };
-            driver.check(route, check).map_err(|refusal| {
+            answer(route, check).map_err(|refusal| {
                 *shown.lock().unwrap_or_else(PoisonError::into_inner) = refusal.certificate;
                 refusal.cause
             })
         });
-        attempt.probes = probes;
         attempt.certificate = certificate;
         attempt
     }
@@ -477,17 +488,6 @@ impl Attempt {
         probe: impl FnOnce(Connection) -> Result<(), Cause> + Send + 'static,
     ) -> Self {
         Self::spawn(root, setup, conn, false, probe)
-    }
-
-    /// A form's test whose server is played by `probe`.
-    #[cfg(test)]
-    pub fn form(
-        root: PathBuf,
-        setup: Setup,
-        conn: Connection,
-        probe: impl FnOnce(Connection) -> Result<(), Cause> + Send + 'static,
-    ) -> Self {
-        Self::spawn(root, setup, conn, true, probe)
     }
 
     fn spawn(

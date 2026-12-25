@@ -404,7 +404,8 @@ it.runIf(native)(
     const { root, servers } = await makeChains("127.0.0.1", "IP");
     const secret = randomUUID();
     const temporary = await mkdtemp(join(tmpdir(), "native-host-"));
-    const server = await startFake({ tls: () => servers.good, auth: () => "scram", secret });
+    let auth: Auth = "scram";
+    const server = await startFake({ tls: () => servers.good, auth: () => auth, secret });
     const host = (ca?: string) =>
       nativeHost(
         {
@@ -435,9 +436,13 @@ it.runIf(native)(
       });
       expect(count()).toBe(5);
       expect(server.connections.every((seen) => !seen.startup)).toBe(true);
-      // Only the proof forces the login. Another test accepts what any connection accepts.
+      // The proof demands the binding. An ordinary login under the same signer does without it.
+      expect(await trusting.probe()).toBe(true);
       expect(await trusting.form("proof")).toBe(true);
-      expect(server.connections[5]!.proof).toBe("SCRAM-SHA-256-PLUS");
+      auth = "unbound";
+      expect(await trusting.probe()).toBe(true);
+      expect(await trusting.form("proof")).toEqual({ cause: "unproven", certificate: null });
+      expect(server.connections.at(-1)!.proof).toBeUndefined();
       expect(await readdir(temporary)).toEqual([]);
     } finally {
       await open.close();

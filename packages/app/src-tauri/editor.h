@@ -114,6 +114,7 @@
 @property NSFont *mono;
 @property NSFont *footerFont;
 @property NSFont *actionFont;
+@property NSFont *trustFont;
 @property NSScrollView *output;
 @property id edit;
 @property id attempt;
@@ -402,7 +403,7 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
         btn.enabled = ![item[@"disabled"] boolValue];
         if ([btn isKindOfClass:GKAction.class]) {
             ((GKAction *)btn).labelFont = ([kind isEqual:@"test"] && !i) || [kind isEqual:@"save"]
-                ? self.footerFont : self.actionFont;
+                ? self.footerFont : [kind isEqual:@"trust"] ? self.trustFont : self.actionFont;
             if (rect.size.height < 16 || rect.size.width < btn.accessibilityLabel.length * 5) btn.enabled = NO;
             btn.needsDisplay = YES;
         }
@@ -443,15 +444,16 @@ void layout_controls(void *ptr,const void *bytes,size_t size,const void *font,si
                 if (!controls.mono) controls.mono = [NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightRegular];
                 NSData *ui = [NSData dataWithBytes:uiFont length:uiLen];
                 CTFontDescriptorRef face = CTFontManagerCreateFontDescriptorFromData((__bridge CFDataRef)ui);
-                NSFont *(^labelFont)(CGFloat) = ^NSFont *(CGFloat size) {
-                    if (!face) return [NSFont systemFontOfSize:size weight:NSFontWeightMedium];
-                    CTFontDescriptorRef medium = CTFontDescriptorCreateCopyWithVariation(face,(__bridge CFNumberRef)@('wght'),540);
-                    NSFont *result = CFBridgingRelease(CTFontCreateWithFontDescriptor(medium,size,NULL));
-                    CFRelease(medium);
+                NSFont *(^labelFont)(CGFloat,int) = ^NSFont *(CGFloat size,int weight) {
+                    if (!face) return [NSFont systemFontOfSize:size weight:weight > 600 ? NSFontWeightSemibold : NSFontWeightMedium];
+                    CTFontDescriptorRef drawn = CTFontDescriptorCreateCopyWithVariation(face,(__bridge CFNumberRef)@('wght'),weight);
+                    NSFont *result = CFBridgingRelease(CTFontCreateWithFontDescriptor(drawn,size,NULL));
+                    CFRelease(drawn);
                     return result;
                 };
-                controls.footerFont = labelFont(12.5);
-                controls.actionFont = labelFont(12);
+                controls.footerFont = labelFont(12.5,540);
+                controls.actionFont = labelFont(12,540);
+                controls.trustFont = labelFont(12.5,630);
                 if (face) CFRelease(face);
                 [root addSubview:controls];
                 void (^clear)(NSNotification *) = ^(NSNotification *note) {

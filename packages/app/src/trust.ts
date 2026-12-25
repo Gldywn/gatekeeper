@@ -1,6 +1,7 @@
 import { escapeHtml, escapeName } from "../../ui/src/html";
 import { chevronDown, xCircleIcon } from "../../ui/src/icons";
 import type { ConnectionFailure } from "./controls";
+import type { Profile } from "./profile";
 
 // What a certificate says of itself. Only the fingerprint can be checked against its provider.
 export type Signer = {
@@ -30,14 +31,22 @@ export const refusal = (cause: ConnectionFailure["cause"]) =>
 export const concernsCertificate = (cause: ConnectionFailure["cause"]) =>
   cause === "untrusted" || !!refusal(cause);
 
-// The server wrote this text. Drop what draws nothing, reorders its neighbours or looks like a mark
-// of ours, thin out stacked accents, cut it, and keep its direction to itself.
+// The server wrote this text. Drop what draws nothing, reorders its neighbours or could pass for a
+// mark of ours, thin out stacked accents, cut it, and keep its direction to itself.
 export function certificateText(value: string) {
-  const text = value.replace(/[\p{C}\p{Zl}\p{Zp}\p{So}]/gu, "").replace(/(\p{M}{2})\p{M}+/gu, "$1");
+  const text = value
+    .replace(/[\p{C}\p{Zl}\p{Zp}]|[^\P{S}\p{ASCII}]/gu, "")
+    .replace(/(\p{M}{2})\p{M}+/gu, "$1");
+  const cut = (all: string[], limit: number) =>
+    all.length > limit ? `${all.slice(0, limit).join("").trimEnd()}…` : all.join("");
+  // With nothing left to read, say what was there instead of drawing it.
+  const codes = () =>
+    Array.from(
+      value,
+      (c) => `[U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`,
+    );
   const letters = Array.from(text.trim());
-  const shown =
-    letters.length > 100 ? `${letters.slice(0, 100).join("").trimEnd()}…` : letters.join("");
-  return `<bdi>${escapeName(shown || value)}</bdi>`;
+  return `<bdi>${letters.length ? escapeName(cut(letters, 100)) : cut(codes(), 8)}</bdi>`;
 }
 // Inside a sentence of ours, a name must not read as our own words.
 const quoted = (name: string) => `<code>${name}</code>`;
@@ -67,8 +76,24 @@ function certificate(signer: Signer, server: string) {
 const details = `<button type="button" class="plain more-facts" aria-expanded="false" aria-controls="signature">Certificate details${chevronDown}</button>`;
 const facts = (html: string) => `<div id="signature" class="facts" hidden>${html}</div>`;
 const WEAK = "<p>A fake server could use this check to guess a weak password.</p>";
-export const issue = (text: string) =>
+const issue = (text: string) =>
   `<div id="ca-error" role="alert" class="warning failure issue">${xCircleIcon}<b>${text}</b></div>`;
+
+export const missingHtml = (signer: string) =>
+  issue(
+    `The server didn’t send the certificate for ${quoted(certificateText(signer))}. Choose the CA certificate from your provider.`,
+  );
+// `signer` is ready to show: a name from the certificate, or the server's own address.
+export const unprovenHtml = (signer: string) =>
+  issue(refusals.unproven) +
+  (signer
+    ? `<section class="trust"><span>CA certificate to look for</span> ${quoted(signer)}</section>`
+    : "");
+// Without TLS there is no signer in use to name.
+export const statusHtml = (p: Pick<Profile, "tls" | "trusted" | "serverName" | "host">) =>
+  p.trusted && p.tls === "verify-full"
+    ? `<div class="personal"><small>Trusted by you</small><span>${signerName(p.trusted, p.serverName || p.host)}</span></div>`
+    : "";
 
 type Offer = { offer: string; signer: Signer };
 // The server and login of the draft. The password is absent while the saved one is in use.
@@ -339,19 +364,9 @@ export function authority({
         const previous = !!signer();
         show({ kind: "offer", offer: certificate, login: login() }, previous ? choose : null);
       } else if (certificate) {
-        const name = quoted(certificateText(certificate.missing));
-        show(
-          text(
-            issue(
-              `The server didn’t send the certificate for ${name}. Choose the CA certificate from your provider.`,
-            ),
-          ),
-        );
+        show(text(missingHtml(certificate.missing)));
       } else if (cause === "unproven") {
-        const hint = looked
-          ? `<section class="trust"><span>CA certificate to look for</span> ${quoted(looked)}</section>`
-          : "";
-        show(text(issue(refusals.unproven) + hint));
+        show(text(unprovenHtml(looked)));
       } else if (refusal(cause)) show(text(issue(refusal(cause)!), false));
       else show(text(issue("The server certificate isn’t trusted. Check the CA certificate.")));
     },

@@ -1978,7 +1978,11 @@ fn both_command_behaviors_can_be_tested_and_saved_from_the_menu() {
 #[ignore = "uses the bundled service and Unix sockets"]
 fn a_test_behind_commands_offers_an_authority_and_keeps_it_after_one_proof() {
     use crate::connection::{Cause, Presented, Signer};
-    use crate::{opening::Attempt, profiles::Setup, trust::Check};
+    use crate::{
+        opening::Attempt,
+        profiles::Setup,
+        trust::{Check, Refusal},
+    };
     let (root, mut conn) = crate::opening::tests::fixture();
     let server = std::net::TcpListener::bind(("127.0.0.1", conn.fields.port)).unwrap();
     conn.fields.name = "Books".into();
@@ -1992,9 +1996,20 @@ fn a_test_behind_commands_offers_an_authority_and_keeps_it_after_one_proof() {
     let mut body = json!({"action":"test","fields":conn.fields,"password":conn.password,
         "readOnly":true,"confirmed":false});
     // The commands and the wait for the address run. Only the server's answer is played.
-    let play = |host: &mut Host, outcome: Result<(), Cause>, shown| {
-        let attempt = Attempt::form(root.clone(), setup.clone(), conn.clone(), move |_| outcome);
-        *attempt.certificate.lock().unwrap() = shown;
+    let play = |host: &mut Host, answer: Result<(), Refusal>| {
+        let trial = host.access.trial.as_ref().unwrap();
+        let (asked, wanted) = (trial.check, trial.connection.clone());
+        let attempt = Attempt::ask(
+            root.clone(),
+            setup.clone(),
+            wanted,
+            Some(asked),
+            move |route, check| {
+                assert_eq!(check, Some(asked));
+                assert_eq!(route.fields.server_name, "db.example.com");
+                answer
+            },
+        );
         let id = attempt.id;
         host.access.draft = Some(attempt);
         let until = Instant::now() + Duration::from_secs(10);
@@ -2020,7 +2035,12 @@ fn a_test_behind_commands_offers_an_authority_and_keeps_it_after_one_proof() {
         pem: "presented".into(),
     };
     host.local_edit(session, &body, &rows, None).unwrap();
-    let refused = play(&mut host, Err(Cause::Untrusted), Some(Box::new(offered)));
+    assert_eq!(host.access.trial.as_ref().unwrap().check, Check::Read);
+    let refusal = Refusal {
+        cause: Cause::Untrusted,
+        certificate: Some(Box::new(offered)),
+    };
+    let refused = play(&mut host, Err(refusal));
     assert_eq!(refused["phase"]["cause"], "untrusted");
     let offer = refused["certificate"]["offer"].clone();
     assert!(offer.is_string() && !refused.to_string().contains("presented"));
@@ -2031,7 +2051,7 @@ fn a_test_behind_commands_offers_an_authority_and_keeps_it_after_one_proof() {
     let trial = host.access.trial.as_ref().unwrap();
     assert_eq!(trial.check, Check::Proof);
     assert_eq!(trial.connection.ca.as_ref().unwrap().pem, "presented");
-    let proven = play(&mut host, Ok(()), None);
+    let proven = play(&mut host, Ok(()));
     // The same click cannot be used again.
     assert!(host.local_edit(session, &body, &rows, None).is_err());
 
