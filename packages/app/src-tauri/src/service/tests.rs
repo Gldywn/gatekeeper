@@ -918,13 +918,12 @@ fn a_failed_start_hides_neither_the_choice_nor_its_cutoffs() {
     cold.end();
 }
 
-#[test]
-#[ignore = "uses the bundled service and Unix sockets"]
-fn a_cloud_review_starts_at_its_own_claim() {
+// Two connections nothing answers on, each with its own waiting reads. Only a claim is missing.
+fn two_connections(entry: &str, reads: [usize; 2]) -> (PathBuf, Host, [Uuid; 2]) {
     let root = private_root();
-    let mut host = start_with_service(&root, "test-service");
+    let mut host = start_with_service(&root, entry);
     let reference = host.setup("codex-cli").unwrap()["reference"].clone();
-    for name in ["Billing", "Stock"] {
+    let ids = [("Billing", reads[0]), ("Stock", reads[1])].map(|(name, count)| {
         let saved = host
             .handle(
                 &json!({"action":"save","fields":{"name":name,"host":"127.0.0.1",
@@ -935,12 +934,125 @@ fn a_cloud_review_starts_at_its_own_claim() {
             .finish(|_| panic!());
         let profile: Uuid = serde_json::from_value(saved["profileId"].clone()).unwrap();
         let revision = host.profiles.revision(profile).unwrap();
-        let reference = reference.as_str().unwrap();
-        submit_to(name, &mut host, reference, true, &["SELECT 1"]);
+        let reads: Vec<_> = (0..count).map(|i| format!("SELECT {i}")).collect();
+        let reads: Vec<_> = reads.iter().map(String::as_str).collect();
+        submit_to(name, &mut host, reference.as_str().unwrap(), true, &reads);
         host.access
             .mark_ready((profile, host.profiles.edit_id(profile).unwrap()));
         host.access.healthy(profile, revision);
+        profile
+    });
+    host.reviews.renew_now();
+    (root, host, ids)
+}
+
+// The statements each connection has in the window, oldest first.
+fn shown(host: &Host, ids: [Uuid; 2]) -> [Vec<String>; 2] {
+    ids.map(|id| {
+        let mut cards = host.reviews.snapshot();
+        cards.retain(|v| v["profileId"] == json!(id));
+        cards.sort_by_key(|v| v["createdAt"].as_u64());
+        cards
+            .iter()
+            .map(|v| v["sql"].as_str().unwrap().into())
+            .collect()
+    })
+}
+
+// Ends when no request waits for a turn, or the window is full.
+fn take_all(host: &mut Host) {
+    while host.update_reviews().unwrap().more {}
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn requests_sent_together_come_a_few_at_a_time_and_in_turn() {
+    let (root, mut host, ids) = two_connections("gatekeeper-service", [9, 1]);
+    let first = host.update_reviews().unwrap();
+    assert!(first.changed && first.more);
+    let [billing, stock] = shown(&host, ids);
+    // One request per connection before a second one, and the lock is free after four calls.
+    assert_eq!(stock, ["SELECT 0"]);
+    assert!((2..=3).contains(&billing.len()));
+    assert_eq!(billing[..2], ["SELECT 0", "SELECT 1"]);
+    // A Stop, a click or a withdrawal takes the lock here.
+    let stocked = host.reviews.waiting();
+    let (reference, ..) = stocked
+        .iter()
+        .find(|(_, bound, _)| bound["profileId"] == json!(ids[1]))
+        .unwrap();
+    host.review_command(&json!({"action":"review","reference":reference,"decision":"reject"}))
+        .unwrap();
+    take_all(&mut host);
+    let [billing, stock] = shown(&host, ids);
+    assert_eq!(billing.len(), 9);
+    assert!(stock.is_empty());
+    assert!(!host.update_reviews().unwrap().more);
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_withdrawal_between_two_turns_leaves_the_rest_unclaimed() {
+    let (root, mut host, ids) = two_connections("gatekeeper-service", [9, 0]);
+    assert!(host.update_reviews().unwrap().more);
+    let grant = host.grants().unwrap()[0]["generation"].clone();
+    host.access_command(&json!({"action":"withdraw","id":grant}))
+        .unwrap()
+        .unwrap();
+    host.reviews.renew_now();
+    take_all(&mut host);
+    assert!(shown(&host, ids)[0].is_empty());
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_full_window_gives_its_free_places_in_turn() {
+    let (root, mut host, ids) = two_connections("gatekeeper-service", [12, 12]);
+    take_all(&mut host);
+    assert_eq!(shown(&host, ids).map(|sql| sql.len()), [10, 10]);
+    // Both free places come from the same connection, and each connection gets one.
+    for _ in 0..2 {
+        let waiting = host.reviews.waiting();
+        let (reference, ..) = waiting
+            .iter()
+            .find(|(_, bound, _)| bound["profileId"] == json!(ids[0]))
+            .unwrap();
+        host.review_command(&json!({"action":"review","reference":reference,"decision":"reject"}))
+            .unwrap();
+        host.reviews.renew_now();
+        take_all(&mut host);
     }
+    assert_eq!(shown(&host, ids).map(|sql| sql.len()), [9, 11]);
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn sixteen_checks_start_together_and_the_next_waits_for_a_pass() {
+    let (root, mut host, ids) = two_connections("test-service", [17, 0]);
+    let catalog = host.model_command(&json!({"action":"models"})).unwrap();
+    host.model_command(&json!({"action":"saveModel","activate":true,
+        "model":catalog["available"][0]["id"],"key":Uuid::new_v4(),"policy":catalog["policy"]}))
+        .unwrap();
+    host.reviews.renew_now();
+    take_all(&mut host);
+    assert_eq!(shown(&host, ids)[0].len(), 16);
+    host.reviews.renew_now();
+    take_all(&mut host);
+    assert_eq!(shown(&host, ids)[0].len(), 17);
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_cloud_review_starts_at_its_own_claim() {
+    let (root, mut host, _) = two_connections("test-service", [1, 1]);
     let catalog = host.model_command(&json!({"action":"models"})).unwrap();
     host.model_command(&json!({"action":"saveModel","activate":true,
         "model":catalog["available"][0]["id"],"key":Uuid::new_v4(),"policy":catalog["policy"]}))
@@ -950,7 +1062,9 @@ fn a_cloud_review_starts_at_its_own_claim() {
     host.update_reviews().unwrap();
     let mut calls = host.service.as_ref().unwrap().calls.clone();
     calls.retain(|call| call == "claim" || call == "evaluate");
-    assert_eq!(calls, ["claim", "evaluate", "claim", "evaluate"]);
+    // The last two find nothing more.
+    let pair = ["claim", "evaluate"];
+    assert_eq!(calls, [&pair[..], &pair, &["claim"; 2]].concat());
     // Each connection has its own check, and a change to one ends only that one.
     let ids: Vec<_> = host.profiles.targets().as_array().unwrap().to_vec();
     let row = |host: &mut Host, target: &Value| {
@@ -2029,7 +2143,7 @@ fn a_refused_outcome_does_not_cancel_other_queries() {
         reply.send(result.clone()).unwrap();
     }
     host.reviews.renew_now();
-    host.update_reviews().unwrap();
+    assert!(host.update_reviews().unwrap().changed);
     assert_eq!(host.reviews.waiting(), vec![cards[2].clone()]);
     let history = host
         .review_command(&json!({"action":"history","id":profile}))

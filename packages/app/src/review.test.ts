@@ -388,6 +388,11 @@ it("keeps the active profile and revision separate", () => {
   ).toEqual([a]);
 });
 
+it("leaves out a request decided after the host was read", () => {
+  const a = row("a");
+  expect(localReviews([row("b"), a], a, undefined, (id) => id === "b")).toEqual([a]);
+});
+
 it("keeps the scroll check for every approvable class", async () => {
   expect(await loadPgParser()).toBe(true);
   for (const sql of ["SELECT 1", "SELECT (", "DELETE FROM sample", "UPDATE t SET i=0"]) {

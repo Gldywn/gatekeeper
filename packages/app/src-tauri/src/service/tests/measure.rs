@@ -128,13 +128,18 @@ struct Window {
 }
 
 impl Window {
-    // As in packages/app/src/main.ts before the change.
+    // As in packages/app/src/main.ts.
     const EVERY: Duration = Duration::from_millis(750);
 
     fn open(host: &Arc<Mutex<Host>>, profile: Uuid) -> Self {
         let (tell, told) = std::sync::mpsc::channel();
-        std::mem::forget(tell);
-        Host::supervise(host, |_, _, _| ());
+        Host::supervise(
+            host,
+            |_, _, _| (),
+            move || {
+                let _ = tell.send(());
+            },
+        );
         Self {
             told,
             opened: Instant::now(),

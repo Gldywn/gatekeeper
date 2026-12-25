@@ -70,7 +70,10 @@ pub(super) fn event(app: &AppHandle, event: RunEvent) {
                 unsafe { start_desktop(select, app.state::<Updates>().listed()) };
                 schedule(app.clone());
             }
-            Host::supervise(&app.state::<Arc<Mutex<Host>>>(), deliver);
+            let window = app.clone();
+            Host::supervise(&app.state::<Arc<Mutex<Host>>>(), deliver, move || {
+                let _ = window.emit_to("main", "changed", ());
+            });
         }
         RunEvent::WindowEvent {
             label,

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { guardPresses, guardScreenClicks, revealTogether } from "./readiness";
+import { guardPresses, guardScreenClicks, latest, revealTogether } from "./readiness";
 
 function region() {
   return {
@@ -329,4 +329,27 @@ it("restores a failed region and leaves a concurrent region alone", async () => 
   await slow;
   expect(sidebar.inert).toBe(false);
   expect(show).toHaveBeenCalledTimes(1);
+});
+
+it("reads once more for what changed during a read, and never twice at once", async () => {
+  const ends: ((fail?: boolean) => void)[] = [];
+  const read = vi.fn(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        ends.push((fail) => (fail ? reject(Error()) : resolve()));
+      }),
+  );
+  const refresh = latest(read);
+  const idle = refresh();
+  void refresh();
+  void refresh();
+  expect(read).toHaveBeenCalledTimes(1);
+  // The failed read does not lose the change that came during it.
+  ends[0](true);
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  ends[1]();
+  await idle;
+  expect(read).toHaveBeenCalledTimes(2);
+  void refresh();
+  expect(read).toHaveBeenCalledTimes(3);
 });

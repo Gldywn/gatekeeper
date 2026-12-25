@@ -35,7 +35,7 @@ import { permissionSettings } from "./permissions";
 import { confirmChange, type Directory, editProfile, type Profile } from "./profile";
 import { queue, sidebar } from "./queue";
 import { cells, labeled } from "./rail";
-import { guardPresses, guardScreenClicks, revealTogether } from "./readiness";
+import { guardPresses, guardScreenClicks, latest, revealTogether } from "./readiness";
 import { inbox, localReviews, type Snapshot } from "./review";
 import { canManageAgents, service, serviceStatus } from "./service";
 import { preferences } from "./settings";
@@ -90,7 +90,7 @@ function mount(version: string, profiles: Profile[]) {
         .catch(() => console.warn("Could not open GitHub."));
     };
     active?.destroy();
-    active = profile ? inbox(panel, profile, () => void refresh().catch(() => {})) : undefined;
+    active = profile ? inbox(panel, profile, () => void refresh()) : undefined;
     if (profile)
       updateSettings = preferences(
         panel,
@@ -98,57 +98,55 @@ function mount(version: string, profiles: Profile[]) {
         () => active?.preferences(),
         showSettings,
         () => edit(profile),
-        () => void refresh().catch(() => {}),
+        () => void refresh(),
       );
-    void refresh().catch(() => {});
+    void refresh();
   }
   function renderPresence() {
     const p = profiles.find((p) => p.profileId === selected);
     presence(main, roster, numbers, p, () => edit(p));
   }
-  let pending = false;
-  async function refresh() {
-    if (pending || !main.querySelector(".gk")) return;
-    pending = true;
-    try {
-      const state = (await window.__TAURI__.core.invoke("shell", {
-        action: "accesses",
-      })) as Roster & Snapshot & { drafts?: number };
-      drafts.count(state.drafts ?? 0);
-      numberSessions(state.agents, state.reviews);
-      roster = state;
-      updateSettings?.(state);
-      renderPresence();
-      const list = main.querySelector<HTMLElement>(".cells");
-      if (list) {
-        const links = cells(
-          profiles.map((p) => {
-            const current = state.modes?.find((m) => m.profileId === p.profileId);
-            return {
-              ...p,
-              connected: state.ready.includes(p.profileId) && !current?.rejected,
-              mode: current?.mode,
-              auto: state.automatic?.includes(p.profileId),
-              pending: localReviews(state.reviews, p).filter((r) => !r.startedAt).length,
-            };
-          }),
-          selected,
+  const refresh = latest(async () => {
+    if (!main.querySelector(".gk")) return;
+    const state = (await window.__TAURI__.core.invoke("shell", {
+      action: "accesses",
+    })) as Roster & Snapshot & { drafts?: number };
+    drafts.count(state.drafts ?? 0);
+    numberSessions(state.agents, state.reviews);
+    roster = state;
+    updateSettings?.(state);
+    renderPresence();
+    const list = main.querySelector<HTMLElement>(".cells");
+    if (list) {
+      const links = cells(
+        profiles.map((p) => {
+          const current = state.modes?.find((m) => m.profileId === p.profileId);
+          return {
+            ...p,
+            connected: state.ready.includes(p.profileId) && !current?.rejected,
+            mode: current?.mode,
+            auto: state.automatic?.includes(p.profileId),
+            pending: localReviews(state.reviews, p).filter((r) => !r.startedAt).length,
+          };
+        }),
+        selected,
+      );
+      if (list.dataset.links !== links) {
+        const index = Array.from(list.querySelectorAll("button")).indexOf(
+          document.activeElement as HTMLButtonElement,
         );
-        if (list.dataset.links !== links) {
-          const index = Array.from(list.querySelectorAll("button")).indexOf(
-            document.activeElement as HTMLButtonElement,
-          );
-          list.dataset.links = links;
-          list.innerHTML = links;
-          list.querySelectorAll("button")[index]?.focus({ preventScroll: true });
-        }
-        await active?.update(state, numbers);
+        list.dataset.links = links;
+        list.innerHTML = links;
+        list.querySelectorAll("button")[index]?.focus({ preventScroll: true });
       }
-    } finally {
-      pending = false;
+      await active?.update(state, numbers);
     }
-  }
-  setInterval(() => void refresh().catch(() => {}), 750);
+  });
+  // The host says that something changed, never what. The clock covers an event that got lost.
+  void window.__TAURI__.event.listen("changed", () => void refresh());
+  window.addEventListener("focus", () => void refresh());
+  document.addEventListener("visibilitychange", () => void refresh());
+  setInterval(() => void refresh(), 750);
   function showQueue(focus = true) {
     if (!profiles.length) return showConnection(focus);
     delete main.dataset.welcome;

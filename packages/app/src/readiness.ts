@@ -1,6 +1,23 @@
 export const delay = 160;
 const minimum = 360;
 
+// One read at a time, and one more for whatever changed during it. A failed read is left to the
+// next one.
+export function latest(read: () => Promise<void>) {
+  let reading = false;
+  let again = false;
+  return async () => {
+    again = true;
+    if (reading) return;
+    reading = true;
+    while (again) {
+      again = false;
+      await read().catch(() => {});
+    }
+    reading = false;
+  };
+}
+
 // A second press can focus a control before its click, even open a select.
 // Keep double clicks within a screen without retaining a discarded password form.
 export function guardScreenClicks(main: HTMLElement) {

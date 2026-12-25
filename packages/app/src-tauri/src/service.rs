@@ -128,6 +128,13 @@ pub struct Host {
     download_failed: bool,
 }
 
+// What a pass of the supervisor did. The window reads again after a change.
+#[derive(Default)]
+struct Turn {
+    changed: bool,
+    more: bool,
+}
+
 struct HostListener {
     socket: UnixListener,
     path: PathBuf,
@@ -351,14 +358,17 @@ impl Host {
     pub fn supervise(
         host: &Arc<Mutex<Self>>,
         mut deliver: impl FnMut(bool, u64, bool) + Send + 'static,
+        changed: impl Fn() + Send + 'static,
     ) {
         let weak = Arc::downgrade(host);
         host.lock().unwrap().reviews.host = weak.clone();
         std::thread::spawn(move || {
             let mut last = None;
             let mut next = Instant::now();
+            let mut turn = Turn::default();
             loop {
-                std::thread::sleep(Duration::from_millis(100));
+                // While requests still wait, this gap only lets a click or a Stop take the lock.
+                std::thread::sleep(Duration::from_millis(if turn.more { 1 } else { 100 }));
                 let Some(host) = weak.upgrade() else {
                     break;
                 };
@@ -383,31 +393,42 @@ impl Host {
                     .reopen
                     .as_ref()
                     .is_some_and(|listener| listener.socket.accept().is_ok());
+                turn = Turn::default();
                 if !state.profiles.registry().disabled
                     && !state.failed
                     && state.retry <= Instant::now()
-                    && state.tick().is_err()
                 {
-                    state.reviews.reset();
-                    state.access.reset();
-                    state.service.take();
-                    state.retry = Instant::now() + Duration::from_secs(2);
+                    turn = state.tick().unwrap_or_else(|()| {
+                        state.reviews.reset();
+                        state.access.reset();
+                        state.service.take();
+                        state.retry = Instant::now() + Duration::from_secs(2);
+                        Turn {
+                            changed: true,
+                            more: false,
+                        }
+                    });
                 }
-                if !reopen && next > Instant::now() {
+                let attention = (reopen || next <= Instant::now()).then(|| {
+                    next = Instant::now() + Duration::from_millis(500);
+                    state.kev.expire(IDLE);
+                    state.collect_usage();
+                    let ready: Vec<_> = state
+                        .access
+                        .ready()
+                        .filter_map(|id| state.armed.get(&id).map(|mode| mode.token))
+                        .collect();
+                    state.attention(ready)
+                });
+                drop(state);
+                if turn.changed {
+                    changed();
+                }
+                let Some(attention) = attention else {
                     continue;
-                }
-                next = Instant::now() + Duration::from_millis(500);
-                state.kev.expire(IDLE);
-                state.collect_usage();
-                let ready: Vec<_> = state
-                    .access
-                    .ready()
-                    .filter_map(|id| state.armed.get(&id).map(|mode| mode.token))
-                    .collect();
-                let attention = state.attention(ready);
+                };
                 let count = attention["count"].as_u64().unwrap_or_default();
                 let alert = attention["alert"] == true;
-                drop(state);
                 if reopen || last != Some(count) || alert {
                     last = Some(count);
                     deliver(reopen, count, alert);
@@ -432,7 +453,7 @@ impl Host {
         reply
     }
 
-    fn tick(&mut self) -> Result<(), ()> {
+    fn tick(&mut self) -> Result<Turn, ()> {
         if self.service.is_some() {
             self.check_installation()?;
             self.service()?;
