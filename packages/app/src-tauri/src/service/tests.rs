@@ -1,4 +1,5 @@
 use super::*;
+mod ask;
 mod measure;
 use std::process::{Command, Stdio};
 
@@ -1709,7 +1710,7 @@ fn ask_grants_follow_native_sends_and_never_provision_a_relay() {
     let conversation = Uuid::new_v4();
     let agent = "codex-cli";
     assert!(
-        host.grant_ask(agent, profile, Uuid::new_v4(), conversation)
+        host.grant_ask(agent, profile, Uuid::new_v4(), conversation, Some(true))
             .is_err()
     );
     assert!(
@@ -1717,7 +1718,7 @@ fn ask_grants_follow_native_sends_and_never_provision_a_relay() {
             .is_err()
     );
     let (id, generation) = host
-        .grant_ask(agent, profile, revision, conversation)
+        .grant_ask(agent, profile, revision, conversation, Some(true))
         .unwrap();
     assert_eq!(host.grants().unwrap().len(), 1);
     let access = &host.profiles.registry().registrations["ask:codex-cli"];
@@ -1740,14 +1741,14 @@ fn ask_grants_follow_native_sends_and_never_provision_a_relay() {
     assert_ne!(relay.id, id);
     let other_revision = host.profiles.revision(other).unwrap();
     assert!(
-        host.grant_ask(agent, other, other_revision, conversation)
+        host.grant_ask(agent, other, other_revision, conversation, Some(true))
             .is_err()
     );
     assert_eq!(host.grants().unwrap().len(), 1);
     shutdown(host);
     let mut host = start(&root);
     assert_eq!(
-        host.grant_ask(agent, profile, revision, conversation)
+        host.grant_ask(agent, profile, revision, conversation, Some(true))
             .unwrap(),
         (id, generation)
     );
@@ -1755,14 +1756,14 @@ fn ask_grants_follow_native_sends_and_never_provision_a_relay() {
         .unwrap();
     assert!(host.grants().unwrap().is_empty());
     let (again, next) = host
-        .grant_ask(agent, profile, revision, conversation)
+        .grant_ask(agent, profile, revision, conversation, Some(true))
         .unwrap();
     assert_eq!(again, id);
     assert_ne!(next, generation);
     host.handle(&json!({"action":"revoke","id":id})).unwrap();
     assert!(host.grants().unwrap().is_empty());
     assert_ne!(
-        host.grant_ask(agent, profile, revision, conversation)
+        host.grant_ask(agent, profile, revision, conversation, Some(true))
             .unwrap()
             .0,
         id
