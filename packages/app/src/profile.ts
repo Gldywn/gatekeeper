@@ -359,7 +359,8 @@ export function editProfile(
       });
     } else delete save.dataset.gesture;
     trust.edited(!test.disabled);
-    if (native) void layout();
+    // Even without commands, hiding the import note moves AppKit's Add command button.
+    void layout();
   }
 
   function replace() {
