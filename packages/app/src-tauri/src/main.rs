@@ -92,6 +92,57 @@ fn key_page(body: &Value) -> Result<tauri::Url, ()> {
     tauri::Url::parse(model["keyPage"].as_str().ok_or(())?).map_err(|_| ())
 }
 
+// Nobody can decide in a window they cannot see or are not using.
+fn attended(
+    body: &Value,
+    visible: impl FnOnce() -> tauri::Result<bool>,
+    focused: impl FnOnce() -> tauri::Result<bool>,
+) -> Result<(), ()> {
+    let decides = matches!(
+        body["action"].as_str(),
+        Some(
+            "review"
+                | "connect"
+                | "disconnect"
+                | "mode"
+                | "dismissSchema"
+                | "export"
+                | "exportAudit"
+                | "importList"
+                | "copy"
+                | "feedback"
+                | "openIssue"
+                | "openModelKeys"
+                | "settings"
+                | "save"
+                | "setUsage"
+                | "setAlertSound"
+                | "usageCommand"
+                | "serviceAction"
+                | "quit"
+                | "saveModel"
+                | "testModel"
+                | "downloadModel"
+                | "checkModel"
+                | "cancelDownload"
+                | "removeModel"
+                | "remove"
+                | "forget"
+                | "revoke"
+                | "withdraw"
+                | "autoMode"
+                | "permissions"
+                | "releaseNotes"
+                | "repository"
+                | "installUpdate"
+        )
+    );
+    if decides && !(visible().map_err(|_| ())? && focused().map_err(|_| ())?) {
+        return Err(());
+    }
+    Ok(())
+}
+
 // The person's own file. A test or proof build never gets its path.
 fn saved_connections(window: &WebviewWindow) -> Result<std::path::PathBuf, ()> {
     if cfg!(any(test, feature = "proof")) {
@@ -141,44 +192,7 @@ fn run(window: WebviewWindow, body: &Value) -> Result<Value, ()> {
     if body == &serde_json::json!({"action":"systemVersion"}) {
         return Ok(feedback::system_version().into());
     }
-    if matches!(
-        body["action"].as_str(),
-        Some(
-            "review"
-                | "connect"
-                | "disconnect"
-                | "mode"
-                | "dismissSchema"
-                | "export"
-                | "exportAudit"
-                | "importList"
-                | "copy"
-                | "feedback"
-                | "openIssue"
-                | "openModelKeys"
-                | "settings"
-                | "save"
-                | "setUsage"
-                | "setAlertSound"
-                | "usageCommand"
-                | "serviceAction"
-                | "quit"
-                | "saveModel"
-                | "testModel"
-                | "downloadModel"
-                | "checkModel"
-                | "cancelDownload"
-                | "removeModel"
-                | "autoMode"
-                | "permissions"
-                | "releaseNotes"
-                | "repository"
-                | "installUpdate"
-        )
-    ) && (!window.is_visible().map_err(|_| ())? || !window.is_focused().map_err(|_| ())?)
-    {
-        return Err(());
-    }
+    attended(body, || window.is_visible(), || window.is_focused())?;
     if matches!(
         body["action"].as_str(),
         Some("editor" | "layout" | "testProgress" | "cancelOpening")
@@ -393,6 +407,52 @@ fn key_pages_accept_only_the_model_and_its_own_gesture() {
     let mut pending = Some((Instant::now(), gemini));
     assert!(consume_gesture(&jev, &mut pending).is_err());
     assert!(consume_gesture(&jev, &mut None).is_err());
+}
+
+#[test]
+fn a_hidden_or_unfocused_window_decides_nothing() {
+    use serde_json::json;
+    let allowed =
+        |body: &Value, visible, focused| attended(body, || Ok(visible), || Ok(focused)).is_ok();
+    let reviews = [
+        "approve", "confirm", "run", "reject", "stop", "dismiss", "takeOver",
+    ];
+    let others = [
+        "mode",
+        "autoMode",
+        "connect",
+        "disconnect",
+        "save",
+        "openModelKeys",
+        "testModel",
+        "saveModel",
+        "settings",
+        "permissions",
+        "serviceAction",
+        "installUpdate",
+        "remove",
+        "forget",
+        "revoke",
+        "withdraw",
+        "quit",
+    ];
+    let reviews = reviews.map(|d| json!({"action":"review","decision":d}));
+    for body in reviews
+        .into_iter()
+        .chain(others.map(|a| json!({"action":a})))
+    {
+        assert!(allowed(&body, true, true), "{body}");
+        assert!(!allowed(&body, false, true), "{body}");
+        assert!(!allowed(&body, true, false), "{body}");
+        assert!(!allowed(&body, false, false), "{body}");
+        let unknown = || Err(tauri::Error::WindowNotFound);
+        assert!(attended(&body, unknown, || Ok(true)).is_err(), "{body}");
+        assert!(attended(&body, || Ok(true), unknown).is_err(), "{body}");
+    }
+    // The Queue keeps reading behind another window.
+    for action in ["accesses", "history", "service"] {
+        assert!(allowed(&json!({"action":action}), false, false), "{action}");
+    }
 }
 
 #[test]

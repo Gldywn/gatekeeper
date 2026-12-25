@@ -18,6 +18,73 @@ export function guardScreenClicks(main: HTMLElement) {
   main.addEventListener("dblclick", guard, true);
 }
 
+type Aim = { control: WeakRef<Element>; gesture?: string; ready: boolean; label: boolean };
+
+// What a press lands on and would do. A label presses the control it names.
+function aim(event: Event): Aim | undefined {
+  const hit = (event.target as Partial<Element>).closest?.("button,input,label");
+  const control = (hit as HTMLLabelElement | undefined)?.control ?? hit;
+  if (!control?.matches("button,[data-gesture]")) return;
+  return {
+    control: new WeakRef(control),
+    gesture: (control as HTMLElement).dataset.gesture,
+    ready: !control.matches(":disabled"),
+    label: control !== hit,
+  };
+}
+
+// A press counts only if it began on the same control, already enabled and doing the same thing.
+// A double click or a held key is one press, so its repeats cannot act on what the first one
+// brought up. This never waits: a new press is a new gesture.
+// A control that changes what it does in place must say so in data-gesture.
+export function guardPresses(page: EventTarget) {
+  let key: Aim | undefined;
+  let mouse: Aim | undefined;
+  let down = false;
+  let away = true;
+  const listen = <T extends Event>(type: string, hear: (event: T) => void) =>
+    page.addEventListener(type, hear as EventListener, true);
+  function check(event: Event, first: Aim | undefined, now: Aim) {
+    const same = first?.control.deref() === now.control.deref() && first?.gesture === now.gesture;
+    if (first?.ready && same) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+  // Enter clicks on each keydown and Space on keyup. Dropping the key drops its click, so a
+  // click that comes from an assistive tool with no press at all still goes through.
+  function type(event: KeyboardEvent) {
+    // Any other key can go down during a click without being part of it.
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const now = aim(event);
+    if (event.type === "keydown" && !event.repeat) key = now;
+    else if (now) check(event, key, now);
+  }
+  listen("keydown", type);
+  listen("keyup", type);
+  listen<MouseEvent>("mousedown", (event) => {
+    const now = aim(event);
+    down = true;
+    // Stop takes Approve's place, and must answer someone who regrets at once.
+    const stop = now?.control.deref()?.matches("[data-stop]");
+    if (event.detail < 2 || away || stop) mouse = now;
+    away = false;
+  });
+  // The click that brings the window back never reaches the page, yet the next one counts as a second.
+  listen("blur", (event) => {
+    if (event.target === page) away = true;
+  });
+  listen<MouseEvent>("click", (event) => {
+    // Only the mouse counts its clicks.
+    if (!event.isTrusted || !event.detail) return;
+    const now = aim(event);
+    // WebKit can skip mousedown on a disabled control.
+    const first = down ? mouse : undefined;
+    // A label forwards its click to its control. The same press covers both.
+    down = down && !!now?.label;
+    if (now) check(event, first, now);
+  });
+}
+
 type Pending = {
   ticket: number;
   timer: ReturnType<typeof setTimeout>;

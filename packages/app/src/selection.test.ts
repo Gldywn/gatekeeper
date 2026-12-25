@@ -423,10 +423,13 @@ it("retries a failed write only for the tested draft", async () => {
   page.paste(crypto.randomUUID());
   void page.click(".test");
   await vi.advanceTimersByTimeAsync(200);
-  expect(page.main.querySelector(".test")!.textContent).toBe("Save key");
+  const button = page.main.querySelector(".test")!;
+  expect(button.textContent).toBe("Save key");
+  expect(button).toHaveProperty("dataset.gesture", JSON.stringify({ action: "saveModel" }));
   await page.click(".test");
   expect(page.saves()).toBe(2);
   page.paste(crypto.randomUUID());
+  expect(button).not.toHaveProperty("dataset.gesture");
   void page.click(".test");
   expect(page.actions.at(-1)).toBe("testModel");
   expect(page.saves()).toBe(2);

@@ -431,6 +431,7 @@ export async function models(
         if (secret) {
           const retry = find(".test");
           retry.textContent = "Save key";
+          retry.dataset.gesture = JSON.stringify({ action: "saveModel" });
           retry.hidden = false;
           find("[role=status]").replaceChildren();
           retry.focus();
@@ -466,6 +467,7 @@ export async function models(
         problem.replaceChildren();
         secret.removeAttribute("aria-invalid");
         test.textContent = "Test and save key";
+        delete test.dataset.gesture;
         test.onclick = check;
         test.hidden = !secret.value.trim();
       };
