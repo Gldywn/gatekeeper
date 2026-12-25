@@ -112,11 +112,11 @@ const suites: Record<string, () => Promise<void>> = {
   // A fresh page is one sample, so the plan names this suite as often as it needs.
   async start() {
     extra.visible = await painted();
-    const { wasmBytes } = await import("../../sql/src/pg/wasm");
+    const { decodeGrammar, wasmBytes } = await import("../../sql/src/pg/wasm");
     // The decode and the compilation the window waits for, each on its own.
     const text = btoa(Array.from(wasmBytes, (b) => String.fromCharCode(b)).join(""));
     let start = performance.now();
-    const bytes = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+    const bytes = decodeGrammar(text);
     extra.decode = performance.now() - start;
     start = performance.now();
     await WebAssembly.compile(bytes);
