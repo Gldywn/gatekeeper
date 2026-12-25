@@ -643,9 +643,22 @@
   ],
   "add-engine": ["view=add", "see .engine-list"],
   "add-first": ["profiles=0", "see .engine-list"],
-  "add-form": ["view=add", "see .engine-list", "click main .btn", "see .sheet.profile"],
+  "add-form": ["view=add", "see .engine-list", "click main .btn", "see .profile #tls-note"],
+  "url-require": ["profiles=0&view=url", "see .profile .saved", "see .profile #tls-note"],
+  "url-raised": [
+    "profiles=0&view=url&url=verify-full&ignored=sslmode,sslrootcert",
+    "see .profile .warning code",
+    "see .profile [name=serverName]"
+  ],
+  "url-off": ["profiles=0&view=url&url=disable", "see .profile .tls-off"],
   "import": ["view=import", "see .imports"],
   "import-many": ["view=import&imports=partial", "see .imports .filter"],
+  "import-require": [
+    "view=import&imports=mixed",
+    "click .imports .bunch [data-row='0']",
+    "see .profile #tls-note",
+    "active .profile [name=password]"
+  ],
   "edit-form": ["", "click .cell .plain", "see .sheet.profile"],
   "edit-require": ["requireTls", "click .cell .plain", "see .profile #tls-note"],
   "require-trusted": ["requireTls&trusted", "click .cell .plain", "see .profile #tls-note"],

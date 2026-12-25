@@ -34,7 +34,8 @@ To delegate eligible reads, select a model under **Settings > Decision model**, 
 
 #### Behind a tunnel
 
-Leave **Server name** empty and choose **Test connection**. If the certificate
+In `require`, a tunnel needs no server name. To check the server too, set **TLS mode**
+to `verify-full`, leave **Server name** empty and choose **Test connection**. If the certificate
 doesn’t match `localhost`, Gatekeeper can suggest a name. If it lists several,
 choose the address your tunnel leads to. A reader and a writer can share a
 certificate. Check the address with your provider. **Check and trust** fills
@@ -44,11 +45,13 @@ address from your provider yourself.
 
 #### If the server certificate isn't trusted
 
-Keep **TLS mode** on `verify-full` to check the server's identity. Most providers
-offer the CA file on the page for your database. If you can't get it, you can
-choose `require` yourself. It encrypts the connection but [leaves the server
-unchecked](../SECURITY.md#desktop-app). Pasting a URL with `sslmode=require`
-doesn't select it.
+A new connection starts in `require`. It encrypts the connection but [leaves the server
+unchecked](../SECURITY.md#desktop-app). Set **TLS mode** to `verify-full` to check the
+server's identity. Most providers offer the CA file on the page for your database. If you
+can't get it, you can go back to `require`.
+
+A URL you paste sets the mode it asks for. When the form can't follow an option as written,
+it lists it above the fields.
 
 At the same host and port, switching to `require` keeps your saved CA file
 or trusted signer and **Server name**. The app ignores them until you switch

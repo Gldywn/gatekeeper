@@ -166,11 +166,13 @@
 }
 .profile .tls-off,
 .profile #tls-note,
-.profile:has(.transport option:not(:first-child):checked)
-  :is(.transport ~ .field, .import-tls, .import-tls + br, .warning:has(.import-tls:only-child)) {
+.profile .ca-again[hidden] + br,
+.profile .warning:has(.ca-again[hidden]:only-child),
+.profile:has(.transport option:not([value="verify-full"]):checked)
+  :is(.transport ~ .field, .ca-again, .ca-again + br, .warning:has(.ca-again:only-child)) {
   display: none;
 }
-.profile:has(.transport option:not(:first-child):checked) {
+.profile:has(.transport option:not([value="verify-full"]):checked) {
   & .transport:not(:has(.choose[aria-invalid])) {
     grid-template-columns: 1fr;
     & .field:last-child {
@@ -185,7 +187,7 @@
 .profile:has(.transport option[value="require"]:checked) #tls-note {
   display: block;
 }
-.profile:has(.transport option:last-child:checked) {
+.profile:has(.transport option[value="disable"]:checked) {
   & .tls-off {
     display: flex;
   }

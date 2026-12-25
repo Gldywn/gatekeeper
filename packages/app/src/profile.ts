@@ -105,16 +105,15 @@ export function sheet(profile?: Profile, imported?: Imported, back?: string) {
       `These URL options were left out. Check the fields before saving.<br><code>${escapeName(url.ignored.join(", "))}</code>`,
     );
   if (candidate) {
-    if (candidate.tls === "verify-full") {
-      const again = candidate.caCertificate
-        ? '<span class="ca-again"><br>Choose the CA certificate again.</span>'
-        : "";
-      notes.push(
-        `<span class="import-tls">TLS now checks the server certificate and name.${again}</span>`,
-      );
-    }
+    if (candidate.caCertificate)
+      notes.push('<span class="ca-again">Choose the CA certificate again.</span>');
     if (candidate.clientCertificate) notes.push("The client certificate and key were left out.");
   }
+  // Selected by name, so that a saved connection never shows another mode than its own.
+  const mode = fields?.tls ?? "require";
+  const modes = (["require", "verify-full", "disable"] as const).map(
+    (name) => `<option value="${name}"${name === mode ? " selected" : ""}>${name}</option>`,
+  );
   return `<section class="sheet profile flow" aria-labelledby="heading">
     ${heading(profile ? "Edit connection" : "Add connection", { back, actions: selector, context: "PostgreSQL" })}
     <div class="formbody" spellcheck="false">
@@ -125,7 +124,7 @@ export function sheet(profile?: Profile, imported?: Imported, back?: string) {
       <div class="formrow">${input("database", "Database", "Database name", fields?.database)}${input("user", "User", "User name", fields?.user)}</div>
       <div class="credentials">${credentials(profile?.hasPassword ? "saved" : url?.token ? "url" : candidate ? "import" : "empty")}</div>
       <div class="formrow transport">
-        <div class="field"><span>TLS mode</span><div class="choice">${lock}<select aria-label="TLS mode"><option>verify-full</option><option value="require"${fields?.tls === "require" ? " selected" : ""}>require</option><option${fields?.tls === "disable" ? " selected" : ""}>disable</option></select>${chevronDown}</div></div>
+        <div class="field"><span>TLS mode</span><div class="choice">${lock}<select aria-label="TLS mode">${modes.join("")}</select>${chevronDown}</div></div>
         <div class="field"><span>CA certificate</span><div class="choice">
           <span class="ca"></span>
           <input type="file" hidden><button type="button" class="plain choose"></button>
@@ -451,12 +450,8 @@ export function editProfile(
       );
       find(".failure .replace").onclick = replace;
     } else if (cause === "noTls") {
-      find(".transport").after(alert);
-      if (
-        local &&
-        mode.value === "verify-full" &&
-        !(profile?.hasPassword && password.querySelector(".saved"))
-      ) {
+      find("#tls-note").after(alert);
+      if (local && !(profile?.hasPassword && password.querySelector(".saved"))) {
         alert.insertAdjacentHTML(
           "beforeend",
           '<button type="button" class="plain retry" data-index="1">Turn off TLS and retry</button>',

@@ -95,6 +95,7 @@ the save waits until you press Cancel, Close or Escape.
 Use `profiles=0&view=test&trust=offer` for a server whose signer is unknown. Other `trust` values are
 `blank`, `long`, `self`, `missing`, `unproven`, `change` and `file`. `trusted` starts with a signer already saved.
 `health=failed&cause=untrusted` shows a refused opening, and `output` adds what its commands wrote.
+Use `profiles=0&view=url&url=verify-full&ignored=sslmode` for a pasted URL, the mode it sets and the options left out.
 Use `profiles=0&imports=standard` for the Beekeeper Studio offer at first launch.
 Use `profiles=1&view=import&imports=mixed` for an existing connection, a missing
 field and certificate choices. Other `imports` values are `one`, `incomplete`,

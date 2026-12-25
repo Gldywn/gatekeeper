@@ -28,9 +28,25 @@ older build cannot open a directory with setup, a separate TLS identity,
 `require` or an underscore in Host or Server name.
 Saved passwords cannot be reused to test a different endpoint. The database
 driver starts with explicit parameters and an empty environment apart from
-the OpenSSL configuration override. The default TLS mode, `verify-full`, checks the certificate against
-Server name when set and Host otherwise. Host and Port determine the route.
-Without a CA file, it trusts the public roots that ship with the app's service
+the OpenSSL configuration override. Host and Port determine the route.
+
+A new connection starts in the TLS mode `require`. It encrypts the connection
+but does not check the server's certificate or its name. Someone between the
+app and the server can pose as the server, read and change queries and results,
+and receive your password. `verify-full` is there for that. Select it to check
+the server. Disabling TLS exposes traffic to interception.
+
+A pasted URL sets the mode it asks for, or the closest one that is never
+weaker. `verify-ca` and unknown values become `verify-full`. `allow` and
+`prefer` become `require`. A URL that names a CA file with `sslrootcert` gets
+`verify-full`, unless it turns TLS off. The form lists each option it did not
+follow as written. One of them is `channel_binding=require`. The app uses
+channel binding when the server offers it, but never insists on it, so in
+`require` someone in between can avoid it. The app never changes the mode of a
+saved connection. Only you can.
+
+`verify-full` checks the certificate against Server name when set and Host
+otherwise. Without a CA file, it trusts the public roots that ship with the app's service
 runtime. For a name under a provider's own domain, it also trusts the private
 roots [that provider publishes](docs/RELEASING.md#roots-a-provider-publishes),
 which ship in the app. Amazon RDS and Supabase are the only ones today. Nothing
@@ -39,17 +55,13 @@ pass for any database. That is why the app ignores these roots for every other
 name. A CA file, or a signer you trusted, replaces all of the roots.
 A server the app trusts can ask for the password itself, inside TLS.
 
-Only you can select `require`. It encrypts the connection but skips the
-certificate and name checks. Someone between the app and the server can
-read and change queries and results and can receive your password.
-Disabling TLS exposes traffic to interception. Use a least-privileged login.
-Read-only connection prevents arming Write or Destructive. It starts off for a new
+Use a least-privileged login. Read-only connection prevents arming Write or Destructive. It starts off for a new
 connection. An older profile without a stored value stays protected. The PostgreSQL
 adapter also checks for recovery on the server. A missing or lost check prevents
 a raise. The first three failed checks after a success are warnings. The fourth
 marks the connection lost and resets the mode to Read.
 
-A test in the connection form can read a refused certificate to find its
+In `verify-full`, a test in the connection form can read a refused certificate to find its
 signer. For a loopback Host with an empty Server name it can also suggest exact
 DNS names from the certificate. These connections may send a TLS server name
 but close before sending the user, database or password. An agent cannot
