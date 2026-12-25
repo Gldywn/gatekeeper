@@ -208,7 +208,7 @@ export function authority({
     if (now.kind !== "saved" || savedAddress !== address()) return undefined;
     return profile?.trusted ?? undefined;
   };
-  // Without its server, a saved signer leaves the public roots, as the host decides too.
+  // Without its server, a saved signer leaves the default roots, as the host decides too.
   const named = () => {
     const { kind } = current();
     return kind === "saved" && profile?.trusted && !signer() ? "none" : kind;

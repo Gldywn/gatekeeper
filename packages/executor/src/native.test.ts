@@ -172,7 +172,12 @@ type Presented = {
 async function ask(
   port: number,
   structure: string | null,
-  { ca, password = "", host = "db.example.com" }: { ca?: string; password?: string; host?: string },
+  {
+    ca,
+    password = "",
+    host = "db.example.com",
+    wrote,
+  }: { ca?: string; password?: string; host?: string; wrote?: (roots: string) => void },
 ): Promise<Reply | number> {
   const cwd = await mkdtemp(join(tmpdir(), "native-trust-"));
   try {
@@ -201,6 +206,7 @@ async function ask(
     const [code] = await done;
     for (const hidden of ["127.0.0.1", "analyst", ...(password ? [password] : [])])
       expect(output.includes(hidden)).toBe(false);
+    wrote?.(await readFile(join(cwd, "roots.pem"), "utf8"));
     return code === 0 ? JSON.parse(output) : code;
   } finally {
     await rm(cwd, { recursive: true, force: true });
@@ -354,6 +360,74 @@ it.runIf(native)(
         reply: "untrusted",
       }),
     ]);
+  },
+  30000,
+);
+
+it.runIf(native)(
+  "trusts the roots a provider publishes for that provider's names alone",
+  async () => {
+    const host = "books.abcdefghijkl.eu-west-1.rds.amazonaws.com";
+    const file = "../../app/src-tauri/roots/rds.amazonaws.com.pem";
+    const published = await readFile(new URL(file, import.meta.url), "utf8");
+    const { root, other, servers } = await makeChains(host);
+    const secret = randomUUID();
+    async function open(
+      credentials: Credentials,
+      options: { host?: string; ca?: string; structure?: string; next?: Credentials } = {},
+    ) {
+      const { structure = null, next, ...draft } = options;
+      const server = await startFake({
+        tls: (index) => (index && next) || credentials,
+        auth: () => "scram",
+        secret,
+      });
+      let roots = "";
+      const wrote = (text: string) => {
+        roots = text;
+      };
+      try {
+        const reply = await ask(server.port, structure, {
+          host,
+          password: secret,
+          wrote,
+          ...draft,
+        });
+        return { reply, roots, login: server.connections.some((seen) => seen.startup) };
+      } finally {
+        await server.close();
+      }
+    }
+
+    // What the app trusts by itself. It reaches this server by address, as through a tunnel.
+    const { roots: usual } = await open(servers.bare, { host: "db.example.com" });
+    expect(await open(servers.bare)).toEqual({
+      reply: "untrusted",
+      roots: `${usual}\n${published}`,
+      login: false,
+    });
+
+    // Only Amazon holds the keys of those roots, so an authority of ours takes their place.
+    const ca = `${usual}\n${root}`;
+    for (const server of [servers.bare, servers.rootless])
+      expect(await open(server, { ca })).toEqual({ reply: true, roots: ca, login: true });
+    // Anyone can rent a server of the same provider. It cannot pose as this one.
+    expect(
+      await open(servers.bare, {
+        ca,
+        host: "rented.abcdefghijkl.eu-west-1.rds.amazonaws.com",
+      }),
+    ).toMatchObject({ reply: "verification", login: false });
+    expect(await open(servers.bare, { ca: `${usual}\n${other}` })).toMatchObject({
+      reply: "untrusted",
+      login: false,
+    });
+    // The form's own look at a refused server counts the same roots as the connection.
+    const look = { structure: "certificate", ca, next: servers.bare };
+    expect((await open(servers.self, look)).reply).toEqual({
+      cause: "untrusted",
+      certificate: null,
+    });
   },
   30000,
 );

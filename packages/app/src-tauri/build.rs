@@ -33,18 +33,15 @@ fn main() {
         "Expected the official signed Node distribution"
     );
     println!("cargo:rerun-if-changed=roots.mjs");
+    println!("cargo:rerun-if-changed=roots");
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let roots = Command::new(&node)
         .env_clear()
         .arg("roots.mjs")
-        .stderr(std::process::Stdio::inherit())
-        .output()
+        .arg(&out)
+        .status()
         .expect("Node is required");
-    assert!(roots.status.success() && roots.stdout.starts_with(b"-----BEGIN CERTIFICATE-----"));
-    std::fs::write(
-        std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("roots.pem"),
-        roots.stdout,
-    )
-    .unwrap();
+    assert!(roots.success(), "roots.mjs refused the TLS roots");
     #[cfg(target_os = "macos")]
     {
         for path in [
@@ -99,7 +96,6 @@ fn main() {
                 .unwrap()
                 .success()
         );
-        let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
         let object = out.join("peer.o");
         let archive = out.join("archive.o");
         assert!(

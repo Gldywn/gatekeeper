@@ -271,7 +271,7 @@ fn a_saved_password_never_takes_part_in_a_proof() {
     moved["fields"]["host"] = json!("db.example.net");
     assert!(trial(&mut store, &moved).unwrap().connection.ca.is_none());
 
-    // The authority changed later: the form may read again, and Forget returns to the public roots.
+    // The authority changed later: the form may read again, and Forget returns to the default roots.
     let mut test = draft("test");
     test["editId"] = after["editId"].clone();
     test["password"] = Value::Null;

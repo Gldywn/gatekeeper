@@ -30,6 +30,14 @@ Saved passwords cannot be reused to test a different endpoint. The database
 driver starts with explicit parameters and an empty environment apart from
 the OpenSSL configuration override. TLS verifies the certificate against
 Server name when set and Host otherwise. Host and Port determine the route.
+Without a CA file, it trusts the public roots that ship with the app's service
+runtime. For a name under a provider's own domain, it also trusts the private
+roots [that provider publishes](docs/RELEASING.md#roots-a-provider-publishes),
+which ship in the app. Amazon RDS is the only one today. Nothing in such a root
+limits the names it can sign, so whoever stole its key could pass for any
+database. That is why the app ignores these roots for every other name. A CA
+file, or a signer you trusted, replaces all of the roots.
+A server the app trusts can ask for the password itself, inside TLS.
 Disabling TLS exposes traffic to interception. Use a least-privileged login.
 Read-only connection prevents arming Write or Destructive. It starts off for a new
 connection. An older profile without a stored value stays protected. The PostgreSQL
