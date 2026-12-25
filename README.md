@@ -65,6 +65,7 @@ Use the app instructions only when `submit_query` requires `target`. Otherwise, 
 | Set up the Mac app | [Install](docs/INSTALL.md#desktop-app) · [`install-gatekeeper`](skills/install-gatekeeper/SKILL.md) |
 | Propose SQL and collect results | [`gatekeeper`](skills/gatekeeper/SKILL.md) · [Targeted requests](packages/service/SERVICE.md#targeted-requests) |
 | Check Auto mode and Permissions | [PostgreSQL reads](docs/APP-READS.md) · [Security](SECURITY.md) |
+| Check what is not supported yet | [Known limits](docs/LIMITS.md) |
 | Trace a query or a connection | [Architecture](docs/ARCHITECTURE.md) · [Service](packages/service/SERVICE.md) |
 | Check usage statistics and the daily ping | [Usage data](docs/USAGE-DATA.md) |
 | Develop, test, or release | [AGENTS.md](AGENTS.md) · [Development](docs/DEVELOPMENT.md) · [Executor](docs/EXECUTOR.md) · [Releasing](docs/RELEASING.md) |

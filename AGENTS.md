@@ -144,6 +144,27 @@ Example: the plugin used to rewrite PostgreSQL (`sql/pg/syntax.ts`) so that node
 a third-party reconstruction of each SQL dialect, could read it. Each unsupported spelling
 meant one more rewrite; the fix was to parse PostgreSQL with its own grammar (`packages/sql/src/pg/`).
 
+## Rare cases: write the limit, do not build it
+
+Before building for a particular case, in a feature, a fix or a review, estimate how many
+users can meet it. This holds for every part of Gatekeeper and every database engine.
+
+- Fewer than about one in ten: do not build it, add a line to [docs/LIMITS.md](docs/LIMITS.md).
+  A review finding on such a case ends the same way, with a line and no code.
+- Give the estimate with its source. Without a source, list the conditions that must all be
+  true and say that it is an estimate.
+- The exception: however rare it is, a case must not let a change run without approval, lose
+  data or leak a credential. There, make the app refuse or wait for a person with one general
+  rule, without supporting the case. Judge this on what the case does by itself in ordinary
+  use, not on what someone with rights on the database could prepare on purpose: reading a
+  foreign table changes nothing by itself, only a view that writes, set up on the other
+  server, would.
+- An issue from someone who needs the case reopens the question.
+
+Example: Auto mode holds a read of a foreign table, a case that takes an extension, a server, a
+user mapping and a foreign table to meet. Under this rule it would have been one line in the
+document, and it stays only because it was already built.
+
 ## No exception lists
 
 Engine-specific lists of function names, argument positions or dialect spellings grow with
@@ -153,10 +174,13 @@ every new query shape. Do not build one, and do not extend one to answer a findi
   never from a name.
 - Where that rule cannot decide, frame the limit instead of enumerating: fall back to the safe
   default (manual review in Auto mode, the untraced line on the reviewer's flags), document the
-  limit where it lives, and pin it with a test.
-- Answer a review finding of the form "case X is not handled" by checking that X lands on the
-  safe default. If it does, X is the documented limit, not a bug. If it does not (a silent
-  all-clear, an automatic run), fix the default path, never X alone.
+  limit where it lives, and pin it with a test. A rare case, as defined above, only gets its
+  line in `docs/LIMITS.md`.
+- Answer a review finding of the form "case X is not handled" with the estimate above first. A
+  rare X gets that line, even where Auto mode runs the read, unless it breaks the exception
+  above. For any other X, check that it lands on the safe default. If it does, X is the
+  documented limit, not a bug. If it does not (a silent all-clear, an automatic run), fix the
+  default path, never X alone.
 - Not exception lists: the grammar's own finite facts (operators, statement kinds), decoding
   the AST a parser actually produces, and a short fail-closed allow-list at a security gate
   (`classify.ts`). That allow-list grows only by an operator decision, never as a review fix.

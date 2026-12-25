@@ -27,6 +27,8 @@ To delegate eligible reads, select a model under **Settings > Decision model**, 
 
 Restart its session first. If the tools are still missing, reopen **Connect an agent** and use the newest prompt. The agent must connect within 15 minutes. Use **Settings > Agents** to check which connections the agent can use.
 
+If something else does not work as you expect, check the [known limits](LIMITS.md).
+
 #### App updates and access removal
 
 Gatekeeper checks GitHub Releases for updates when it opens and once a day. Choose **Check for Updates…** to check manually. To update the app skills, run `npx skills update gatekeeper install-gatekeeper`.

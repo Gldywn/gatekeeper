@@ -1,0 +1,55 @@
+# Known limits
+
+These are cases few people meet, and Gatekeeper does not handle them yet. If you need one,
+[open an issue](https://github.com/Gldywn/gatekeeper/issues/new?template=feature_request.yml).
+
+## Connecting
+
+| Case | What happens today |
+| --- | --- |
+| A connection pooler refuses the startup options the app sends | The connection fails. [Use a direct connection](APP-READS.md#what-enforces-it). |
+| A connection pooler drops those options | After a lost connection, a transaction can [stay open on the server](EXECUTOR.md#stop-and-timeouts). Auto-stop still works. |
+| The server listens only on a Unix socket | The app cannot connect. |
+| The server requires Kerberos or a client certificate | The app cannot connect. |
+| The server's certificate comes from a CA you added to macOS Keychain | The app does not look there. Choose the CA file in the connection form. |
+| Your login shell is neither zsh nor bash | A connection with **Before connecting** commands does not open. |
+
+## What Auto mode does not see
+
+[PostgreSQL reads](APP-READS.md#auto-mode) and [Security](../SECURITY.md#desktop-app) describe these checks.
+
+| Case | What happens today |
+| --- | --- |
+| An extension keeps the rows of an ordinary table on another server | Auto mode can run the read as if the rows were local. |
+| A row security policy, an operator class, or the expression of an index, a constraint, extended statistics or a partition key calls a function you added | Auto mode does not check that function or the marks on the data it reads. |
+| A read gives the name of a type you added as text | Auto mode does not check the code of that type. |
+| A read asks about the server through `current_setting` or `pg_tablespace_location` | Only the decision model checks that part. |
+| Your login can read PostgreSQL's own table of column statistics, as a superuser can | A mark on a column does not cover the values copied there. The decision model still checks the read. |
+
+## Reads Auto mode always leaves to you
+
+- A read with more than 16 table references, or past another [lookup limit](APP-READS.md#permissions).
+- A read longer than 52,000 characters once its values are masked.
+- Some casts with a length or a precision, such as `varchar(10)` or `timestamp(0)`.
+- `TABLESAMPLE`, XML expressions such as `xmlforest` and SQL/JSON expressions such as `JSON_VALUE`.
+- A table written with its database name, such as `shop.public.orders`.
+- A name that is longer than 63 bytes, has invisible characters or uses Unicode escapes.
+- `AT TIME ZONE` on PostgreSQL 13 and 14.
+- Every read, if the database has an added cast between two built-in types.
+
+## Large databases and renamed tables
+
+| Case | What happens today |
+| --- | --- |
+| Your login can read more than 64,000 tables and views | **Permissions** shows Unavailable instead of the list. |
+| Your login can read more than 5,000 tables and views, with **Schema access** on | The agent gets an incomplete list and is told so. |
+| You rename a marked table or column in the database | The mark [stays on the old name](APP-READS.md#permissions). Set it again in **Permissions**. |
+
+## Approving and running
+
+| Case | What happens today |
+| --- | --- |
+| A command PostgreSQL refuses inside a transaction, such as `VACUUM` or `CREATE INDEX CONCURRENTLY` | It always fails and changes nothing. |
+| The connection drops during a long query, behind a tunnel or on PostgreSQL 13 or earlier | The query can [keep running on the server](APP-READS.md#what-enforces-it) for a while. |
+| An agent has 32 open requests in one session | Gatekeeper refuses the next one until another is settled. |
+| Auto mode hands a read back to you, or the next read appears late, just as you click | **Approve** can be active at once, so that click approves the read. Changes are not affected. |
