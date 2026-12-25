@@ -76,7 +76,7 @@ const rejected: ActivityEntry = {
 describe("render/activity", () => {
   it("renders an approved entry as a selectable row: what came of it, flags and time", () => {
     const html = activityEntryHtml(approved, true, "postgresql");
-    expect(html).toContain('data-row="q_ab12" data-select="audit" aria-current="true"');
+    expect(html).toContain('data-row="q_ab12" aria-current="true"');
     expect(html).toContain('<span class="hstate approved" title="Approved"');
     expect(html).toContain('<span class="ix-title">List account contacts</span>');
     expect(html).toContain('<span class="ix-fact">3 rows</span>');

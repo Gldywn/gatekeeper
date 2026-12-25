@@ -65,14 +65,7 @@ function row() {
     directory[0],
   );
   const flags = pii || client ? { pii: !!pii, client: !!client, value: false } : null;
-  return doneRowHtml(
-    item,
-    selected,
-    "hist",
-    `<span class="hage">${time}</span>`,
-    "postgresql",
-    flags,
-  );
+  return doneRowHtml(item, selected, `<span class="hage">${time}</span>`, "postgresql", flags);
 }
 ---
 <Fragment set:html={row()} />

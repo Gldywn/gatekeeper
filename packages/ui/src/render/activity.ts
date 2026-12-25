@@ -66,7 +66,7 @@ function activityDayChunks(
 function activityMonthHtml(chunk: DayChunk): string {
   const { month, open } = chunk;
   return `
-        <section class="act-month${open ? "" : " collapsed"}" data-month-key="${escapeHtml(month ?? "")}">
+        <section class="act-month${open ? "" : " collapsed"}">
           <button class="act-month-head" type="button" data-month="${escapeHtml(month ?? "")}" aria-expanded="${open}">
             <span class="act-month-label">${escapeHtml(chunk.monthLabel)}</span>
             <span class="act-day-chev">${chevronDown}</span>
@@ -182,7 +182,6 @@ export function activityEntryHtml(
   return doneRowHtml(
     auditItem(e, null),
     selected,
-    "audit",
     `<span class="act-time">${escapeHtml(clockTime(ts))}</span>`,
     databaseType,
     entryFlags(e, null) ?? entryFlags(e, textSchema(e.sql, databaseType)),

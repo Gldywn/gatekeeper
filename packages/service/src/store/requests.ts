@@ -395,8 +395,6 @@ export function getForSession(ctx: StoreContext, id: string, sessionId: string):
   return row;
 }
 
-// Lightweight status of the session's in-flight and recently-decided requests
-// (states only), so an agent can poll all its proposals in one call.
 export function listSessionRequests(
   ctx: StoreContext,
   sessionId: string,

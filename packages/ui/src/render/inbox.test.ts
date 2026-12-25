@@ -205,11 +205,9 @@ describe("queueRowHtml", () => {
   });
 
   it("shows a ready proposal's lease, amber once it runs low", () => {
-    expect(queueRowHtml(card({}), "read", false, T)).toContain(
-      '<span class="ix-side" data-lease>1:30</span>',
-    );
+    expect(queueRowHtml(card({}), "read", false, T)).toContain('<span class="ix-side">1:30</span>');
     expect(queueRowHtml(card({ expiresAt: T + 30_000 }), "read", false, T)).toContain(
-      '<span class="ix-side low" data-lease>0:30</span>',
+      '<span class="ix-side low">0:30</span>',
     );
   });
 
@@ -243,9 +241,7 @@ describe("queueRowHtml", () => {
   it("names a write and falls back to the id without an intent", () => {
     const html = queueRowHtml(card({ intent: undefined }), "write", false, T);
     expect(html).toContain('<span class="ix-risk write" title="Write">');
-    expect(html).toContain(
-      '<span class="sr-only">Write</span></span><span class="ix-side" data-lease>',
-    );
+    expect(html).toContain('<span class="sr-only">Write</span></span><span class="ix-side">');
     expect(html).not.toContain("&middot;");
     expect(html).toContain('<span class="ix-title">q_cd34</span>');
   });
@@ -264,7 +260,7 @@ describe("recentRowHtml", () => {
 
   it("opens the local history, titled by the SQL when there is no intent", () => {
     const html = recentRowHtml(item, false);
-    expect(html).toContain('data-row="q_ef56" data-select="hist" aria-current="false"');
+    expect(html).toContain('data-row="q_ef56" aria-current="false"');
     expect(html).toContain(
       '<span class="ix-title"><bdi dir="ltr">DELETE FROM users WHERE id = 1</bdi></span>',
     );

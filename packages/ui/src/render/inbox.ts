@@ -99,9 +99,9 @@ export function queueRowHtml(
   const left = card.expiresAt - now;
   const side = run
     ? `<span class="ix-side run" data-run="${escapeHtml(card.id)}">${clock(now - run.startedAt)}</span>`
-    : `<span class="ix-side${left <= 45_000 ? " low" : ""}" data-lease>${clock(left)}</span>`;
+    : `<span class="ix-side${left <= 45_000 ? " low" : ""}">${clock(left)}</span>`;
   const title = card.intent ? capitalize(card.intent) : card.id;
-  return `<button class="ix-row pend" type="button" data-row="${escapeHtml(card.id)}" data-select="card" aria-current="${selected}">
+  return `<button class="ix-row pend" type="button" data-row="${escapeHtml(card.id)}" aria-current="${selected}">
       <span class="ix-mark">${mark}</span>
       <span class="ix-main"><span class="ix-title">${escapeHtml(title)}</span><span class="ix-meta">${sessionHtml(card.session, card.sessionId, "ix-who")}</span></span>
       <span class="ix-end">${riskIcon(cls)}${side}</span>
@@ -168,7 +168,6 @@ function activityFlagsHtml(flags: SensitivityRecord): string {
 export function doneRowHtml(
   item: HistItem,
   selected: boolean,
-  select: "hist" | "audit",
   time: string,
   databaseType = "postgresql",
   flags: SensitivityRecord | null = null,
@@ -185,7 +184,7 @@ export function doneRowHtml(
   const meta = grouped
     ? ""
     : `<span class="ix-meta">${sessionHtml(item.session, item.session?.sessionId || item.id, "ix-who")}</span>`;
-  return `<button class="ix-row done${grouped ? " grouped" : ""}" type="button" data-row="${escapeHtml(item.id)}" data-select="${select}" aria-current="${selected}">
+  return `<button class="ix-row done${grouped ? " grouped" : ""}" type="button" data-row="${escapeHtml(item.id)}" aria-current="${selected}">
       <span class="ix-mark">${rowGlyph(item)}</span>
       <span class="ix-title">${title}</span>
       <span class="ix-top">${marks}${flagsHtml}${time}</span>
@@ -201,7 +200,6 @@ export function recentRowHtml(
   return doneRowHtml(
     item,
     selected,
-    "hist",
     `<span class="hage" data-age="${item.resolvedAt}">${relAge(item.resolvedAt)}</span>`,
     databaseType,
     item.sensitivity ?? null,

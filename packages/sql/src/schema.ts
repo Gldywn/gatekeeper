@@ -144,8 +144,6 @@ export function dedupeRefs(refs: TableRef[]): TableRef[] {
 // Accessors that read one key out of a JSON document; the key, not the containing column,
 // is what the query exposes.
 export const JSON_OPERATORS = new Set(["->", "->>", "#>", "#>>"]);
-// Outside snowflake, every dialect names its JSON functions with "json" in them
-// (json_extract, jsonb_extract_path_text, JSON_VALUE): a dialect-generic match.
 export const JSON_FUNCTION = /json/i;
 // A path operand ("$.contact.email", "{contact,email}") holds a key per segment, while
 // anything else is one literal key whose dots belong to it ("email.txt").

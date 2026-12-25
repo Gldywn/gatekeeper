@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, openSync, readSync } from "node:fs";
 import Database from "better-sqlite3";
+import { ROSTER_IDLE_TTL_MS } from "../config.js";
 import type { StoreOptions } from "./types.js";
 
 export const OPEN_STATES = "('pending','leased','executing')";
@@ -54,7 +55,7 @@ export function createContext(options: StoreOptions = {}): StoreContext {
     maxPending: options.maxPendingPerSession ?? 32,
     resultTtl: options.resultTtlMs ?? 10 * 60_000,
     retention: options.retentionMs ?? 24 * 60 * 60_000,
-    rosterIdleTtl: options.rosterIdleTtlMs ?? 30 * 60_000,
+    rosterIdleTtl: ROSTER_IDLE_TTL_MS,
   };
 }
 

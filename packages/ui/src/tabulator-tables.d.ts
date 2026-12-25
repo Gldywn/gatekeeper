@@ -5,7 +5,6 @@ declare module "tabulator-tables" {
   export interface CellComponent {
     getValue(): unknown;
     getField(): string;
-    getElement(): HTMLElement;
     getRow(): RowComponent;
   }
 
@@ -44,7 +43,6 @@ declare module "tabulator-tables" {
     frozen?: boolean;
     width?: number;
     minWidth?: number;
-    maxWidth?: number;
   }
 
   export interface Options {
@@ -53,10 +51,8 @@ declare module "tabulator-tables" {
     rowHeader?: ColumnDefinition;
     columnDefaults?: Partial<ColumnDefinition>;
     layout?: "fitData" | "fitColumns" | "fitDataFill" | "fitDataStretch" | "fitDataTable";
-    height?: number | string | false;
     maxHeight?: number | string;
     movableColumns?: boolean;
-    renderVertical?: "virtual" | "basic";
     nestedFieldSeparator?: string | false;
     pagination?: boolean;
     paginationSize?: number;
