@@ -1,4 +1,3 @@
-import type { SensitivityRecord } from "@gatekeeper/shared";
 import type { RiskClass } from "../../../sql/src/risk";
 import {
   capitalize,
@@ -25,6 +24,7 @@ import type { ActivityEntry, Card, ConnectionName, HistItem } from "../types";
 import { AUTO_APPROVED, autoIcon } from "./auto";
 import { mention } from "./connection";
 import { CANCELLED_NOTE } from "./detail";
+import { historyIcons } from "./findings";
 import { AUTO_EVALUATING, evalNote, requestTitle, UNKNOWN_WORD } from "./queue";
 import { statusIcon } from "./status";
 
@@ -147,21 +147,6 @@ function rowGlyph(item: HistItem): string {
   return statusIcon(item.status);
 }
 
-// The condensed sensitivity flags on a row: presence only, never which columns.
-function activityFlagsHtml(flags: SensitivityRecord): string {
-  let html = "";
-  if (flags.pii) {
-    html += '<span class="act-flag pii">PII</span>';
-  }
-  if (flags.value) {
-    html += '<span class="act-flag val">Value</span>';
-  }
-  if (flags.client) {
-    html += '<span class="act-flag client">Client</span>';
-  }
-  return html;
-}
-
 // A decided request, local (Recently resolved) or from the Audit Trail, two by two: title, then
 // flags and time; who asked, then one fact. Under a session head (`grouped`) the head already
 // names who asked, so the fact takes that slot.
@@ -170,7 +155,6 @@ export function doneRowHtml(
   selected: boolean,
   time: string,
   databaseType = "postgresql",
-  flags: SensitivityRecord | null = null,
   grouped = false,
 ): string {
   const title = requestTitle(item, databaseType);
@@ -179,8 +163,7 @@ export function doneRowHtml(
   // expired, cancelled or failed one touched nothing worth marking. The detail keeps all.
   const ran = item.status === "approved" || unconfirmed(item);
   const marks = ran ? `${riskIcon(cls)}${item.heavy ? HEAVY_MARK : ""}` : "";
-  const flagsHtml =
-    flags && ran ? `<span class="act-flags">${activityFlagsHtml(flags)}</span>` : "";
+  const flagsHtml = ran ? historyIcons(item.sensitivity) : "";
   const meta = grouped
     ? ""
     : `<span class="ix-meta">${sessionHtml(item.session, item.session?.sessionId || item.id, "ix-who")}</span>`;
@@ -202,7 +185,6 @@ export function recentRowHtml(
     selected,
     `<span class="hage" data-age="${item.resolvedAt}">${relAge(item.resolvedAt)}</span>`,
     databaseType,
-    item.sensitivity ?? null,
   );
 }
 
@@ -218,6 +200,7 @@ export function auditItem(e: ActivityEntry, connection: HistItem["connection"]):
   return {
     id: e.id,
     verdict: e.verdict,
+    sensitivity: e.sensitivity,
     status:
       e.state === "approved" || e.state === "rejected" || e.state === "failed"
         ? e.state

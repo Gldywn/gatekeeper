@@ -4,7 +4,7 @@ import { engineFor } from "../../../sql/src/engine";
 import { requestTitle, sqlBlockHtml, sqlBody } from "./queue";
 
 const marks = { tables: ["users"], pii: ["password", "email"], client: [], complete: true };
-const pii = (name: string) => `<span class="pii-col" title="Possible PII">${name}</span>`;
+const pii = (name: string) => `<span class="pii-col" title="Possible personal data">${name}</span>`;
 const count = (html: string, part: string) => html.split(part).length - 1;
 const strings = (html: string) =>
   [...html.matchAll(/<span class="st">([^<]*)<\/span>/g)].map((m) => m[1]);

@@ -4,11 +4,26 @@ import { knownCount, outcomeFacts, type RawAudit, toAudit } from "./rows.js";
 import type { ActivityEntry, AuditEntry, Destination, RequestState } from "./types.js";
 
 // Read back from policy_json. A malformed record reads as not recorded, never as an all-clear.
-const sensitivityRecord = z.object({
+const legacyRecord = z.object({
   pii: z.boolean(),
   value: z.boolean(),
   client: z.boolean(),
 });
+const id = z.string().min(1);
+const sensitivityRecord = z
+  .object({
+    marks: z.array(z.enum(["personal_data", "client_data"])),
+    check: z
+      .object({
+        model: id,
+        name: z.string().min(1),
+        policy: id,
+        concerns: z.array(id).nullable(),
+        reason: z.literal("size").optional(),
+      })
+      .optional(),
+  })
+  .or(legacyRecord);
 
 export function logAudit(
   ctx: StoreContext,

@@ -16,6 +16,11 @@ fn main() -> Result<(), ()> {
         Some("--read") => return postgres::read::child(false),
         Some("--write") => return postgres::read::child(true),
         Some("--test-connection") => return postgres::probe(),
+        // The fake peer has no private key for any real provider.
+        Some("--test-provider") => {
+            let root = std::fs::read_to_string("provider.pem").map_err(|_| ())?;
+            return postgres::probe_with_roots(&[["cloud.example.com", &root]]);
+        }
         #[cfg(debug_assertions)]
         Some("--short-commit") => {
             executor.commit_wait_cap = Some(std::time::Duration::from_millis(200))

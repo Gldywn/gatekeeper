@@ -63,12 +63,25 @@ export interface ActivityEntry {
   heavy?: true;
 }
 
-// Frozen when the decision is recorded, so the trail never re-queries a schema that has
-// since changed. Presence only; absent means not recorded, never "nothing sensitive".
-export interface SensitivityRecord {
-  pii: boolean;
-  value: boolean;
-  client: boolean;
+// Older decisions mixed marks with SQL name guesses. Their source cannot be recovered.
+export type SensitivityRecord =
+  | ReviewFindings
+  | {
+      pii: boolean;
+      value: boolean;
+      client: boolean;
+    };
+
+export interface ReviewFindings {
+  marks: ("personal_data" | "client_data")[];
+  // Absent while checking, null concerns on failure, an empty array after a clear check.
+  check?: {
+    model: string;
+    name: string;
+    policy: string;
+    concerns: string[] | null;
+    reason?: "size";
+  };
 }
 
 export interface ApprovalAttribution {

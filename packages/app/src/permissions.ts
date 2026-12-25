@@ -11,6 +11,7 @@ import {
 } from "../../service/src/marks";
 import { escapeName } from "../../ui/src/html";
 import { agentBadge, chevronDown, chevronRight, historyIcon, keyIcon } from "../../ui/src/icons";
+import { dataMarks, reviewIcon } from "../../ui/src/render/findings";
 import { reviewName } from "../../ui/src/render/queue";
 import {
   addBack,
@@ -22,7 +23,7 @@ import {
   setupStep,
 } from "./appearance";
 import { askButton, askRow, askWindow, type Connect, proposalHint } from "./ask";
-import { glyph, reviewIcon, rowIcons, tableGrid, tabs } from "./models";
+import { glyph, tableGrid, tabs } from "./models";
 import type { Profile } from "./profile";
 import { tray } from "./queue";
 import { connectionContext, identity } from "./rail";
@@ -34,16 +35,16 @@ type Catalog = Settings & { tables: Table[] };
 type Action = () => void;
 export const labels = {
   always_ask: "Always ask",
-  personal_data: "Personal data",
-  client_data: "Client data",
+  personal_data: dataMarks.personal_data.label,
+  client_data: dataMarks.client_data.label,
 };
 const meanings = ["Standard checks", ...properties.map((p) => labels[p])];
 export const standardChecks = "Auto mode can run eligible reads.";
 const descriptions = [
   standardChecks,
   "Agents need your approval every time.",
-  "Identifies a person.",
-  "Contains information about a client.",
+  "Contains information about a person.",
+  "Contains information about a company.",
 ];
 const meaning = (i: number) => `<span class="meaning m${i}">${meanings[i]}</span>`;
 const legend = `<dl class="key-guide">${descriptions.map((d, i) => `<dt>${meaning(i)}</dt><dd>${d}</dd>`).join("")}</dl>`;
@@ -100,7 +101,14 @@ export type PermissionFinding = {
   refreshing?: boolean;
   hits: (Target & { property: Property })[];
 };
-const propertyIcon = (index: number) => rowIcons[[3, 0, 1][index]];
+const propertyIcons = {
+  always_ask: {
+    icon: glyph("M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0v3M12 14v3"),
+    label: labels.always_ask,
+    tone: "m1",
+  },
+  ...dataMarks,
+};
 
 function uncertainRead(hits: PermissionFinding["hits"], count: number) {
   if (!count) return "Can’t tell which tables or columns this query reads.";
@@ -121,10 +129,7 @@ export function permissionFinding(check?: PermissionFinding) {
     targets.set(key, [...(targets.get(key) ?? []), hit]);
   }
   const lines = Array.from(targets.values(), (hits) => {
-    const icons = hits.map((hit) => {
-      const index = properties.indexOf(hit.property);
-      return reviewIcon(propertyIcon(index), labels[hit.property], `m${index + 1}`);
-    });
+    const icons = hits.map((hit) => reviewIcon(propertyIcons[hit.property]));
     const { schema, table, column } = hits[0];
     const name = (column ? [schema, table, column] : [schema, table]).map(quote).join(".");
     return `<span class="marked-name"><span class="review-icons">${icons.join("")}</span>${reviewName(name)}</span>`;
@@ -138,8 +143,8 @@ export function permissionFinding(check?: PermissionFinding) {
 
 export function symbol({ property, value }: Change) {
   const index = properties.indexOf(property);
-  const sign = `<circle cx="18.5" cy="18.5" r="6.6" fill="${value ? "#6de5a4" : "#ff646d"}" stroke="var(--ground,#27282f)" stroke-width="1.75"/><path d="M15.5 18.5h6${value ? "M18.5 15.5v6" : ""}" stroke="#17181c" stroke-width="2.1"/>`;
-  return `<span class="change-symbol m${index + 1}" aria-hidden="true">${propertyIcon(index).replace("0 0 24 24", "0 0 26 26").replace("</svg>", `${sign}</svg>`)}</span>`;
+  const sign = `<circle cx="18.5" cy="18.5" r="6.2" fill="${value ? "#6de5a4" : "#ff646d"}" stroke="var(--ground,#27282f)" stroke-width="1.75"/><path d="M15.5 18.5h6${value ? "M18.5 15.5v6" : ""}" stroke="#17181c" stroke-width="2.1"/>`;
+  return `<span class="change-symbol m${index + 1}" aria-hidden="true">${propertyIcons[property].icon.replace("0 0 24 24", "0 0 26 26").replace("</svg>", `${sign}</svg>`)}</span>`;
 }
 const direction = (c: Change, verb = true) =>
   `<span class="proposal-mark m${properties.indexOf(c.property) + 1}">${symbol(c)}${verb ? (c.value ? "Turn on " : "Turn off ") : ""}${labels[c.property]}</span>`;
@@ -782,12 +787,12 @@ function editor(target: Target, read: ReturnType<typeof permissions>) {
     ? [
         "Pause your agents for approval before they read this column.",
         "Mark this column as personal data.",
-        "Mark this column as client data.",
+        "Mark this column as company data.",
       ]
     : [
         "Pause your agents for approval on every read. You can exclude individual columns.",
         "Mark all columns as personal data. You can exclude individual columns.",
-        "Mark all columns as client data. You can exclude individual columns.",
+        "Mark all columns as company data. You can exclude individual columns.",
       ];
   return `<div class="draft">${properties
     .map((p, i) => {
@@ -795,7 +800,7 @@ function editor(target: Target, read: ReturnType<typeof permissions>) {
         target.column && read({ ...target, column: undefined }, p)
           ? '<span class="inherit">On for table</span>'
           : "";
-      return `<label class="rule-row">${rowIcons[[3, 0, 1][i]]}${stack((i ? labels[p] : "Always ask for approval") + origin, descriptions[i])}<input type="checkbox" ${read(target, p) ? "checked" : ""}></label>`;
+      return `<label class="rule-row">${propertyIcons[p].icon}${stack((i ? labels[p] : "Always ask for approval") + origin, descriptions[i])}<input type="checkbox" ${read(target, p) ? "checked" : ""}></label>`;
     })
     .join("")}${actions("Cancel", "Save")}</div>`;
 }

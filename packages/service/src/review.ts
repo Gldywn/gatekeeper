@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type { AccessMode } from "@gatekeeper/shared";
+import type { AccessMode, ReviewFindings } from "@gatekeeper/shared";
 import { z } from "zod";
 import { agentMessage, planLoad } from "../../sql/src/load.js";
 import { rank } from "../../sql/src/risk.js";
 import { LEASE_MS } from "./config.js";
-import type { ModelReviews } from "./models.js";
+import { concerns, policy as modelPolicy } from "./decision.js";
+import { type ModelReviews, modelName } from "./models.js";
 import { learn, observation, rules } from "./permissions.js";
 import { postgresRoutines, postgresVerdict } from "./postgres-input.js";
 import { currentMode, reject } from "./queue.js";
@@ -34,15 +35,38 @@ const attempt = binding.extend({
   access: z.enum(["read", "write", "destructive"]),
   modeGeneration: z.string().uuid().optional(),
 });
-const flags = z
-  .object({
-    sensitivity: z
-      .object({ pii: z.boolean(), value: z.literal(false), client: z.boolean() })
-      .strict()
-      .optional(),
-    heavy: z.boolean(),
-  })
-  .strict();
+const humanDecision = binding.extend({
+  heavy: z.boolean().optional(),
+  observation: observation.optional(),
+  marks: z
+    .array(z.enum(["personal_data", "client_data"]))
+    .max(2)
+    .optional(),
+  check: z
+    .object({
+      model: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/),
+      concerns: z
+        .array(z.enum(concerns as [string, ...string[]]))
+        .max(concerns.length)
+        .nullable(),
+      reason: z.literal("size").optional(),
+    })
+    .strict()
+    .optional(),
+});
+
+// The card can outlive the service's in-memory check after a hold. Freeze its answer,
+// never a later result or a fresh comparison against today's cutoffs.
+function findings({
+  marks = [],
+  check,
+}: Pick<z.infer<typeof humanDecision>, "marks" | "check">): ReviewFindings | undefined {
+  if (!marks.length && !check) return;
+  return {
+    marks,
+    ...(check && { check: { ...check, name: modelName(check.model), policy: modelPolicy } }),
+  };
+}
 const result = z
   .object({
     status: z.literal("approved"),
@@ -65,10 +89,8 @@ export const review = z
   .object({
     command: z.literal("review"),
     action: z.discriminatedUnion("kind", [
-      binding.extend({
+      humanDecision.extend({
         kind: z.literal("approve"),
-        flags: flags.optional(),
-        observation: observation.optional(),
         // The second click on a statement the classifier could not read.
         confirmed: z.literal(true).optional(),
         withoutAutoStop: z.literal(true).optional(),
@@ -81,11 +103,9 @@ export const review = z
         kind: z.literal("auto"),
         source: z.literal("automatic"),
       }),
-      binding.extend({
+      humanDecision.extend({
         kind: z.literal("reject"),
-        heavy: z.boolean().optional(),
         reason: z.string().max(2000).optional(),
-        observation: observation.optional(),
       }),
       attempt.extend({ kind: z.literal("dispatch") }),
       attempt.extend({ kind: z.literal("withdraw"), permissionHold: z.boolean().optional() }),
@@ -200,6 +220,7 @@ export function decideReview(
     throw Error();
   const policy = row.policy as {
     memory?: string;
+    sensitivity?: ReviewFindings;
     permissionHold?: string;
     approval?: { source: string; decision?: { permissionRevision: string | null } };
   } | null;
@@ -242,6 +263,7 @@ export function decideReview(
           declinedBy: action.source,
         },
         action.heavy,
+        findings(action),
       );
       if (read && action.observation && action.reason === undefined)
         learn(ctx, action, id, "reject", action.observation);
@@ -286,7 +308,6 @@ export function decideReview(
             ...(verdict === "unknown" && { confirmed: true as const }),
             ...(action.withoutAutoStop && { withoutAutoStop: true as const }),
           };
-    const flags = action.kind === "approve" ? action.flags : undefined;
     const bound = {
       requestId: id,
       leaseId,
@@ -302,8 +323,10 @@ export function decideReview(
       id,
       leaseId,
       approval,
-      flags?.sensitivity,
-      flags?.heavy,
+      action.kind === "approve"
+        ? findings(action)
+        : findings({ check: { model: approval.decision!.model, concerns: [] } }),
+      action.kind === "approve" && action.heavy,
     );
     if (
       action.kind === "approve" &&
@@ -409,8 +432,9 @@ export function decideReview(
       '$.sentCount', ?, '$.truncated', json(?)) WHERE id=?`)
       .run(outcome.rows.length, JSON.stringify(outcome.truncated), id);
   } else {
+    // A terminal failure still has a decision, even if the connection failed before dispatch.
     if (!handedOff) withdrawExecution(ctx, id, leaseId);
-    resolve(ctx, id, leaseId, { ...outcome, archive });
+    resolve(ctx, id, leaseId, { ...outcome, archive }, false, policy?.sensitivity);
     if (outcome.sqlstate && handedOff && outcome.error !== "execution_unknown")
       ctx.db
         .prepare("UPDATE requests SET policy_json=json_set(policy_json,'$.sqlstate',?) WHERE id=?")

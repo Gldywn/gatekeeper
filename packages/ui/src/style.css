@@ -403,13 +403,13 @@ body {
 .sql .st {
   color: var(--ok);
 }
-/* PII columns flagged in the query text itself: red and bold so they stand out
+/* Personal data flagged in the query text itself: red and bold so it stands out
    among the amber keywords. */
 .sql .pii-col {
   color: var(--danger);
   font-weight: 700;
 }
-/* Client-confidential columns: violet, kept visually apart from red PII. */
+/* Keep company data visually distinct from personal data. */
 .sql .client-col {
   color: var(--client);
   font-weight: 700;
@@ -1074,7 +1074,7 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* PII / client columns carry the same accents as the schema flags, on header + cells. */
+/* Headers and cells share the accents used in the SQL. */
 .gk-grid .tabulator-col.pii .tabulator-col-title,
 .gk-grid .tabulator-cell.pii {
   color: color-mix(in oklab, var(--danger) 78%, var(--text));
@@ -1503,32 +1503,10 @@ body {
 }
 .act-flags {
   display: inline-flex;
-  gap: 4px;
+  align-items: center;
+  gap: 3px;
   flex: none;
 }
-.act-flag {
-  padding: 2px 5px;
-  border-radius: 4px;
-  font-size: 8.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-.act-flag.pii {
-  color: var(--danger);
-  background: color-mix(in oklab, var(--danger) 16%, transparent);
-}
-/* A sensitive literal is as serious as PII (a hardcoded secret), so it reads red like the
-   SQL highlight gives it in the card, the detail, and the audit trail's own SQL. */
-.act-flag.val {
-  color: var(--danger);
-  background: color-mix(in oklab, var(--danger) 16%, transparent);
-}
-.act-flag.client {
-  color: var(--client);
-  background: color-mix(in oklab, var(--client) 16%, transparent);
-}
-
 /* ---- Settings overlay ---- */
 .settings-card {
   max-width: min(96vw, 720px);
@@ -2560,14 +2538,6 @@ code.name {
   color: var(--faint);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-}
-.ix-top .act-flags {
-  display: inline-flex;
-  gap: 3px;
-}
-/* The chip's own padding on the line's 18px would make a flagged row taller than the rest. */
-.ix-top .act-flag {
-  line-height: 14px;
 }
 .ix-fact {
   grid-area: fact;

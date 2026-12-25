@@ -1,16 +1,17 @@
 //! What a refused server presented, for the connection form alone.
 //! Read on a second connection that holds no login and stops before the startup packet.
 
-use super::{Client, Step};
-use crate::connection::{Cause, Certificate, Connection, Presented, Signer};
+use super::{Client, Step, covers, roots_for, write_roots};
+use crate::connection::{Cause, Certificate, Connection, Presented, Signer, tcp_host};
 use openssl_sys as ssl;
 use pq_sys as pq;
-use std::ffi::{CString, c_char};
+use std::ffi::{CStr, CString, c_char};
 use std::net::IpAddr;
 use std::ptr;
 use std::time::{Duration, Instant};
 
 unsafe extern "C" {
+    fn GENERAL_NAMES_free(names: *mut ssl::stack_st_GENERAL_NAME);
     fn SSL_get_security_level(state: *const ssl::SSL) -> i32;
     fn X509_STORE_CTX_get0_param(ctx: *mut ssl::X509_STORE_CTX) -> *mut ssl::X509_VERIFY_PARAM;
     fn X509_STORE_CTX_set_default(ctx: *mut ssl::X509_STORE_CTX, name: *const c_char) -> i32;
@@ -34,36 +35,70 @@ pub(super) fn refusal(code: i32) -> Cause {
 }
 
 /// The cause to show, and the certificate to offer or to ask for when that can help.
-pub(super) fn examine(config: &Connection) -> (Cause, Option<Presented>) {
+pub(super) fn examine(
+    config: &Connection,
+    names: bool,
+    cause: Cause,
+    published: &[[&str; 2]],
+) -> (Cause, Option<Presented>) {
     let until = Instant::now() + Duration::from_secs(5);
     let found = Client::negotiate(config, Step::Read, until)
-        .map_err(|_| Cause::Untrusted)
-        .and_then(|client| {
-            read(&client, config.fields.verified_name()).unwrap_or(Err(Cause::Untrusted))
-        });
-    let (signer, pem) = match found {
-        Ok(Presented::Offered { signer, pem }) => (signer, pem),
-        Ok(missing) => return (Cause::Untrusted, Some(missing)),
+        .map_err(|_| cause)
+        .and_then(|client| read(&client, config, names, published).unwrap_or(Err(cause)));
+    let found = match found {
+        Ok(found) => found,
         Err(cause) => return (cause, None),
     };
-    // Trust must be enough: libpq itself accepts this chain and this name with that signer alone.
-    let candidate = Connection {
-        ca: Some(Certificate {
+    let mut candidate = config.clone();
+    let pem = match &found {
+        Presented::Offered { pem, .. } => Some(pem),
+        Presented::Names {
+            names,
+            choices,
+            pem,
+            ..
+        } => {
+            // Do not send an arbitrary SNI before the person picks a name. The proof
+            // itself checks that name with verify-full before sending any login.
+            if names.len() != 1 {
+                return (Cause::Verification, Some(found));
+            }
+            candidate.fields.server_name = choices[0].clone();
+            if pem.is_none() && candidate.ca.is_none() {
+                candidate.ca = Some(Certificate {
+                    name: String::new(),
+                    pem: roots_for(&choices[0], published),
+                });
+            }
+            pem.as_ref()
+        }
+        Presented::Manual { .. } => return (Cause::Verification, Some(found)),
+        _ => return (Cause::Untrusted, Some(found)),
+    };
+    if let Some(pem) = pem {
+        candidate.ca = Some(Certificate {
             name: String::new(),
             pem: pem.clone(),
-        }),
-        ..config.clone()
-    };
+        });
+    }
     match Client::negotiate(&candidate, Step::Name, until) {
-        Ok(_) => (Cause::Untrusted, Some(Presented::Offered { signer, pem })),
+        Ok(_) => (
+            if matches!(found, Presented::Names { .. }) {
+                Cause::Verification
+            } else {
+                Cause::Untrusted
+            },
+            Some(found),
+        ),
+        Err(_) if matches!(found, Presented::Names { .. }) => (Cause::Verification, None),
         Err(error) if error.cause() == Cause::Verification => (Cause::Verification, None),
         Err(_) => (Cause::Untrusted, None),
     }
 }
 
-enum Anchor {
+enum Anchor<'a> {
     /// The roots of the refused attempt, still in its private folder.
-    Original,
+    File(&'a CStr),
     None,
     Only(*mut ssl::X509),
 }
@@ -74,7 +109,12 @@ struct Verdict {
     end: *mut ssl::X509,
 }
 
-fn read(client: &Client, name: &str) -> Option<Result<Presented, Cause>> {
+fn read(
+    client: &Client,
+    config: &Connection,
+    names: bool,
+    published: &[[&str; 2]],
+) -> Option<Result<Presented, Cause>> {
     // The chain and every certificate in it belong to the live TLS state.
     unsafe {
         let state: *mut ssl::SSL = pq::PQsslStruct(client.0, c"OpenSSL".as_ptr()).cast();
@@ -85,8 +125,64 @@ fn read(client: &Client, name: &str) -> Option<Result<Presented, Cause>> {
         if chain.is_null() || ssl::OPENSSL_sk_num(chain.cast()) < 1 {
             return None;
         }
-        // Another server can answer this time. One the app already trusts needs no offer.
-        if verify(state, chain, Anchor::Original)?.code == ssl::X509_V_OK {
+        let name = config.fields.verified_name();
+        let original = verify(state, chain, Anchor::File(c"roots.pem"))?.code;
+        let mismatch = names && wrong_name(state, name);
+        let leaf: *mut ssl::X509 = ssl::OPENSSL_sk_value(chain.cast(), 0).cast();
+        let mut listed = Vec::new();
+        let mut choices = Vec::new();
+        if mismatch {
+            listed = identities(leaf)?;
+            choices = listed
+                .iter()
+                .filter(|n| tcp_host(n) && n.parse::<IpAddr>().is_err())
+                .cloned()
+                .collect();
+            if !choices.is_empty() {
+                listed.retain(|name| name.parse::<IpAddr>().is_err());
+            }
+            if listed.is_empty() {
+                listed = text(ssl::X509_get_subject_name(leaf), ssl::NID_commonName)
+                    .filter(|s| tcp_host(s))
+                    .into_iter()
+                    .collect();
+            }
+            let known = if original == ssl::X509_V_OK {
+                choices.clone()
+            } else if config.ca.is_none() {
+                match scoped_names(&choices, published, |i, roots| {
+                    let file = format!("candidate-{i}.pem");
+                    write_roots(&file, roots).ok()?;
+                    let path = CString::new(file).ok()?;
+                    Some(verify(state, chain, Anchor::File(&path))?.code)
+                })? {
+                    Ok(known) => known,
+                    Err(cause) => return Some(Err(cause)),
+                }
+            } else {
+                return Some(Err(refusal(original)));
+            };
+            if !known.is_empty() {
+                let mut details = signer(leaf, true)?;
+                details.self_signed = false;
+                let issuer = ssl::X509_get_issuer_name(leaf);
+                details.name = label(issuer).unwrap_or_default();
+                details.organization = text(issuer, ssl::NID_organizationName);
+                return Some(Ok(Presented::Names {
+                    names: listed,
+                    choices: known,
+                    signer: details,
+                    pem: None,
+                }));
+            }
+            if original == ssl::X509_V_OK {
+                return Some(Ok(Presented::Manual {
+                    names: listed,
+                    issuer: None,
+                }));
+            }
+        }
+        if original == ssl::X509_V_OK || (names && config.ca.is_some()) {
             return None;
         }
         // The server can add any certificate around its own. Only the path OpenSSL builds counts.
@@ -100,6 +196,21 @@ fn read(client: &Client, name: &str) -> Option<Result<Presented, Cause>> {
                 if code != ssl::X509_V_OK {
                     return Some(Err(refusal(code)));
                 }
+                if mismatch {
+                    let signer = signer(path.end, own)?;
+                    if choices.is_empty() {
+                        return Some(Ok(Presented::Manual {
+                            names: listed,
+                            issuer: Some(signer.name),
+                        }));
+                    }
+                    return Some(Ok(Presented::Names {
+                        names: listed,
+                        choices,
+                        signer,
+                        pem: Some(pem(path.end)?),
+                    }));
+                }
                 Some(Ok(Presented::Offered {
                     signer: signer(path.end, own)?,
                     pem: pem(path.end)?,
@@ -108,6 +219,11 @@ fn read(client: &Client, name: &str) -> Option<Result<Presented, Cause>> {
             ssl::X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT
             | ssl::X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY
             | ssl::X509_V_ERR_UNABLE_TO_VERIFY_LEAF_SIGNATURE => {
+                if mismatch {
+                    return Some(Ok(Presented::Incomplete(label(
+                        ssl::X509_get_issuer_name(path.end),
+                    )?)));
+                }
                 // A CA file would not help a certificate made for another server.
                 if wrong_name(state, name) {
                     return Some(Err(Cause::Verification));
@@ -120,11 +236,91 @@ fn read(client: &Client, name: &str) -> Option<Result<Presented, Cause>> {
     }
 }
 
+// An authority published for a domain cannot vouch for a second name on the
+// very same certificate. Only the original roots and this name's roots apply.
+pub(super) fn scoped_names(
+    choices: &[String],
+    published: &[[&str; 2]],
+    mut check: impl FnMut(usize, &str) -> Option<i32>,
+) -> Option<Result<Vec<String>, Cause>> {
+    let mut known = Vec::new();
+    for (i, candidate) in choices.iter().enumerate() {
+        if !published
+            .iter()
+            .any(|[domain, _]| covers(domain, candidate))
+        {
+            continue;
+        }
+        let code = check(i, &roots_for(candidate, published))?;
+        if code == ssl::X509_V_OK {
+            known.push(candidate.clone());
+        } else if refusal(code) != Cause::Untrusted {
+            return Some(Err(refusal(code)));
+        }
+    }
+    Some(Ok(known))
+}
+
+// The common name may help the person but is never a proposal. IP addresses and
+// wildcard patterns likewise belong only to the list of hints.
+unsafe fn identities(leaf: *mut ssl::X509) -> Option<Vec<String>> {
+    unsafe {
+        let entries = ssl::X509_get_ext_d2i(
+            leaf,
+            ssl::NID_subject_alt_name,
+            ptr::null_mut(),
+            ptr::null_mut(),
+        );
+        if entries.is_null() {
+            return Some(Vec::new());
+        }
+        let count = ssl::OPENSSL_sk_num(entries.cast());
+        let mut names = Vec::<String>::new();
+        // Never truncate an ambiguous list to a single suggestion.
+        if (1..=16).contains(&count) {
+            for i in 0..count {
+                let entry = &*ssl::OPENSSL_sk_value(entries.cast(), i).cast::<ssl::GENERAL_NAME>();
+                if !matches!(entry.type_, ssl::GEN_DNS | ssl::GEN_IPADD) {
+                    continue;
+                }
+                let data = ssl::ASN1_STRING_get0_data(entry.d.cast());
+                let len = ssl::ASN1_STRING_length(entry.d.cast());
+                if data.is_null() || !(1..=254).contains(&len) {
+                    names.clear();
+                    break;
+                }
+                let bytes = std::slice::from_raw_parts(data, len as usize);
+                let name = if entry.type_ == ssl::GEN_IPADD {
+                    match bytes.len() {
+                        4 => IpAddr::from(<[u8; 4]>::try_from(bytes).unwrap()).to_string(),
+                        16 => IpAddr::from(<[u8; 16]>::try_from(bytes).unwrap()).to_string(),
+                        _ => continue,
+                    }
+                } else {
+                    let Some(dns) = std::str::from_utf8(bytes)
+                        .ok()
+                        .filter(|dns| tcp_host(dns.strip_prefix("*.").unwrap_or(dns)))
+                    else {
+                        names.clear();
+                        break;
+                    };
+                    dns.to_owned()
+                };
+                if !names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+                    names.push(name);
+                }
+            }
+        }
+        GENERAL_NAMES_free(entries.cast());
+        (!names.is_empty()).then_some(names)
+    }
+}
+
 /// The question the handshake asks (`ssl_verify_cert_chain`), with the anchor we choose.
 unsafe fn verify(
     state: *mut ssl::SSL,
     chain: *mut ssl::stack_st_X509,
-    anchor: Anchor,
+    anchor: Anchor<'_>,
 ) -> Option<Verdict> {
     unsafe {
         let store = ssl::X509_STORE_new();
@@ -133,7 +329,7 @@ unsafe fn verify(
         let ready = !store.is_null()
             && !ctx.is_null()
             && match anchor {
-                Anchor::Original => X509_STORE_load_file(store, c"roots.pem".as_ptr()) == 1,
+                Anchor::File(file) => X509_STORE_load_file(store, file.as_ptr()) == 1,
                 Anchor::None => true,
                 Anchor::Only(cert) => ssl::X509_STORE_add_cert(store, cert) == 1,
             }

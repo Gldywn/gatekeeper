@@ -458,6 +458,15 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   margin: 0;
   color: #a6a8b4;
 }
+.model .cutoffs .lined:is(:hover, :focus-within) {
+  background: #ffffff05;
+}
+.model .cutoffs .lined:has(svg:hover) > :is(svg, span:first-of-type) {
+  color: var(--honey);
+}
+.model .cutoffs .lined svg:hover {
+  cursor: help;
+}
 .meter {
   width: 200px;
   height: 12px;
@@ -763,21 +772,21 @@ dialog.confirm-change form[method] button.danger {
   width: 36px;
   color: var(--honey);
 }
-#queue .review-lines:has(> :not(:empty)) {
+:is(#queue, #detail) .review-lines:has(> :not(:empty)) {
   --source-width: 114px;
   margin-top: 14px;
   border-radius: 10px;
   border: 1px solid var(--hair);
   background: #ffffff06;
 }
-#queue .review-lines > :not(:empty) {
+:is(#queue, #detail) .review-lines > :not(:empty) {
   padding: 9px 12px;
   margin: 0;
 }
-#queue .review-lines > :not(:empty) ~ :not(:empty) {
+:is(#queue, #detail) .review-lines > :not(:empty) ~ :not(:empty) {
   border-top: 1px solid var(--hair);
 }
-#queue .cs-auto,
+:is(#queue, #detail) .cs-auto,
 #queue .cs-heavy,
 #queue .cs-legend {
   display: flex;
@@ -788,41 +797,53 @@ dialog.confirm-change form[method] button.danger {
   font-size: 12.5px;
   line-height: 19px;
 }
-#queue .source {
+:is(#queue, #detail) .source {
   flex: 0 0 var(--source-width);
   font-size: 12px;
   font-weight: 550;
   color: #c4c6d1;
 }
-#queue .source svg {
+:is(#queue, #detail) .source svg {
   flex: none;
   color: inherit;
 }
-#queue .cs-auto:has(.finding) > .source {
+:is(#queue, #detail) .cs-auto:has(.finding) > .source {
   color: var(--honey);
 }
 #queue .cs-heavy code.kw {
   color: inherit;
 }
-#queue .finding {
+:is(#queue, #detail) .finding {
   color: var(--ink);
   font-weight: 490;
   min-width: 0;
   text-wrap: pretty;
 }
-#queue .marked-name,
-#queue .concerns > *,
+:is(#queue, #detail) .marked-name,
+:is(#queue, #detail) .concerns > *,
 #queue .column-warning {
   display: flex;
   align-items: flex-start;
   gap: 7px;
 }
-#queue .settings-found,
-#queue .concerns,
+:is(#queue, #detail) .settings-found,
+:is(#queue, #detail) .concerns,
 #queue .cs-heavy .finding {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 5px;
+}
+.m0 {
+  color: #bfc0cb;
+}
+.m1 {
+  color: var(--honey);
+}
+.m2 {
+  color: #ff998e;
+}
+.m3 {
+  color: #c9afff;
 }
 .review-icons,
 .review-icon {
@@ -839,6 +860,58 @@ dialog.confirm-change form[method] button.danger {
   height: 15px;
   stroke-width: 2;
 }
+.review-icon {
+  position: relative;
+  cursor: help;
+}
+.review-icon:hover::after {
+  content: attr(data-tip);
+  position: absolute;
+  z-index: 4;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  translate: -50% 0;
+  background: #33343c;
+  color: var(--ink);
+  font: 500 12px / 1.35 var(--font-ui);
+  letter-spacing: normal;
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px solid #ffffff1f;
+  box-shadow: 0 4px 12px #08080b66;
+  white-space: pre;
+  pointer-events: none;
+  text-align: left;
+}
+.review-icon.below:hover::after {
+  bottom: auto;
+  top: calc(100% + 6px);
+}
+.concerns > span:not(:first-child) .review-icon:hover::after {
+  top: auto;
+  left: auto;
+  right: calc(100% + 6px);
+  bottom: 50%;
+  translate: 0 50%;
+  font-size: 11.5px;
+}
+.act-flags .review-icon {
+  height: 18px;
+}
+.act-flags .review-icon:hover::after {
+  left: auto;
+  right: 0;
+  translate: 0;
+}
+.ix-row.done:has(.review-icon:hover) {
+  z-index: 3;
+  position: relative;
+}
+.ix-row.done:focus-visible .act-flags {
+  outline: 1px solid var(--sub);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
 #queue .column-warning {
   grid-column: 2 / -1;
   color: var(--ink);
@@ -850,14 +923,16 @@ dialog.confirm-change form[method] button.danger {
 .column-marks {
   display: flex;
   flex-wrap: wrap;
-  gap: 3px 12px;
+  gap: 3px 8px;
 }
 #queue .lg {
+  gap: 4px;
   font-size: 11.5px;
 }
 #queue .cs-legend {
   display: grid;
   grid-template-columns: var(--source-width) minmax(0, 1fr) auto;
+  column-gap: 8px;
   row-gap: 6px;
 }
 #queue .cs-legend .feedback {
@@ -889,7 +964,7 @@ dialog.confirm-change form[method] button.danger {
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
-#queue .finding code.name {
+:is(#queue, #detail) .finding code.name {
   unicode-bidi: isolate;
   display: inline-flex;
   vertical-align: top;
@@ -897,7 +972,7 @@ dialog.confirm-change form[method] button.danger {
   max-width: 100%;
   white-space: nowrap;
 }
-#queue .finding code.name > * {
+:is(#queue, #detail) .finding code.name > * {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1010,19 +1085,19 @@ code.name strong {
     width: 12px;
     height: 14px;
   }
-  #queue .review-lines > :not(:empty) {
+  :is(#queue, #detail) .review-lines > :not(:empty) {
     padding: 8px;
   }
-  #queue .cs-auto,
+  :is(#queue, #detail) .cs-auto,
   #queue .cs-heavy,
   #queue .cs-legend {
     font-size: 12px;
     column-gap: 8px;
   }
-  #queue .review-lines:has(> :not(:empty)) {
+  :is(#queue, #detail) .review-lines:has(> :not(:empty)) {
     --source-width: 108px;
   }
-  #queue .source {
+  :is(#queue, #detail) .source {
     gap: 4px;
     font-size: 11.5px;
     letter-spacing: -0.02em;

@@ -244,6 +244,32 @@ impl Card {
         }
     }
 
+    // Keep only categories, even when the card shows several columns for one mark.
+    // Corrections change future reads, not the findings that prompted this decision.
+    fn record_findings(&self, action: &mut Value, flags: &Value) {
+        if flags["heavy"] == true {
+            action["heavy"] = json!(true);
+        }
+        if let Some(hits) = self.view["permissions"]["hits"].as_array() {
+            let marks: Vec<_> = ["personal_data", "client_data"]
+                .into_iter()
+                .filter(|property| hits.iter().any(|hit| hit["property"] == *property))
+                .collect();
+            if !marks.is_empty() {
+                action["marks"] = json!(marks);
+            }
+        }
+        // A verdict can reach the host just before the click reaches it, while the
+        // window still says Checking. Only the host supplies the answer itself.
+        let decision = &self.view["decision"];
+        if flags["checked"] == true && decision.is_object() {
+            action["check"] = json!({"model":decision["model"],"concerns":decision["concerns"]});
+            if decision["reason"] == "size" {
+                action["check"]["reason"] = json!("size");
+            }
+        }
+    }
+
     fn observe(&self, action: &mut Value, approval: bool) {
         let check = &self.view["permissions"];
         if self.view["verdict"].as_str().is_some_and(|v| v != "read")
@@ -895,12 +921,8 @@ impl Host {
         if matches!(decision, "approve" | "run" | "reject")
             && let Some(flags) = body.get("flags")
         {
-            let mut observed = json!({"heavy":flags["heavy"].as_bool().ok_or(())?});
-            if let Some(s) = flags.get("sensitivity") {
-                observed["sensitivity"] = json!({"pii":s["pii"].as_bool().ok_or(())?,
-                    "client":s["client"].as_bool().ok_or(())?, "value":false});
-            }
-            expected["flags"] = observed;
+            expected["flags"] = json!({"heavy":flags["heavy"].as_bool().ok_or(())?,
+                "checked":flags["checked"].as_bool().ok_or(())?});
         }
         if decision == "reject"
             && let Some(reason) = body["reason"].as_str()
@@ -962,9 +984,7 @@ impl Host {
             self.check(&card)?;
             let mut action = card.bound.clone();
             card.observe(&mut action, false);
-            if body["flags"]["heavy"] == true {
-                action["heavy"] = json!(true);
-            }
+            card.record_findings(&mut action, &body["flags"]);
             if let Some(reason) = body.get("reason") {
                 action["reason"] = reason.clone();
             }
@@ -1028,9 +1048,7 @@ impl Host {
         }
         if let Some(action) = human {
             card.observe(&mut approval, true);
-            if let Some(flags) = action.get("flags") {
-                approval["flags"] = flags.clone();
-            }
+            card.record_findings(&mut approval, &action["flags"]);
             if action["withoutAutoStop"] == true {
                 if limit == 0 {
                     return Err(());
@@ -1515,6 +1533,34 @@ impl Host {
                 ));
             }
         }
+    }
+}
+
+#[test]
+fn history_keeps_only_the_displayed_categories_even_after_a_correction() {
+    let mut reviews = Reviews::with_read(Uuid::new_v4());
+    let card = reviews.cards.values_mut().next().unwrap();
+    let record = |card: &Card, checked| {
+        let mut action = json!({});
+        card.record_findings(&mut action, &json!({"checked":checked}));
+        action
+    };
+    assert_eq!(record(card, false), json!({}));
+    card.corrected = true;
+    card.view = json!({"permissions":{"hits":[{"column":"x","property":"client_data"},
+        {"column":"y","property":"client_data"},{"property":"always_ask"}]},
+        "decision":{"model":"demo","concerns":null,"reason":"size"}});
+    assert_eq!(record(card, false), json!({"marks":["client_data"]}));
+    assert_eq!(
+        record(card, true),
+        json!({"marks":["client_data"],"check":{"model":"demo","concerns":null,"reason":"size"}})
+    );
+    for concerns in [json!([]), json!(["secret_disclosure"])] {
+        card.view["decision"] = json!({"model":"demo","concerns":concerns});
+        assert_eq!(
+            record(card, true)["check"],
+            json!({"model":"demo","concerns":concerns})
+        );
     }
 }
 

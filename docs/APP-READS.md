@@ -236,9 +236,14 @@ mode off if you return to such a version. Edits in a version without
 Remember mode do not reset its counts. After returning to this version,
 reject any outdated recommendations. Acceptance rechecks the setting.
 
+The Audit Trail keeps the data marks shown in Permissions and the model's
+findings at decision time. A mark may apply to a column the query never
+reads. Column names still guide highlighting, but never supply history flags.
+Older flags have no source. A blank row of flags is no guarantee about the data.
+
 ## Remember mode
 
-Adjust changes Personal data or Client data immediately in Permissions.
+Adjust changes Personal data or Company data immediately in Permissions.
 Undo restores the previous value, including a setting inherited from the
 table. The read still needs a decision. While a held read waits, Gatekeeper
 keeps the warnings that held it and adds warnings from later checks.

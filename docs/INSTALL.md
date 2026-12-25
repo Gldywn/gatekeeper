@@ -21,19 +21,29 @@ The app includes its MCP service. If your client needs the skills separately, ru
 
 Select a connection name to check its status. Each starts in **Read**. Arm **Write** for an `INSERT` or `UPDATE`, or **Destructive** for other changes, including `DELETE`. The mode stays armed after approval. Each change still needs your approval.
 
-Turn on **Schema access** to let an authorized agent inspect tables, columns, enum values and keys without proposing SQL. In **Permissions**, mark a table or column as **Personal data** or **Client data**, or turn on **Always ask**. Review suggestions from your agent in **Pending changes**.
+Turn on **Schema access** to let an authorized agent inspect tables, columns, enum values and keys without proposing SQL. In **Permissions**, mark a table or column as **Personal data** or **Company data**, or turn on **Always ask**. Review suggestions from your agent in **Pending changes**.
 
 New connections start with a five-minute limit for reads and changes. Set **Auto-stop long queries** to **Never** to leave timing to the database. For one long query, open the arrow beside **Approve** and choose the option ending in **without auto-stop**.
 
 To delegate eligible reads, select a model under **Settings > Decision model**, then turn on **Auto mode** for the connection. The selected model checks reads across connections even when Auto mode is off. Review [what the model sees](APP-READS.md#auto-mode) before choosing one.
 
+#### Behind a tunnel
+
+Leave **Server name** empty and choose **Test connection**. If the certificate
+doesn’t match `localhost`, Gatekeeper can suggest a name. If it lists several,
+choose the address your tunnel leads to. A reader and a writer can share a
+certificate. Check the address with your provider. **Check and trust** fills
+in **Server name** when the server proves it recognizes your password.
+Choose **Save** to keep it. If the check is unavailable, enter the exact
+address from your provider yourself.
+
 #### If the server certificate isn't trusted
 
-Many servers connect with nothing to choose. A public certificate authority (CA) signs them, or the app ships the CA their provider publishes. It does for Supabase, and for Amazon RDS and Aurora except in [a few regions](LIMITS.md#connecting). Behind a tunnel, or with an IP address in **Host**, enter the name your provider gave your database in **Server name**.
+Many servers need no CA file. A public certificate authority (CA) signs them, or the app ships the CA their provider publishes. It does for Supabase, and for Amazon RDS and Aurora except in [a few regions](LIMITS.md#connecting). If **Host** is the IP address of the server, enter the name your provider gave your database in **Server name**.
 
-Other providers sign with a CA of their own, often one for each project. **Test connection** then offers **Check and trust**. **Certificate details** shows the CA the server presented. The server must prove that it recognizes your password. Gatekeeper then trusts that signer for this connection only. Choose **Save** to keep it.
+Other providers sign with a CA of their own, often one for each project. If the server sends its CA, **Test connection** can offer **Check and trust**. **Certificate details** shows the CA the server presented. The server must prove that it recognizes your password. Gatekeeper then trusts that signer for this connection only. Choose **Save** to keep it.
 
-The CA file from your provider is the safest choice. Pick it under **CA certificate** at any time. You need it when the app doesn't know the signer, and the server doesn't send its CA certificate or is behind a pooler such as PgBouncer. [A few other cases](LIMITS.md#connecting) need it too. See [what the check proves](../SECURITY.md#desktop-app).
+The CA file from your provider is the safest choice. Pick it under **CA certificate** at any time. If the signer is missing, choose the file first, then test again. You also need it when the app doesn't know the signer and a pooler such as PgBouncer stands in front of the server, and in [a few other cases](LIMITS.md#connecting). See [what the check proves](../SECURITY.md#desktop-app).
 
 #### If the agent cannot connect
 

@@ -21,6 +21,23 @@ const params = new URLSearchParams(
     : (document.body.dataset.fixtures ?? location.search),
 );
 const invoices = params.get("story") === "invoices";
+const flags = params.get("story") === "flags";
+const pay = "SELECT salary, company_name FROM public.customers WHERE id = 42";
+const company = {
+  schema: "public",
+  table: "customers",
+  column: "company_name",
+  property: "client_data" as const,
+};
+const payCheck = {
+  model: clouds.gemini.id,
+  name: clouds.gemini.name,
+  concerns: [
+    "personal_disclosure",
+    "organization_disclosure",
+    ...(params.has("all") ? ["action_danger", "secret_disclosure", "insufficient_context"] : []),
+  ],
+};
 const num = (key: string, fallback: number) => {
   const raw = params.get(key);
   return raw === null || Number.isNaN(Number(raw)) ? fallback : Number(raw);
@@ -247,6 +264,9 @@ export function profiles(): Profile[] {
     editId: `edit-${i + 1}-0`,
     readOnly: scenario.lock === "profile",
     hasPassword: true,
+    ...(!i && scenario.trust === "name-default"
+      ? { host: "localhost", serverName: "db.example.com" }
+      : {}),
     ...(!i && scenario.trusted
       ? { caName: signers.root.name, trusted: signers.root }
       : { caName: null }),
@@ -499,6 +519,19 @@ export function reviews(list: Profile[]): Review[] {
       decision: null,
     };
   });
+  if (flags && rows[0]) {
+    const columns = ["salary", "company_name"].map((column) => ({
+      schema: "public",
+      table: "customers",
+      column,
+    }));
+    Object.assign(rows[0], {
+      sql: pay,
+      intent: "Review pay",
+      permissions: { unresolved: false, columns, hits: [company] },
+      decision: payCheck,
+    });
+  }
   if (params.get("story") === "review" && rows[0]) {
     const long = params.has("long");
     const table = long ? "international_customer_service_representatives" : "customers";
@@ -621,7 +654,12 @@ export function history(list: Profile[]): Entry[] {
     const decidedAt = scenario.audit
       ? auditTime(i)
       : NOW - (i < 6 ? (i * 47 + 3) * MIN : (i - 4) * DAY);
-    const sql = scenario.usage === "columns" && i === 0 ? "SELECT 1, 2 AS total, 3" : SQL[key];
+    const sql =
+      flags && i === 0
+        ? pay
+        : scenario.usage === "columns" && i === 0
+          ? "SELECT 1, 2 AS total, 3"
+          : SQL[key];
     const rows = state === "approved" ? result(sql) : null;
     const receipt =
       invoices && i === 0
@@ -640,14 +678,22 @@ export function history(list: Profile[]): Entry[] {
       project: s.project,
       sessionLabel: s.sessionLabel,
       sql,
-      intent: sql === SQL[key] ? intent : "Check three values",
+      intent: sql === pay ? "Review pay" : sql === SQL[key] ? intent : "Check three values",
+      ...(flags &&
+        i === 0 && {
+          sensitivity: {
+            marks: ["client_data" as const],
+            check: { ...payCheck, policy: "sql-v6" },
+          },
+        }),
+      ...(flags && i === 1 && { sensitivity: { pii: true, client: true, value: true } }),
       state,
       approval: state === "approved" ? { source: "human" as const } : undefined,
       reason,
       error: null,
       rowCount: rows?.rowCount ?? null,
       affectedRows: null,
-      kept: state === "approved",
+      kept: state === "approved" && sql !== pay,
       declinedBy: state === "rejected" ? "human" : undefined,
       reasonTyped: state === "rejected" ? true : undefined,
       verdict: "read" as const,
@@ -734,6 +780,14 @@ function duplicates() {
 }
 
 export function result(sql: string): Result {
+  if (sql === pay)
+    return table(
+      [
+        ["salary", NUMERIC],
+        ["company_name", TEXT],
+      ],
+      [["42000", "Example Co."]],
+    );
   if (sql === SQL.check)
     return table(
       [
@@ -933,7 +987,18 @@ export const TABLES = [
         },
       ]
     : []),
-  { schema: "public", table: "customers", columns: ["id", "email", "phone", "name", "account_id"] },
+  {
+    schema: "public",
+    table: "customers",
+    columns: [
+      "id",
+      "email",
+      "phone",
+      "name",
+      "account_id",
+      ...(flags ? ["salary", "company_name"] : []),
+    ],
+  },
   { schema: "public", table: "accounts", columns: ["id", "company_name", "contract_value"] },
   {
     schema: "public",
@@ -956,8 +1021,9 @@ export const TABLES = [
   })),
 ].slice(0, scenario.tables);
 
-export const tableMarks =
-  scenario.tables > 4
+export const tableMarks = flags
+  ? [{ ...company, value: true }]
+  : scenario.tables > 4
     ? [
         { schema: "public", table: "customers", property: "personal_data", value: true },
         { schema: "public", table: "invoices", property: "always_ask", value: true },
@@ -983,7 +1049,11 @@ export function proposals([profile]: Profile[]): Proposal[] {
         destinationRevision: profile.destinationRevision,
         revision: null,
         remember: true,
-        changes: [{ ...target, column: "email", property: "personal_data", value: true }],
+        changes: [
+          flags
+            ? { ...company, value: false }
+            : { ...target, column: "email", property: "personal_data", value: true },
+        ],
       },
     ];
   return [

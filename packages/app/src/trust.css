@@ -15,6 +15,30 @@
   color: var(--sub);
   font: 400 12.5px / 1.45 var(--font-ui);
 }
+.profile .trust .names {
+  margin-block: var(--s2);
+}
+.profile .trust .names select {
+  min-width: 0;
+  padding-left: 10px;
+  text-overflow: ellipsis;
+}
+.names svg {
+  pointer-events: none;
+}
+.profile .formbody .trust .allow:disabled {
+  color: var(--muted);
+}
+.profile .warning .listed {
+  display: block;
+  font-weight: 460;
+  margin-top: var(--s2);
+}
+.profile .warning .listed code {
+  display: block;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
 .trust :is(h3, p, dl) {
   margin: 0;
 }

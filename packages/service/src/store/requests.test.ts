@@ -1,9 +1,10 @@
-import { rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { activityFile } from "../../../ui/src/render/activity-export.js";
 import { handOffAlerts, remindAlerts } from "./alerts.js";
-import { listActivity, readAudit } from "./audit.js";
+import { exportReader, listActivity, readAudit } from "./audit.js";
 import { createContext, migrate } from "./db.js";
 import {
   cancel,
@@ -515,6 +516,57 @@ describe("listActivity", () => {
 
 describe("sensitivity record", () => {
   const sql = { pii: true, value: false, client: false };
+
+  it("reopens recorded flags without inferring missing ones from the SQL", ({ onTestFinished }) => {
+    const dir = mkdtempSync(join(tmpdir(), "audit-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const path = join(dir, "history.db");
+    const { store, clock } = makeStore({ path });
+    for (const flags of [{ ...sql, client: true }, undefined]) {
+      store.submit({
+        sessionId: "review",
+        sql: "SELECT salary, company_name FROM public.customers WHERE id = 42",
+        intent: "Review pay",
+      });
+      const request = store.claimNext("p", LEASE)!;
+      store.markExecuting(request.id, request.leaseId!, undefined, flags);
+      store.resolve(request.id, request.leaseId!, { status: "approved", rows: [], fields: [] });
+      clock.t++;
+    }
+    const before = store.listActivity();
+    expect(before).toHaveLength(2);
+    expect(before[0].sensitivity).toBeUndefined();
+    expect(before[1].sensitivity).toEqual({ ...sql, client: true });
+    store.close();
+    const reopened = makeStore({ path, now: () => clock.t }).store;
+    onTestFinished(() => {
+      reopened.close();
+    });
+    reopened.submit({ sessionId: "review", sql: before[0].sql, intent: "Review pay" });
+    const request = reopened.claimNext("p", LEASE)!;
+    reopened.markExecuting(request.id, request.leaseId!, undefined, {
+      marks: ["client_data"],
+      check: {
+        model: "demo",
+        name: "Demo",
+        policy: "v1",
+        concerns: ["personal_disclosure", "organization_disclosure", "future_id"],
+      },
+    });
+    reopened.resolve(request.id, request.leaseId!, { status: "approved", rows: [], fields: [] });
+    const entries = reopened.listActivity();
+    expect(entries.slice(1)).toEqual(before);
+    const load = exportReader(reopened.ctx, HOME.profileId);
+    for (const format of ["md", "csv", "json"] as const) {
+      const file = [
+        ...activityFile(format, entries, "Demo", load, { locale: "en-US", timeZone: "UTC" }),
+      ].join("");
+      expect(file).toContain("Permissions: Company data");
+      expect(file).toContain("Demo: Company data");
+      expect(file).toContain("Demo: future_id");
+      expect(file.match(/Personal data/g)).toHaveLength(2);
+    }
+  });
 
   it("keeps the record made at approval through the result", () => {
     const { store } = makeStore();

@@ -1,37 +1,17 @@
-import type { ActivityEntry, SensitivityRecord } from "@gatekeeper/shared";
-import { textSchema } from "../../../sql/src/output";
+import type { ActivityEntry } from "@gatekeeper/shared";
 import { escapeHiddenJson, markBlankRuns, visibleControls } from "../../../sql/src/sanitize";
-import { sensitivityOf } from "../../../sql/src/schema";
 import { csvFormulaGuard, csvQuote } from "../csv";
 import { activityLatency, capitalize, EXECUTION_UNKNOWN, outcomeLabel } from "../html";
 import { mdText as markdownText } from "../markdown";
 import { approvalLabel } from "./auto";
+import { recordedFlags } from "./findings";
 
 const mdText = (text: string) => markdownText(visibleControls(text));
 
-// The decision's recorded flags when the service sends a well-formed record, else what the
-// SQL text shows. Either way the trail never queries the database it audits.
-export function entryFlags(e: ActivityEntry, databaseType: string): SensitivityRecord | null {
-  const r = e.sensitivity;
-  if (r && [r.pii, r.value, r.client].every((flag) => typeof flag === "boolean")) return r;
-  const text = textSchema(e.sql, databaseType);
-  return text && sensitivityOf(text);
-}
-
-// Spelled-out sensitivity labels for the export, from the same flags the row chips read.
-// Presence only, never which columns, so the export stays as PII-safe as the trail.
-export function activityFlagLabels(flags: SensitivityRecord): string[] {
-  const labels: string[] = [];
-  if (flags.pii) {
-    labels.push("PII");
-  }
-  if (flags.value) {
-    labels.push("sensitive value");
-  }
-  if (flags.client) {
-    labels.push("client-data");
-  }
-  return labels;
+export function activityFlagLabels(entry: ActivityEntry): string[] {
+  return recordedFlags(entry.sensitivity).map(({ label, source }) =>
+    source ? `${source}: ${label}` : label,
+  );
 }
 
 // Keep only ordering and summary facts in memory. Fetch SQL as the writer consumes it.
@@ -43,18 +23,13 @@ type Load = (id: string) => ActivityEntry;
 type Flags = (entry: ActivityEntry) => string[];
 type Clock = { locale: string; timeZone: string };
 
-function recordedOrInferred(e: ActivityEntry): string[] {
-  const found = entryFlags(e, "postgresql");
-  return found ? activityFlagLabels(found) : [];
-}
-
 export function activityFile(
   format: "md" | "csv" | "json",
   entries: ActivityRef[],
   connection: string,
   load: Load,
   clock: Clock,
-  flags: Flags = recordedOrInferred,
+  flags: Flags = activityFlagLabels,
 ): Generator<string> {
   if (format === "md") return activityMarkdownDays(entries, connection, load, clock, flags);
   if (format === "csv") return activityCsv(entries, load, flags);
@@ -159,7 +134,7 @@ function entryMarkdown(
     `#### ${time.format(ts)} · ${intent ? `${status} · ${mdText(capitalize(intent))}` : status}`,
   ];
   if (entryFlags?.length) {
-    lines.push(`- Flags: ${entryFlags.join(", ")}`);
+    lines.push(`- Flags: ${entryFlags.map(mdText).join(", ")}`);
   }
   const latency = activityLatency(e);
   if (latency !== "—") {

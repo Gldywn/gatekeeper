@@ -47,6 +47,10 @@ export const modelCommand = z
   .strict();
 
 const adapters: Adapter[] = [jevAdapter, geminiAdapter, kevAdapter];
+export function modelName(id: string) {
+  return selectModel(adapters, id)?.name ?? id;
+}
+
 function configured({ model, key }: z.infer<typeof credentials>) {
   const adapter = selectModel(adapters, model);
   if (adapter?.state !== "available" || Boolean(adapter.credential) !== Boolean(key)) return;
@@ -280,11 +284,10 @@ export class ModelReviews {
     for (const [leaseId, check] of this.checks) {
       if (!active.has(leaseId)) this.drop(leaseId);
       else if (check.result) {
-        const adapter = selectModel(adapters, check.model);
         updates.push({
           leaseId,
           model: check.model,
-          name: adapter?.name,
+          name: modelName(check.model),
           concerns: concernsFor(check.result, check.model, check.thresholds),
           reason: check.result.status === "unavailable" ? check.result.reason : undefined,
         });
