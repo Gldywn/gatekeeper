@@ -1,4 +1,3 @@
-import { textSchema } from "../../../sql/src/output";
 import { clockTime, dayKey, dayLabel, escapeHtml, escapeName, shortSession } from "../html";
 import { alertTriangleIcon, chevronDown } from "../icons";
 import type { ActivityEntry } from "../types";
@@ -18,6 +17,17 @@ interface DayChunk {
 
 const monthOf = (key: string) => key.slice(0, 7);
 
+function groupBy(entries: ActivityEntry[], key: (entry: ActivityEntry) => string) {
+  const groups = new Map<string, ActivityEntry[]>();
+  for (const entry of entries) {
+    const id = key(entry);
+    const group = groups.get(id);
+    if (group) group.push(entry);
+    else groups.set(id, [entry]);
+  }
+  return groups;
+}
+
 // Group the feed by day, then by session within each day, preserving the service's
 // newest-first order throughout. Today lands open; older days fold so the log opens
 // on the latest activity, one click from any deeper day.
@@ -26,33 +36,24 @@ function activityDayChunks(
   selected: string | null,
   databaseType: string,
 ): DayChunk[] {
-  const days: { key: string; ts: number; entries: ActivityEntry[] }[] = [];
-  for (const e of activity) {
-    const ts = e.decidedAt ?? e.createdAt;
-    const key = dayKey(ts);
-    const day = days.find((d) => d.key === key);
-    if (day) {
-      day.entries.push(e);
-    } else {
-      days.push({ key, ts, entries: [e] });
-    }
-  }
+  const days = groupBy(activity, (e) => dayKey(e.decidedAt ?? e.createdAt));
   const now = Date.now();
   const today = dayKey(now);
   const thisMonth = monthOf(today);
   // Today when present, else the newest day, so exactly one day starts open.
-  const openKey = days.find((d) => d.key === today)?.key ?? days[0]?.key;
+  const openKey = days.has(today) ? today : days.keys().next().value;
   const chunks: DayChunk[] = [];
-  for (const d of days) {
-    const month = monthOf(d.key) === thisMonth ? null : monthOf(d.key);
-    const html = dayHtml(d.key, d.ts, d.entries, d.key === openKey, selected, databaseType);
-    const open = d.key === openKey;
+  for (const [key, entries] of days) {
+    const ts = entries[0].decidedAt ?? entries[0].createdAt;
+    const month = monthOf(key) === thisMonth ? null : monthOf(key);
+    const open = key === openKey;
+    const html = dayHtml(key, ts, entries, open, selected, databaseType);
     const last = chunks.at(-1);
     if (last && last.month === month) {
       last.html += html;
       last.open ||= open;
     } else {
-      const label = new Date(d.ts).toLocaleDateString(undefined, {
+      const label = new Date(ts).toLocaleDateString(undefined, {
         month: "long",
         year: "numeric",
       });
@@ -130,15 +131,7 @@ export function activityDayBodyHtml(
   selected: string | null,
   databaseType: string,
 ): string {
-  const sessions = new Map<string, ActivityEntry[]>();
-  for (const e of entries) {
-    const arr = sessions.get(e.sessionId);
-    if (arr) {
-      arr.push(e);
-    } else {
-      sessions.set(e.sessionId, [e]);
-    }
-  }
+  const sessions = groupBy(entries, (e) => e.sessionId);
   return [...sessions.entries()]
     .map(([sid, group]) => activityGroupHtml(sid, group, selected, databaseType))
     .join("");
@@ -184,7 +177,7 @@ export function activityEntryHtml(
     selected,
     `<span class="act-time">${escapeHtml(clockTime(ts))}</span>`,
     databaseType,
-    entryFlags(e, null) ?? entryFlags(e, textSchema(e.sql, databaseType)),
+    entryFlags(e, databaseType),
     true,
   );
 }

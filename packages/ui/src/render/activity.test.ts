@@ -3,7 +3,6 @@
 process.env.TZ = "UTC";
 
 import { describe, expect, it, vi } from "vitest";
-import { textSchema } from "../../../sql/src/output";
 import { visibleControls } from "../../../sql/src/sanitize";
 import type { ActivityEntry } from "../types";
 import { activityDaysHtml, activityEntryHtml, activityGroupHtml } from "./activity";
@@ -464,9 +463,7 @@ describe("audit flags without the database", () => {
 
   it("prefers the flags recorded with the decision, which a SELECT * text cannot show", () => {
     const recorded = { pii: true, value: false, client: false };
-    expect(entryFlags({ ...star, sensitivity: recorded }, textSchema(star.sql, "postgresql"))).toBe(
-      recorded,
-    );
+    expect(entryFlags({ ...star, sensitivity: recorded }, "postgresql")).toBe(recorded);
     expect(activityEntryHtml({ ...star, sensitivity: recorded }, false, "postgresql")).toContain(
       '<span class="act-flag pii">PII</span>',
     );
@@ -475,7 +472,7 @@ describe("audit flags without the database", () => {
   it("keeps the Value mark a decision recorded before literals stopped being flagged", () => {
     const legacy = { pii: true, value: true, client: false };
     const entry = { ...approved, sensitivity: legacy };
-    expect(entryFlags(entry, textSchema(entry.sql, "postgresql"))).toBe(legacy);
+    expect(entryFlags(entry, "postgresql")).toBe(legacy);
     expect(activityEntryHtml(entry, false, "postgresql")).toContain(
       '<span class="act-flag val">Value</span>',
     );
@@ -483,7 +480,7 @@ describe("audit flags without the database", () => {
   });
 
   it("reads unrecorded entries from the SQL text alone", () => {
-    expect(entryFlags(approved, textSchema(approved.sql, "postgresql"))).toEqual({
+    expect(entryFlags(approved, "postgresql")).toEqual({
       pii: true,
       value: false,
       client: false,
@@ -497,7 +494,7 @@ describe("audit flags without the database", () => {
     "falls back to the SQL text for a record it cannot read: %j",
     (odd) => {
       const entry = { ...approved, sensitivity: odd as never };
-      expect(entryFlags(entry, textSchema(entry.sql, "postgresql"))).toMatchObject({ pii: true });
+      expect(entryFlags(entry, "postgresql")).toMatchObject({ pii: true });
     },
   );
 
