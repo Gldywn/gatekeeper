@@ -246,10 +246,18 @@ fn only_an_empty_local_name_can_be_suggested_and_failure_only_gives_hints() {
     let offer = name_offer(&mut store, &body, true);
     let proof = trial(&mut store, &pick(&body, &offer, 0)).unwrap();
     let refused = store.settle(proof, Err(Cause::Unproven.into()));
-    assert_eq!(refused["certificate"]["manual"], json!(SERVERS));
+    assert_eq!(refused["certificate"]["manual"], json!([]));
     assert_eq!(refused["certificate"]["issuer"], "Example Cloud Root CA");
     assert!(refused.get("serverName").is_none());
     assert!(refused.get("trusted").is_none());
+    let offer = name_offer(&mut store, &body, true);
+    let mut proof = trial(&mut store, &pick(&body, &offer, 0)).unwrap();
+    let signer = &mut proof.candidate.as_mut().unwrap().signer;
+    signer.self_signed = true;
+    signer.name.clear();
+    let refused = store.settle(proof, Err(Cause::Unproven.into()));
+    assert_eq!(refused["certificate"]["manual"], json!([]));
+
     for ca in [Value::Null, json!({"name":"example.pem","pem":"file"})] {
         body["ca"] = ca;
         let offer = name_offer(&mut store, &body, false);

@@ -70,14 +70,12 @@ pub struct Trial {
     pub connection: Connection,
     tested: Tested,
     candidate: Option<Candidate>,
-    names: Vec<String>,
 }
 
 struct Offer {
     choices: Vec<(Uuid, Option<String>)>,
     tested: Tested,
     candidate: Option<Candidate>,
-    names: Vec<String>,
 }
 
 struct Kept {
@@ -222,7 +220,6 @@ impl Trust {
             choices,
             tested,
             candidate,
-            names,
         } = self.offer.take().ok_or(())?;
         let before = &tested.connection;
         // The name of the connection is the only field that says nothing about the server.
@@ -248,9 +245,7 @@ impl Trust {
         if let Some(authority) = &candidate {
             connection.ca = Some(authority.certificate(&connection.fields));
         }
-        let mut trial = self.start(Check::Proof, connection, tested, candidate);
-        trial.names = names;
-        Ok(trial)
+        Ok(self.start(Check::Proof, connection, tested, candidate))
     }
 
     fn start(
@@ -268,7 +263,6 @@ impl Trust {
             connection,
             tested,
             candidate,
-            names: Vec::new(),
         }
     }
 
@@ -285,9 +279,11 @@ impl Trust {
                 Err(refusal) => failed(refusal.cause, &trial.connection),
             };
         }
+        let proposed = trial.check == Check::Proof
+            && trial.connection.fields.server_name != trial.tested.connection.fields.server_name;
         let Err(refusal) = outcome else {
             let mut reply = json!({"connected":true});
-            if !trial.names.is_empty() {
+            if proposed {
                 reply["serverName"] = json!(trial.connection.fields.server_name);
             }
             if let Some(candidate) = trial.candidate {
@@ -305,15 +301,10 @@ impl Trust {
             return reply;
         };
         let mut reply = failed(refusal.cause, &trial.connection);
-        if refusal.cause == Cause::Unproven && !trial.names.is_empty() {
+        if refusal.cause == Cause::Unproven && proposed {
+            // Copying a name from a failed check could send that server the password.
             let issuer = trial.candidate.map(|c| c.signer.name);
-            // With a known signer, copying a name here could send this server the password.
-            let names = if issuer.is_some() {
-                trial.names
-            } else {
-                Vec::new()
-            };
-            reply["certificate"] = json!({"manual":names, "issuer":issuer});
+            reply["certificate"] = json!({"manual":[], "issuer":issuer});
             return reply;
         }
         match refusal.certificate.map(|c| *c) {
@@ -327,7 +318,6 @@ impl Trust {
                     choices: vec![(id, None)],
                     tested: trial.tested,
                     candidate: Some(Candidate { signer, pem }),
-                    names: Vec::new(),
                 });
             }
             Some(Presented::Names {
@@ -356,7 +346,6 @@ impl Trust {
                     json!({"names":options,"signer":signer,"trustSigner":pem.is_some()});
                 self.offer = Some(Offer {
                     choices,
-                    names,
                     tested: trial.tested,
                     candidate: pem.map(|pem| Candidate { signer, pem }),
                 });

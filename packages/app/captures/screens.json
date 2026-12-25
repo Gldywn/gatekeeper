@@ -666,7 +666,7 @@
   "name-pair-failed": [
     "profiles=0&view=test&trust=name-pair-failed",
     "click .allow",
-    "see .listed + .listed",
+    "see #field-error .listed:only-child",
     "active [name=serverName]"
   ],
   "name-wild": ["profiles=0&view=test&trust=name-wild", "see .listed", "active [name=serverName]"],
