@@ -250,6 +250,12 @@ export const signers = {
 };
 
 export function tagBank(): Tag[] {
+  if (typeof document !== "undefined" && document.body.dataset.fixtures === invoiceDemo) {
+    return [
+      { id: "tag-0", name: "Prod", color: "Honey" },
+      { id: "tag-1", name: "Dev", color: "Sky" },
+    ];
+  }
   const names = [
     "Prod",
     "Dev",
