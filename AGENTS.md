@@ -155,7 +155,10 @@ users can meet it. This holds for every part of Gatekeeper and every database en
   true and say that it is an estimate.
 - The exception: however rare it is, a case must not let a change run without approval, lose
   data or leak a credential. There, make the app refuse or wait for a person with one general
-  rule, without supporting the case.
+  rule, without supporting the case. Judge this on what the case does by itself in ordinary
+  use, not on what someone with rights on the database could prepare on purpose: reading a
+  foreign table changes nothing by itself, only a view that writes, set up on the other
+  server, would.
 - An issue from someone who needs the case reopens the question.
 
 Example: Auto mode holds a read of a foreign table, a case that takes an extension, a server, a
