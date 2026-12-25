@@ -263,6 +263,15 @@ const MIGRATIONS = [
   `DROP INDEX idx_requests_activity;
    CREATE INDEX idx_requests_activity ON requests(profile_id, decided_at DESC, id DESC, session_id)
      WHERE decided_at IS NOT NULL AND released = 1;`,
+  `CREATE TABLE conversations (
+    id TEXT PRIMARY KEY, agent TEXT NOT NULL, profile_id TEXT NOT NULL,
+    destination_revision TEXT NOT NULL, share_results INTEGER NOT NULL DEFAULT 0
+  );
+  ALTER TABLE sessions ADD COLUMN conversation_id TEXT;
+  -- Only a dispatched Ask request has a sharing decision.
+  ALTER TABLE requests ADD COLUMN withheld INTEGER CHECK(withheld IN (0,1));
+  CREATE INDEX idx_ask_errors ON requests(decided_at)
+    WHERE state='failed' AND withheld=0 AND result_json GLOB '{"databaseMessage":*';`,
 ];
 
 export class UnsupportedSchema extends Error {

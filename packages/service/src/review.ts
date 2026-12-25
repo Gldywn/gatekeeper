@@ -117,10 +117,18 @@ export const review = z
           .optional(),
         outcome: z.union([
           result,
+          result
+            .omit({ rows: true, fields: true })
+            .extend({ sentCount: z.number().int().min(0).max(10000) }),
+          z.object({ status: z.literal("failed") }).strict(),
           z
             .object({
               status: z.literal("failed"),
               error: z.string().max(200),
+              databaseMessage: z
+                .string()
+                .max(16 * 1024)
+                .optional(),
               sqlstate: z
                 .string()
                 .regex(/^[A-Z0-9]{5}$/)
@@ -201,7 +209,8 @@ export function decideReview(
       .digest("hex");
   const handedOff = (row.policy as { handedOff?: boolean } | null)?.handedOff === true;
   const live = ctx.db
-    .prepare(`SELECT 1 FROM current_targets WHERE request_id=? AND allowed`)
+    .prepare(`SELECT channel FROM current_targets WHERE request_id=? AND allowed`)
+    .pluck()
     .get(id);
   if (
     row.leaseHolder !== child ||
@@ -379,12 +388,23 @@ export function decideReview(
       )
     )
       throw Error();
+    const withheld =
+      live === "relay"
+        ? undefined
+        : !ctx.db
+            .prepare(`SELECT 1 FROM sessions s
+      JOIN conversations c ON c.id=s.conversation_id AND c.agent=s.harness
+      WHERE s.session_id=? AND c.profile_id=? AND c.destination_revision=? AND c.share_results=1`)
+            .get(row.sessionId, profileId, destinationRevision);
     ctx.db
-      .prepare(
-        "UPDATE requests SET policy_json=json_set(policy_json,'$.handedOff',json('true')) WHERE id=?",
-      )
-      .run(id);
-    return { attemptId: action.attemptId, deadline: Math.min(row.leaseExpiresAt, row.expiresAt) };
+      .prepare(`UPDATE requests SET policy_json=json_set(policy_json,'$.handedOff',json('true')),
+      withheld=? WHERE id=?`)
+      .run(withheld === undefined ? null : Number(withheld), id);
+    return {
+      attemptId: action.attemptId,
+      deadline: Math.min(row.leaseExpiresAt, row.expiresAt),
+      withheld,
+    };
   }
   if (action.kind === "withdraw") {
     if (handedOff) throw Error();
@@ -412,26 +432,43 @@ export function decideReview(
       archive.toString("base64") !== action.archive)
   )
     throw Error();
+  const hidden = row.withheld !== undefined && (row.withheld || !archive);
   if (outcome.status === "approved") {
+    const sent = "sentCount" in outcome ? outcome.sentCount : outcome.rows.length;
     if (
       !handedOff ||
+      hidden !== "sentCount" in outcome ||
       Buffer.byteLength(JSON.stringify(outcome)) > 8 * 1024 * 1024 ||
       // A read is rolled back: it changed nothing it could count.
       (outcome.affectedRows !== undefined && action.access === "read") ||
-      outcome.rows.some((r) => r.length !== outcome.fields.length) ||
+      ("rows" in outcome && outcome.rows.some((r) => r.length !== outcome.fields.length)) ||
       (outcome.truncated
-        ? outcome.rowCount !== null && outcome.rowCount <= outcome.rows.length
-        : outcome.rowCount !== outcome.rows.length)
+        ? outcome.rowCount !== null && outcome.rowCount <= sent
+        : outcome.rowCount !== sent)
     )
       throw Error();
-    resolve(ctx, id, leaseId, { ...outcome, archive });
+    resolve(ctx, id, leaseId, { rows: [], fields: [], ...outcome, archive });
     // The short-lived result is swept independently of history and may have
     // been cut before the very first row. Keep this fact even if sealing failed.
     ctx.db
       .prepare(`UPDATE requests SET policy_json=json_set(policy_json,
       '$.sentCount', ?, '$.truncated', json(?)) WHERE id=?`)
-      .run(outcome.rows.length, JSON.stringify(outcome.truncated), id);
+      .run(sent, JSON.stringify(outcome.truncated), id);
   } else {
+    if (!("error" in outcome)) {
+      if (!hidden) throw Error();
+      resolve(ctx, id, leaseId, { status: "failed", error: null, archive });
+      return {};
+    }
+    if (
+      (hidden && outcome.sqlstate) ||
+      (outcome.databaseMessage !== undefined &&
+        (row.withheld !== false ||
+          !archive ||
+          !outcome.sqlstate ||
+          outcome.error === "execution_unknown"))
+    )
+      throw Error();
     // A terminal failure still has a decision, even if the connection failed before dispatch.
     if (!handedOff) withdrawExecution(ctx, id, leaseId);
     resolve(ctx, id, leaseId, { ...outcome, archive }, false, policy?.sensitivity);

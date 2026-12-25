@@ -42,7 +42,10 @@ struct Registration {
     client: String,
     number: u32,
     id: Uuid,
-    secret: String,
+    #[serde(default)]
+    ask: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    secret: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -687,9 +690,16 @@ impl Host {
                 client,
                 number: *number,
                 id,
-                secret,
+                ask: false,
+                secret: Some(secret),
             },
         );
+        self.save_registration(registry, id)?;
+        self.pending = None;
+        Ok(())
+    }
+
+    fn save_registration(&mut self, registry: Registry, id: Uuid) -> Result<(), ()> {
         if self.profiles.save_registry(registry).is_err() {
             let _ = self
                 .service()?
@@ -697,8 +707,50 @@ impl Host {
             self.service.take();
             return Err(());
         }
-        self.pending = None;
         Ok(())
+    }
+
+    /// Only after native code has consumed Send for this agent and destination.
+    pub fn grant_ask(
+        &mut self,
+        client: &str,
+        profile: Uuid,
+        revision: Uuid,
+        conversation: Uuid,
+    ) -> Result<(Uuid, Uuid), ()> {
+        let name = access::ask_name(client).ok_or(())?;
+        self.profiles.current(profile, revision).ok_or(())?;
+        self.reconcile()?;
+        let key = format!("ask:{client}");
+        let id = match self.profiles.registry().registrations.get(&key) {
+            Some(r) if r.ask && r.client == client && r.secret.is_none() => r.id,
+            Some(_) => return Err(()),
+            None => {
+                let reply = self.service()?.call(json!({
+                    "command":"registerAsk","agent":{"harness":client,"project":name}
+                }))?;
+                let id = serde_json::from_value(reply["registrationId"].clone()).map_err(|_| ())?;
+                let mut registry = self.profiles.registry().clone();
+                registry.registrations.insert(
+                    key,
+                    Registration {
+                        client: client.into(),
+                        number: 1,
+                        id,
+                        ask: true,
+                        secret: None,
+                    },
+                );
+                self.save_registration(registry, id)?;
+                id
+            }
+        };
+        let reply = self.service()?.call(json!({
+            "command":"grantAsk","registrationId":id,"profileId":profile,
+            "destinationRevision":revision,"conversationId":conversation
+        }))?;
+        let generation = serde_json::from_value(reply["generation"].clone()).map_err(|_| ())?;
+        Ok((id, generation))
     }
 
     fn provision(&mut self, mut stream: UnixStream) -> Result<(), ()> {
@@ -721,11 +773,11 @@ impl Host {
         }
         let registry = self.profiles.registry();
         let access = registry.registrations.get(reference).ok_or(())?;
-        if registry.revoking.contains(&access.id) {
+        if access.ask || registry.revoking.contains(&access.id) {
             return Err(());
         }
         let mut bytes = registry.public.ok_or(())?.to_vec();
-        bytes.extend_from_slice(access.secret.as_bytes());
+        bytes.extend_from_slice(access.secret.as_ref().ok_or(())?.as_bytes());
         stream.write_all(&bytes).map_err(|_| ())
     }
 
@@ -753,7 +805,7 @@ impl Host {
             .registry()
             .registrations
             .iter()
-            .find(|(_, r)| r.client == client)
+            .find(|(_, r)| !r.ask && r.client == client)
         {
             Some((reference, _)) => reference.clone(),
             None => self.setup(client)?["reference"]

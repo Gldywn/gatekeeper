@@ -18,6 +18,7 @@ import {
   currentMode,
   decide,
   drain,
+  grantAsk,
   interruptOpenings,
   lastCovered,
   listGrants,
@@ -134,6 +135,10 @@ const command = z.discriminatedUnion("command", [
     })
     .strict(),
   z.object({ command: z.literal("list") }).strict(),
+  z.object({ command: z.literal("registerAsk"), agent }).strict(),
+  z
+    .object({ command: z.literal("grantAsk"), registrationId, conversationId: id, ...destination })
+    .strict(),
   z.object({ command: z.literal("roster") }).strict(),
   z.object({ command: z.literal("dismissSchema"), ...destination }).strict(),
   feedbackCommand,
@@ -443,8 +448,14 @@ export async function serveAdmin(
           models.drop(action.leaseId);
         return reply;
       }
+      case "grantAsk": {
+        const agent = host.agents.get(input.registrationId);
+        return agent ? host.update(() => grantAsk(ctx, input, agent.harness)) : null;
+      }
+      case "registerAsk":
       case "register": {
-        const access = accesses.register();
+        const access =
+          input.command === "registerAsk" ? accesses.registerAsk() : accesses.register();
         if (input.agent) host.agents.set(access.registrationId, input.agent);
         return access;
       }

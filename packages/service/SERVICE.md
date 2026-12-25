@@ -108,7 +108,16 @@ On rejection, `terminal.reason` contains only the user's note, when available.
 of `Database unavailable.` can hide an earlier outcome after access changes.
 Never infer that a change did not run from this warning.
 For a confirmed statement failure, `get_query_result` can include the
-five-character PostgreSQL `sqlstate`. Server messages stay private.
+five-character PostgreSQL `sqlstate`. Server messages stay private for relays.
+
+Internal Ask sessions expose only `set_session_label`, `submit_query`,
+`poll_results`, `get_query_result`, `cancel_query` and `get_schema`.
+They omit `target` and check the host's grant generation on every call.
+Dispatch returns `withheld` for Ask. With sharing off the host sends counts
+and status alongside the sealed copy. Reads report `settled` with
+`shared: false` for both success and failure, except for `execution_unknown`.
+With sharing on, the agent can read the primary database error message
+for up to ten minutes. The detail stays sealed.
 
 Use the exact saved name as `target` with `get_connection_info`
 or `get_schema`. Each can request access before the first query.
@@ -353,12 +362,15 @@ before reporting success.
 | `command` | Other fields | Reply |
 | --- | --- | --- |
 | `register` | Optional `agent` with its `harness` and `project` names | `registrationId`, `secret` |
+| `registerAsk` | `agent` | `registrationId` |
+| `grantAsk` | `registrationId`, `conversationId` and destination | `generation` or `null` |
 | `list` | None | `accesses` with each `registrationId` and `channel` |
 | `renew` | `registrationId` | `secret` |
 | `revoke` | `registrationId` | `{}` even if already absent |
 
 Only a digest survives issuance or renewal. Renewal keeps the ID. Renewal and
 revocation close every stream for that ID. A new registration gets a new ID.
-Registrations saved for other channels remain visible to `list` and can be
+Ask has no secret and can hold a grant only from the host. Registrations
+saved for channels other than `relay` and `ask` remain visible to `list` and can be
 revoked. They cannot authenticate or renew. Attaching the host drops their
 grants and rejects unsent requests.

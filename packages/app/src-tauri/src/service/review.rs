@@ -94,6 +94,8 @@ struct Held {
 }
 
 struct Card {
+    // None for relays. Ask stays closed until dispatch explicitly permits sharing.
+    withheld: Option<bool>,
     reserved_revision: Option<Value>,
     prior_hits: Vec<Value>,
     held: Option<Held>,
@@ -371,6 +373,7 @@ impl Reviews {
         reviews.cards.insert(
             Uuid::new_v4(),
             Card {
+                withheld: None,
                 reserved_revision: None,
                 prior_hits: Vec::new(),
                 held: None,
@@ -616,6 +619,7 @@ fn first_stop_owns_the_note_even_when_the_server_answers_later() {
 fn resolution(mut value: Value, stop: Option<String>) -> Result<(Value, Option<Value>), ()> {
     let dispatched = value["dispatched"] == true;
     let message = value["databaseMessage"].take();
+    let detail = value["databaseDetail"].take();
     let mismatch = value["userMismatch"].take();
     let outcome = capped(value)?;
     if !dispatched {
@@ -629,7 +633,14 @@ fn resolution(mut value: Value, stop: Option<String>) -> Result<(Value, Option<V
         (None | Some("execution_unknown"), _) => None,
         (Some(error), code) if code.is_some() || stop.is_some() => {
             let note = match code {
-                Some(code) => format!("{code}  {}", message.as_str().unwrap_or(error)),
+                Some(code) => {
+                    let text = [message.as_str(), detail.as_str()]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    format!("{code}  {}", if text.is_empty() { error } else { &text })
+                }
                 None => error.to_owned(),
             };
             let note = match stop {
@@ -643,16 +654,69 @@ fn resolution(mut value: Value, stop: Option<String>) -> Result<(Value, Option<V
     Ok((outcome, private))
 }
 
+fn outcome_action(
+    mut action: Value,
+    value: Value,
+    stop: Option<String>,
+    withheld: Option<bool>,
+    key: impl FnOnce() -> Option<[u8; 32]>,
+) -> Result<Value, ()> {
+    let primary = value["databaseMessage"].clone();
+    let (mut outcome, private) = resolution(value, stop)?;
+    if withheld == Some(false) && primary.is_string() && outcome["sqlstate"].is_string() {
+        outcome["databaseMessage"] = primary;
+    }
+    if (outcome["status"] == "approved" || private.is_some())
+        && let Some(key) = key()
+        && let Some(payload) = archive(
+            true,
+            &key,
+            action["requestId"].as_str().ok_or(())?,
+            &serde_json::to_vec(private.as_ref().unwrap_or(&outcome)).map_err(|_| ())?,
+        )
+    {
+        action["archive"] = Value::String(String::from_utf8(payload).map_err(|_| ())?);
+    }
+    action["outcome"] = outcome;
+    Ok(action)
+}
+
+fn unshared(outcome: &Value) -> Result<Value, ()> {
+    if outcome["status"] == "approved" {
+        let mut counts = json!({
+            "status":"approved","rowCount":outcome["rowCount"],"truncated":outcome["truncated"],
+            "sentCount":outcome["rows"].as_array().ok_or(())?.len()
+        });
+        if let Some(changed) = outcome.get("affectedRows") {
+            counts["affectedRows"] = changed.clone();
+        }
+        Ok(counts)
+    } else if outcome["error"] == "execution_unknown" {
+        Ok(json!({"status":"failed","error":"execution_unknown"}))
+    } else {
+        Ok(json!({"status":"failed"}))
+    }
+}
+
 // A rejected archive must not turn a known outcome into a lost attempt.
 fn submit_outcome(
     mut action: Value,
+    withheld: Option<bool>,
     mut send: impl FnMut(Value) -> Result<Value, ()>,
 ) -> Result<(), ()> {
+    if withheld == Some(true) {
+        action["outcome"] = unshared(&action["outcome"])?;
+    }
     if action.get("archive").is_some() {
         if send(action.clone())? == json!({}) {
             return Ok(());
         }
         action.as_object_mut().ok_or(())?.remove("archive");
+    }
+    if withheld == Some(false)
+        && (action["outcome"]["status"] == "approved" || action["outcome"]["sqlstate"].is_string())
+    {
+        action["outcome"] = unshared(&action["outcome"])?;
     }
     // A settled attempt can refuse a late outcome. Only a failed call needs a host reset.
     if send(action)? != json!({}) {
@@ -662,10 +726,70 @@ fn submit_outcome(
 }
 
 #[test]
+fn ask_seals_before_sharing_and_retries_with_counts_only() {
+    let key = [42; 32];
+    let row = "only-in-the-private-row";
+    let primary = "only-in-the-private-error";
+    let detail = "only-in-the-detail";
+    let success = json!({"ok":true,"dispatched":true,"fields":[{"name":"v","typeOid":25}],
+        "rows":[[row]],"affectedRows":2,"truncated":false});
+    let failure = json!({"ok":false,"dispatched":true,"kind":"database","code":"23505",
+        "databaseMessage":primary,"databaseDetail":detail});
+    for (value, marker, counts) in [
+        (
+            success,
+            row,
+            json!({"status":"approved","rowCount":1,"sentCount":1,"truncated":false,"affectedRows":2}),
+        ),
+        (failure, primary, json!({"status":"failed"})),
+    ] {
+        for withheld in [Some(true), Some(false)] {
+            for seal in [true, false] {
+                let action = outcome_action(
+                    json!({"requestId":"id"}),
+                    value.clone(),
+                    Some("private stop".into()),
+                    withheld,
+                    || seal.then_some(key),
+                )
+                .unwrap();
+                let mut sent = vec![];
+                submit_outcome(action, withheld, |frame| {
+                    sent.push(frame);
+                    Ok(if sent.last().unwrap().get("archive").is_some() {
+                        Value::Null
+                    } else {
+                        json!({})
+                    })
+                })
+                .unwrap();
+                assert_eq!(sent.len(), 1 + usize::from(seal));
+                assert_eq!(
+                    sent.last().unwrap(),
+                    &json!({"requestId":"id","outcome":counts})
+                );
+                let frames = json!(sent).to_string();
+                assert!(!frames.contains(detail) && !frames.contains("private stop"));
+                assert_eq!(frames.contains(marker), seal && withheld == Some(false));
+                if seal {
+                    let payload = sent[0]["archive"].as_str().unwrap();
+                    let opened = archive(false, &key, "id", payload.as_bytes()).unwrap();
+                    let text = String::from_utf8(opened).unwrap();
+                    assert!(text.contains(marker));
+                    if marker == primary {
+                        assert!(text.contains(detail) && text.contains("private stop"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn retries_only_a_refused_archive_and_checks_the_final_reply() {
     let mut sent = vec![];
     let action = json!({"requestId":"id","archive":"sealed","outcome":{"status":"failed"}});
-    submit_outcome(action.clone(), |value| {
+    submit_outcome(action.clone(), None, |value| {
         sent.push(value);
         Ok(if sent.len() == 1 {
             Value::Null
@@ -681,10 +805,10 @@ fn retries_only_a_refused_archive_and_checks_the_final_reply() {
             json!({"requestId":"id","outcome":{"status":"failed"}})
         ]
     );
-    assert!(submit_outcome(action.clone(), |_| Ok(Value::Null)).is_ok());
-    assert!(submit_outcome(action.clone(), |_| Err(())).is_err());
+    assert!(submit_outcome(action.clone(), None, |_| Ok(Value::Null)).is_ok());
+    assert!(submit_outcome(action.clone(), None, |_| Err(())).is_err());
     assert!(
-        submit_outcome(action, |value| {
+        submit_outcome(action, None, |value| {
             if value.get("archive").is_some() {
                 Ok(Value::Null)
             } else {
@@ -723,7 +847,7 @@ fn only_a_private_note_can_name_the_user_before_dispatch() {
 fn server_text_is_only_in_the_private_receipt() {
     let (outcome, private) = resolution(
         json!({"ok":false,"dispatched":true,"kind":"database",
-        "code":"23505","databaseMessage":"duplicate key\nKey (id)=(42) already exists."}),
+        "code":"23505","databaseMessage":"duplicate key","databaseDetail":"Key (id)=(42) already exists."}),
         None,
     )
     .unwrap();
@@ -885,6 +1009,12 @@ impl Host {
         if result["attemptId"] != bound["attemptId"]
             || result["deadline"].as_u64().ok_or(())? <= now()
         {
+            return Err(());
+        }
+        let card = self.reviews.cards.get_mut(&reference).ok_or(())?;
+        if card.withheld.is_some() {
+            card.withheld = Some(result["withheld"] != false);
+        } else if result.get("withheld").is_some() {
             return Err(());
         }
         Ok(())
@@ -1279,21 +1409,18 @@ impl Host {
             // A delayed receipt alone is no evidence that the limit fired.
             let timed = matches!(value["kind"].as_str(), Some("timeout" | "cancelled"));
             let stop = stop_request(&card.view, if timed { elapsed } else { 0 });
-            let (outcome, private) = resolution(value, stop)?;
-            let mut action = card.bound;
-            if (outcome["status"] == "approved" || private.is_some())
-                && let Some(key) = self.profiles.archive_key(true)
-                && let Some(payload) = archive(
-                    true,
-                    &key,
-                    action["requestId"].as_str().ok_or(())?,
-                    &serde_json::to_vec(private.as_ref().unwrap_or(&outcome)).map_err(|_| ())?,
-                )
-            {
-                action["archive"] = Value::String(String::from_utf8(payload).map_err(|_| ())?);
-            }
-            action["outcome"] = outcome;
-            submit_outcome(action, |action| self.review_call(action, "resolve"))?;
+            // Before dispatch only the fixed refusal is public, even on a failed seal.
+            let withheld = if value["dispatched"] == false && value["ok"] != true {
+                None
+            } else {
+                card.withheld
+            };
+            let action = outcome_action(card.bound, value, stop, withheld, || {
+                self.profiles.archive_key(true)
+            })?;
+            submit_outcome(action, withheld, |action| {
+                self.review_call(action, "resolve")
+            })?;
         }
         Ok(changed)
     }
@@ -1496,6 +1623,7 @@ impl Host {
         self.reviews.cards.insert(
             reference,
             Card {
+                withheld: agent.ask.then_some(true),
                 reserved_revision: None,
                 prior_hits: Vec::new(),
                 held: None,

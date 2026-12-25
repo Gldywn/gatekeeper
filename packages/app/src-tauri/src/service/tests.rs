@@ -1703,6 +1703,76 @@ fn waits_for_a_reference_written_after_accept() {
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
+fn ask_grants_follow_native_sends_and_never_provision_a_relay() {
+    let (root, mut host, [profile, other]) = two_connections("gatekeeper-service", [0, 0]);
+    let revision = host.profiles.revision(profile).unwrap();
+    let conversation = Uuid::new_v4();
+    let agent = "codex-cli";
+    assert!(
+        host.grant_ask(agent, profile, Uuid::new_v4(), conversation)
+            .is_err()
+    );
+    assert!(
+        host.handle(&json!({"action":"grantAsk","profileId":profile}))
+            .is_err()
+    );
+    let (id, generation) = host
+        .grant_ask(agent, profile, revision, conversation)
+        .unwrap();
+    assert_eq!(host.grants().unwrap().len(), 1);
+    let access = &host.profiles.registry().registrations["ask:codex-cli"];
+    assert!(access.ask && access.secret.is_none());
+    assert!(
+        serde_json::to_value(access)
+            .unwrap()
+            .get("secret")
+            .is_none()
+    );
+    assert_eq!(access.name(), "Codex in Ask");
+    let relay = host
+        .profiles
+        .registry()
+        .registrations
+        .values()
+        .find(|r| !r.ask)
+        .unwrap();
+    assert_eq!(relay.name(), "Codex CLI");
+    assert_ne!(relay.id, id);
+    let other_revision = host.profiles.revision(other).unwrap();
+    assert!(
+        host.grant_ask(agent, other, other_revision, conversation)
+            .is_err()
+    );
+    assert_eq!(host.grants().unwrap().len(), 1);
+    shutdown(host);
+    let mut host = start(&root);
+    assert_eq!(
+        host.grant_ask(agent, profile, revision, conversation)
+            .unwrap(),
+        (id, generation)
+    );
+    host.handle(&json!({"action":"withdraw","id":generation}))
+        .unwrap();
+    assert!(host.grants().unwrap().is_empty());
+    let (again, next) = host
+        .grant_ask(agent, profile, revision, conversation)
+        .unwrap();
+    assert_eq!(again, id);
+    assert_ne!(next, generation);
+    host.handle(&json!({"action":"revoke","id":id})).unwrap();
+    assert!(host.grants().unwrap().is_empty());
+    assert_ne!(
+        host.grant_ask(agent, profile, revision, conversation)
+            .unwrap()
+            .0,
+        id
+    );
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
 fn relay_setup_and_relaunch() {
     let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
     fs::DirBuilder::new().mode(0o700).create(&path).unwrap();

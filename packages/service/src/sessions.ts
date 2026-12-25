@@ -1,15 +1,21 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { Result } from "@modelcontextprotocol/sdk/types.js";
+import type { AskBinding } from "./queue.js";
 
 export const MAX_SESSIONS_PER_ACCESS = 32;
 export const MAX_SESSIONS_PER_TRANSPORT = 128;
 
-type CreateSession = (registrationId: string) => {
-  server: McpServer;
-  sessionId: string;
-  finalize: (result: Result) => Result;
-};
+type CreateSession = (
+  registrationId: string,
+  ask?: AskBinding,
+) =>
+  | {
+      server: McpServer;
+      sessionId: string;
+      finalize: (result: Result) => Result;
+    }
+  | undefined;
 
 export class ServiceSessions {
   private readonly live = new Map<string, { registrationId: string; close(): Promise<void> }>();
@@ -35,7 +41,7 @@ export class ServiceSessions {
     return this.live.get(sessionId)?.registrationId;
   }
 
-  open(transport: Transport, registrationId: string) {
+  open(transport: Transport, registrationId: string, ask?: AskBinding) {
     if (this.stopped || !registrationId || !this.ready()) return;
     if (this.live.size >= MAX_SESSIONS_PER_TRANSPORT) return;
     let count = 0;
@@ -43,7 +49,9 @@ export class ServiceSessions {
       if (session.registrationId === registrationId && ++count >= MAX_SESSIONS_PER_ACCESS) return;
     }
 
-    const { server, sessionId, finalize } = this.createSession(registrationId);
+    const created = this.createSession(registrationId, ask && { ...ask });
+    if (!created) return;
+    const { server, sessionId, finalize } = created;
     const close = () => server.close();
     this.live.set(sessionId, { registrationId, close });
     const leave = transport.onclose;
