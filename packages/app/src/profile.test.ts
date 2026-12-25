@@ -57,16 +57,19 @@ it("keeps the color picker in the connection forms and the saved color on the ra
     ).toContain(`<option value="${n}" selected>${n} min</option>`);
   }
   expect(sheet(undefined)).not.toMatch(/data-setting="readOnly"[^>]+checked/);
-  // A new connection starts in require, and a saved one shows its own mode.
   const modes = (html: string) =>
     [...html.matchAll(/<option value="([a-z-]+)"( selected)?>\1</g)].map(
       ([, mode, selected]) => mode + (selected ?? ""),
     );
-  expect(modes(sheet())).toEqual(["require selected", "verify-full", "disable"]);
-  expect(modes(sheet(profile))).toEqual(["require", "verify-full selected", "disable"]);
-  expect(modes(sheet({ ...profile, tls: "disable" }))).toEqual([
-    "require",
+  expect(modes(sheet())).toEqual(["verify-full selected", "require", "disable"]);
+  expect(modes(sheet({ ...profile, tls: "require" }))).toEqual([
     "verify-full",
+    "require selected",
+    "disable",
+  ]);
+  expect(modes(sheet({ ...profile, tls: "disable" }))).toEqual([
+    "verify-full",
+    "require",
     "disable selected",
   ]);
   expect(sheet(selected)).toMatch(/data-setting="readOnly"[^>]+checked/);

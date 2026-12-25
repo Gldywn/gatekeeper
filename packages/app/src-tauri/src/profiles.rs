@@ -453,7 +453,7 @@ impl Profiles {
             server_name: String::new(),
             port: url.port().unwrap_or(5432),
             user: decode(url.username())?.trim_matches([' ', '\t']).to_owned(),
-            tls: Tls::Require,
+            tls: Tls::VerifyFull,
         };
         let mut ignored = Vec::new();
         let mut asked = None;
@@ -504,8 +504,6 @@ impl Profiles {
             )
         });
         let mut view = json!(fields);
-        // Null when the URL says nothing, so the form can keep a check the person chose.
-        view["tls"] = json!(asked);
         view["token"] = json!(self.imported.as_ref().map(|(id, _)| id));
         view["ignored"] = json!(ignored);
         Ok(view)

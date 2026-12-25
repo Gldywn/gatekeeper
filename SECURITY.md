@@ -31,18 +31,23 @@ Saved passwords cannot be reused to test a different endpoint. The database
 driver starts with explicit parameters and an empty environment apart from
 the OpenSSL configuration override. Host and Port determine the route.
 
-A new connection starts in the TLS mode `require`. It encrypts the connection
-but does not check the server's certificate or its name. Someone between the
+A new connection starts in `verify-full`. If the certificate or name check
+fails, the test stops before sending the user, database or password.
+The refusal means the app could not verify the server's identity.
+It never switches to `require` automatically.
+
+`require` encrypts the connection but does not check the server's certificate
+or its name. Someone between the
 app and the server can pose as the server, read and change queries and results,
 and receive your password. On a loopback Host whose tunnel is down, that can be
-any program on this Mac, an agent included. `verify-full` is there for that.
-Select it to check the server. Disabling TLS exposes traffic to interception.
+any local program, an agent included. Disabling TLS exposes traffic to interception.
 
 A pasted URL sets the mode it asks for, or the closest one that is never
 weaker. `verify-ca` and unknown values become `verify-full`. `allow` and
 `prefer` become `require`. A URL that names a CA file with `sslrootcert` gets
 `verify-full`, unless it turns TLS off. A URL that says nothing about TLS takes
-`require`, or keeps the `verify-full` you already selected. The app never
+`verify-full`. An explicit `sslmode=require` alone uses `require` from the first test.
+The app never
 changes the mode of a saved connection. Only you can.
 
 The form lists each URL option it did not follow as written. One of them is
@@ -87,10 +92,12 @@ database name. It also gets an answer to test guesses against, offline and at a
 cost it chooses, so a short or common password can fall in seconds. If the name
 leads to several servers, more than one can get that answer.
 
-If the check fails, the form drops the server names but can still tell you
-which CA certificate to look for. Confirm the address with your provider
-before typing it yourself. The next test uses an ordinary login, which can
-send your password.
+If **Check and trust** fails, the server has not proved that it knows your
+password. The form drops the suggested names but can still tell you which CA
+certificate to look for. Confirm the address with your provider before typing
+it yourself. On a new connection, **Use require instead** in a verification
+error immediately retries with an ordinary login. After a failed check, this
+can send your password itself to an unverified server.
 
 A success proves that the server holds what PostgreSQL stores for this
 password. It does not prove who runs the signer, that the server is healthy or

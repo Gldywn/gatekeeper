@@ -2,8 +2,6 @@
 import { desktop, invalidCommandReply } from "./host";
 import "../src/main";
 import clouds from "../../service/src/cloud-models.json";
-import type { ConnectionFailure } from "../src/controls";
-import { concernsCertificate } from "../src/trust";
 import { scenario } from "./fixtures";
 
 const { view } = scenario;
@@ -33,7 +31,6 @@ if (view) {
     }
     if (view === "url") {
       await click("main .btn");
-      if (scenario.kept) await choose("verify-full");
       (await find<HTMLInputElement>(".profile [name=url]")).value =
         "postgres://analyst@db.example.com/books";
       await click(".profile .import");
@@ -75,18 +72,9 @@ if (view) {
       fourth.scrollIntoView({ block: "start" });
     } else if (view === "test") {
       const { invalid, trust } = scenario;
-      const editing = (invalid || trust) && scenario.profiles;
+      const editing = (invalid || trust) && scenario.profiles && !scenario.add;
+      if (scenario.add && scenario.profiles) await click(".add button");
       await click(editing ? ".cell .plain" : "main .btn");
-      const cause = (scenario.cause ?? undefined) as ConnectionFailure["cause"];
-      // Only verify-full looks at a certificate, and a person has to choose it.
-      if (
-        trust ||
-        invalid === "ca" ||
-        invalid === "serverName" ||
-        cause === "verification" ||
-        concernsCertificate(cause)
-      )
-        await choose("verify-full");
       const fields: Record<string, string> = editing
         ? {}
         : {
@@ -98,7 +86,9 @@ if (view) {
             user: "analyst",
             database: "books",
             password:
-              trust === "blank" || trust === "name-blank" ? "" : crypto.randomUUID().slice(0, 10),
+              trust === "blank" || trust === "name-blank"
+                ? ""
+                : crypto.randomUUID().slice(0, scenario.weak ? 6 : 10),
           };
       if (scenario.changeUser)
         Object.assign(fields, {

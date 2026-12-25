@@ -5,7 +5,7 @@ it("releases the native form when a draft cannot be read and allows another pres
   const form = {
     isConnected: true,
     inert: false,
-    querySelector: (selector: string) => selector.includes("data-control") || null,
+    querySelector: vi.fn((selector: string) => selector.includes("data-control") || null),
   } as unknown as HTMLElement;
   const desktop = {
     __TAURI__: { core: { invoke: vi.fn() }, event: { listen: vi.fn() } },
@@ -38,6 +38,20 @@ it("releases the native form when a draft cannot be read and allows another pres
     expect(await desktop.connectionDraft("one", "test")).toBeNull();
     expect(finish).toHaveBeenCalledWith("test", { error: true });
     expect(await desktop.connectionDraft("one", "test")).toBe('{"fields":{}}');
+    expect(read).toHaveBeenLastCalledWith(undefined, false);
+    for (const [action, index, mode] of [
+      ["test", 2, "require"],
+      ["test", 1, "disable"],
+      ["trust", 1, undefined],
+    ] as const) {
+      await startEditor({ session: "two", form, read, finish, rows: vi.fn() });
+      expect(await desktop.connectionDraft("two", action, index)).toBe('{"fields":{}}');
+      expect(form.querySelector).toHaveBeenCalledWith(
+        `[data-control="${action}"][data-index="${index}"]:enabled`,
+      );
+      expect(read).toHaveBeenLastCalledWith(mode, action === "trust");
+      expect(await desktop.connectionDraft("two", action, index)).toBeNull();
+    }
   } finally {
     vi.unstubAllGlobals();
   }

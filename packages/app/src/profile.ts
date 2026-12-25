@@ -21,7 +21,9 @@ import {
   layout,
   opening,
   type Reply,
+  type RetryMode,
   type Route,
+  retryModes,
   startEditor,
   type TestResult,
 } from "./controls";
@@ -52,9 +54,7 @@ export type Profile = Fields & {
 };
 export type Directory = { profiles: Profile[]; profileId: string | null };
 export type SaveResult = Directory | { running: true };
-type ParsedUrl = Omit<Fields, "tls"> & {
-  // Null when the URL says nothing about TLS.
-  tls: Fields["tls"] | null;
+type ParsedUrl = Fields & {
   token: string | null;
   ignored: string[];
 };
@@ -115,8 +115,8 @@ export function sheet(profile?: Profile, imported?: Imported, back?: string) {
     if (candidate.clientCertificate) notes.push("The client certificate and key were left out.");
   }
   // Selected by name, so that a saved connection never shows another mode than its own.
-  const mode = fields?.tls ?? "require";
-  const modes = (["require", "verify-full", "disable"] as const).map(
+  const mode = fields?.tls ?? "verify-full";
+  const modes = (["verify-full", "require", "disable"] as const).map(
     (name) => `<option value="${name}"${name === mode ? " selected" : ""}>${name}</option>`,
   );
   return `<section class="sheet profile flow" aria-labelledby="heading">
@@ -266,6 +266,7 @@ export function editProfile(
   let testing: string | undefined;
   let testId: string | undefined;
   let failedAttempt: string | undefined;
+  let focusMode = false;
   const trust = authority({
     form,
     profile,
@@ -312,6 +313,10 @@ export function editProfile(
   }
 
   function update(keepTest = false) {
+    if (focusMode && !form.inert && !body.inert) {
+      focusMode = false;
+      mode.focus({ preventScroll: true });
+    }
     if (!keepTest) {
       testId = undefined;
       identity.replaceChildren();
@@ -383,7 +388,25 @@ export function editProfile(
     update();
     field("password").focus();
   }
+  function retryButton(alert: HTMLElement, index: keyof typeof retryModes) {
+    const tls = retryModes[index];
+    if (tls === "require" && (profile || mode.value !== "verify-full")) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "plain retry";
+    button.textContent = tls === "require" ? "Use require instead" : "Turn off TLS and retry";
+    button.dataset.index = String(index);
+    if (native) button.dataset.control = "test";
+    else
+      button.onclick = () => {
+        if (!button.isConnected || form.inert) return;
+        switchMode(tls);
+        submit("test");
+      };
+    alert.append(button);
+  }
   function nameError(alert: HTMLElement) {
+    retryButton(alert, 2);
     const control = field("serverName");
     alert.id = "field-error";
     control.closest(".field")!.after(alert);
@@ -438,7 +461,15 @@ export function editProfile(
         );
       return nameError(alert);
     }
-    if (reply.certificate || concernsCertificate(cause)) return trust.failed(reply, mismatch);
+    if (reply.certificate || concernsCertificate(cause)) {
+      trust.failed(reply, mismatch);
+      const issue = form.querySelector<HTMLElement>("#ca-error");
+      if (issue && !form.querySelector(".allow")) {
+        retryButton(issue, 2);
+        trust.reveal(issue);
+      }
+      return;
+    }
     const alert = failure(
       connectionError(cause, {
         host: field("host").value.trim(),
@@ -456,19 +487,8 @@ export function editProfile(
       find(".failure .replace").onclick = replace;
     } else if (cause === "noTls") {
       find("#tls-note").after(alert);
-      if (local && !(profile?.hasPassword && password.querySelector(".saved"))) {
-        alert.insertAdjacentHTML(
-          "beforeend",
-          '<button type="button" class="plain retry" data-index="1">Turn off TLS and retry</button>',
-        );
-        const retry = find(".failure .retry");
-        if (native) retry.dataset.control = "test";
-        else
-          retry.onclick = () => {
-            disableTls();
-            submit("test");
-          };
-      }
+      if (local && !(profile?.hasPassword && password.querySelector(".saved")))
+        retryButton(alert, 1);
     } else if (cause === "verification") {
       return nameError(alert);
     } else if (cause === "unreachable" || cause === "busy") find(".formrow.port").after(alert);
@@ -495,8 +515,6 @@ export function editProfile(
           | InvalidField;
         if ("invalid" in parsed) return () => failed(parsed);
         if (field("name").value.trim()) parsed.name = field("name").value;
-        // Only an explicit option may turn off a check that is on.
-        if (!parsed.tls && mode.value === "verify-full") parsed.tls = mode.value;
         return () => {
           editProfile(main, undefined, close, profiles, parsed, selectedColor(), back);
           main.querySelector<HTMLInputElement>('[name="url"]')!.value = url;
@@ -559,16 +577,18 @@ export function editProfile(
     if (mode.value !== "verify-full") mode.focus();
     else if (!profile) test.focus({ preventScroll: true });
   };
-  function disableTls() {
-    mode.value = "disable";
+  function switchMode(tls: RetryMode) {
+    mode.value = tls;
     update();
+    // Both editors make the form inert during a test. Focus it once it is available again.
+    focusMode = tls === "require";
   }
-  async function read(withoutTls = false, proving = false) {
+  async function read(retry?: RetryMode, proving = false) {
     if (failedAttempt) {
       await invoke("shell", { action: "cancelOpening", attempt: failedAttempt });
       failedAttempt = undefined;
     }
-    if (withoutTls) disableTls();
+    if (retry) switchMode(retry);
     const chosen = mode.value === "require" ? undefined : file.files?.[0];
     const ca = chosen ? await readCertificate(chosen) : undefined;
     if (ca === null) return { invalid: "ca" } as const;
@@ -596,7 +616,7 @@ export function editProfile(
   function submit(action: "test" | "save" | "trust", confirmed = false, offer?: string) {
     if (native) return;
     run(async () => {
-      const draft = await read(false, action === "trust");
+      const draft = await read(undefined, action === "trust");
       if (draft.invalid) return () => failed(draft);
       const request = { ...draft, action, confirmed, offer };
       const reply = (await invoke("shell", request)) as
@@ -729,7 +749,11 @@ export function editProfile(
   void startEditor(session);
   save.onclick = () => submit("save");
   test.onclick = () => submit("test");
-  form.oninput = ({ target }) => update(target === name || target === find(".switch"));
+  form.oninput = ({ target }) => {
+    // A cancelled weak password prompt can end the retry without a result.
+    focusMode = false;
+    update(target === name || target === find(".switch"));
+  };
   update();
   if (candidate) {
     const missing = ["name", "host", "port", "database", "user"]

@@ -112,6 +112,10 @@
 .more-facts[aria-expanded="true"] svg {
   transform: rotate(180deg);
 }
+.profile .warning .retry[data-index="2"] {
+  flex: none;
+}
+.profile .warning .retry[data-index="2"]:enabled:hover,
 .trust .plain:enabled:hover {
   text-decoration: underline;
   text-underline-offset: 3px;

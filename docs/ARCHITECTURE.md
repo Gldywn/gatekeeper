@@ -24,7 +24,9 @@ supports drag and double-click zoom. Navigation away, new windows and downloads
 are disabled. On first launch it shows Add connection. The chooser stays available until a connection is saved. The profile stores a display color and capitalizes the first letter of the saved name without changing database identifiers. The native shell handles profile changes and connection tests.
 The webview receives profile summaries and opaque edit identifiers. A URL import
 returns a temporary handle for the password. Only Save commits the draft.
-Test uses a disposable libpq process. In `verify-full`, when the signer of a certificate is unknown, that process reads
+Test uses a disposable libpq process. New connections default to `verify-full`.
+On a new connection, **Use require instead** retries a verification error in `require`.
+In `verify-full`, when the signer of a certificate is unknown, that process reads
 what the server presents and closes before the login. The native host keeps the certificate and gives
 the webview an identifier for one click on that draft. See [Security](../SECURITY.md#desktop-app).
 The native host starts `gatekeeper-service` next to its own executable in
