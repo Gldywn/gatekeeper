@@ -223,6 +223,14 @@ person even with Schema access off. It sends neither that catalog nor the
 settings to agents through the proposal tool. Only the focused local view
 can accept a batch. Withdrawing the grant removes its pending proposals.
 
+With Schema access on, an agent allowed on the connection gets the structure
+the login can read: tables, columns, types, keys, the labels of an enum and the
+values a `CHECK` lists for one column. None of them is read from a row. Whoever
+designed the database wrote these labels and values, so they can still be
+private. The app leaves out a `CHECK` with a single value, or one that a table
+does not share with the table it inherits from. Either can name the customer
+whose rows a table holds.
+
 Remember mode keeps local destination and column identifiers, the setting
 and its count or mute state. A marker on the request prevents repeat
 counting after a correction or a repeated decision. Only the native host

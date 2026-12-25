@@ -69,6 +69,110 @@ it.skipIf(!target)("lists enum labels in type order only on readable columns", a
   }
 });
 
+it.skipIf(!target)("lists the values of a CHECK about one readable column", async () => {
+  const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
+  expect(await loadPgParser()).toBe(true);
+  const db = new pg.Client(target);
+  const query = new URL("../../app/src-tauri/src/postgres/structure.sql", import.meta.url);
+  await db.connect();
+  try {
+    await db.query(`
+      BEGIN;
+      CREATE ROLE check_reader;
+      CREATE SCHEMA shop;
+      CREATE TYPE shop.state AS ENUM ('draft', 'paid', 'void');
+      CREATE DOMAIN shop.status AS text CHECK (VALUE IN ('open', 'closed'));
+      CREATE DOMAIN shop.code AS varchar(10) CHECK (VALUE = 'a' OR VALUE = 'b');
+      CREATE TABLE shop.lists (
+        a text CHECK (a IN ('new', 'paid')),
+        b text CHECK (b = ANY (ARRAY['new', 'paid'])),
+        c text CHECK (c = 'new' OR c = 'paid' OR c IN ('sent', '')),
+        d varchar(20) CHECK (d IN ('new', 'paid')),
+        e varchar CHECK (e = 'new' OR e = 'paid'),
+        f char(3) CHECK (f IN ('a', 'b')),
+        g int CHECK (g IN (0, 1, -3)),
+        h smallint CHECK (h = 1 OR h = -2),
+        i bigint CHECK (i IN (1, 9999999999, -1)),
+        j numeric(5, 2) CHECK (j IN (1, 2.50, -0.5)),
+        k date CHECK (k IN ('2026-01-01', '2026-01-02')),
+        "Order ""State""" text CHECK ("Order ""State""" IN ('it''s', '"x"', 'back\\slash', 'é')),
+        value text CHECK (value IN ('a', 'b')),
+        l shop.status,
+        m shop.code,
+        n int CHECK (n IN (1, 2)) CHECK (n > 0)
+      );
+      CREATE TABLE shop.others (
+        a int CHECK (a BETWEEN 1 AND 3),
+        b text CHECK (lower(b) IN ('a', 'b')),
+        c text CHECK (c IN ('a', NULL)),
+        d text CHECK (d IN ('a', 'b') OR d LIKE 'x%'),
+        e text CHECK (e NOT IN ('a', 'b')),
+        f text CHECK (f = 'acme'),
+        g text CHECK (g IN ('a', 'b')) CHECK (g IN ('b', 'c')),
+        h text,
+        i text,
+        j shop.state CHECK (j IN ('draft', 'paid')),
+        k text,
+        CHECK (h IN ('a', 'b') OR i IN ('a', 'b'))
+      );
+      ALTER TABLE shop.others ADD CHECK (k IN ('a', 'b')) NOT VALID;
+      CREATE TABLE shop.plain (id int);
+      CREATE TABLE shop.events (kind text CHECK (kind IN ('in', 'out')), tenant text);
+      CREATE TABLE shop.events_1 (CHECK (tenant IN ('acme', 'globex'))) INHERITS (shop.events);
+      CREATE TABLE shop.logs (kind text CHECK (kind IN ('in', 'out')), tenant text)
+        PARTITION BY LIST (tenant);
+      CREATE TABLE shop.logs_1 (LIKE shop.logs INCLUDING CONSTRAINTS,
+        CHECK (tenant IN ('acme', 'globex')));
+      ALTER TABLE shop.logs ATTACH PARTITION shop.logs_1 FOR VALUES IN ('acme', 'globex');
+      CREATE TABLE shop.restricted (id int, secret text CHECK (secret IN ('hidden', 'other')));
+      GRANT USAGE ON SCHEMA shop TO check_reader;
+      GRANT SELECT ON ALL TABLES IN SCHEMA shop TO check_reader;
+      REVOKE SELECT ON shop.restricted FROM check_reader;
+      GRANT SELECT (id) ON shop.restricted TO check_reader;
+      SET LOCAL ROLE check_reader;
+      SET LOCAL search_path = pg_catalog;
+    `);
+    const { rows } = await db.query(readFileSync(query, "utf8"));
+    const raw = rows.map((r) => r.json_build_object).filter((t) => t.schema === "shop");
+    expect(JSON.stringify(raw)).not.toMatch(/acme'::text, 'globex|secret|hidden/);
+    expect(raw.find((t) => t.name === "plain").columns).toEqual([
+      { name: "id", type: "integer", primaryKey: false },
+    ]);
+    const { tables } = sanitizeSchema({ tables: raw });
+    const values = (name: string) =>
+      Object.fromEntries(
+        (tables.find((t) => t.name === name)?.columns ?? [])
+          .filter((c) => c.enum)
+          .map((c) => [c.name, c.enum?.values]),
+      );
+    expect(values("lists")).toEqual({
+      a: ["new", "paid"],
+      b: ["new", "paid"],
+      c: ["new", "paid", "sent", ""],
+      d: ["new", "paid"],
+      e: ["new", "paid"],
+      f: ["a", "b"],
+      g: ["0", "1", "-3"],
+      h: ["1", "-2"],
+      i: ["1", "9999999999", "-1"],
+      j: ["1", "2.50", "-0.5"],
+      k: ["2026-01-01", "2026-01-02"],
+      'Order "State"': ["it's", '"x"', "back\\slash", "é"],
+      value: ["a", "b"],
+      l: ["open", "closed"],
+      m: ["a", "b"],
+      n: ["1", "2"],
+    });
+    expect(values("others")).toEqual({ j: ["draft", "paid", "void"] });
+    for (const name of ["events", "events_1", "logs", "logs_1"])
+      expect(values(name)).toEqual({ kind: ["in", "out"] });
+    expect(values("restricted")).toEqual({});
+  } finally {
+    await db.query("ROLLBACK");
+    await db.end();
+  }
+});
+
 conformance({ name: "pg", create: createPgExecutor, target });
 if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
   if (!target) throw new Error("Missing conformance target");

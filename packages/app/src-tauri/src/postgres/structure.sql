@@ -18,6 +18,17 @@ SELECT json_build_object(
       'enum', CASE WHEN e.oid IS NOT NULL THEN json_build_object('values', ARRAY(
         SELECT enumlabel FROM pg_enum WHERE enumtypid=e.oid ORDER BY enumsortorder LIMIT 101
       )) END,
+      -- Only CHECKs about this column alone, or its domain. The service keeps the values they
+      -- list and drops their text. A CHECK an inheriting table does not share with its parent
+      -- says which rows that partition holds, which can name a customer.
+      'checks', (
+        SELECT json_agg(pg_get_constraintdef(k.oid)) FROM pg_constraint k
+        -- Both index columns on each side, or the planner can scan all constraints per column.
+        WHERE (k.conrelid,k.contypid) IN ((t.oid,0),(0,a.atttypid))
+          AND k.contype='c' AND k.convalidated
+          AND (k.conrelid=0 OR k.conkey=ARRAY[a.attnum]
+            AND (k.coninhcount>0 OR NOT EXISTS (SELECT FROM pg_inherits WHERE inhrelid=t.oid)))
+      ),
       'required', NULLIF((a.attnotnull OR ty.typnotnull) AND NOT flags.automatic, false),
       'automatic', NULLIF(flags.automatic, false),
       'primaryKey', EXISTS (SELECT FROM pg_index i WHERE i.indrelid=t.oid AND i.indisprimary
