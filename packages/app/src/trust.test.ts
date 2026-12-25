@@ -57,6 +57,44 @@ it("offers a check that binds the button to one offer and claims nothing about t
   expect(html).toContain('id="signature" class="facts" hidden');
 });
 
+it("keeps the name, its button and the certificate together", () => {
+  const names = ["instance.example.com", "writer.example.com", "reader.example.com"].map(
+    (name, i) => ({ name, offer: `pick-${i}` }),
+  );
+  const local = { server: "localhost", editing: false };
+  const mismatch = connectionError("verification", { host: "localhost", port: 15432 });
+  const offer = { names, signer: root, offer: "", mismatch, trustSigner: false };
+  const initial = offerHtml(offer, local);
+  expect(initial).toContain("disabled selected>Choose your server name…");
+  expect(initial).toContain("disabled>Check and trust");
+  expect(initial).not.toContain("data-offer");
+  expect(initial.indexOf("instance.example.com")).toBeLessThan(
+    initial.indexOf("writer.example.com"),
+  );
+  const chosen = offerHtml({ ...offer, offer: "pick-2" }, local);
+  expect(chosen).toContain('data-offer="pick-2"');
+  expect(words(chosen)).toContain(
+    "Gatekeeper can check whether reader.example.com recognizes your password. If it does, Gatekeeper fills in Server name.",
+  );
+  expect(chosen).not.toContain("isn’t trusted");
+  const pair = offerHtml(
+    { ...offer, names: names.slice(0, 1), offer: "pick-0", trustSigner: true },
+    local,
+  );
+  expect(pair).not.toContain("<select");
+  expect(words(pair)).toContain(
+    "The server certificate isn’t trusted. It doesn’t match localhost.",
+  );
+  const blank = offerHtml({ ...offer, offer: "pick-0" }, { ...local, asks: "Enter your password" });
+  expect(blank).not.toContain("data-offer");
+  expect(words(blank)).toContain(
+    "If you don’t use a password, enter the exact server name or IP address from your provider.",
+  );
+  expect(missingHtml(root.name, mismatch)).toContain(
+    "The server certificate doesn’t match localhost. The server didn’t send the certificate for <code><bdi>Example Cloud Root CA</bdi></code>.",
+  );
+});
+
 it("asks for the saved password first, on a button that carries no offer", () => {
   const html = offerHtml(
     { offer: "one", signer: root },

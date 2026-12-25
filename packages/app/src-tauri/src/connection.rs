@@ -71,6 +71,19 @@ pub enum Presented {
     },
     /// The server named its signer without sending its certificate.
     Missing(String),
+    /// A loopback address hid both the missing signer and the name mismatch.
+    Incomplete(String),
+    /// Only exact names verified with this authority can be offered.
+    Names {
+        names: Vec<String>,
+        choices: Vec<String>,
+        signer: Signer,
+        pem: Option<String>,
+    },
+    Manual {
+        names: Vec<String>,
+        issuer: Option<String>,
+    },
 }
 
 #[derive(Clone, Deserialize, Serialize)]

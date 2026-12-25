@@ -2300,6 +2300,12 @@ fn both_command_behaviors_can_be_tested_and_saved_from_the_menu() {
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
 fn a_test_behind_commands_offers_an_authority_and_keeps_it_after_one_proof() {
+    for discover in [false, true] {
+        trust_behind_commands(discover);
+    }
+}
+
+fn trust_behind_commands(discover: bool) {
     use crate::connection::{Cause, Presented, Signer};
     use crate::{
         opening::Attempt,
@@ -2309,6 +2315,9 @@ fn a_test_behind_commands_offers_an_authority_and_keeps_it_after_one_proof() {
     let (root, mut conn) = crate::opening::tests::fixture();
     let server = std::net::TcpListener::bind(("127.0.0.1", conn.fields.port)).unwrap();
     conn.fields.name = "Books".into();
+    if discover {
+        conn.fields.server_name.clear();
+    }
     let mut host = start(&root);
     let rows = json!([{"line":"true","keep":false}]);
     let setup = Setup {
@@ -2329,7 +2338,14 @@ fn a_test_behind_commands_offers_an_authority_and_keeps_it_after_one_proof() {
             Some(asked),
             move |route, check| {
                 assert_eq!(check, Some(asked));
-                assert_eq!(route.fields.server_name, "db.example.com");
+                assert_eq!(
+                    route.fields.server_name,
+                    if asked == Check::Names {
+                        "127.0.0.1"
+                    } else {
+                        "db.example.com"
+                    }
+                );
                 answer
             },
         );
@@ -2346,26 +2362,44 @@ fn a_test_behind_commands_offers_an_authority_and_keeps_it_after_one_proof() {
             std::thread::sleep(Duration::from_millis(20));
         }
     };
-    let offered = Presented::Offered {
-        signer: Signer {
-            name: "Example Cloud Root CA".into(),
-            organization: None,
-            from: 0,
-            until: 1,
-            digest: "2E 4B".into(),
-            self_signed: false,
-        },
-        pem: "presented".into(),
+    let signer = Signer {
+        name: "Example Cloud Root CA".into(),
+        organization: None,
+        from: 0,
+        until: 1,
+        digest: "2E 4B".into(),
+        self_signed: false,
+    };
+    let offered = if discover {
+        Presented::Names {
+            names: vec!["db.example.com".into()],
+            choices: vec!["db.example.com".into()],
+            signer,
+            pem: Some("presented".into()),
+        }
+    } else {
+        Presented::Offered {
+            signer,
+            pem: "presented".into(),
+        }
     };
     host.local_edit(session, &body, &rows, None).unwrap();
-    assert_eq!(host.access.trial.as_ref().unwrap().check, Check::Read);
+    assert_eq!(
+        host.access.trial.as_ref().unwrap().check,
+        if discover { Check::Names } else { Check::Read }
+    );
     let refusal = Refusal {
         cause: Cause::Untrusted,
         certificate: Some(Box::new(offered)),
     };
     let refused = play(&mut host, Err(refusal));
     assert_eq!(refused["phase"]["cause"], "untrusted");
-    let offer = refused["certificate"]["offer"].clone();
+    let offer = if discover {
+        body["proposed"] = json!("db.example.com");
+        refused["certificate"]["names"][0]["offer"].clone()
+    } else {
+        refused["certificate"]["offer"].clone()
+    };
     assert!(offer.is_string() && !refused.to_string().contains("presented"));
 
     body["action"] = json!("trust");
@@ -2381,6 +2415,11 @@ fn a_test_behind_commands_offers_an_authority_and_keeps_it_after_one_proof() {
     let mut save = body.clone();
     save["action"] = json!("save");
     save.as_object_mut().unwrap().remove("offer");
+    if discover {
+        save.as_object_mut().unwrap().remove("proposed");
+        assert_eq!(proven["serverName"], "db.example.com");
+        save["fields"]["serverName"] = proven["serverName"].clone();
+    }
     save["trusted"] = proven["trusted"]["id"].clone();
     let saved = host
         .local_edit(session, &save, &rows, None)

@@ -20,6 +20,8 @@ These are cases few people meet, and Gatekeeper does not handle them yet. If you
 | The CA signs with Ed25519 | The app cannot log in with a SCRAM password. |
 | You reach a server by IP address, its certificate gives that address only as its common name, and it does not send its CA certificate | The app reports a wrong name. Choosing the CA file still works. |
 | **Server name**, or **Host** when that is empty, ends with a dot, such as `db.example.com.` | The app reports a wrong name. Remove the dot. |
+| Behind a tunnel the certificate has only a wildcard, an IP address or a common name, or more than 16 alternative names | Enter the exact **Server name** from your provider. |
+| You already trusted a signer for the local address and the certificate now needs a different name | Enter **Server name** yourself and test again. Trust stays with the old address. |
 | You trust a signer, then change the **Before connecting** commands so that they lead to another server with the same address and name | The signer stays, like a CA file. The other server must hold a certificate from that signer for the same name. |
 | You go back to an older version, use it, then update again | A signer you trusted shows as a chosen file. |
 | Your login shell is neither zsh nor bash | A connection with **Before connecting** commands does not open. |

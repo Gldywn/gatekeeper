@@ -45,15 +45,21 @@ adapter also checks for recovery on the server. A missing or lost check prevents
 a raise. The first three failed checks after a success are warnings. The fourth
 marks the connection lost and resets the mode to Read.
 
-When a test in the connection form fails because the signer of the
-certificate is unknown, the app reads that certificate on a second connection.
-It can send the server name, but no user, database or password, and it closes
-before the login. A connection an agent asks for, and every later check, never
-reads one.
+A test in the connection form can read a refused certificate to find its
+signer. For a loopback Host with an empty Server name it can also suggest exact
+DNS names from the certificate. These connections may send a TLS server name
+but close before sending the user, database or password. An agent cannot
+request this check.
+
+Anyone answering the tunnel can choose the names to show. The app checks each
+with the roots for that name alone. It never uses a name from the certificate
+to resolve the address or choose the port. A proxy can route by TLS server name.
+When several names are possible, the person must choose one.
 
 **Check and trust** needs a real click on that offer. It counts once, for the
-draft that was tested. The server must complete SCRAM-SHA-256 with channel
-binding under that signer alone. The app refuses any other login, so the
+draft and name selected. Before login, the app checks that name again with
+the same roots or the offered signer alone. The server must complete
+SCRAM-SHA-256 with channel binding to the certificate on that connection. The app refuses any other login, so the
 password itself is never sent. A relay fails because the exchange is tied to
 the certificate the app received. The server does learn the user name and the
 database name. It also gets an answer to test guesses against, offline and at a
@@ -69,7 +75,7 @@ The signer follows the address, not the Before connecting commands that lead
 there. Anyone can copy the name, organization and dates of a certificate. Only its
 fingerprint can be compared with your provider's.
 
-Only Save keeps the signer, for that connection alone. It asks for the password
+Only Save keeps the name and signer for that connection. It asks for the password
 again and withdraws access, like a CA file. Later connections check the
 certificate and the name with that signer. They accept the login methods any
 connection accepts. An older build shows the signer as a chosen file.

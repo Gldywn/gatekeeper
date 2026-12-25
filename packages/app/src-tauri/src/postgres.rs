@@ -18,6 +18,12 @@ mod trust;
 pub(crate) const MAX_PERMISSION_HITS: usize = 64;
 
 pub fn probe() -> Result<(), ()> {
+    probe_with_roots(PUBLISHED)
+}
+
+// Only the conformance executable substitutes a provider it controls. The app
+// always uses the reviewed build inputs, never a root from the probe request.
+pub fn probe_with_roots(published: &[[&str; 2]]) -> Result<(), ()> {
     #[derive(serde::Deserialize)]
     struct Probe {
         #[serde(flatten)]
@@ -30,7 +36,8 @@ pub fn probe() -> Result<(), ()> {
         structure,
     } = serde_json::from_reader(io::stdin().take(2 * 1024 * 1024)).map_err(|_| ())?;
     // Only a test in the connection form reads a certificate or asks for a proof.
-    let form = structure == "certificate";
+    let names = structure == "names";
+    let form = structure == "certificate" || names;
     let proof = structure == "proof";
     let step = if proof { Step::Proof } else { Step::Login };
     let mut client = match Client::open(&conn, 5000, false, step) {
@@ -40,7 +47,12 @@ pub fn probe() -> Result<(), ()> {
         }
         Err(error) if form || proof => {
             let (cause, certificate) = match error.cause() {
-                Cause::Untrusted if form => trust::examine(&conn),
+                cause @ Cause::Untrusted if form && (!names || conn.ca.is_none()) => {
+                    trust::examine(&conn, names, cause, published)
+                }
+                cause @ Cause::Verification if names => {
+                    trust::examine(&conn, true, cause, published)
+                }
                 cause => (cause, None),
             };
             let reply = serde_json::json!({"cause":cause,"certificate":certificate});
@@ -71,9 +83,7 @@ pub fn probe() -> Result<(), ()> {
             };
             serde_json::json!({"readOnly":protected})
         }
-        serde_json::Value::String(ref mode)
-            if matches!(mode.as_str(), "opening" | "certificate" | "proof") =>
-        {
+        serde_json::Value::String(ref mode) if mode == "opening" || form || proof => {
             serde_json::Value::Bool(true)
         }
         serde_json::Value::Object(_) if structure.get("catalog").is_some() => {
@@ -210,20 +220,37 @@ const PUBLISHED: &[[&str; 2]] = include!(concat!(env!("OUT_DIR"), "/published.rs
 
 /// Whom a connection trusts when the person chose no file.
 fn roots(fields: &Fields) -> String {
-    let name = fields.verified_name();
-    let name = name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase();
+    roots_for(fields.verified_name(), PUBLISHED)
+}
+
+fn covers(domain: &str, name: &str) -> bool {
+    name.strip_suffix('.')
+        .unwrap_or(name)
+        .to_ascii_lowercase()
+        .strip_suffix(domain)
+        .is_some_and(|rest| rest.ends_with('.'))
+}
+
+fn roots_for(name: &str, published: &[[&str; 2]]) -> String {
     let mut roots = include_str!(concat!(env!("OUT_DIR"), "/roots.pem")).to_owned();
-    for [domain, pem] in PUBLISHED {
-        if name
-            .strip_suffix(domain)
-            .is_some_and(|rest| rest.ends_with('.'))
-        {
+    for [domain, pem] in published {
+        if covers(domain, name) {
             // The first file ends without a line break.
             roots.push('\n');
             roots.push_str(pem);
         }
     }
     roots
+}
+
+fn write_roots(file: &str, roots: &str) -> Result<(), ()> {
+    std::fs::File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(file)
+        .and_then(|mut file| file.write_all(roots.as_bytes()))
+        .map_err(|_| ())
 }
 
 // What a negotiation is for. Only Login and Proof ever send a user name.
@@ -294,13 +321,7 @@ impl Client {
                 Some(cert) => cert.pem.clone(),
                 None => roots(fields),
             };
-            std::fs::File::options()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(file)
-                .and_then(|mut file| file.write_all(roots.as_bytes()))
-                .map_err(|_| ())?;
+            write_roots(file, &roots)?;
         }
         let port = fields.port.to_string();
         // A certificate name must never select the route, even when DNS fails.

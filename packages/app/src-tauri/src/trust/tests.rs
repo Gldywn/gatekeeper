@@ -76,6 +76,138 @@ fn done(store: &mut Profiles, body: &Value) -> Result<Value, ()> {
     }
 }
 
+const SERVERS: [&str; 3] = [
+    "instance.example.com",
+    "writer.example.com",
+    "reader.example.com",
+];
+
+fn tunnel() -> Value {
+    let mut body = draft("test");
+    body["fields"]["host"] = json!("localhost");
+    body
+}
+
+fn name_offer(store: &mut Profiles, body: &Value, both: bool) -> Value {
+    let test = trial(store, body).unwrap();
+    assert_eq!(test.check, Check::Names);
+    let names = SERVERS.map(String::from).to_vec();
+    let refusal = Refusal {
+        cause: Cause::Verification,
+        certificate: Some(Box::new(Presented::Names {
+            choices: names.clone(),
+            names,
+            signer: signer("Example Cloud Root CA"),
+            pem: both.then(|| PEM.into()),
+        })),
+    };
+    let reply = store.settle(test, Err(refusal));
+    assert!(!reply.to_string().contains(PEM));
+    reply["certificate"].clone()
+}
+
+fn pick(body: &Value, offer: &Value, index: usize) -> Value {
+    let mut click = body.clone();
+    click["action"] = json!("trust");
+    click["offer"] = offer["names"][index]["offer"].clone();
+    click["proposed"] = offer["names"][index]["name"].clone();
+    click
+}
+
+#[test]
+fn the_chosen_name_and_its_button_must_agree_and_expire_together() {
+    let (mut store, ..) = store();
+    let test = tunnel();
+    for (field, value) in [
+        ("proposed", json!(SERVERS[1])),
+        ("proposed", Value::Null),
+        ("password", json!(Uuid::new_v4())),
+    ] {
+        let offer = name_offer(&mut store, &test, false);
+        let mut click = pick(&test, &offer, 2);
+        click[field] = value;
+        assert!(trial(&mut store, &click).is_err());
+        assert!(trial(&mut store, &pick(&test, &offer, 1)).is_err());
+    }
+    let offer = name_offer(&mut store, &test, false);
+    let click = pick(&test, &offer, 2);
+    let proof = trial(&mut store, &click).unwrap();
+    assert_eq!(proof.connection.fields.server_name, SERVERS[2]);
+    assert!(proof.connection.ca.is_none());
+    assert!(trial(&mut store, &click).is_err());
+    assert!(trial(&mut store, &pick(&test, &offer, 1)).is_err());
+    let _next = trial(&mut store, &test).unwrap();
+    assert_eq!(store.settle(proof, Ok(()))["connected"], false);
+}
+
+#[test]
+fn a_proposed_name_does_not_change_the_draft_or_the_file_until_proven() {
+    for both in [false, true] {
+        let (mut store, dir, id) = store();
+        let mut test = tunnel();
+        if !both {
+            test["ca"] = json!({"name":"example.pem","pem":"file"});
+        }
+        let offer = name_offer(&mut store, &test, both);
+        assert_eq!(offer["trustSigner"], both);
+        let proof = trial(&mut store, &pick(&test, &offer, 1)).unwrap();
+        assert_eq!(proof.check, Check::Proof);
+        assert_eq!(proof.connection.fields.host, "localhost");
+        assert_eq!(proof.connection.fields.server_name, SERVERS[1]);
+        assert_eq!(
+            proof.connection.ca.as_ref().unwrap().pem,
+            if both { PEM } else { "file" }
+        );
+        let reply = store.settle(proof, Ok(()));
+        assert_eq!(reply["serverName"], SERVERS[1]);
+        assert_eq!(reply["trusted"].is_object(), both);
+        assert!(!Profiles::open(&dir, id).unwrap().has_connections());
+        let mut save = test;
+        save["action"] = json!("save");
+        if both {
+            save["trusted"] = reply["trusted"]["id"].clone();
+            assert!(done(&mut store, &save).is_err());
+        }
+        save["fields"]["serverName"] = reply["serverName"].clone();
+        let saved = done(&mut store, &save).unwrap();
+        let profile = &saved["profiles"][0];
+        assert_eq!(profile["serverName"], SERVERS[1]);
+        assert_eq!(profile["trusted"].is_object(), both);
+        if !both {
+            assert_eq!(profile["caName"], "example.pem");
+        }
+    }
+}
+
+#[test]
+fn only_an_empty_local_name_can_be_suggested_and_failure_only_gives_hints() {
+    let (mut store, ..) = store();
+    let mut body = tunnel();
+    for (key, value) in [
+        ("host", "db.example.com"),
+        ("serverName", "localhost"),
+        ("tls", "disable"),
+    ] {
+        let mut changed = body.clone();
+        changed["fields"][key] = json!(value);
+        assert_ne!(trial(&mut store, &changed).unwrap().check, Check::Names);
+    }
+    body["fields"]["host"] = json!("::1");
+    let offer = name_offer(&mut store, &body, true);
+    let mut click = pick(&body, &offer, 1);
+    click["fields"]["serverName"] = json!(SERVERS[1]);
+    assert!(trial(&mut store, &click).is_err());
+    let offer = name_offer(&mut store, &body, true);
+    let proof = trial(&mut store, &pick(&body, &offer, 0)).unwrap();
+    let refused = store.settle(proof, Err(Cause::Unproven.into()));
+    assert_eq!(refused["certificate"]["manual"], json!(SERVERS));
+    assert_eq!(refused["certificate"]["issuer"], "Example Cloud Root CA");
+    assert!(refused.get("serverName").is_none());
+    assert!(refused.get("trusted").is_none());
+    body["ca"] = json!({"name":"example.pem","pem":"file"});
+    assert!(name_offer(&mut store, &body, true).is_null());
+}
+
 #[test]
 fn a_proven_authority_reaches_the_profile_only_through_save() {
     let (mut store, dir, id) = store();

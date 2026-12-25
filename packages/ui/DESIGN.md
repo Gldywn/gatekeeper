@@ -212,6 +212,12 @@ pending. Only then show the green arrow, which opens General.
   server chose, and never call a signer verified. Offer nothing when trust would
   not help. A failed check keeps the previous choice and names the CA file to look
   for. Keep the sheet's height and its footer still while the answer changes.
+- For a tunnel, put the suggested Server name in the same offer. Show several
+  names in certificate order with none selected. Focus the list before
+  Certificate details. Keep Check and trust disabled until a name is chosen.
+  Repeat the full chosen name in the question. Fill Server name only after the
+  proof. Show a missing signer and a wrong name in one message by Choose….
+  Keep manual hints by Server name and ask for the provider's exact address.
 - The header menu and the single sliding marker in connection settings use
   the same Read, Write and Destructive tones. Keep the bin red before selection.
   Explain a locked Read. Lower immediately. Confirm a raise before moving the

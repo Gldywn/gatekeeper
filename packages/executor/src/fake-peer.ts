@@ -496,7 +496,11 @@ export async function makeCertificates(): Promise<Certificates> {
 }
 
 // Servers signed by a private authority, each with its own flaw. Needs OpenSSL 3.4 or later.
-export async function makeChains(host: string, kind: "DNS" | "IP" = "DNS") {
+export async function makeChains(
+  host: string,
+  kind: "DNS" | "IP" = "DNS",
+  alternatives: Record<string, string[]> = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), "executor-chain-"));
   const openssl = (...args: string[]) => run("openssl", args, { cwd: dir });
   const read = (file: string) => readFile(join(dir, file), "utf8");
@@ -540,6 +544,16 @@ export async function makeChains(host: string, kind: "DNS" | "IP" = "DNS") {
     ]);
     await certificate("middle", { CN: "Example Cloud Issuing CA" }, ca, { signer: "root" });
     await Promise.all([
+      ...Object.entries(alternatives).map(([id, names]) =>
+        certificate(
+          id,
+          own,
+          names.length
+            ? leaf(names.join(","))
+            : "basicConstraints = CA:FALSE\nextendedKeyUsage = serverAuth\n",
+          { signer: "root" },
+        ),
+      ),
       certificate("good", own, leaf(), { signer: "root" }),
       certificate("deep", own, leaf(), { signer: "middle" }),
       certificate("expired", own, leaf(), { signer: "root", until: "20250601000000Z" }),
@@ -561,6 +575,11 @@ export async function makeChains(host: string, kind: "DNS" | "IP" = "DNS") {
       ciphers: "DEFAULT@SECLEVEL=0",
     });
     return {
+      alternatives: Object.fromEntries(
+        await Promise.all(
+          Object.keys(alternatives).map(async (id) => [id, await serve(id)] as const),
+        ),
+      ),
       root: await read("root.pem"),
       other: await read("other.pem"),
       copy: await read("copy.pem"),

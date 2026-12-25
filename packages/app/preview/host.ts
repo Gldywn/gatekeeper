@@ -36,6 +36,7 @@ const savedMarks = new Map(
   (tableMarks as Change[]).map((mark) => [key(mark, mark.property), mark]),
 );
 let offered: { id: string; signer: Signer } | undefined;
+const names = new Map<string, string>();
 let proven: { id: string; signer: Signer } | undefined;
 let directory: Profile[] = profiles();
 const roster = agents(directory);
@@ -541,6 +542,29 @@ function shell(body: Body): unknown {
       const { host, tls } = body.fields as Profile;
       const { trust, cause } = scenario;
       offered = undefined;
+      names.clear();
+      if (trust?.startsWith("name") && !(body.fields as Profile).serverName) {
+        const refused = { connected: false, cause: "verification", local: true };
+        if (trust === "name-missing" && !body.ca)
+          return { ...refused, certificate: { missing: signers.root.name, mismatch: true } };
+        if (trust === "name-wild")
+          return { ...refused, certificate: { manual: ["*.example.com"] } };
+        if (trust === "name-ip") return { ...refused, certificate: { manual: ["192.0.2.18"] } };
+        const listed =
+          trust === "names" || trust === "names-selected"
+            ? ["instance-02", "cluster", "cluster-ro"].map(
+                (part) => `books-production-europe.${part}-ab1234567890.central.example.com`,
+              )
+            : ["db.example.com"];
+        const choices = listed.map((name) => {
+          const offer = crypto.randomUUID();
+          names.set(offer, name);
+          return { name, offer };
+        });
+        const trustSigner = trust === "name-pair" || trust === "name-pair-failed";
+        const signer = trustSigner ? signers.root : { ...signers.root, name: "Example Issuing CA" };
+        return { ...refused, certificate: { names: choices, signer, trustSigner } };
+      }
       const settled = body.ca || body.trusted || (trust === "change" && scenario.view !== "test");
       if (trust && !settled) {
         const refused = { connected: false, cause: "untrusted", local: false };
@@ -561,6 +585,20 @@ function shell(body: Body): unknown {
         : { connected: true };
     }
     case "trust": {
+      const proposed = names.get(String(body.offer));
+      if (proposed && proposed === body.proposed) {
+        names.clear();
+        const pair = scenario.trust?.startsWith("name-pair");
+        if (scenario.trust?.endsWith("-failed"))
+          return {
+            connected: false,
+            cause: "unproven",
+            local: true,
+            certificate: { manual: [proposed], issuer: pair ? signers.root.name : null },
+          };
+        proven = pair ? { id: crypto.randomUUID(), signer: signers.root } : undefined;
+        return { connected: true, serverName: proposed, trusted: proven };
+      }
       if (!offered || offered.id !== body.offer) throw Error("stale offer");
       const { signer } = offered;
       offered = undefined;

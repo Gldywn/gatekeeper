@@ -28,7 +28,13 @@ import {
 import { revealTogether } from "./readiness";
 import type { Settings } from "./settings";
 import { showConfirmation } from "./sheet";
-import { authority, concernsCertificate, type Signer, type Trusted } from "./trust";
+import {
+  authority,
+  certificateText,
+  concernsCertificate,
+  type Signer,
+  type Trusted,
+} from "./trust";
 
 type Fields = {
   name: string;
@@ -356,6 +362,14 @@ export function editProfile(
     update();
     field("password").focus();
   }
+  function nameError(alert: HTMLElement) {
+    const control = field("serverName");
+    alert.id = "field-error";
+    control.closest(".field")!.after(alert);
+    control.setAttribute("aria-describedby", alert.id);
+    control.focus({ preventScroll: true });
+    alert.scrollIntoView({ block: "nearest" });
+  }
   function failed(reply: ConnectionFailure | InvalidField, route?: Route) {
     update();
     if ("invalid" in reply) {
@@ -378,7 +392,32 @@ export function editProfile(
     const { cause, local } = reply;
     trust.withdraw();
     if (route?.hasOutput) opening(find(".before"), route);
-    if (concernsCertificate(cause)) return trust.failed(reply);
+    const mismatch = connectionError("verification", {
+      host: field("host").value.trim(),
+      port: Number(field("port").value),
+    });
+    if (reply.certificate && "manual" in reply.certificate) {
+      const { manual, issuer } = reply.certificate;
+      const reason =
+        cause === "unproven"
+          ? "Gatekeeper couldn’t verify the server. Check your password or enter the exact server name or IP address from your provider."
+          : `${mismatch} ${fieldErrors.serverName} Check it with your provider first.`;
+      const alert = failure(
+        reason + (issuer ? " Choose the CA certificate from your provider." : ""),
+      );
+      const names = manual.map((name) => `<code><bdi>${escapeHtml(name)}</bdi></code>`).join(" ");
+      alert
+        .querySelector("b")!
+        .insertAdjacentHTML(
+          "beforeend",
+          (names ? `<span class="listed">Names on the certificate ${names}</span>` : "") +
+            (issuer
+              ? `<span class="listed">CA certificate to look for <code>${certificateText(issuer)}</code></span>`
+              : ""),
+        );
+      return nameError(alert);
+    }
+    if (reply.certificate || concernsCertificate(cause)) return trust.failed(reply, mismatch);
     const alert = failure(
       connectionError(cause, {
         host: field("host").value.trim(),
@@ -414,11 +453,7 @@ export function editProfile(
           };
       }
     } else if (cause === "verification") {
-      const control = field("serverName");
-      alert.id = "field-error";
-      control.closest(".field")!.after(alert);
-      control.setAttribute("aria-describedby", alert.id);
-      control.focus({ preventScroll: true });
+      return nameError(alert);
     } else if (cause === "unreachable" || cause === "busy") find(".formrow.port").after(alert);
     else if (cause === "database") field("database").closest(".formrow")!.after(alert);
     else result.append(alert);
@@ -506,7 +541,7 @@ export function editProfile(
     mode.value = "disable";
     update();
   }
-  async function read(withoutTls = false) {
+  async function read(withoutTls = false, proving = false) {
     if (failedAttempt) {
       await invoke("shell", { action: "cancelOpening", attempt: failedAttempt });
       failedAttempt = undefined;
@@ -531,13 +566,14 @@ export function editProfile(
       readOnly: find<HTMLInputElement>(".switch").checked,
       password: field("password")?.value,
       ca,
+      proposed: proving ? trust.proposed() : undefined,
       ...trust.draft(mode.value === "verify-full"),
     };
   }
   function submit(action: "test" | "save" | "trust", confirmed = false, offer?: string) {
     if (native) return;
     run(async () => {
-      const draft = await read();
+      const draft = await read(false, action === "trust");
       if (draft.invalid) return () => failed(draft);
       const request = { ...draft, action, confirmed, offer };
       const reply = (await invoke("shell", request)) as
@@ -566,15 +602,16 @@ export function editProfile(
         };
       if ("profiles" in reply) return () => close(reply);
       if (!reply.connected) return () => failed(reply);
-      const { trusted } = reply;
+      const { trusted, serverName } = reply;
       return () => {
         update();
-        celebrate(trusted);
+        celebrate(trusted, serverName);
       };
     }, action === "save");
   }
-  function celebrate(trusted?: Trusted) {
-    trust.connected(trusted);
+  function celebrate(trusted?: Trusted, serverName?: string) {
+    if (serverName) field("serverName").value = serverName;
+    trust.connected(trusted, !!serverName);
     result.innerHTML = connected;
     trust.reveal(result);
   }
@@ -596,7 +633,7 @@ export function editProfile(
     if ("connected" in reply) {
       reset();
       if (!reply.connected) return failed(reply);
-      celebrate(reply.trusted);
+      celebrate(reply.trusted, reply.serverName);
       return;
     }
     if (reply.phase.cause) {
