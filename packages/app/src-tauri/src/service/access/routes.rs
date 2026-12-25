@@ -249,6 +249,7 @@ impl Access {
     }
 
     pub(in crate::service) fn stop_test(&mut self) {
+        self.trial = None;
         if let Some(test) = self.draft.take() {
             test.cancel();
             self.stopping.push(test);
@@ -422,7 +423,7 @@ impl Host {
         let conn = self.profiles.current(id, revision).ok_or(())?.clone();
         let commands = self.profiles.setup(id).ok_or(())?.clone();
         self.access.routes.remove(&key);
-        let attempt = Attempt::launch(self.root.clone(), commands, conn, false);
+        let attempt = Attempt::launch(self.root.clone(), commands, conn, None);
         self.access.routes.insert(
             key,
             Route {

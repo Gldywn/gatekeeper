@@ -7,7 +7,8 @@ use uuid::Uuid;
 #[cfg(test)]
 mod tests;
 
-use crate::connection::{Cause, Certificate, Connection, Fields, Tls};
+use crate::connection::{Certificate, Connection, Fields, Signer, Tls};
+use crate::trust::{Choice, Refusal, Trial, Trust};
 
 // Only the native editor owns these values. Connection is also the driver payload.
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -43,6 +44,9 @@ struct Profile {
     #[serde(alias = "prepared", deserialize_with = "saved_connection")]
     connection: Connection,
     setup: Option<Setup>,
+    // Says that a person trusted this authority, and what it called itself. An older build ignores
+    // it and sees an ordinary certificate file.
+    trusted: Option<Signer>,
 }
 
 // Earlier builds saved a read role that no longer exists. Drop it here only,
@@ -60,8 +64,10 @@ impl Serialize for Profile {
         use serde::ser::SerializeStruct;
         // An older reader requires "connection" and ignores unknown profile
         // fields. It must not bypass setup on a protected destination.
-        let mut record =
-            serializer.serialize_struct("Profile", if self.setup.is_some() { 4 } else { 3 })?;
+        let mut record = serializer.serialize_struct(
+            "Profile",
+            3 + usize::from(self.setup.is_some()) + usize::from(self.trusted.is_some()),
+        )?;
         record.serialize_field("destination_revision", &self.destination_revision)?;
         record.serialize_field("edit_id", &self.edit_id)?;
         if let Some(setup) = &self.setup {
@@ -69,6 +75,9 @@ impl Serialize for Profile {
             record.serialize_field("setup", setup)?;
         } else {
             record.serialize_field("connection", &self.connection)?;
+        }
+        if let Some(signer) = &self.trusted {
+            record.serialize_field("trusted", signer)?;
         }
         record.end()
     }
@@ -161,23 +170,23 @@ pub struct Profiles {
     history_key: Option<[u8; 32]>,
     directory: Directory,
     imported: Option<(Uuid, Connection)>,
+    trust: Trust,
 }
 
 pub enum Response {
     Done(Value),
-    Probe(Connection),
+    Probe(Box<Trial>),
 }
 
 impl Response {
-    pub fn finish(self, test: impl FnOnce(Connection) -> Result<(), Cause>) -> Value {
+    /// What a command that tests nothing answered.
+    #[cfg(test)]
+    pub(crate) fn finish<T>(self, unexpected: impl FnOnce(Connection) -> T) -> Value {
         match self {
             Self::Done(value) => value,
-            Self::Probe(conn) => {
-                let local = conn.fields.local();
-                match test(conn) {
-                    Ok(()) => json!({"connected":true}),
-                    Err(cause) => json!({"connected":false,"cause":cause,"local":local}),
-                }
+            Self::Probe(trial) => {
+                unexpected(trial.connection);
+                unreachable!()
             }
         }
     }
@@ -250,6 +259,11 @@ struct Draft {
     token: Option<Uuid>,
     password: Option<String>,
     ca: Option<Certificate>,
+    // An authority proven in this form. The window never sends its certificate.
+    trusted: Option<Uuid>,
+    #[serde(default)]
+    forget_ca: bool,
+    offer: Option<Uuid>,
     read_only: bool,
     confirmed: bool,
 }
@@ -267,9 +281,23 @@ enum Command {
     UseUrl { url: String },
     Discard { token: Uuid },
     Test(Draft),
+    Trust(Draft),
     Save(Draft),
     Remove { edit_id: Uuid },
     Forget { edit_id: Uuid },
+}
+
+impl Command {
+    // The host asks for a real click on `trust` alone, so no other command may carry an offer.
+    fn parse(body: &Value) -> Result<Self, ()> {
+        let command = Self::deserialize(body).map_err(|_| ())?;
+        let consistent = match &command {
+            Self::Trust(draft) => draft.offer.is_some(),
+            Self::Test(draft) | Self::Save(draft) => draft.offer.is_none(),
+            _ => true,
+        };
+        consistent.then_some(command).ok_or(())
+    }
 }
 
 fn decode(value: &str) -> Result<String, ()> {
@@ -338,6 +366,7 @@ impl Directory {
                 });
                 view["hasPassword"] = json!(!c.password.is_empty());
                 view["caName"] = json!(c.ca.as_ref().map(|ca| &ca.name));
+                view["trusted"] = json!(item.trusted);
                 Ok(view)
             })
             .collect()
@@ -380,6 +409,7 @@ impl Profiles {
             history_key: None,
             directory,
             imported: None,
+            trust: Trust::default(),
         })
     }
 
@@ -571,6 +601,7 @@ impl Profiles {
             .write(&serde_json::to_vec(&next).map_err(|_| ())?)?;
         self.directory = next;
         self.imported = None;
+        self.trust = Trust::default();
         Ok(json!({"profiles":profiles,"profileId":selected}))
     }
 
@@ -579,7 +610,7 @@ impl Profiles {
         body: &Value,
         running: impl Fn(Uuid) -> bool,
     ) -> Result<Response, ()> {
-        let command = Command::deserialize(body).map_err(|_| ())?;
+        let command = Command::parse(body)?;
         match command {
             Command::Profiles {} => Ok(json!(self.directory.summaries()?)),
             Command::Settings {
@@ -636,9 +667,18 @@ impl Profiles {
                 self.commit(next, None)
             }
             Command::Test(draft) => return self.apply(draft, true, None, running),
+            Command::Trust(draft) => return self.apply(draft, true, None, running),
             Command::Save(draft) => return self.apply(draft, false, None, running),
         }
         .map(Response::Done)
+    }
+
+    pub(crate) fn settle(&mut self, trial: Trial, outcome: Result<(), Refusal>) -> Value {
+        self.trust.settle(trial, outcome)
+    }
+
+    pub(crate) fn forget_trials(&mut self) {
+        self.trust = Trust::default();
     }
 
     pub(crate) fn prepare_editor(
@@ -647,8 +687,10 @@ impl Profiles {
         setup: Option<Setup>,
         running: impl Fn(Uuid) -> bool,
     ) -> Result<Response, ()> {
-        match Command::deserialize(body).map_err(|_| ())? {
-            Command::Test(draft) => self.apply(draft, true, Some(setup), running),
+        match Command::parse(body)? {
+            Command::Test(draft) | Command::Trust(draft) => {
+                self.apply(draft, true, Some(setup), running)
+            }
             Command::Save(draft) => self.apply(draft, false, Some(setup), running),
             _ => Err(()),
         }
@@ -668,6 +710,9 @@ impl Profiles {
             token,
             password,
             ca,
+            trusted,
+            forget_ca,
+            offer,
             read_only,
             confirmed,
         } = draft;
@@ -702,11 +747,22 @@ impl Profiles {
             return Err(());
         }
         let old = previous.map(|p| &p.connection);
+        let typed = password.is_some();
+        let (ca, signer) = self.trust.authority(
+            Choice {
+                ca,
+                trusted,
+                forget: forget_ca,
+            },
+            previous.map(|p| (&p.connection, p.trusted.as_ref())),
+            edit_id.map(|_| id),
+            &fields,
+        )?;
         let mut conn = Connection {
             pinned: false,
             fields,
             password: String::new(),
-            ca: ca.or_else(|| old.and_then(|c| c.ca.clone())),
+            ca,
         };
         let mut reused = false;
         conn.password = match (password, token, old) {
@@ -732,11 +788,20 @@ impl Profiles {
         if conn.password.len() > 16384 || conn.password.contains('\0') {
             return Ok(Response::Done(json!({"invalid":"password"})));
         }
+        let confirmed =
+            confirmed || offer.is_some_and(|id| self.trust.accepted(id, &conn.password));
         if !confirmed && !reused && !conn.password.is_empty() && conn.password.chars().count() < 8 {
             return Ok(Response::Done(json!({"weak":true})));
         }
         if test {
-            return Ok(Response::Probe(conn));
+            let profile = edit_id.map(|_| id);
+            let trial = match offer {
+                Some(offer) => self.trust.prove(offer, profile, conn, setup, typed)?,
+                None => self
+                    .trust
+                    .test(profile, conn, setup, typed, signer.as_ref()),
+            };
+            return Ok(Response::Probe(Box::new(trial)));
         }
         if self
             .directory
@@ -759,6 +824,7 @@ impl Profiles {
             Profile {
                 connection: conn,
                 setup,
+                trusted: signer,
                 destination_revision: revision,
                 edit_id: Uuid::new_v4(),
             },

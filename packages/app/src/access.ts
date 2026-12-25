@@ -11,6 +11,7 @@ import { signal as light } from "./motion";
 import { confirmChange, type Profile } from "./profile";
 import { identity } from "./rail";
 import { revealTogether } from "./readiness";
+import { concernsCertificate } from "./trust";
 
 type Session = {
   sessionId: string;
@@ -304,7 +305,7 @@ export function presence(
   roster: Roster,
   numbers: Map<string, number>,
   profile: Profile | undefined,
-  edit: () => void,
+  edit: (retest?: boolean) => void,
 ) {
   const link = document.querySelector<HTMLButtonElement>(".setup-link");
   const strip = main.querySelector<HTMLElement>(".agents-strip");
@@ -341,7 +342,9 @@ export function presence(
   );
   if (profile && route && route.phase.state !== "ready") {
     main.querySelector(".gk .context:not(.opening)")?.remove();
-    const bar = opening(main.querySelector(".gk")!, route, profile, edit);
+    const bar = opening(main.querySelector(".gk")!, route, profile, () =>
+      edit(concernsCertificate(route.phase.cause)),
+    );
     const cancel = bar?.querySelector<HTMLButtonElement>(".stop-setup");
     if (cancel)
       cancel.onclick = () =>

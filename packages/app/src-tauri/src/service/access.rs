@@ -80,6 +80,8 @@ pub(super) struct Access {
     pub(super) draft: Option<crate::opening::Attempt>,
     stopping: Vec<crate::opening::Attempt>,
     pub(super) editor: Option<(Uuid, Option<Uuid>)>,
+    // The test `draft` runs. Its answer goes back to the form that asked.
+    pub(super) trial: Option<crate::trust::Trial>,
 }
 
 impl Access {

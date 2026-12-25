@@ -10,6 +10,7 @@ struct Layout {
     action: String,
     edit_id: Option<Uuid>,
     attempt: Option<Uuid>,
+    offer: Option<Uuid>,
     session: Option<Uuid>,
     areas: Vec<Area>,
 }
@@ -68,6 +69,7 @@ pub fn layout(window: &WebviewWindow, body: &Value) -> Result<Value, ()> {
                     | "down"
                     | "remove"
                     | "test"
+                    | "trust"
                     | "save"
                     | "retry"
                     | "output"
@@ -158,23 +160,30 @@ fn submit(host: &Mutex<Host>, input: &Value) -> Result<Value, ()> {
         let id = serde_json::from_value(input["attempt"].clone()).map_err(|_| ())?;
         return host.lock().map_err(|_| ())?.local_action(action, id);
     }
-    if !matches!(action, "test" | "save") || input["draft"]["editId"] != input["editId"] {
+    if !matches!(action, "test" | "trust" | "save") || input["draft"]["editId"] != input["editId"] {
         return Err(());
     }
     let session = serde_json::from_value(input["session"].clone()).map_err(|_| ())?;
     let mut draft = input["draft"].clone();
     draft["action"] = json!(action);
     draft["confirmed"] = json!(false);
+    // AppKit held the offer when the person pressed its button. The page cannot name another one,
+    // nor turn a press on Test connection into a proof.
+    draft["offer"] = if action == "trust" {
+        input["offer"].clone()
+    } else {
+        Value::Null
+    };
     let mut consent = None;
     loop {
         let (reply, probes) = {
-            let mut host = Host::for_form(host, action == "test")?;
+            let mut host = Host::for_form(host, action != "save")?;
             (
                 host.local_edit(session, &draft, &input["rows"], consent.as_ref())?,
                 host.probes.clone(),
             )
         };
-        let reply = reply.finish(|conn| probes.test(conn));
+        let reply = Host::answer(host, reply, &probes)?;
         if reply["connected"] == false
             && let Ok(mut host) = host.lock()
         {

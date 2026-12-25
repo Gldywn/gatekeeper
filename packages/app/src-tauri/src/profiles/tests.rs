@@ -1,4 +1,5 @@
 use super::*;
+use crate::connection::Cause;
 use std::os::unix::fs::DirBuilderExt;
 
 impl Profiles {
@@ -7,8 +8,13 @@ impl Profiles {
         body: &Value,
         test: impl FnOnce(Connection) -> Result<(), Cause>,
     ) -> Result<Value, ()> {
-        self.prepare(body, |_| false)
-            .map(|response| response.finish(test))
+        Ok(match self.prepare(body, |_| false)? {
+            Response::Done(value) => value,
+            Response::Probe(trial) => {
+                let outcome = test(trial.connection.clone());
+                self.settle(*trial, outcome.map_err(Refusal::from))
+            }
+        })
     }
 }
 

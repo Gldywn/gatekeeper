@@ -69,13 +69,14 @@
     BOOL test = [self.identifier isEqual:@"test"];
     BOOL tlsRetry = test && self.tag == 1;
     BOOL retry = [self.identifier isEqual:@"retry"];
+    BOOL trust = [self.identifier isEqual:@"trust"];
     BOOL footer = save || (test && !tlsRetry);
     NSColor *(^color)(int) = ^NSColor *(int rgb) {
         return [NSColor colorWithSRGBRed:(rgb>>16)/255.0 green:((rgb>>8)&255)/255.0 blue:(rgb&255)/255.0 alpha:1];
     };
     // Even the corners must cover the page. These are the composited
-    // backgrounds of the footer, TLS warning and opening banner.
-    [color(tlsRetry ? 0x231f24 : footer ? (save ? 0x16171c : 0x18181e) : 0x222329) setFill];
+    // backgrounds of the footer, TLS warning, opening banner, certificate card and bare form.
+    [color(tlsRetry ? 0x231f24 : trust ? (self.tag ? 0x17181d : 0x23242a) : footer ? (save ? 0x16171c : 0x18181e) : 0x222329) setFill];
     NSRectFill(self.bounds);
     if (footer || retry) {
         CGFloat radius = retry ? 7 : 8;
@@ -116,6 +117,7 @@
 @property NSScrollView *output;
 @property id edit;
 @property id attempt;
+@property id offer;
 @property id session;
 @property(weak) WKWebView *web;
 @property NSInteger menuIndex;
@@ -263,9 +265,9 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
         [self send:@{@"action":kind,@"attempt":self.attempt}];
         return;
     }
-    if ([kind isEqual:@"save"] || [kind isEqual:@"test"]) {
+    if ([@[@"save",@"test",@"trust"] containsObject:kind]) {
         if (![self.session isKindOfClass:NSString.class]) return;
-        id session = self.session, edit = self.edit;
+        id session = self.session, edit = self.edit, offer = self.offer ?: NSNull.null;
         NSMutableArray *steps = [NSMutableArray new];
         for (NSUInteger j=0;j<self.lines.count;j++)
             [steps addObject:@{@"line":self.lines[j].raw,@"keep":self.choices[j]}];
@@ -277,7 +279,7 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
                 if (!error && ![reply isKindOfClass:NSString.class]) return;
                 NSData *data = error ? nil : [reply dataUsingEncoding:NSUTF8StringEncoding];
                 id draft = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
-                [self send:@{@"action":kind,@"editId":edit,@"session":session,
+                [self send:@{@"action":kind,@"editId":edit,@"session":session,@"offer":offer,
                     @"draft":[draft isKindOfClass:NSDictionary.class] ? draft : @{},@"rows":steps}];
             }];
         return;
@@ -327,6 +329,7 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
         self.output = nil;
     }
     self.attempt = form[@"attempt"];
+    self.offer = form[@"offer"];
     BOOL revealed = NO;
     if (![form[@"session"] isEqual:self.session] && form[@"session"] != NSNull.null) return;
     NSMutableSet *unused = [NSMutableSet setWithArray:self.buttons.allKeys];
@@ -375,7 +378,7 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
         if (rect.size.width > 240 || rect.size.height > 64) continue;
         NSButton *btn = self.buttons[key];
         if (!btn) {
-            BOOL native = [@[@"test",@"save",@"retry",@"output"] containsObject:kind];
+            BOOL native = [@[@"test",@"trust",@"save",@"retry",@"output"] containsObject:kind];
             btn = [(native ? GKAction.class : NSButton.class) buttonWithTitle:@"" target:self action:@selector(press:)];
             btn.transparent = !native;
             btn.identifier = kind;
@@ -385,7 +388,7 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
                     owner:btn userInfo:nil]];
             }
             btn.tag = i;
-            NSDictionary *labels = @{@"save":@"Save",@"test":@"Test connection",@"retry":@"Try again",
+            NSDictionary *labels = @{@"save":@"Save",@"test":@"Test connection",@"trust":@"Check and trust",@"retry":@"Try again",
                 @"output":@"Show output",@"disconnect":@"Disconnect",@"choice":@"Command behavior",
                 @"add":@"Add command",@"menu":@"Command actions",@"up":@"Move up",@"down":@"Move down",@"remove":@"Remove"};
             btn.accessibilityLabel = [kind isEqual:@"test"] && i == 1 ? @"Turn off TLS and retry" : labels[kind];

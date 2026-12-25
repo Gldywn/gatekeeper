@@ -37,6 +37,33 @@ adapter also checks for recovery on the server. A missing or lost check prevents
 a raise. The first three failed checks after a success are warnings. The fourth
 marks the connection lost and resets the mode to Read.
 
+When a test in the connection form fails because the signer of the
+certificate is unknown, the app reads that certificate on a second connection.
+It can send the server name, but no user, database or password, and it closes
+before the login. A connection an agent asks for, and every later check, never
+reads one.
+
+**Check and trust** needs a real click on that offer. It counts once, for the
+draft that was tested. The server must complete SCRAM-SHA-256 with channel
+binding under that signer alone. The app refuses any other login, so the
+password itself is never sent. A relay fails because the exchange is tied to
+the certificate the app received. The server does learn the user name and the
+database name. It also gets an answer that someone could use to guess a weak
+password.
+
+A success proves that the server holds what PostgreSQL stores for this
+password. It does not prove who runs the signer, that the server is healthy or
+that it is the same database. Someone who knows the password, or has a copy of
+what PostgreSQL stores for it, passes too. A CA file from your provider
+resists both. That is why the app never offers to replace a file you chose.
+Anyone can copy the name, organization and dates of a certificate. Only its
+fingerprint can be compared with your provider's.
+
+Only Save keeps the signer, for that connection alone. It asks for the password
+again and withdraws access, like a CA file. Later connections check the
+certificate and the name with that signer. They accept the login methods any
+connection accepts. An older build shows the signer as a chosen file.
+
 Add connection checks whether Beekeeper Studio's `app.db` exists on this Mac and
 opens nothing. If the person asks for the list, the app opens that file
 read-only and closes it before showing anything. It takes the name, address,

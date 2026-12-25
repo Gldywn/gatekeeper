@@ -65,7 +65,7 @@ from `src-tauri` to exercise the service and built relay on private Unix sockets
 After a release build, run
 `GATEKEEPER_TEST_NATIVE=1 pnpm --filter @gatekeeper/executor test src/native.test.ts`
 from the workspace root to check the native connection probe against a temporary
-loopback peer with generated certificates.
+loopback peer with generated certificates. It needs OpenSSL 3.4 or later on the path.
 
 ### Fixture preview
 
@@ -91,6 +91,9 @@ Audit Trail and `view=export&history=93&audit=full` for a month of decisions.
 Set `audit` to `empty`, `unavailable`, `cancel` or `error` for an empty week,
 a failed read, a cancelled save panel or a failed save. With `audit=writing`,
 the save waits until you press Cancel, Close or Escape.
+Use `profiles=0&view=test&trust=offer` for a server whose signer is unknown. Other `trust` values are
+`long`, `self`, `missing`, `unproven`, `change` and `file`. `trusted` starts with a signer already saved.
+`health=failed&cause=untrusted` shows a refused opening, and `output` adds what its commands wrote.
 Use `profiles=0&imports=standard` for the Beekeeper Studio offer at first launch.
 Use `profiles=1&view=import&imports=mixed` for an existing connection, a missing
 field and certificate choices. Other `imports` values are `one`, `incomplete`,

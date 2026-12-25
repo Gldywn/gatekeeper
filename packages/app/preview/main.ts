@@ -60,14 +60,14 @@ if (view) {
       fourth.focus();
       fourth.scrollIntoView({ block: "start" });
     } else if (view === "test") {
-      const { invalid } = scenario;
-      const editing = invalid && scenario.profiles;
+      const { invalid, trust } = scenario;
+      const editing = (invalid || trust) && scenario.profiles;
       await click(editing ? ".cell .plain" : "main .btn");
       const fields: Record<string, string> = editing
         ? {}
         : {
             name: "Books",
-            host: scenario.remote || invalid ? "db.example.com" : "localhost",
+            host: trust || scenario.remote || invalid ? "db.example.com" : "localhost",
             user: "analyst",
             database: "books",
             password: crypto.randomUUID().slice(0, 10),
@@ -83,7 +83,7 @@ if (view) {
       if (invalid === "user") fields.user = "books\treader";
       if (invalid === "name") fields.name = "Billing\tEU";
       if (invalid === "password") fields.password = crypto.randomUUID().repeat(456);
-      if (invalid === "ca") {
+      if (invalid === "ca" || trust === "file") {
         const input = document.querySelector<HTMLInputElement>(".profile [type=file]")!;
         const files = new DataTransfer();
         files.items.add(new File([], "example.pem"));
@@ -100,7 +100,8 @@ if (view) {
         input.value = value;
         input.dispatchEvent(new Event("input", { bubbles: true }));
       }
-      if (!scenario.commands) await click(editing ? ".profile .btn" : ".profile .test");
+      if (trust === "file") return;
+      if (!scenario.commands) await click(editing && !trust ? ".profile .btn" : ".profile .test");
       else if (invalid) {
         const action = editing ? "save" : "test";
         await find(`[data-control="${action}"]:enabled`);

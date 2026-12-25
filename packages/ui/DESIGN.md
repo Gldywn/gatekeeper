@@ -206,6 +206,12 @@ pending. Only then show the green arrow, which opens General.
 - Show a rejected connection field’s error directly below its row. Focus the
   field and link the message with `aria-describedby`. Keep both in view.
   Never repeat a password, certificate or connection URL in an error.
+- When a certificate has an unknown signer, put the check under CA certificate and
+  keep Choose… right above it. Focus Certificate details, then Check and trust.
+  Say what is sent before the click. Never put a check mark beside a name the
+  server chose, and never call a signer verified. Offer nothing when trust would
+  not help. A failed check keeps the previous choice and names the CA file to look
+  for. Keep the sheet's height and its footer still while the answer changes.
 - The header menu and the single sliding marker in connection settings use
   the same Read, Write and Destructive tones. Keep the bin red before selection.
   Explain a locked Read. Lower immediately. Confirm a raise before moving the

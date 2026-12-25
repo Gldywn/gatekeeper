@@ -1,11 +1,17 @@
 import { escapeName } from "../../ui/src/html";
 import { chevronDown, terminalIcon, xCircleIcon } from "../../ui/src/icons";
 import type { Profile, SaveResult } from "./profile";
+import { type Presented, refusal, type Trusted } from "./trust";
 
 export type ConnectionFailure = {
   cause?:
     | "noTls"
     | "untrusted"
+    | "expired"
+    | "notYetValid"
+    | "weakSignature"
+    | "weakKey"
+    | "unproven"
     | "verification"
     | "unreachable"
     | "login"
@@ -13,8 +19,10 @@ export type ConnectionFailure = {
     | "busy"
     | "unknown";
   local?: boolean;
+  // Only a test in the form learns this.
+  certificate?: Presented | null;
 };
-export type TestResult = { connected: boolean } & ConnectionFailure;
+export type TestResult = { connected: boolean; trusted?: Trusted } & ConnectionFailure;
 
 export type Route = {
   id: string;
@@ -22,6 +30,7 @@ export type Route = {
   attempt: string;
   phase: { state: string; number: number; total: number } & ConnectionFailure;
   hasOutput: boolean;
+  certificate?: Presented | null;
 };
 type Rows = { choices: boolean[]; menu: number; valid: boolean; editId: string | null };
 export const fieldErrors = {
@@ -101,12 +110,15 @@ export async function layout() {
         }
       }
       const attempt = surface.querySelector<HTMLElement>("[data-attempt]")?.dataset.attempt;
+      // AppKit keeps the offer its button is for, so the draft cannot name another one.
+      const offer = surface.querySelector<HTMLElement>("[data-offer]")?.dataset.offer;
       const args = {
         action: "layout",
         areas,
         editId: current?.editId,
         session: current?.session,
         attempt,
+        offer,
       };
       const next = JSON.stringify(args);
       if (next !== previous) {
@@ -185,7 +197,7 @@ export async function controls() {
     if (
       editor?.form.isConnected &&
       editor.session === value.session &&
-      (action === "save" || action === "test")
+      ["save", "test", "trust"].includes(action)
     ) {
       editor.busy = false;
       editor.form.inert = false;
@@ -245,7 +257,7 @@ export function connectionError(cause: ConnectionFailure["cause"], { host, serve
     case "busy":
       return "Too many connections. Try again later.";
     default:
-      return "Connection failed";
+      return refusal(cause) ?? "Connection failed";
   }
 }
 export function statusText(

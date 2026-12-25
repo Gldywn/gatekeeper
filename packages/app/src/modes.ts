@@ -18,6 +18,7 @@ import { signal } from "./motion";
 import { confirmChange, type Profile } from "./profile";
 import { identity } from "./rail";
 import type { Snapshot } from "./review";
+import { concernsCertificate, signerName } from "./trust";
 
 export type ConnectionMode = {
   profileId: string;
@@ -169,7 +170,7 @@ export function confirmRun(
 export function connectionControls(
   panel: HTMLElement,
   profile: Profile,
-  edit: () => void,
+  edit: (retest?: boolean) => void,
   refresh: () => void,
 ) {
   const { profileId, destinationRevision } = profile;
@@ -350,7 +351,7 @@ export function nextCheck(age: number) {
 function connectionStatus(
   panel: HTMLElement,
   p: Profile,
-  edit: () => void,
+  edit: (retest?: boolean) => void,
   send: (request: object) => Promise<void>,
 ) {
   const trigger = panel.querySelector<HTMLButtonElement>(".bar .inspect")!;
@@ -429,8 +430,21 @@ function connectionStatus(
         ? `<div class="full-name"><strong>${escapeName(p.name)}</strong><code>${escapeName(p.database)}</code></div>`
         : "";
       const reason = cause ? `<div class="check-line">${escapeName(cause)}</div>` : "";
-      pop.innerHTML = `${name}<div class="reading"><span class="large">${badge(state)}</span><div class="probe-facts">${result}${last}${reason}${timer}</div></div><div class="probe-foot"><button class="link-command">${glyph}${action}</button></div>`;
+      const own =
+        p.trusted && !lost
+          ? `<div class="personal"><small>Trusted by you</small><span>${signerName(p.trusted, p.serverName || p.host)}</span></div>`
+          : "";
+      const change = own
+        ? `<button class="link-command edit-trust">${pencilIcon}Edit connection</button>`
+        : "";
+      pop.innerHTML = `${name}<div class="reading"><span class="large">${badge(state)}</span><div class="probe-facts">${result}${last}${reason}${timer}${own}</div></div><div class="probe-foot"><button class="link-command">${glyph}${action}</button>${change}</div>`;
       const command = pop.querySelector("button")!;
+      const editing = pop.querySelector<HTMLButtonElement>(".edit-trust");
+      if (editing)
+        editing.onclick = () => {
+          close();
+          edit();
+        };
       const request = attempt
         ? { action: "cancelOpening", attempt }
         : {
@@ -442,7 +456,7 @@ function connectionStatus(
       command.onclick = () => {
         close();
         trigger.focus({ preventScroll: true });
-        if (lost || loss?.seconds === null) edit();
+        if (lost || loss?.seconds === null) edit(concernsCertificate(mode?.cause));
         else void send(request);
       };
     }
