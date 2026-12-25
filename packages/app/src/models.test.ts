@@ -10,6 +10,7 @@ import {
   holdFinding,
   library,
   type Model,
+  recordedFindings,
   tabs,
 } from "./models";
 
@@ -29,7 +30,9 @@ it("keeps the catalog hold separate from the model and escapes identifiers", () 
     ...model,
     concerns: ["personal_disclosure", "organization_disclosure", "secret_disclosure"],
   });
-  expect(finding).toContain("May identify people or companies, or expose credentials.");
+  expect(finding).toContain("May identify people.");
+  expect(finding).toContain("May expose company data.");
+  expect(finding).toContain("May expose secrets or credentials.");
   for (const [kind, source, noun] of [
     ["custom", "Functions", "the custom function "],
     ["function", "Functions", "the function "],
@@ -48,28 +51,37 @@ it("keeps the catalog hold separate from the model and escapes identifiers", () 
   }
 });
 
-it("groups disclosures and separates actions and context for all 31 combinations", () => {
-  const words = ["people", "companies", "risky actions", "credentials", "context"];
+it("keeps one icon and sentence per alert in all 31 combinations", () => {
+  const words = ["people", "company data", "risky actions", "credentials", "context"];
   expect(concerns).toHaveLength(5);
   for (let mask = 1; mask < 32; mask++) {
     const selected = concerns.filter((_, i) => mask & (1 << i));
     const render = () => concernText({ model: "test", name: "Test", concerns: selected });
     const html = render();
     const lines = html.split('<span class="review-icons">').slice(1);
-    const groups = [[0, 1, 3], [2], [4]]
-      .map((group) => group.filter((i) => mask & (1 << i)))
-      .filter((group) => group.length);
-    expect(lines).toHaveLength(groups.length);
+    expect(lines).toHaveLength(selected.length);
     for (const [i, line] of lines.entries()) {
       const sentence = line.replace(/<[^>]+>/g, "").trim();
       expect(sentence).toMatch(/^[A-Z][^.!?]+\.$/);
-      expect(line.match(/role="img"/g)).toHaveLength(groups[i].length);
+      expect(line.match(/role="img"/g)).toHaveLength(1);
       for (const [j, word] of words.entries())
-        expect(sentence.includes(word)).toBe(groups[i].includes(j));
+        expect(sentence.includes(word)).toBe(selected[i] === concerns[j]);
     }
     selected.reverse();
     expect(render()).toBe(html);
   }
+});
+
+it("shows recorded sources without turning unknown answers into a clear check", () => {
+  const check = { model: "test", name: "Test", policy: "v1", concerns: ["later"] };
+  expect(recordedFindings({ marks: [], check })).toBe("");
+  check.concerns.push("organization_disclosure");
+  const detail = recordedFindings({ marks: ["client_data"], check });
+  expect(detail).toContain("Permissions");
+  expect(detail).toContain("Company data");
+  expect(detail).toContain("May expose company data.");
+  expect(detail).not.toContain("later");
+  expect(recordedFindings({ pii: true, client: false, value: true })).toBe("");
 });
 
 it("announces Auto mode once and attributes only its own run", () => {

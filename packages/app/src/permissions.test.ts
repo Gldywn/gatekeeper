@@ -4,7 +4,6 @@ import { currentReceipts, undoValue } from "./corrections";
 import { tabs } from "./models";
 import { batch, byTable, countTables, permissionFinding, ruleSummary } from "./permissions";
 import type { Profile } from "./profile";
-import { sensitivity } from "./review";
 
 it("shares active counts across visits and skips queued work after leaving", async () => {
   const invoke = vi.fn().mockResolvedValue(3);
@@ -72,20 +71,19 @@ it("renders one escaped batch with reductions first and independent overrides", 
   expect(read({ ...phone, column: "new" }, "always_ask")).toBe(true);
   expect(read(phone, "personal_data")).toBe(true);
 });
-it("adds confirmed marks to recorded sensitivity and separates unresolved reads", () => {
+it("labels data marks and separates unresolved reads", () => {
   const check = { unresolved: false, hits: item.changes };
   const text = permissionFinding(check);
   expect(text.match(/title="public\.contacts\.phone"/g)).toHaveLength(1);
-  for (const label of ["Always ask", "Personal data", "Client data"])
-    expect(text).toContain(`role="img" aria-label="${label}" title="${label}"`);
+  for (const label of ["Always ask", "Personal data", "Company data"])
+    expect(text).toContain(`role="img" aria-label="${label}" data-tip="${label}"`);
   expect(text).not.toContain("change-symbol");
   expect(text).toContain("a.&lt;b&gt;");
   expect(text).not.toContain("<b>");
-  expect(sensitivity({}, check)).toEqual({ pii: true, client: true, value: false });
   const refreshing = permissionFinding({ ...check, refreshing: true });
   expect(refreshing).toContain('aria-busy="true"');
   expect(refreshing).toContain("Personal data");
-  expect(refreshing).toContain("Client data");
+  expect(refreshing).toContain("Company data");
   expect(permissionFinding({ unresolved: true, hits: [] })).toContain(
     "Can’t tell which tables or columns this query reads.",
   );

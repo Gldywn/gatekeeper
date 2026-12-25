@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { analyzeOutput, textSchema } from "./output";
-import { recordedSensitivity } from "./schema";
 
 type Live = Record<string, string[]> | null;
 // Null live columns mean SQL text alone. Null names mean the statement did not parse.
@@ -524,31 +523,6 @@ describe("textSchema", () => {
 
   it("is null when the statement does not parse", () => {
     expect(textSchema("this is not a query at all !@#", "postgresql")).toBeNull();
-  });
-});
-
-describe("recordedSensitivity", () => {
-  it("records the flags of a fully traced output, never a sensitive value", () => {
-    expect(recordedSensitivity({ tables: [], pii: ["email"], client: [], complete: true })).toEqual(
-      {
-        pii: true,
-        value: false,
-        client: false,
-      },
-    );
-  });
-
-  it("records the flags found in an output it could not fully trace, and nothing when none", () => {
-    expect(
-      recordedSensitivity({ tables: [], pii: ["email"], client: [], complete: false }),
-    ).toEqual({ pii: true, value: false, client: false });
-    expect(
-      recordedSensitivity({ tables: [], pii: [], client: [], complete: false }),
-    ).toBeUndefined();
-    expect(
-      recordedSensitivity(textSchema("SELECT * FROM crm.people", "postgresql")),
-    ).toBeUndefined();
-    expect(recordedSensitivity(null)).toBeUndefined();
   });
 });
 

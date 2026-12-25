@@ -357,7 +357,7 @@ export function sensitiveLegend(schema: SchemaContext | null | undefined, id: st
   }
   const groups: [string, string, string[]][] = [
     ["pii", "Personal data", schema.pii],
-    ["client", "Client data", schema.client],
+    ["client", "Company data", schema.client],
   ];
   const note = schema.complete
     ? ""

@@ -107,7 +107,7 @@ describe("render/queue", () => {
     expect(html).not.toContain("sensitive-val");
     expect(html).not.toContain(UNTRACED_NOTE);
     expect(html.indexOf('id="cs-q_ab12"')).toBeLessThan(html.indexOf('<pre class="sql">'));
-    expect(html).toContain('<span class="pii-col" title="Possible PII">email</span>');
+    expect(html).toContain('<span class="pii-col" title="Possible personal data">email</span>');
     expect(html).toContain(
       "data-copy-sql=\"&quot;SELECT email, company_name FROM audit.users WHERE email = 'jane@acme.io'&quot;\"",
     );

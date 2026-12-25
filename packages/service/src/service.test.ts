@@ -682,6 +682,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         sql,
         heavy,
         reason,
+        marks: ["client_data"],
       };
       expect(await app.send({ command: "review", action })).toEqual({});
       const ticket = await call(app.client, read, { request_id: requestId });
@@ -697,6 +698,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         heavy ? (reason ? `${reason}. ${warning}` : warning) : (reason ?? null),
       );
       expect(entry.reasonTyped).toBe(reason ? true : undefined);
+      expect(entry.sensitivity).toEqual({ marks: ["client_data"] });
     }
   });
 
@@ -1251,6 +1253,10 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       }),
     ).toEqual({});
     expect(get(app.ctx, first.requestId)?.policy).toMatchObject({
+      sensitivity: {
+        marks: [],
+        check: { model: jevId, name: "TypeSafe Jev", policy, concerns: [] },
+      },
       approval: {
         source: "automatic",
         decision: {
@@ -1361,6 +1367,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         ...automatic,
         source: "human",
         kind: "approve",
+        marks: ["client_data"],
+        check: { model: jevId, concerns: [] },
         withoutAutoStop: true,
         observation: { revision: saved.revision, heldRevision, columns: [column, column, always] },
       };
@@ -1368,6 +1376,10 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       expect(human.bound.source).toBe("human");
       expect(get(app.ctx, approval.requestId)?.policy).toMatchObject({
         approval: { source: "human", withoutAutoStop: true },
+        sensitivity: {
+          marks: ["client_data"],
+          check: { model: jevId, name: "TypeSafe Jev", policy, concerns: [] },
+        },
       });
       expect(await act(approval)).toBeNull();
       if (scenario !== "first" && scenario !== "second")
@@ -1951,10 +1963,10 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     };
     expect(await act(result)).toBeNull();
     expect(await act({ ...bound, kind: "withdraw" })).toEqual({});
-    const flags = { sensitivity: { pii: true, client: false, value: false }, heavy: true };
-    expect(await act({ ...approve, flags: { ...flags, access: "read" } })).toBeNull();
-    const next = await act({ ...approve, flags });
-    expect(next.bound).not.toHaveProperty("flags");
+    const check = { model: jevId, concerns: ["personal_disclosure"] };
+    expect(await act({ ...approve, check: { ...check, access: "read" } })).toBeNull();
+    const next = await act({ ...approve, check, heavy: true });
+    expect(next.bound).not.toHaveProperty("check");
     expect(await act(dispatch)).toBeNull();
     expect(await act({ ...next.bound, kind: "dispatch" })).toMatchObject({
       attemptId: next.bound.attemptId,
@@ -1972,7 +1984,10 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await act({ ...result, ...next.bound })).toBeNull();
     expect(get(ctx, requestId)?.state).toBe("approved");
     const history = await send({ command: "history", profileId: "a", destinationRevision: "1" });
-    expect(history.page[0]).toMatchObject(flags);
+    expect(history.page[0]).toMatchObject({
+      heavy: true,
+      sensitivity: { marks: [], check: { ...check, name: "TypeSafe Jev", policy } },
+    });
     expect((await call(client, read, { request_id: requestId })).state).toBe("rejected");
   });
 
@@ -2525,6 +2540,13 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const relaxed = [open, { ...warehouse, readOnly: false }];
     expect(await send({ command: "setProfiles", profiles: relaxed })).toEqual({});
     expect(await act({ ...bound, kind: "dispatch" })).toBeNull();
+    const failed = await card("SELECT 2");
+    const check = { model: jevId, concerns: null };
+    const attempt = await act({ ...failed.approve, check, marks: ["personal_data"] });
+    expect(await act({ ...attempt.bound, kind: "resolve", outcome: unsent })).toEqual({});
+    expect(get(ctx, failed.approve.requestId)?.policy).toMatchObject({
+      sensitivity: { marks: ["personal_data"], check: { ...check, name: "TypeSafe Jev", policy } },
+    });
     // An ordinary read is bound without a generation and dispatches whatever the mode does.
     const read = await card("SELECT 1");
     const { bound: reading } = await act(read.approve);
@@ -2926,12 +2948,12 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
           "tie",
         ]);
         expect(rows[0]).toMatchObject({ sql, approval: { source: "automatic" }, rows_returned: 1 });
-        expect(rows[0].flags).toEqual(["PII"]);
-        expect(rows[1].flags).toEqual(["sensitive value"]);
+        expect(rows[0].flags).toEqual([]);
+        expect(rows[1].flags).toEqual(["Sensitive value"]);
         expect(rows[2].approval).toEqual({ source: "human", withoutAutoStop: true });
       } else {
         expect(data).toContain("-- note\r\n WHERE active[U+200B]");
-        expect(data).toContain("sensitive value");
+        expect(data).toContain("Sensitive value");
         expect(data).toContain("Approved by you without auto-stop");
         if (format === "csv") expect(data).toContain(",'=A2,");
         else {

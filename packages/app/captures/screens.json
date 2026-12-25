@@ -256,6 +256,43 @@
   "main-empty": ["agents=0&queue=0&history=0"],
   "main-modes": ["mode=write&auto=1&profiles=3"],
   "main-review": ["view=pending", "see [data-approve]"],
+  "review-marks": ["story=flags&view=pending", "see .cs-auto .concerns"],
+  "review-alerts": ["story=flags&view=pending&all", "hover .concerns [aria-label='Secrets']"],
+  "review-adjust": ["story=flags&view=pending", "click .correct", "see .choices button"],
+  "review-correction": [
+    "story=flags&view=pending",
+    "click .correct",
+    "click .choices [aria-label='Not company data (company_name)']",
+    "see .receipt"
+  ],
+  "resolved-icons": ["story=flags&queue=0", "hover .done .act-flags .m3"],
+  "audit-icons": ["story=flags&view=audit", "hover .done .act-flags .m3"],
+  "audit-five": ["story=flags&view=audit&all", "see .done .act-flags :nth-child(5)"],
+  "audit-decision": ["story=flags&view=audit", "click .done", "see #detail .review-lines"],
+  "recent-decision": ["story=flags&view=recent", "see #detail .review-lines"],
+  "audit-icons-focus": ["story=flags&view=audit", "focus .done:has(.act-flags)"],
+  "remember-company": [
+    "story=flags&open=settings&marks=2",
+    "click .tabs .permissions",
+    "click .mailbox button",
+    "click .suggestion",
+    "see .proposal-detail"
+  ],
+  "cutoff-icon": [
+    "open=settings",
+    "click .tabs .models",
+    "click .library .lined:has(.current)",
+    "see .model .edit",
+    "hover .cutoffs .lined:nth-child(2) svg"
+  ],
+  "cutoff-focus": [
+    "open=settings",
+    "click .tabs .models",
+    "click .library .lined:has(.current)",
+    "click .model .edit",
+    "see .cutoffs input",
+    "focus .cutoffs [data-score='secret_disclosure']"
+  ],
   "main-write": ["view=pending&changes=1&mode=write", "see [data-approve]"],
   "held-view": ["story=review&queue=4", "click .ix-row.pend:nth-child(3)", "see .cs-auto.fn"],
   "held-table": ["story=review&queue=4", "click .ix-row.pend:nth-child(5)", "see .cs-auto.fn"],
@@ -505,6 +542,15 @@
     "click .flow.tables .lined:not(.ask-row)",
     "click .columns .column-grid .adjust",
     "see .draft"
+  ],
+  "company-mark": [
+    "open=settings",
+    "click .tabs .permissions",
+    "click section section .bunch .lined",
+    "click .flow.tables .lined:not(.ask-row)",
+    "click .columns .column-grid .adjust:nth-child(2)",
+    "click .draft label:nth-child(3) input",
+    "see .draft label:nth-child(3) input:checked"
   ],
   "pending-changes": [
     "open=settings&marks=1",

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { visibleControls } from "../../../sql/src/sanitize";
 import type { ActivityEntry } from "../types";
 import { activityDaysHtml, activityEntryHtml, activityGroupHtml } from "./activity";
-import { activityFile, activityFlagLabels, entryFlags } from "./activity-export";
+import { activityFile, activityFlagLabels } from "./activity-export";
 
 function render(
   format: "md" | "csv" | "json",
@@ -73,12 +73,16 @@ const rejected: ActivityEntry = {
 
 describe("render/activity", () => {
   it("renders an approved entry as a selectable row: what came of it, flags and time", () => {
-    const html = activityEntryHtml(approved, true, "postgresql");
+    const html = activityEntryHtml(
+      { ...approved, sensitivity: { marks: ["personal_data"] } },
+      true,
+      "postgresql",
+    );
     expect(html).toContain('data-row="q_ab12" aria-current="true"');
     expect(html).toContain('<span class="hstate approved" title="Approved"');
     expect(html).toContain('<span class="ix-title">List account contacts</span>');
     expect(html).toContain('<span class="ix-fact">3 rows</span>');
-    expect(html).toContain('<span class="act-flag pii">PII</span>');
+    expect(html).toContain('aria-label="Permissions: Personal data"');
     expect(html).toContain('<span class="act-time">09:30 AM</span>');
     // Under its session head the row drops who asked: the head names them once.
     expect(html).toContain('class="ix-row done grouped"');
@@ -458,44 +462,42 @@ describe("render/activity", () => {
 });
 
 describe("audit flags without the database", () => {
-  const star = { ...approved, id: "q_star", sql: "SELECT * FROM audit.users" };
-
-  it("prefers the flags recorded with the decision, which a SELECT * text cannot show", () => {
-    const recorded = { pii: true, value: false, client: false };
-    expect(entryFlags({ ...star, sensitivity: recorded }, "postgresql")).toBe(recorded);
-    expect(activityEntryHtml({ ...star, sensitivity: recorded }, false, "postgresql")).toContain(
-      '<span class="act-flag pii">PII</span>',
-    );
+  it("does not reclassify old SQL, and never assigns a source to old flags", () => {
+    expect(activityFlagLabels(approved)).toEqual([]);
+    expect(activityEntryHtml(approved, false, "postgresql")).not.toContain("act-flags");
+    const entry = { ...approved, sensitivity: { pii: true, value: true, client: true } };
+    expect(activityFlagLabels(entry)).toEqual(["Personal data", "Sensitive value", "Company data"]);
+    const html = activityEntryHtml(entry, false, "postgresql");
+    expect(html).toContain('aria-label="Sensitive value"');
+    expect(html).not.toContain("Permissions");
   });
 
-  it("keeps the Value mark a decision recorded before literals stopped being flagged", () => {
-    const legacy = { pii: true, value: true, client: false };
-    const entry = { ...approved, sensitivity: legacy };
-    expect(entryFlags(entry, "postgresql")).toBe(legacy);
-    expect(activityEntryHtml(entry, false, "postgresql")).toContain(
-      '<span class="act-flag val">Value</span>',
-    );
-    expect(activityFlagLabels(legacy)).toEqual(["PII", "sensitive value"]);
+  it("combines sources on the row, keeps both in exports and hides unknown ids", () => {
+    const entry: ActivityEntry = {
+      ...approved,
+      sensitivity: {
+        marks: ["client_data"],
+        check: {
+          model: "demo",
+          name: "Demo",
+          policy: "v1",
+          concerns: ["organization_disclosure", "secret_disclosure", "constructor"],
+        },
+      },
+    };
+    const html = activityEntryHtml(entry, false, "postgresql");
+    expect(html).toContain('aria-label="Permissions + Demo: Company data"');
+    expect(html).toContain('data-tip="Permissions + Demo&#10;Company data"');
+    expect(html).toContain('aria-label="Demo: Secrets"');
+    expect(html).not.toContain("constructor");
+    expect(html.match(/class="review-icon /g)).toHaveLength(2);
+    expect(activityFlagLabels(entry)).toEqual([
+      "Permissions: Company data",
+      "Demo: Company data",
+      "Demo: Secrets",
+      "Demo: constructor",
+    ]);
   });
-
-  it("reads unrecorded entries from the SQL text alone", () => {
-    expect(entryFlags(approved, "postgresql")).toEqual({
-      pii: true,
-      value: false,
-      client: false,
-    });
-    expect(activityEntryHtml(star, false, "postgresql")).toContain(
-      '<span class="act-flags"></span>',
-    );
-  });
-
-  it.each([{ pii: "yes" }, { pii: false, value: false }, null])(
-    "falls back to the SQL text for a record it cannot read: %j",
-    (odd) => {
-      const entry = { ...approved, sensitivity: odd as never };
-      expect(entryFlags(entry, "postgresql")).toMatchObject({ pii: true });
-    },
-  );
 
   it("heads each day with its date tile, Today by name and its totals", () => {
     vi.useFakeTimers({ toFake: ["Date"] });

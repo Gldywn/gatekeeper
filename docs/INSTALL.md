@@ -21,7 +21,7 @@ The app includes its MCP service. If your client needs the skills separately, ru
 
 Select a connection name to check its status. Each starts in **Read**. Arm **Write** for an `INSERT` or `UPDATE`, or **Destructive** for other changes, including `DELETE`. The mode stays armed after approval. Each change still needs your approval.
 
-Turn on **Schema access** to let an authorized agent inspect tables, columns, enum values and keys without proposing SQL. In **Permissions**, mark a table or column as **Personal data** or **Client data**, or turn on **Always ask**. Review suggestions from your agent in **Pending changes**.
+Turn on **Schema access** to let an authorized agent inspect tables, columns, enum values and keys without proposing SQL. In **Permissions**, mark a table or column as **Personal data** or **Company data**, or turn on **Always ask**. Review suggestions from your agent in **Pending changes**.
 
 New connections start with a five-minute limit for reads and changes. Set **Auto-stop long queries** to **Never** to leave timing to the database. For one long query, open the arrow beside **Approve** and choose the option ending in **without auto-stop**.
 

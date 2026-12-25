@@ -241,7 +241,8 @@ export function withdrawExecution(
     .prepare(
       `UPDATE requests SET state = 'leased', attempt_id = NULL, access = NULL, armed_mode = NULL,
        lease_expires_at = CASE WHEN ? THEN min(lease_expires_at, expires_at) ELSE lease_expires_at END,
-       policy_json = json_remove(policy_json, '$.approval.confirmed', '$.approval.withoutAutoStop', '$.reservation')
+       policy_json = json_remove(policy_json, '$.approval.confirmed', '$.approval.withoutAutoStop',
+         '$.reservation', '$.sensitivity')
        WHERE id = ? AND lease_id = ? AND state = 'executing'`,
     )
     .run(Number(review), id, leaseId);
@@ -261,19 +262,19 @@ export function resolve(
   leaseId: string,
   outcome: Outcome,
   heavy = false,
+  findings?: import("@gatekeeper/shared").ReviewFindings,
 ): GatekeeperRequest {
   const row = requireLease(ctx, id, leaseId);
   const prior = row.policy as { sensitivity?: unknown } | null;
-  // While executing, the record made at approval describes this run. From leased nothing was sent:
-  // flags left by a withdrawn attempt would describe a run that never was.
-  const stale = row.state !== "executing" && Boolean(prior?.sensitivity);
+  // From leased, only the terminal decision counts. Ignore earlier withdrawn attempts.
+  const replace = row.state !== "executing" && (prior?.sensitivity || findings);
   const declinedBy = outcome.status === "rejected" ? outcome.declinedBy : undefined;
   const reasonTyped = outcome.status === "rejected" && !!outcome.typedReason;
   const policy =
-    stale || declinedBy || heavy
+    replace || declinedBy || heavy
       ? {
           ...(prior ?? {}),
-          ...(stale ? { sensitivity: undefined } : {}),
+          ...(replace ? { sensitivity: findings } : {}),
           ...(declinedBy ? { declinedBy } : {}),
           ...(reasonTyped ? { reasonTyped } : {}),
           ...(heavy ? { heavy: true } : {}),

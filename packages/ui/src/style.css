@@ -1503,32 +1503,10 @@ body {
 }
 .act-flags {
   display: inline-flex;
-  gap: 4px;
+  align-items: center;
+  gap: 3px;
   flex: none;
 }
-.act-flag {
-  padding: 2px 5px;
-  border-radius: 4px;
-  font-size: 8.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-.act-flag.pii {
-  color: var(--danger);
-  background: color-mix(in oklab, var(--danger) 16%, transparent);
-}
-/* A sensitive literal is as serious as PII (a hardcoded secret), so it reads red like the
-   SQL highlight gives it in the card, the detail, and the audit trail's own SQL. */
-.act-flag.val {
-  color: var(--danger);
-  background: color-mix(in oklab, var(--danger) 16%, transparent);
-}
-.act-flag.client {
-  color: var(--client);
-  background: color-mix(in oklab, var(--client) 16%, transparent);
-}
-
 /* ---- Settings overlay ---- */
 .settings-card {
   max-width: min(96vw, 720px);
@@ -2560,14 +2538,6 @@ code.name {
   color: var(--faint);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-}
-.ix-top .act-flags {
-  display: inline-flex;
-  gap: 3px;
-}
-/* The chip's own padding on the line's 18px would make a flagged row taller than the rest. */
-.ix-top .act-flag {
-  line-height: 14px;
 }
 .ix-fact {
   grid-area: fact;

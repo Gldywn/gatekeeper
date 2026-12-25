@@ -1,7 +1,6 @@
 import { clockFormat, dayKey, dayLabel, escapeHtml, escapeName, shortSession } from "../html";
 import { alertTriangleIcon, chevronDown } from "../icons";
 import type { ActivityEntry } from "../types";
-import { entryFlags } from "./activity-export";
 import { auditItem, doneRowHtml, sessionHtml } from "./inbox";
 
 // The days of one feed, newest first: the current month's days stand on their own, and every
@@ -180,7 +179,6 @@ export function activityEntryHtml(
     selected,
     `<span class="act-time">${escapeHtml(clock.format(ts))}</span>`,
     databaseType,
-    entryFlags(e, databaseType),
     true,
   );
 }
