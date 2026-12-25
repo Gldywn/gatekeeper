@@ -46,7 +46,11 @@ export type Adapter = {
   state: "available" | "download" | "unavailable";
   // Null until calibrated. Such a model cannot judge a read, whatever cutoffs were saved.
   defaults: Scores | null;
-  connect: (key: string) => DecisionModel & { check?: (signal: AbortSignal) => Promise<boolean> };
+  invalidKey?: (response: Response) => boolean | Promise<boolean>;
+  connect: (
+    key: string,
+    request?: typeof fetch,
+  ) => DecisionModel & { check?: (signal: AbortSignal) => Promise<boolean> };
 };
 
 // Fits the largest reconciliation page tested, 1,000 rows of six fields.

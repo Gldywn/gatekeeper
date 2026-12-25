@@ -1,0 +1,18 @@
+{
+  "jev": {
+    "id": "jev-1.13.0",
+    "name": "TypeSafe Jev",
+    "provider": "TypeSafe",
+    "mark": "typesafe",
+    "keyPage": "https://console.typesafe.ai/keys",
+    "keyLabel": "Get a key in the TypeSafe console"
+  },
+  "gemini": {
+    "id": "gemini-decision-2",
+    "name": "Gemini Decision",
+    "provider": "Google",
+    "mark": "gem",
+    "keyPage": "https://aistudio.google.com/apikey",
+    "keyLabel": "Get a key in Google AI Studio"
+  }
+}

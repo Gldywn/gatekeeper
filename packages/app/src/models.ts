@@ -1,8 +1,10 @@
 import jev from "../../../landing/src/assets/typesafe-mark.svg?raw";
+import clouds from "../../service/src/cloud-models.json";
 import type { Adapter, Concern, Scores } from "../../service/src/decision";
 import { localModelName } from "../../shared/src/local-model";
 import { escapeName } from "../../ui/src/html";
 import {
+  arrowUpRight,
   botIcon,
   checkIcon,
   chevronRight,
@@ -19,6 +21,7 @@ import release from "../kev/release.json";
 import {
   addBack,
   type Back,
+  failure,
   foreword,
   heading,
   lateSpinner,
@@ -28,7 +31,7 @@ import {
 import { confirmChange } from "./profile";
 import { approved, evaluating } from "./swarm";
 
-export type Model = Omit<Adapter, "connect" | "defaults"> & {
+export type Model = Omit<Adapter, "connect" | "invalidKey" | "defaults"> & {
   defaults: Scores | null;
   received?: number;
   failed?: boolean;
@@ -190,17 +193,16 @@ export const columnSource = `<span class="source">${tableGrid}Columns</span>`;
 const cloudData =
   "Only the SQL structure with table and column names is sent. Rows and values are never sent.";
 const localData = "All data stays on this Mac.";
+const info = glyph("M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v5m0-9h.01");
+const privacy = (title: string, text: string) =>
+  `<p class="privacy">${info}<span><b>${title}</b>${text}</span></p>`;
 const mark = (icon: string, kind: string) =>
   `<span class="model-mark ${kind}" aria-hidden="true">${icon}</span>`;
+const description = (id: string) => Object.values(clouds).find((item) => item.id === id);
+const marks: Record<string, string> = { typesafe: jev, gem };
 function artwork(id: string) {
-  switch (id) {
-    case "jev-1.13.0":
-      return { icon: jev, kind: "typesafe" };
-    case "gemini-decision-2":
-      return { icon: gem, kind: "gem" };
-    default:
-      return { icon: cube, kind: "" };
-  }
+  const kind = description(id)?.mark ?? "";
+  return { icon: marks[kind] ?? cube, kind };
 }
 function modelMark(model: Model) {
   const { icon, kind } = artwork(model.id);
@@ -214,8 +216,8 @@ export function recipient(model: Model) {
 }
 export function disclosure(model: Model) {
   return model.location === "cloud"
-    ? `<b>${modelName(model)} is a cloud model.</b>${cloudData}`
-    : `<b>${modelName(model)} is a local model that runs on this Mac.</b>${localData}`;
+    ? privacy(`${modelName(model)} is a cloud model.`, cloudData)
+    : privacy(`${modelName(model)} is a local model that runs on this Mac.`, localData);
 }
 const inUseLabel = '<small class="current">In use</small>';
 export function library(catalog: Catalog) {
@@ -235,7 +237,13 @@ export function library(catalog: Catalog) {
         const label = `${modelMark(model)}<b>${modelName(model)}${recommendation}</b>`;
         if (model.state === "unavailable" && !model.failed && !model.checking)
           return `<div class="lined soon">${label}<small>${model.memory ? `Needs ${model.memory} GB of memory` : "Unavailable"}</small></div>`;
-        return `<button class="lined" data-open="${escapeName(model.id)}">${label}${savedFor(catalog, model)?.inUse ? inUseLabel : ""}${chevronRight}</button>`;
+        const saved = savedFor(catalog, model);
+        const state = saved?.inUse
+          ? inUseLabel
+          : model.credential && !saved?.hasKey
+            ? '<small class="needs">API key required</small>'
+            : "";
+        return `<button class="lined" data-open="${escapeName(model.id)}">${label}${state}${chevronRight}</button>`;
       })
       .join("");
   return `<section class="sheet flow library" aria-labelledby="heading">${heading("Settings")}
@@ -285,21 +293,31 @@ export function fields(catalog: Catalog, model: Model, edit?: Edit) {
   const scores = saved?.thresholds ?? model.defaults;
   const name = modelName(model);
   const local = model.location === "local";
-  const key = !local && (edit === "key" || !saved?.hasKey);
-  const missing =
-    key || model.state !== "available" || model.failed || model.checking || !model.defaults;
-  const editing = edit === "cutoffs";
+  const start = `<section class="sheet flow model" aria-labelledby="heading">${heading(name, { back: "Decision model", mark: modelMark(model) })}
+ <div class="flowbody"><div class="bunch setup-group">`;
   const buttons = `<button class="plain cancel">Cancel</button>`;
+  const useRow = (action = "") => `<div class="use-row">${disclosure(model)}${action}</div>`;
+  if (!local && (edit === "key" || !saved?.hasKey)) {
+    const source = description(model.id);
+    const link = source
+      ? `<button class="link get-key">${escapeName(source.keyLabel)}${arrowUpRight}</button>`
+      : "";
+    return `${start}<div class="key">
+ <div class="titles"><label for="model-key"><b>${saved?.hasKey ? "New API key" : "API key"}</b></label>${link}</div>
+ <div class="field"><input id="model-key" class="confirm-input" type="password" maxlength="4096" autocomplete="off" placeholder="Paste your API key" aria-describedby="key-error key-storage"></div>
+ <p role="alert" id="key-error"></p>${failure}
+ <div class="actions"><span class="set-note" id="key-storage">API keys are saved in macOS Keychain.</span>${saved?.hasKey ? buttons : ""}<span role="status"></span><button class="btn approve write test" hidden>Test and save key</button></div></div>
+ ${useRow()}</div></div></section>`;
+  }
+  const missing = model.state !== "available" || model.failed || model.checking || !model.defaults;
+  const editing = edit === "cutoffs";
   const use = saved?.inUse
     ? `<span class="using">${checkIcon}In use</span>`
     : `<button class="btn approve write use" ${missing || editing ? "disabled" : ""}>Use ${name}</button>`;
   const status = '<span role="status"></span>';
   const resource = local
     ? fileControl(model)
-    : key
-      ? `<div class="key"><label class="field"><b>${saved?.hasKey ? "New API key" : "API key"}</b><input class="confirm-input" type="password" maxlength="4096" autocomplete="off"></label>
- <div class="actions">${status}${buttons}<button class="btn approve write test" disabled>Test connection</button></div></div>`
-      : `<div class="resource"><div class="resource-name">${keyIcon}<div><b>API key</b><small>Saved in Keychain</small>${status}</div></div>
+    : `<div class="resource"><div class="resource-name">${keyIcon}<div><b>API key</b><small>Saved in Keychain</small>${status}</div></div>
  <div class="commands"><button class="plain test">Test connection</button><button class="link replace">Replace</button><button class="link destructive delete">Delete</button></div></div>`;
   const rows =
     scores &&
@@ -317,9 +335,8 @@ export function fields(catalog: Catalog, model: Model, edit?: Edit) {
     : missing
       ? ""
       : `<button class="plain edit">${pencilIcon}Edit</button>`;
-  return `<section class="sheet flow model" aria-labelledby="heading">${heading(name, { back: "Decision model", mark: modelMark(model) })}
- <div class="flowbody"><div class="bunch setup-group">${resource}
- <div class="use-row"><p class="privacy">${disclosure(model)}</p>${use}</div></div>
+  return `${start}${resource}
+ ${useRow(use)}</div>
  ${
    rows
      ? `<section class="cutoffs"><div class="titles"><b>Cutoffs</b>${change}</div>
@@ -327,20 +344,25 @@ export function fields(catalog: Catalog, model: Model, edit?: Edit) {
  ${editing ? `<div class="actions">${buttons}<button class="btn approve write save">Save cutoffs</button></div>` : ""}</div></section>`
      : ""
 }
- <div hidden role="alert" class="warning failure">Changes couldn’t be saved. Try again.</div></div></section>`;
+ ${failure}</div></section>`;
 }
 
 async function testConnection(args: object, current: () => boolean) {
   const { token } = (await invoke({ action: "testModel", ...args })) as { token: string };
   for (let i = 0; i < 50; i++) {
     await new Promise((resolve) => setTimeout(resolve, 150));
-    if (!current()) return false;
-    const { connected } = (await invoke({ action: "modelStatus", token })) as {
+    if (!current()) return;
+    const { connected, reason } = (await invoke({ action: "modelStatus", token })) as {
       connected: boolean | null;
+      reason?: string;
     };
-    if (connected !== null) return connected;
+    if (connected === true) return true;
+    if (connected !== null)
+      return connected === false && (reason === "refused" || reason === "unreachable")
+        ? reason
+        : "unknown";
   }
-  return false;
+  return "unknown";
 }
 export async function models(
   main: HTMLElement,
@@ -385,7 +407,7 @@ export async function models(
       preventScroll: !!model,
     });
   }
-  function detail(edit?: Edit): Promise<void> | undefined {
+  function detail(edit?: Edit, connected = false): Promise<void> | undefined {
     // A new edit replaces the pending choice, even while the catalog is being read again.
     if (edit) chosen = undefined;
     main.innerHTML = fields(catalog, model, edit);
@@ -393,8 +415,10 @@ export async function models(
     find(".back").onclick = overview;
     const saved = savedFor(catalog, model);
     const inUse = saved?.inUse ?? false;
+    const warning = inUse ? " Auto mode will turn off on all connections." : "";
     const args = { model: model.id, revision: saved?.revision };
     const error = find(".failure");
+    const secret = find<HTMLInputElement>('input[type="password"]');
     async function save(
       key?: string,
       activate = inUse,
@@ -402,7 +426,7 @@ export async function models(
     ) {
       main.inert = true;
       try {
-        catalog = (await invoke({
+        const next = (await invoke({
           action: "saveModel",
           ...args,
           policy: catalog.policy,
@@ -411,14 +435,108 @@ export async function models(
           thresholds,
         })) as Catalog;
         // A menu command can have replaced the page by now.
-        if (error.isConnected) detail();
-      } catch {
-        if (!error.isConnected) return;
-        (edit === "cutoffs" ? find(".cutoffs") : find(".setup-group")).after(error);
-        error.hidden = false;
-      } finally {
         main.inert = false;
+        if (!error.isConnected) return;
+        catalog = next;
+        detail(undefined, !!key);
+      } catch {
+        main.inert = false;
+        if (!error.isConnected) return;
+        if (secret) {
+          const retry = find(".test");
+          retry.textContent = "Save key";
+          retry.dataset.gesture = JSON.stringify({ action: "saveModel" });
+          retry.hidden = false;
+          find("[role=status]").replaceChildren();
+          retry.focus();
+        } else (edit === "cutoffs" ? find(".cutoffs") : find(".setup-group")).after(error);
+        error.hidden = false;
       }
+    }
+    if (find(".cancel")) find(".cancel").onclick = () => detail();
+    if (secret) {
+      const source = description(model.id);
+      if (source) {
+        const link = find(".get-key");
+        const request = { action: "openModelKeys", model: model.id };
+        link.dataset.gesture = JSON.stringify(request);
+        link.onclick = async (event) => {
+          if (event.detail > 1) return;
+          try {
+            await invoke(request);
+          } catch {
+            // Leave a selectable destination if the system has no browser.
+            if (link.isConnected) link.textContent = source.keyPage;
+          }
+        };
+      }
+      const test = find(".test");
+      const status = find("[role=status]");
+      const problem = find("#key-error");
+      let attempt = 0;
+      secret.oninput = () => {
+        ++attempt;
+        error.hidden = true;
+        status.replaceChildren();
+        problem.replaceChildren();
+        secret.removeAttribute("aria-invalid");
+        test.textContent = "Test and save key";
+        delete test.dataset.gesture;
+        test.onclick = check;
+        test.hidden = !secret.value.trim();
+      };
+      secret.onkeydown = (event) => {
+        if (event.key === "Enter" && !event.repeat && !event.isComposing && !test.hidden) {
+          event.preventDefault();
+          test.click();
+        }
+      };
+      const check = async () => {
+        const draft = secret.value;
+        const key = draft.trim();
+        if (!key || test.hidden || main.inert) return;
+        const token = ++attempt;
+        const current = () => secret.isConnected && attempt === token && secret.value === draft;
+        error.hidden = true;
+        problem.replaceChildren();
+        test.hidden = true;
+        secret.focus();
+        status.innerHTML = `${spinner}Checking…`;
+        const result = /^[!-~]{1,4096}$/.test(key)
+          ? await testConnection({ ...args, key }, current).catch(() => "unknown")
+          : "refused";
+        if (!current()) return;
+        if (result === true) {
+          // A failed Keychain write may retry only the exact draft that passed.
+          test.onclick = () => (current() ? save(key) : check());
+          if (!document.hasFocus()) {
+            window.addEventListener(
+              "focus",
+              () => {
+                if (current()) void save(key);
+              },
+              { once: true },
+            );
+            return;
+          }
+          return save(key);
+        }
+        status.replaceChildren();
+        if (result === "refused") {
+          secret.value = "";
+          secret.setAttribute("aria-invalid", "true");
+          secret.focus();
+          problem.textContent = "Please enter a valid API key.";
+        } else {
+          test.hidden = false;
+          problem.textContent =
+            result === "unreachable"
+              ? "Can’t connect. Check your internet connection and try again."
+              : "Connection failed. Try again.";
+        }
+      };
+      secret.focus();
+      return;
     }
     let use = () => save(undefined, true);
     let finish = (): Promise<void> | undefined => undefined;
@@ -436,7 +554,6 @@ export async function models(
           return;
         await use();
       };
-    const secret = find<HTMLInputElement>('input[type="password"]');
     if (model.location === "local") {
       const resource = find(".resource");
       const row = find(".resource small");
@@ -545,7 +662,7 @@ export async function models(
           if (
             await confirmChange(
               `Remove ${model.name}?`,
-              "This removes the model file from this Mac. Auto mode will turn off on all connections.",
+              `This removes the model file from this Mac.${warning}`,
               "Remove file",
             )
           )
@@ -556,60 +673,36 @@ export async function models(
     } else {
       const test = find(".test");
       const status = find("[role=status]");
-      let tested = false;
-      let attempt = 0;
-      if (secret) {
-        secret.oninput = () => {
-          ++attempt;
-          tested = false;
-          status.replaceChildren();
-          status.className = "";
-          test.textContent = "Test connection";
-          delete test.dataset.gesture;
-          test.disabled = !/^[!-~]+$/.test(secret.value);
-        };
-      } else {
-        find(".replace").onclick = () => detail("key");
-        find(".delete").onclick = async () => {
-          if (
-            await confirmChange(
-              "Delete the saved API key?",
-              `This removes the key for ${model.name} from Keychain. Auto mode will turn off on all connections.`,
-              "Delete key",
-            )
+      const result = (ok: boolean) => {
+        status.className = ok ? "passed" : "danger";
+        status.innerHTML = ok ? `${checkIcon}Connected` : `${rowIcons[2]}Connection failed`;
+      };
+      if (connected) result(true);
+      find(".replace").onclick = () => detail("key");
+      find(".delete").onclick = async () => {
+        if (
+          await confirmChange(
+            "Delete the saved API key?",
+            `This removes the key for ${model.name} from Keychain.${warning}`,
+            "Delete key",
           )
-            await save("", false);
-        };
-      }
+        )
+          await save("", false);
+      };
       test.onclick = async () => {
-        if (tested && secret) return save(secret.value);
         test.disabled = true;
-        const token = ++attempt;
-        const current = () => test.isConnected && attempt === token;
         status.replaceChildren();
         // A saved key has no status line until the answer. Beside its name, the mark moves nothing.
-        status.className = secret ? "busy" : "";
-        const line = secret ? status : find(".resource b");
+        status.className = "";
+        const line = find(".resource b");
         line.insertAdjacentHTML("beforeend", lateSpinner);
-        const connected = await testConnection({ ...args, key: secret?.value }, current).catch(
-          () => false,
-        );
-        if (!current()) return;
+        const ok = await testConnection(args, () => test.isConnected).catch(() => false);
+        if (!test.isConnected) return;
         line.querySelector(".late")?.remove();
         test.disabled = false;
-        status.className = connected ? "passed" : "danger";
-        status.innerHTML = connected ? `${checkIcon}Connected` : `${rowIcons[2]}Connection failed`;
-        if (connected && secret) {
-          tested = true;
-          test.textContent = "Save key";
-          // The second click of a double click on Test must not save.
-          test.dataset.gesture = JSON.stringify({ action: "saveModel" });
-        }
+        result(ok === true);
       };
     }
-    if (find(".cancel"))
-      find(".cancel").onclick = () =>
-        saved?.hasKey || model.location === "local" ? detail() : overview();
     if (!model.defaults) {
       find(".back").focus();
       return;
@@ -659,7 +752,7 @@ export async function models(
         if (
           await confirmChange(
             "Save cutoffs?",
-            "Changing a cutoff turns off Auto mode on all connections.",
+            inUse ? "Changing a cutoff turns off Auto mode on all connections." : "",
             "Save cutoffs",
           )
         )
@@ -671,7 +764,13 @@ export async function models(
       };
     } else if (find(".edit")) find(".edit").onclick = () => detail("cutoffs");
     update();
-    (secret ?? inputs[0] ?? find(".back")).focus();
+    const target = connected ? find(inUse ? ".replace" : ".use") : (inputs[0] ?? find(".back"));
+    if (connected)
+      target.onkeydown = (event) => {
+        // Holding Return through the save must not also choose the model.
+        if (event.key === "Enter" && event.repeat) event.preventDefault();
+      };
+    target.focus();
     return finish();
   }
   overview();

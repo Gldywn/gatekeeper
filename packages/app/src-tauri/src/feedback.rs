@@ -37,7 +37,7 @@ fn issue_url(issue: &Value) -> Result<Url, ()> {
 }
 
 #[cfg(not(feature = "proof"))]
-fn launch(url: Url) -> Result<(), ()> {
+pub(super) fn launch(url: Url) -> Result<(), ()> {
     unsafe extern "C" {
         fn open_issue(link: *const libc::c_char) -> bool;
     }
@@ -46,7 +46,7 @@ fn launch(url: Url) -> Result<(), ()> {
 }
 
 #[cfg(feature = "proof")]
-fn launch(_: Url) -> Result<(), ()> {
+pub(super) fn launch(_: Url) -> Result<(), ()> {
     Err(())
 }
 

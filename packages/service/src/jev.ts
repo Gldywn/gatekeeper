@@ -1,13 +1,14 @@
 import { z } from "zod";
 import { checks, completed, parse, probability, responseBody } from "./cloud.js";
+import clouds from "./cloud-models.json" with { type: "json" };
 import { type Adapter, type DecisionModel, type Input, InputOverflow } from "./decision.js";
 
 const endpoint = "https://api.typesafe.ai/v1/systemone";
-export const jevId = "jev-1.13.0";
+export const jevId = clouds.jev.id;
 export const jevAdapter = {
   id: jevId,
-  name: "TypeSafe Jev",
-  provider: "TypeSafe",
+  name: clouds.jev.name,
+  provider: clouds.jev.provider,
   location: "cloud",
   disclosure: "sql",
   credential: "apiKey",
@@ -22,6 +23,7 @@ export const jevAdapter = {
     secret_disclosure: 0.355,
     insufficient_context: 0.36,
   },
+  invalidKey: (response) => response.status === 401,
   connect: jev,
 } satisfies Adapter;
 

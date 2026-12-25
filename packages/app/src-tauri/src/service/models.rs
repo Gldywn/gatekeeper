@@ -622,13 +622,12 @@ impl Host {
             self.kev.stop();
         }
         self.profiles.save_registry(registry)?;
-        if !changed {
-            self.disarm_all();
-            return Ok(());
+        // A delegation covers one selection revision, independent of other saved models.
+        if changed {
+            self.armed.clear();
+            self.reviews.clear_model();
+            self.clear_evaluations(None);
         }
-        self.armed.clear();
-        self.reviews.clear_model();
-        self.clear_evaluations(None);
         Ok(())
     }
 
