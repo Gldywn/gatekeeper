@@ -90,9 +90,37 @@ pub enum Presented {
 pub struct Connection {
     #[serde(default)]
     pub(crate) pinned: bool,
+    // Only a form test can supply this. Never accept it in Fields or use it for login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_user: Option<String>,
     pub fields: Fields,
     pub password: String,
     pub ca: Option<Certificate>,
+}
+
+// Never compare a shortened or cleaned identity. Rust escapes non-printing characters
+// (including combining marks). Some printable Unicode characters still draw a blank.
+pub(crate) fn visible_user(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 63
+        && name.trim() == name
+        && name.chars().all(|c| {
+            c.is_ascii_graphic()
+                || c == ' '
+                || (c.escape_debug().count() == 1
+                    && !matches!(
+                        c,
+                        '\u{115f}'
+                            | '\u{1160}'
+                            | '\u{2800}'
+                            | '\u{3164}'
+                            | '\u{ffa0}'
+                            | '\u{fffc}'
+                            | '\u{16fe4}'
+                            | '\u{1d159}'
+                            | '\u{13430}'..='\u{13442}'
+                    ))
+        })
 }
 
 pub(crate) fn plain(text: &str) -> bool {

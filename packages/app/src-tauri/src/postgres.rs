@@ -39,13 +39,14 @@ pub fn probe_with_roots(published: &[[&str; 2]]) -> Result<(), ()> {
     let names = structure == "names";
     let form = structure == "certificate" || names;
     let proof = structure == "proof";
+    let test = form || proof || structure == "user";
     let step = if proof { Step::Proof } else { Step::Login };
     let mut client = match Client::open(&conn, 5000, false, step) {
         Ok(client) => client,
         Err(error) if structure.is_null() || structure == "opening" || structure == "health" => {
             return serde_json::to_writer(io::stdout(), &error.cause()).map_err(|_| ());
         }
-        Err(error) if form || proof => {
+        Err(error) if test => {
             let (cause, certificate) = match error.cause() {
                 cause @ Cause::Untrusted if form && (!names || conn.ca.is_none()) => {
                     trust::examine(&conn, names, cause, published)
@@ -83,9 +84,11 @@ pub fn probe_with_roots(published: &[[&str; 2]]) -> Result<(), ()> {
             };
             serde_json::json!({"readOnly":protected})
         }
-        serde_json::Value::String(ref mode) if mode == "opening" || form || proof => {
-            serde_json::Value::Bool(true)
-        }
+        _ if test => client.change_user().map_or(
+            serde_json::Value::Bool(true),
+            |user| serde_json::json!({"changeUser":user}),
+        ),
+        serde_json::Value::String(ref mode) if mode == "opening" => serde_json::Value::Bool(true),
         serde_json::Value::Object(_) if structure.get("catalog").is_some() => {
             structure::tables(&mut client, &structure["catalog"])?
         }

@@ -175,21 +175,21 @@ impl Probes {
 
     /// A test the person asked for in the connection form. Nothing else may read a certificate.
     #[cfg(target_os = "macos")]
-    pub fn check(&self, connection: Connection, check: Check) -> Result<(), Refusal> {
+    pub fn check(&self, connection: Connection, check: Check) -> Result<Option<String>, Refusal> {
         #[derive(Deserialize)]
         struct Answer {
             cause: Cause,
             certificate: Option<Box<Presented>>,
         }
-        let Some(mode) = check.mode() else {
-            return self.test(connection).map_err(Refusal::from);
-        };
         #[cfg(feature = "proof")]
         if !isolated_database(&connection) {
-            return self.test(connection).map_err(Refusal::from);
+            return self.test(connection).map(|()| None).map_err(Refusal::from);
         }
-        match self.probe(connection, json!(mode)) {
-            Ok(Value::Bool(true)) => Ok(()),
+        match self.probe(connection, json!(check.mode())) {
+            Ok(Value::Bool(true)) => Ok(None),
+            Ok(value) if value["changeUser"].is_string() => {
+                Ok(value["changeUser"].as_str().map(str::to_owned))
+            }
             Ok(value) => Err(serde_json::from_value::<Answer>(value).map_or(
                 Cause::Unknown.into(),
                 |answer| Refusal {

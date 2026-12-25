@@ -54,7 +54,7 @@ fn needs_gesture(body: &Value, protected: bool) -> bool {
             body["decision"].as_str(),
             Some("approve" | "confirm" | "run")
         ),
-        Some("save") => protected && body["readOnly"] == false,
+        Some("save") => !body["testId"].is_null() || (protected && body["readOnly"] == false),
         _ => false,
     }
 }
@@ -70,6 +70,9 @@ fn consume_gesture(body: &Value, pending: &mut Option<(Instant, Value)>) -> Resu
     } else {
         body.clone()
     };
+    if expected["action"] == "save" && !body["testId"].is_null() {
+        expected["testId"] = body["testId"].clone();
+    }
     if expected["action"] == "review" {
         expected.as_object_mut().ok_or(())?.remove("flags");
     }
@@ -490,6 +493,20 @@ fn gestures_cover_mode_changes_and_each_approval_step() {
         ));
     }
     assert!(!needs_gesture(&json!({"action":"disconnect"}), true));
+}
+
+#[test]
+fn a_test_result_needs_a_new_save_click_even_with_protection_on() {
+    use serde_json::json;
+    let save = json!({"action":"save","testId":"one","readOnly":true});
+    assert!(needs_gesture(&save, false));
+    for test in ["one", "two"] {
+        let click = json!({"action":"save","testId":test,"editId":null,"readOnly":true});
+        assert_eq!(
+            consume_gesture(&save, &mut Some((Instant::now(), click))).is_ok(),
+            test == "one"
+        );
+    }
 }
 
 #[test]

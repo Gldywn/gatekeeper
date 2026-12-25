@@ -115,9 +115,24 @@ fn run_child(change: bool, private: bool) -> Result<(), ()> {
                 .command("DECLARE gatekeeper_read CURSOR WITH HOLD FOR SELECT 1")
                 .map_err(|_| ())?;
             // A pooler mapping or a role default must not turn a change into another identity's.
-            if change && !client.runs_as(&job.connection.fields.user) {
-                serde_json::to_writer(io::stdout().lock(), &failure("connection", false, None))
-                    .map_err(|_| ())?;
+            let expected = job
+                .connection
+                .change_user
+                .as_deref()
+                .unwrap_or(&job.connection.fields.user);
+            let actual = change.then(|| client.change_user()).flatten();
+            if change && actual.as_deref() != Some(expected) {
+                let mut refused = failure("connection", false, None);
+                if private
+                    && let Some(user) = actual
+                    && crate::connection::visible_user(&user)
+                    && crate::connection::visible_user(expected)
+                {
+                    refused["userMismatch"] = json!(format!(
+                        "The database user “{user}” didn’t match “{expected}”."
+                    ));
+                }
+                serde_json::to_writer(io::stdout().lock(), &refused).map_err(|_| ())?;
                 io::stdout().write_all(b"\n").map_err(|_| ())?;
                 let _ = client.command("ROLLBACK");
                 return Ok(());
@@ -293,20 +308,26 @@ impl Rows {
 }
 
 impl Client {
-    /// The login the change runs as, checked against the saved User: no proxy mapping, no
-    /// role default switched it.
-    fn runs_as(&mut self, user: &str) -> bool {
-        let Ok(rows) = self.query("SELECT session_user, current_user", PGRES_TUPLES_OK) else {
-            return false;
-        };
+    /// A role default can leave two different identities. Neither alone describes that session.
+    pub(super) fn change_user(&mut self) -> Option<String> {
+        let rows = self
+            .query("SELECT session_user, current_user", PGRES_TUPLES_OK)
+            .ok()?;
         unsafe {
-            pq::PQntuples(rows.0) == 1
-                && pq::PQnfields(rows.0) == 2
-                && (0..2).all(|i| {
-                    pq::PQgetisnull(rows.0, 0, i) == 0
-                        && CStr::from_ptr(pq::PQgetvalue(rows.0, 0, i)).to_bytes()
-                            == user.as_bytes()
-                })
+            if pq::PQntuples(rows.0) != 1 || pq::PQnfields(rows.0) != 2 {
+                return None;
+            }
+            let name = |i| {
+                let len = pq::PQgetlength(rows.0, 0, i);
+                if !(1..=1024).contains(&len) {
+                    return None;
+                }
+                let bytes =
+                    std::slice::from_raw_parts(pq::PQgetvalue(rows.0, 0, i).cast(), len as usize);
+                std::str::from_utf8(bytes).ok()
+            };
+            let user = name(0)?;
+            (user == name(1)?).then(|| user.to_owned())
         }
     }
 

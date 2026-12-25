@@ -616,9 +616,14 @@ fn first_stop_owns_the_note_even_when_the_server_answers_later() {
 fn resolution(mut value: Value, stop: Option<String>) -> Result<(Value, Option<Value>), ()> {
     let dispatched = value["dispatched"] == true;
     let message = value["databaseMessage"].take();
+    let mismatch = value["userMismatch"].take();
     let outcome = capped(value)?;
     if !dispatched {
-        return Ok((outcome, None));
+        let note = mismatch
+            .as_str()
+            .filter(|_| stop.is_none())
+            .map(|note| json!({"note":note}));
+        return Ok((outcome, note));
     }
     let private = match (outcome["error"].as_str(), outcome["sqlstate"].as_str()) {
         (None | Some("execution_unknown"), _) => None,
@@ -696,6 +701,22 @@ fn stop_before_dispatch_needs_no_archive() {
     let (outcome, private) = resolution(failed, Some("the operator after 1s".into())).unwrap();
     assert_eq!(outcome, json!({"status":"failed","error":"Stop requested"}));
     assert_eq!(private, None);
+}
+
+#[test]
+fn only_a_private_note_can_name_the_user_before_dispatch() {
+    let note = "The database user “nova” didn’t match “lino”.";
+    let refused = json!({"ok":false,"kind":"connection","dispatched":false,"userMismatch":note});
+    let (outcome, private) = resolution(refused.clone(), None).unwrap();
+    assert_eq!(private, Some(json!({"note":note})));
+    assert_eq!(
+        outcome,
+        capped(crate::executor::failure("connection", false, None)).unwrap()
+    );
+    assert_eq!(
+        resolution(refused, Some("operator".into())).unwrap().1,
+        None
+    );
 }
 
 #[test]

@@ -60,9 +60,13 @@ const updated = (count: number) => [
 // Answers the setup as PostgreSQL would for the saved login, and ends the transaction on
 // COMMIT or ROLLBACK unless onCommit answers instead.
 function peer(
-  options: FakeOptions & { login?: string; onCommit?: (reply: Reply, seen: Seen) => void } = {},
+  options: FakeOptions & {
+    login?: string;
+    role?: string;
+    onCommit?: (reply: Reply, seen: Seen) => void;
+  } = {},
 ) {
-  const { login = "writer", onCommit, ...rest } = options;
+  const { login = "writer", role = login, onCommit, ...rest } = options;
   return startFake({
     onSimple(sql, reply, seen) {
       if (sql === identity)
@@ -71,7 +75,7 @@ function peer(
             ["session_user", 19],
             ["current_user", 19],
           ]),
-          backend.dataRow([login, login]),
+          backend.dataRow([login, role]),
           backend.commandComplete("SELECT 1"),
           backend.ready("T"),
         );
@@ -84,6 +88,102 @@ function peer(
 }
 
 describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native change", () => {
+  it.runIf(process.platform === "darwin")(
+    "checks the pooler's answer on each change and never on a read",
+    async () => {
+      const server = await peer({
+        login: "lino",
+        onStatement(sql, reply) {
+          reply.send(...(sql === "SELECT 1" ? rowsReply([["n", 23]], [["1"]]) : updated(1)));
+        },
+      });
+      const config = target(server.port);
+      const original = native(config);
+      try {
+        expect(await original.probe()).toBe(true);
+        expect(server.connections[0]?.simple).not.toContain(identity);
+        const { changeUser } = (await original.form("read")) as { changeUser: string };
+        expect(changeUser).toBe("lino");
+        expect(await original.form("chosen")).toEqual({ changeUser });
+        expect(await original.change(change())).toMatchObject({
+          kind: "connection",
+          dispatched: false,
+        });
+        expect(
+          await original.run({ ...change({ sql: "SELECT 1" }), access: "read" }),
+        ).toMatchObject({ ok: true });
+        expect(server.connections.at(-1)?.simple).not.toContain(identity);
+        const saved = native({ ...config, changeUser });
+        try {
+          for (const access of ["write", "destructive"] as const) {
+            expect(await saved.change(change({ access }))).toMatchObject({
+              ok: true,
+              affectedRows: 1,
+            });
+            const seen = server.connections.at(-1)!;
+            expect(seen.startup?.user).toBe("writer");
+            expect(seen.simple).toEqual([...setup(), "COMMIT"]);
+          }
+        } finally {
+          await saved.close();
+        }
+      } finally {
+        await original.close();
+        await server.close();
+      }
+    },
+  );
+
+  it.each([
+    ["nova", "nova"],
+    ["writer", "writer"],
+    ["writer", "lino"],
+    ["lino", "nova"],
+    ["lino\u0000more", "lino"],
+  ])(
+    "keeps statements unsent when %s and %s do not both match the saved name",
+    async (login, role) => {
+      const server = await peer({ login, role });
+      const saved = native({ ...target(server.port), changeUser: "lino" });
+      try {
+        for (const access of ["write", "destructive"] as const) {
+          for (const sql of [
+            "SELEKT 1",
+            access === "write" ? "UPDATE items SET price = 3" : "DELETE FROM items",
+          ]) {
+            const refusal = await saved.change(change({ access, sql }));
+            expect(refusal).toEqual({
+              ok: false,
+              kind: "connection",
+              dispatched: false,
+              message: "The connection failed.",
+            });
+            expect(server.connections.at(-1)?.parsed).toEqual([]);
+            expect(server.connections.at(-1)?.simple).toEqual([...setup(), "ROLLBACK"]);
+          }
+        }
+      } finally {
+        await saved.close();
+        await server.close();
+      }
+    },
+  );
+
+  it("keeps an exact typed login even when it could not be offered as a different user", async () => {
+    const user = " writer ";
+    const server = await peer({
+      login: user,
+      onStatement: (_sql, reply) => reply.send(...updated(1)),
+    });
+    const saved = native({ ...target(server.port), user });
+    try {
+      expect(await saved.change(change())).toMatchObject({ ok: true });
+    } finally {
+      await saved.close();
+      await server.close();
+    }
+  });
+
   it.each([300_000, 0])(
     "commits the unchanged statement as the saved login with a %i ms limit",
     async (timeoutMs) => {

@@ -33,7 +33,8 @@ child starts with its own argument, so a read child cannot open a writable trans
 
 The session keeps the read-only startup default and opens `BEGIN TRANSACTION READ WRITE`
 with the same timeouts and `WITH HOLD` cursor. Before dispatch, `session_user` and
-`current_user` must both be the saved login. The statement goes out once through the
+`current_user` must both match the user saved for changes, or the login when
+no other user was saved. The statement goes out once through the
 extended protocol. Rows past the caps are drained, not kept, so the statement completes
 and its total is known. Before it asks to commit, the child finalizes the receipt (fields,
 counts and cut) within the byte limit, measured as JSON the way the host measures it, and

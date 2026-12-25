@@ -2326,6 +2326,18 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       status: "failed",
       error: "The connection check failed or approval authority changed before execution.",
     };
+    // A user mismatch has a sealed explanation, even though no statement went out.
+    const mismatch = await card(update);
+    const armedWrite = await arm("write");
+    const reservation = await act({ ...mismatch, modeGeneration: armedWrite.generation });
+    const archive = randomBytes(96).toString("base64");
+    const failed = { ...reservation.bound, kind: "resolve", outcome: unsent, archive };
+    expect(await act({ ...failed, archive: "invalid" })).toBeNull();
+    expect(await act(failed)).toEqual({});
+    const requestId = mismatch.requestId;
+    expect(await send({ command: "archive", ...scopeOf(open), requestId })).toBe(archive);
+    expect((await call(client, read, { request_id: requestId })).terminal).toEqual(unsent);
+    expect(facts(requestId)).toEqual({ verdict: "write", access: null, armed_mode: null });
     for (const change of ["lower", "rearm", "protect"]) {
       const { generation: modeGeneration } = await arm("write");
       const approve = await card(update);

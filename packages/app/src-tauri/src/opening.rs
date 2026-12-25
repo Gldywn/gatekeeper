@@ -541,6 +541,7 @@ pub(crate) struct Attempt {
     pub state: Arc<Mutex<Progress>>,
     // What a refused server showed to a test in the form.
     pub certificate: Arc<Mutex<Option<Box<Presented>>>>,
+    pub change_user: Arc<Mutex<Option<String>>>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -552,7 +553,7 @@ impl Attempt {
         let driver = probes.clone();
         let mut attempt = Self::ask(root, setup, conn, check, move |route, check| match check {
             Some(check) => driver.check(route, check),
-            None => driver.test(route).map_err(Refusal::from),
+            None => driver.test(route).map(|()| None).map_err(Refusal::from),
         });
         attempt.probes = probes;
         attempt
@@ -563,17 +564,26 @@ impl Attempt {
         setup: Setup,
         conn: Connection,
         check: Option<Check>,
-        answer: impl FnOnce(Connection, Option<Check>) -> Result<(), Refusal> + Send + 'static,
+        answer: impl FnOnce(Connection, Option<Check>) -> Result<Option<String>, Refusal>
+        + Send
+        + 'static,
     ) -> Self {
         let certificate = Arc::new(Mutex::new(None));
         let shown = certificate.clone();
+        let change_user = Arc::new(Mutex::new(None));
+        let user = change_user.clone();
         let mut attempt = Self::spawn(root, setup, conn, check.is_some(), move |route| {
-            answer(route, check).map_err(|refusal| {
-                *shown.lock().unwrap_or_else(PoisonError::into_inner) = refusal.certificate;
-                refusal.cause
-            })
+            answer(route, check)
+                .map(|name| {
+                    *user.lock().unwrap_or_else(PoisonError::into_inner) = name;
+                })
+                .map_err(|refusal| {
+                    *shown.lock().unwrap_or_else(PoisonError::into_inner) = refusal.certificate;
+                    refusal.cause
+                })
         });
         attempt.certificate = certificate;
+        attempt.change_user = change_user;
         attempt
     }
 
@@ -626,6 +636,7 @@ impl Attempt {
             total,
             probes: Arc::default(),
             certificate: Arc::default(),
+            change_user: Arc::default(),
             state,
             worker: Some(worker),
         }

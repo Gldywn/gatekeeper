@@ -53,6 +53,7 @@ pub(crate) fn fixture() -> (PathBuf, Connection) {
     fs::write(root.join("fixture home/port"), port.to_string()).unwrap();
     let conn = Connection {
         pinned: false,
+        change_user: None,
         fields: Fields {
             name: "Billing".into(),
             host: "127.0.0.1".into(),

@@ -320,6 +320,7 @@ export function authority({
       forget.onclick = () => {
         file.value = "";
         select({ kind: "none" });
+        form.dispatchEvent(new Event("input"));
         if (!profile) choose.focus({ preventScroll: true });
       };
     const allow = form.querySelector<HTMLButtonElement>(".allow");

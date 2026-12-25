@@ -62,7 +62,7 @@ fn proven(store: &mut Profiles, click: &Value) -> Value {
     let proof = trial(store, click).unwrap();
     assert_eq!(proof.check, Check::Proof);
     assert_eq!(proof.connection.ca.as_ref().unwrap().pem, PEM);
-    let reply = store.settle(proof, Ok(()));
+    let reply = store.settle(proof, Ok(None));
     assert_eq!(reply["connected"], true);
     assert_eq!(reply["trusted"]["signer"]["name"], "Example Cloud Root CA");
     assert!(!reply.to_string().contains(PEM));
@@ -137,7 +137,7 @@ fn the_chosen_name_and_its_button_must_agree_and_expire_together() {
     assert!(trial(&mut store, &click).is_err());
     assert!(trial(&mut store, &pick(&test, &offer, 1)).is_err());
     let _next = trial(&mut store, &test).unwrap();
-    assert_eq!(store.settle(proof, Ok(()))["connected"], false);
+    assert_eq!(store.settle(proof, Ok(None))["connected"], false);
 }
 
 #[test]
@@ -158,7 +158,7 @@ fn a_proposed_name_does_not_change_the_draft_or_the_file_until_proven() {
             proof.connection.ca.as_ref().unwrap().pem,
             if both { PEM } else { "file" }
         );
-        let reply = store.settle(proof, Ok(()));
+        let reply = store.settle(proof, Ok(None));
         assert_eq!(reply["serverName"], SERVERS[1]);
         assert_eq!(reply["trusted"].is_object(), both);
         assert!(!Profiles::open(&dir, id).unwrap().has_connections());
@@ -180,7 +180,7 @@ fn a_proposed_name_does_not_change_the_draft_or_the_file_until_proven() {
             let offer = name_offer(&mut store, &edit, false);
             let proof = trial(&mut store, &pick(&edit, &offer, 1)).unwrap();
             assert_eq!(proof.connection.ca.as_ref().unwrap().pem, "file");
-            edit["fields"]["serverName"] = store.settle(proof, Ok(()))["serverName"].clone();
+            edit["fields"]["serverName"] = store.settle(proof, Ok(None))["serverName"].clone();
             edit["action"] = json!("save");
             let saved = done(&mut store, &edit).unwrap();
             assert_eq!(saved["profiles"][0]["caName"], "example.pem");
@@ -209,7 +209,7 @@ fn proving_a_name_under_default_roots_does_not_restore_a_previous_signer() {
         let offer = name_offer(&mut store, &test, false);
         let proof = trial(&mut store, &pick(&test, &offer, 1)).unwrap();
         assert!(proof.connection.ca.is_none());
-        let reply = store.settle(proof, Ok(()));
+        let reply = store.settle(proof, Ok(None));
         test["action"] = json!("save");
         test["fields"]["serverName"] = reply["serverName"].clone();
         if saved {
@@ -284,7 +284,7 @@ fn a_proven_authority_reaches_the_profile_only_through_save() {
     let again = trial(&mut store, &save).unwrap();
     assert_eq!(again.check, Check::Read);
     assert_eq!(again.connection.ca.as_ref().unwrap().pem, PEM);
-    assert_eq!(store.settle(again, Ok(())), json!({"connected":true}));
+    assert_eq!(store.settle(again, Ok(None)), json!({"connected":true}));
 
     save["action"] = json!("save");
     let saved = done(&mut store, &save).unwrap();
@@ -378,7 +378,12 @@ fn changed_commands_need_another_test() {
 fn a_late_answer_offers_and_keeps_nothing() {
     let (mut store, ..) = store();
     let body = draft("test");
+    let late = trial(&mut store, &body).unwrap();
     let first = trial(&mut store, &body).unwrap();
+    assert_eq!(
+        store.settle(late, Ok(Some("lino".into()))),
+        json!({"connected":true})
+    );
     let second = trial(&mut store, &body).unwrap();
     assert!(
         store
@@ -398,7 +403,7 @@ fn a_late_answer_offers_and_keeps_nothing() {
     // The form closed while the server was answering.
     store.forget_trials();
     assert_eq!(
-        store.settle(proof, Ok(())),
+        store.settle(proof, Ok(None)),
         json!({"connected":false,"cause":"unproven","local":false})
     );
 }
@@ -540,9 +545,9 @@ fn an_empty_password_never_counts_for_a_proof() {
 
 #[test]
 fn each_test_asks_the_child_for_its_own_work_only() {
-    assert_eq!(Check::Chosen.mode(), None);
-    assert_eq!(Check::Read.mode(), Some("certificate"));
-    assert_eq!(Check::Proof.mode(), Some("proof"));
+    assert_eq!(Check::Chosen.mode(), "user");
+    assert_eq!(Check::Read.mode(), "certificate");
+    assert_eq!(Check::Proof.mode(), "proof");
 }
 
 #[test]

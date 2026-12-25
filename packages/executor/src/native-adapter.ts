@@ -38,7 +38,7 @@ const refused: RunOutcome = {
 export type ChangeRequest = Omit<RunRequest, "access"> & { access: "write" | "destructive" };
 
 export function native(
-  config: ExecutorConfig,
+  config: ExecutorConfig & { changeUser?: string },
   lease?: number,
   shortCommit = false,
   temporary = process.env.TMPDIR,
@@ -85,6 +85,7 @@ export function native(
   const { host, port, user, database, tls, password } = config;
   const connection = {
     fields: { name: "", host, port, user, database, tls: tls.mode },
+    change_user: config.changeUser,
     password,
     ca: tls.mode === "verify-full" && tls.ca ? { name: "ca.pem", pem: tls.ca } : null,
   };

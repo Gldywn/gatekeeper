@@ -203,6 +203,12 @@ pending. Only then show the green arrow, which opens General.
   test by the fields that can fix it. Only a refused login replaces Password
   with the alert. Keep User editable. Offer an explicit retry without TLS only
   for a local host with no TLS support. Never downgrade automatically.
+- When a test finds a different user for changes, show “Changes will run as
+  `lino`.” beside Connected, even with Read-only connection on. Keep the
+  check mark on Connected and the full name in plain text above Save.
+  Save is the only confirmation. When the names match, add nothing.
+  On a refused change, compare the two names only in the private Message
+  when both can be shown in full.
 - Show a rejected connection field’s error directly below its row. Focus the
   field and link the message with `aria-describedby`. Keep both in view.
   Never repeat a password, certificate or connection URL in an error.

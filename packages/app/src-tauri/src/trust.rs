@@ -38,13 +38,12 @@ pub enum Check {
 }
 
 impl Check {
-    /// The word that asks the child for more than a connection. A chosen file asks for nothing.
-    pub(crate) fn mode(self) -> Option<&'static str> {
+    pub(crate) fn mode(self) -> &'static str {
         match self {
-            Self::Chosen => None,
-            Self::Read => Some("certificate"),
-            Self::Names => Some("names"),
-            Self::Proof => Some("proof"),
+            Self::Chosen => "user",
+            Self::Read => "certificate",
+            Self::Names => "names",
+            Self::Proof => "proof",
         }
     }
 }
@@ -89,6 +88,7 @@ struct Kept {
 #[derive(Default)]
 pub(crate) struct Trust {
     running: Option<Uuid>,
+    verified: Option<(Uuid, Tested)>,
     offer: Option<Offer>,
     kept: Option<Kept>,
 }
@@ -120,6 +120,25 @@ impl Candidate {
 }
 
 impl Trust {
+    pub fn change_user(
+        &self,
+        id: Uuid,
+        profile: Option<Uuid>,
+        connection: &Connection,
+        setup: &Option<Setup>,
+    ) -> Result<Option<String>, ()> {
+        let (key, tested) = self.verified.as_ref().ok_or(())?;
+        if *key != id
+            || tested.profile != profile
+            || tested.setup != *setup
+            || !tested.connection.same_destination(connection)
+            || tested.connection.password != connection.password
+        {
+            return Err(());
+        }
+        Ok(tested.connection.change_user.clone())
+    }
+
     /// The authority of a draft, with its description when a person trusted it.
     pub fn authority(
         &self,
@@ -257,6 +276,7 @@ impl Trust {
     ) -> Trial {
         let id = Uuid::new_v4();
         self.running = Some(id);
+        self.verified = None;
         Trial {
             id,
             check,
@@ -267,15 +287,15 @@ impl Trust {
     }
 
     /// Turns the outcome into the form's answer. A late one can no longer offer or keep anything.
-    pub fn settle(&mut self, trial: Trial, outcome: Result<(), Refusal>) -> Value {
+    pub fn settle(&mut self, trial: Trial, outcome: Result<Option<String>, Refusal>) -> Value {
         let current = self.running == Some(trial.id);
         if current {
             self.running = None;
         }
         if !current {
             return match outcome {
-                Ok(()) if trial.check != Check::Proof => json!({"connected":true}),
-                Ok(()) => failed(Cause::Unproven, &trial.connection),
+                Ok(_) if trial.check != Check::Proof => json!({"connected":true}),
+                Ok(_) => failed(Cause::Unproven, &trial.connection),
                 Err(refusal) => failed(refusal.cause, &trial.connection),
             };
         }
@@ -297,6 +317,19 @@ impl Trust {
                 });
             } else if trial.check == Check::Proof {
                 self.kept = None;
+            }
+            if let Ok(Some(user)) = outcome
+                && (user == trial.connection.fields.user || crate::connection::visible_user(&user))
+            {
+                let mut tested = trial.tested;
+                // A proof may have changed both the server name and the CA.
+                tested.connection = trial.connection;
+                if user != tested.connection.fields.user {
+                    reply["changeUser"] = json!(user);
+                    tested.connection.change_user = Some(user);
+                }
+                reply["testId"] = json!(trial.id);
+                self.verified = Some((trial.id, tested));
             }
             return reply;
         };

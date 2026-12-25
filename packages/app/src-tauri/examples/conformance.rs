@@ -49,7 +49,8 @@ fn main() -> Result<(), ()> {
                     respond(
                         id,
                         match probes.check(connection, check) {
-                            Ok(()) => json!(true),
+                            Ok(Some(user)) => json!({"changeUser":user}),
+                            Ok(None) => json!(true),
                             Err(e) => json!({"cause":e.cause,"certificate":e.certificate}),
                         },
                     );
