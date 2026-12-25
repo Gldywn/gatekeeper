@@ -170,7 +170,7 @@ async function checkTools(client: Client) {
   // The plugin route's skill sends no target. Validation refuses it before the queue.
   const legacy = await client.callTool({ name: propose, arguments: { sql: "SELECT 1" } });
   expect(legacy.isError).toBe(true);
-  expect(legacy.content).toEqual([{ type: "text", text: expect.stringContaining('"target"') }]);
+  expect(legacy.content).toEqual([{ type: "text", text: expect.stringContaining("at target") }]);
   for (const name of ["claim", "decide", "review", "run_query"]) {
     const result = await client.callTool({ name, arguments: {} });
     expect(result.isError).toBe(true);
@@ -620,7 +620,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     });
   });
 
-  async function labeled(dir = root(), profiles = [billing]) {
+  async function labeled(dir = root(), profiles: Profile[] = [billing]) {
     const app = await start(dir, profiles);
     const { secret, registrationId } = app.accesses.register();
     const { client } = await connect(app, secret);
@@ -831,6 +831,42 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await app.send({ command: "setProfiles", profiles: [warehouse] })).toEqual({});
     expect(await app.send({ command: "setProfiles", profiles: [billing, warehouse] })).toEqual({});
     expect(await memory()).toEqual([]);
+  });
+
+  it("accepts the largest valid calls and refuses a longer one", async () => {
+    const app = await labeled(root(), [{ ...billing, schemaAccess: true }]);
+    const target = billing.name;
+    await call(app.client, propose, proposal);
+    await app.answer("allow");
+    const change = { schema: "public", table: "contacts", property: "personal_data", value: true };
+    const changes = Array.from({ length: 50 }, (_, i) => ({ ...change, column: `column_${i}` }));
+    const batch = { target, reason: "Mark the contacts", changes };
+    expect(await call(app.client, "propose_permissions", batch)).toEqual({ ok: true });
+
+    const tables = Array.from({ length: 100 }, (_, i) => `table_${i}`);
+    const schema = call(app.client, "get_schema", { target, tables });
+    await vi.waitFor(() =>
+      expect(app.ctx.db.prepare("SELECT count(*) FROM metadata").pluck().get()).toBe(1),
+    );
+    const { structure: _, ...collection } = await app.send({ command: "collect" });
+    const result = {
+      databaseName: "ledger",
+      schema: "public",
+      capturedAt: app.ctx.now(),
+      complete: true,
+      tables: tables.map((name) => ({ name, schema: "public", columns: [] })),
+    };
+    expect(await app.send({ ...collection, command: "collected", result })).toEqual({});
+    expect(await schema).toMatchObject({ matched: 100 });
+
+    const long = await app.client.callTool({
+      name: "get_schema",
+      arguments: { target, tables: Array(1000).fill("contacts") },
+    });
+    expect(long.isError).toBe(true);
+    expect(long.content).toEqual([
+      { type: "text", text: expect.stringContaining("more than the maximum of 1000 elements") },
+    ]);
   });
 
   it("only lets the owner apply the reviewed batch on its granted destination", async () => {
