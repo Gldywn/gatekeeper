@@ -252,9 +252,12 @@ the installer. A stolen release key alone cannot ship code. Checks require a tea
 in the running app's signature, even in development. Proof builds and copies on read-only
 volumes never check.
 
-The driver checks its signed parent and uses a fresh connection. It applies the connection’s
-auto-stop setting and sends one statement through the extended query
-protocol. A read runs in a read-only transaction and rolls back. A
+The driver checks its signed parent and uses a fresh connection. It sends
+one statement through the extended query protocol. Auto-stop applies to
+reads and changes. Only the person's approval can waive it for one request.
+That choice requires its own click and the same confirmation as an ordinary
+approval. Auto mode always uses the connection setting. A shorter database
+limit still applies. A read runs in a read-only transaction and rolls back. A
 bound change uses a read-write transaction. The parent decides whether to
 commit before reporting success. Stop is unavailable during commit. Lost
 confirmation leaves the outcome unknown. Check the database before trying

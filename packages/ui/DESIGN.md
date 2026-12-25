@@ -241,6 +241,11 @@ free of layout containment so fixed elements can reach the window edges.
 ### Pending and running requests
 
 Read from the session to intent, tables, findings, SQL and decision.
+When the connection has a time limit, keep Approve in place and add
+the arrow used for Reject. Both menu choices follow the same checks.
+Show Auto-stop off in place of the countdown for an unlimited run.
+Only an explicit exception gets the note in Audit Trail.
+
 Center risk on the first intent line. Keep the decision bar aligned with the SQL
 and reachable at the foot of the pane. Scroll through the statement before any
 approval. Keep the SQL corner brackets and the operation tones. Writes and

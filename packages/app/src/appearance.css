@@ -1751,7 +1751,7 @@ code.name strong {
 .mac #queue .dbar .btn {
   border-radius: 8px;
 }
-.mac #queue .dbar button.approve {
+.mac #queue .dbar button:is(.approve, .approve-more) {
   background: var(--golden);
   color: #281c0b;
   box-shadow: var(--button);

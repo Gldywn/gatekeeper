@@ -784,9 +784,11 @@ async function proveRead(mode: unknown) {
       await wait(".approve.write:disabled");
       await choose("write");
       await click("dialog[open] [value=yes][data-gesture]:enabled");
-      await click(".approve.write:enabled");
+      await click(".approve-more.write:enabled");
+      await click(".approval-menu[open] button:last-child[data-gesture]");
       check = "receipt";
       await wait(resultCell);
+      await checkText("#detail .dt-sub.parts span", "Approved by you without auto-stop");
       await invoke("captureSample", "receipt");
       check = "hold";
       await selectModel();

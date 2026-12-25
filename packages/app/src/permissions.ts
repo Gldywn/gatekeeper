@@ -163,9 +163,11 @@ export function flyout(
   anchor.setAttribute("aria-expanded", "false");
   function position() {
     const box = anchor.getBoundingClientRect();
-    const reject = anchor.matches(".reject-more");
-    const below = reject ? innerHeight - box.bottom > 110 : box.top < 245;
-    const left = reject
+    const split = anchor.matches(".reject-more, .approve-more");
+    const below = split
+      ? (!anchor.matches(".approve-more") || innerWidth > 600) && innerHeight - box.bottom > 110
+      : box.top < 245;
+    const left = split
       ? anchor.previousElementSibling!.getBoundingClientRect().left
       : box.right - 282;
     panel.style.left = `${Math.max(8, Math.min(innerWidth - 296, left))}px`;

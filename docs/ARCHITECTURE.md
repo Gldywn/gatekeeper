@@ -50,12 +50,19 @@ sessions until Disconnect, a destination change, route loss or shutdown.
 Pending requests keep their own deadlines. A failed opening settles only
 unsent work. Retry opens the connection without repeating any request.
 
+Only the first profile keeps a setup step. It starts at Time limit so
+closing Permissions counts as accepting the defaults. Saving the limit
+also advances the step. Done clears it.
+
 Rust claims work
 and maintains leases for every ready profile, even outside the selected view.
 The focused local view sends a review reference and a decision. A separate
 WebKit content world reports the click. Rust consumes it once for the exact
 action. For unparsed SQL, Approve issues a single-use review token and Run
-statement consumes it. A mode change invalidates pending change and unknown
+statement consumes it. Both clicks must agree on `withoutAutoStop`.
+Only a manual approval can carry this choice. Rust sets the job and
+the running card to the same effective limit. The service records the
+exception on that attempt and clears it on withdrawal. A mode change invalidates pending change and unknown
 references. The mode stays armed after an approval. The service
 classifies the original SQL again and reserves it only on a live grant. Until
 a connection is armed in Write or Destructive it reserves only reads and

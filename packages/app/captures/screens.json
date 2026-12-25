@@ -259,6 +259,60 @@
   "main-write": ["view=pending&changes=1&mode=write", "see [data-approve]"],
   "held-view": ["story=review&queue=4", "click .ix-row.pend:nth-child(3)", "see .cs-auto.fn"],
   "held-table": ["story=review&queue=4", "click .ix-row.pend:nth-child(5)", "see .cs-auto.fn"],
+  "timed-approval": ["view=pending&queue=1&autoStopMinutes=5", "see .approve-more"],
+  "approval-menu": [
+    "view=pending&queue=1&autoStopMinutes=5&story=count",
+    "click .approve-more",
+    "see .approval-menu[open]"
+  ],
+  "approval-write": [
+    "view=pending&queue=1&autoStopMinutes=5&changes=1&mode=write",
+    "click .approve-more",
+    "see .approval-menu[open]"
+  ],
+  "approval-destructive": [
+    "view=pending&queue=1&autoStopMinutes=5&changes=delete&mode=destructive",
+    "click .approve-more",
+    "see .approval-menu[open]"
+  ],
+  "confirm-no-limit": [
+    "view=pending&queue=1&autoStopMinutes=5&changes=unknown&mode=write",
+    "click .approve-more",
+    "see .approval-menu[open]",
+    "click .approval-menu button:last-child",
+    "see .proposal-modal .privacy"
+  ],
+  "timed-run": [
+    "view=pending&queue=1&autoStopMinutes=5&story=count&delay=15000",
+    "click .approve-more",
+    "see .approval-menu[open]",
+    "click .approval-menu button:first-child",
+    "see .autostop-clock"
+  ],
+  "untimed-run": [
+    "view=pending&queue=1&autoStopMinutes=5&story=count&delay=15000",
+    "click .approve-more",
+    "see .approval-menu[open]",
+    "click .approval-menu button:last-child",
+    "see .running .autostop"
+  ],
+  "untimed-result": [
+    "view=pending&queue=1&autoStopMinutes=5&story=count&delay=200",
+    "click .approve-more",
+    "see .approval-menu[open]",
+    "click .approval-menu button:last-child",
+    "see .dt-sub"
+  ],
+  "untimed-connection": ["view=pending&running=12&autoStopMinutes=0", "see .running .autostop"],
+  "approval-blocked": [
+    "view=pending&queue=1&autoStopMinutes=5&changes=delete",
+    "see .approve-more:disabled"
+  ],
+  "timed-automatic": [
+    "auto=1&judging=1&wait=60000&queue=1&autoStopMinutes=5&finding=clear",
+    "see .approve-more[data-owned]:disabled"
+  ],
+  "conn-settings-limit": ["autoStopMinutes=5", "click .bar .gear", "see .settings-card"],
   "main-running": ["view=pending&running=12&autoStopMinutes=5", "see [data-stop]"],
   "main-result": ["view=recent", "see .res-zoom"],
   "result-export": [

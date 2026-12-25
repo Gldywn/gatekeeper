@@ -23,6 +23,8 @@ Select a connection name to check its status. Each starts in **Read**. Arm **Wri
 
 Turn on **Schema access** to let an authorized agent inspect tables, columns, and keys without proposing SQL. In **Permissions**, mark a table or column as **Personal data** or **Client data**, or turn on **Always ask**. Review suggestions from your agent in **Pending changes**.
 
+New connections start with a five-minute limit for reads and changes. Set **Auto-stop long queries** to **Never** to leave timing to the database. For one long query, open the arrow beside **Approve** and choose the option ending in **without auto-stop**.
+
 To delegate eligible reads, select a model under **Settings > Decision model**, then turn on **Auto mode** for the connection. The selected model checks reads across connections even when Auto mode is off. Review [what the model sees](APP-READS.md#auto-mode) before choosing one.
 
 #### If the agent cannot connect

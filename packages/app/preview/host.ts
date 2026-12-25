@@ -124,6 +124,7 @@ function page(id: string, before?: { decidedAt: number; id: string }) {
   return { page: all.slice(start, start + PAGE), more: start + PAGE < all.length };
 }
 
+const withoutAutoStop = new Set<string>();
 function settle(body: Body) {
   const { reference, decision } = body;
   const reason = body.reason as string | undefined;
@@ -150,7 +151,12 @@ function settle(body: Body) {
       sql: row.sql,
       intent: row.intent ?? null,
       state,
-      approval: row.startedAt ? { source: row.automatic ? "automatic" : "human" } : undefined,
+      approval: row.startedAt
+        ? {
+            source: row.automatic ? "automatic" : "human",
+            ...(withoutAutoStop.delete(row.reference) && { withoutAutoStop: true }),
+          }
+        : undefined,
       reason: reason ?? null,
       error: state === "failed" ? "Stop requested" : null,
       rowCount: rows?.rowCount ?? null,
@@ -185,6 +191,10 @@ function settle(body: Body) {
   row.judging = undefined;
   row.limitMs =
     (directory.find((p) => p.profileId === row.profileId)?.settings.autoStopMinutes ?? 0) * MIN;
+  if (row.limitMs && body.withoutAutoStop === true && !row.automatic) {
+    row.limitMs = 0;
+    withoutAutoStop.add(row.reference);
+  }
   setTimeout(() => {
     if (pending.includes(row)) record("approved");
   }, scenario.delay);
