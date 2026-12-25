@@ -203,6 +203,11 @@ pending. Only then show the green arrow, which opens General.
   test by the fields that can fix it. Only a refused login replaces Password
   with the alert. Keep User editable. Offer an explicit retry without TLS only
   for a local host with no TLS support. Never downgrade automatically.
+- List TLS modes in order, verify-full, require, disable. Only a person can
+  select require. Keep the lock and use a set-note for the missing identity
+  check. Show CA certificate, Server name and Check and trust only in verify-full.
+  Mention require in a missing CA message only with Default roots and a matching
+  name. Leave the choice in TLS mode.
 - Show a rejected connection field’s error directly below its row. Focus the
   field and link the message with `aria-describedby`. Keep both in view.
   Never repeat a password, certificate or connection URL in an error.

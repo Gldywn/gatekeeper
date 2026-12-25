@@ -82,6 +82,7 @@ export const scenario = {
   cause: params.get("cause"),
   invalid: params.get("invalid"),
   tlsOff: params.has("tlsOff"),
+  requireTls: params.has("requireTls"),
   // What a refused server shows to a test in the form: offer, blank (no password typed), long, self, missing, unproven or
   // change. With profiles, the test runs on the first saved connection.
   trust: params.get("trust"),
@@ -252,7 +253,7 @@ export function profiles(): Profile[] {
     port: 5432,
     database: c.database,
     user: "gatekeeper_test",
-    tls: "verify-full",
+    tls: scenario.requireTls ? "require" : "verify-full",
     settings: {
       color: scenario.peers ? "Honey" : c.color,
       schemaAccess: i === 0 && !!scenario.sharing,
@@ -263,7 +264,7 @@ export function profiles(): Profile[] {
     destinationRevision: `rev-${i + 1}`,
     editId: `edit-${i + 1}-0`,
     readOnly: scenario.lock === "profile",
-    hasPassword: true,
+    hasPassword: !scenario.requireTls,
     ...(!i && scenario.trust === "name-default"
       ? { host: "localhost", serverName: "db.example.com" }
       : {}),
