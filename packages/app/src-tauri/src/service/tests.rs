@@ -1280,6 +1280,8 @@ fn a_cloud_review_starts_at_its_own_claim() {
     host.model_command(&json!({"action":"saveModel","activate":true,
         "model":catalog["available"][0]["id"],"key":Uuid::new_v4(),"policy":catalog["policy"]}))
         .unwrap();
+    // A renewal brings verdicts too, so none may fall due before each check has been seen.
+    host.maintain().unwrap();
     host.service.as_mut().unwrap().calls.clear();
     // Each connection has its own check, and a change to one ends only that one.
     let ids: Vec<_> = host.profiles.targets().as_array().unwrap().to_vec();
