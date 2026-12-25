@@ -120,12 +120,26 @@ export function concernText(
   return `${source}<span class="finding concerns">${concernLines(concerns)}</span>`;
 }
 
-export type Hold = { kind: "custom" | "function" | "view"; name: string | null };
+export type Hold = {
+  kind: "custom" | "function" | "view" | "foreign" | "relation";
+  name: string | null;
+};
+const heldNouns = {
+  custom: "custom function",
+  function: "function",
+  view: "view",
+  foreign: "foreign table",
+  relation: "table",
+};
 export function holdFinding({ kind, name }: Hold) {
-  const source = kind === "view" ? `${tableGrid}Views` : `${functionIcon}Functions`;
-  const what = kind === "view" ? "view" : kind === "custom" ? "custom function" : "function";
+  const source =
+    kind === "custom" || kind === "function"
+      ? `${functionIcon}Functions`
+      : `${tableGrid}${kind === "view" ? "Views" : "Tables"}`;
+  const what = heldNouns[kind];
+  // The driver does not say what a "relation" is, only that it is not data stored here.
   const target = name
-    ? `the ${what} <span class="punctuated">${reviewName(name)},</span>`
+    ? `${kind === "relation" ? "" : `the ${what} `}<span class="punctuated">${reviewName(name)},</span>`
     : `a ${what} in this query,`;
   return `<div class="cs-auto fn"><span class="source">${source}</span><span class="finding">Can’t check ${target} so this read needs your review.</span></div>`;
 }

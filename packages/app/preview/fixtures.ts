@@ -511,6 +511,13 @@ export function reviews(list: Profile[]): Review[] {
         hold: { kind: "custom", name: "public.order_total" },
         decision: { ...model, concerns: [] },
       });
+    if (rows[3])
+      Object.assign(rows[3], {
+        intent: "Add up the 2019 orders",
+        sql: "SELECT sum(total) FROM public.orders WHERE year = 2019",
+        hold: { kind: "foreign", name: "archive.orders_2019" },
+        decision: { ...model, concerns: [] },
+      });
   }
   if (scenario.running && rows[0]) {
     rows[0].startedAt = NOW - (scenario.running > 1 ? scenario.running * 1000 : 4_000);

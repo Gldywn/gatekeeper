@@ -50,11 +50,16 @@
   LIMIT 32769
 )
 SELECT json_build_object(
-  -- Auto mode cannot see what a view's definition runs, and nested views sit behind a named
-  -- one. A materialized view is stored data.
-  'view', coalesce((SELECT to_json(format('%I.%I', n.nspname, c.relname))
-    FROM sources s JOIN pg_class c ON c.oid=s.oid JOIN pg_namespace n ON n.oid=c.relnamespace
-    WHERE c.relkind='v' ORDER BY s.source_id LIMIT 1), 'false'::json),
+  -- Auto mode reads only data stored in this database: an ordinary or partitioned table, a
+  -- materialized view, or a sequence, whose one row is stored here and runs nothing when read.
+  -- Any other kind waits, one PostgreSQL adds later included. The partitions and children of
+  -- what the read names count, even under ONLY, which the plan does not carry. Ancestors do
+  -- not: the read never scans them.
+  'outside', coalesce((SELECT json_build_object('name', format('%I.%I', n.nspname, c.relname),
+      'kind', CASE c.relkind WHEN 'v' THEN 'view' WHEN 'f' THEN 'foreign' END)
+    FROM touched t JOIN pg_class c ON c.oid=t.oid JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE t.origin IS NOT NULL AND t.direction>=0 AND c.relkind NOT IN ('r','p','m','S')
+    ORDER BY t.origin,t.direction,t.oid LIMIT 1), 'false'::json),
   'unresolved', EXISTS (SELECT FROM sources WHERE oid IS NULL)
     -- Some system views have no recorded dependencies on pinned objects.
     OR EXISTS (SELECT FROM touched t JOIN pg_class c ON c.oid=t.oid WHERE c.relkind='v'

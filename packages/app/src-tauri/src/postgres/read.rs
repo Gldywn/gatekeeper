@@ -122,11 +122,11 @@ fn run_child(change: bool, private: bool) -> Result<(), ()> {
                 let _ = client.command("ROLLBACK");
                 return Ok(());
             }
-            let mut view = json!(false);
+            let mut outside = json!(false);
             if let Some(input) = &job.request.permission_check {
-                let (check, named) = structure::permissions(&mut client, input)
+                let (check, relation) = structure::permissions(&mut client, input)
                     .unwrap_or((json!({"unresolved":true,"hits":[]}), Value::Null));
-                view = named;
+                outside = relation;
                 if check["unresolved"] != false || check["hits"] != json!([]) {
                     let mut held = failure("permissions", false, None);
                     held["permissions"] = check;
@@ -142,13 +142,20 @@ fn run_child(change: bool, private: bool) -> Result<(), ()> {
                 .as_ref()
                 .map(|refs| structure::routine_check(&mut client, refs).unwrap_or(Value::Null))
                 .filter(|check| check["safe"] != true);
-            if routines.is_some() || view != false {
+            if routines.is_some() || outside != false {
                 let (kind, name, custom) = match &routines {
                     Some(check) => match check["routine"].as_str() {
                         Some(name) => ("routines", Some(name), true),
                         None => ("routines", check["builtin"].as_str(), false),
                     },
-                    None => ("views", view.as_str(), false),
+                    None => {
+                        let kind = match outside["kind"].as_str() {
+                            Some("view") => "views",
+                            Some("foreign") => "foreign",
+                            _ => "relations",
+                        };
+                        (kind, outside["name"].as_str(), false)
+                    }
                 };
                 let mut held = failure(kind, false, None);
                 if let Some(name) = name {
