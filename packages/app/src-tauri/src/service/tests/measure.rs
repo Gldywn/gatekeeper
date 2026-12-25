@@ -128,8 +128,8 @@ struct Window {
 }
 
 impl Window {
-    // As in packages/app/src/main.ts.
-    const EVERY: Duration = Duration::from_millis(750);
+    // As in packages/app/src/readiness.ts.
+    const EVERY: Duration = Duration::from_secs(2);
 
     fn open(host: &Arc<Mutex<Host>>, profile: Uuid) -> Self {
         let (tell, told) = std::sync::mpsc::channel();

@@ -64,6 +64,7 @@ impl Host {
             &self.profiles,
             &mut busy,
             self.kev.clone(),
+            self.bell.clone(),
         )
         .is_ok()
             || !busy

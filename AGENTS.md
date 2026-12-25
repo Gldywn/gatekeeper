@@ -38,7 +38,8 @@ npx skills add https://github.com/Gldywn/gatekeeper/tree/v1.3.1
 Read before changing:
 
 - data flow or behaviour: `docs/ARCHITECTURE.md`
-- the relay, the service or the store: `docs/ARCHITECTURE.md`, Compatibility. A relay of the
+- the relay, the service or the store: `docs/ARCHITECTURE.md`, Compatibility. From the first
+  public release on, a relay of the
   previous minor version must keep working with the next service.
 - what PostgreSQL enforces on a read, and what survives rollback: `docs/APP-READS.md`
 - trust boundaries and data handling: `SECURITY.md`

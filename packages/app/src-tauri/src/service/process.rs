@@ -1,40 +1,15 @@
 use super::*;
 use std::ffi::{CString, OsStr};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::process::ExitStatusExt;
 use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
-const OPERATIONS: [&str; 28] = [
-    "attach",
-    "heartbeat",
-    "usage",
-    "model",
-    "permissions",
-    "autoMode",
-    "mode",
-    "attention",
-    "drain",
-    "setProfiles",
-    "grants",
-    "decide",
-    "claim",
-    "opening",
-    "collect",
-    "collected",
-    "maintain",
-    "review",
-    "audit",
-    "archive",
-    "history",
-    "register",
-    "list",
-    "roster",
-    "dismissSchema",
-    "feedback",
-    "renew",
-    "revoke",
-];
+use bell::Bell;
+
+// Sent between two replies when something changed that the host did not ask for.
+const NOTICE: &[u8] = b"{\"changed\":true}\n";
 
 pub(crate) struct Child {
     pub(crate) pid: i32,
@@ -155,7 +130,9 @@ pub(super) struct Process {
     pub(super) calls: Vec<String>,
     lease: Option<Uuid>,
     pub key: [u8; 32],
-    heartbeat: Instant,
+    bell: Arc<Bell>,
+    noticed: bool,
+    renewed: Instant,
     deadline: u64,
 }
 
@@ -195,6 +172,7 @@ impl Process {
         profiles: &Profiles,
         busy: &mut bool,
         kev: Arc<Installation>,
+        bell: Arc<Bell>,
     ) -> Result<Self, ()> {
         let (control, side) = UnixStream::pair().map_err(|_| ())?;
         // A separate inherited socket lets the model answer without blocking lease renewal.
@@ -219,7 +197,9 @@ impl Process {
             calls: Vec::new(),
             lease: None,
             key: [0; 32],
-            heartbeat: Instant::now(),
+            bell,
+            noticed: false,
+            renewed: Instant::now(),
             deadline: 0,
         };
         let Ok(ready) = service
@@ -291,19 +271,50 @@ impl Process {
         }
         data.push(b'\n');
         self.control.get_mut().write_all(&data).map_err(|_| ())?;
-        data.clear();
-        (&mut self.control)
-            .take(if archive {
-                12 * 1024 * 1024 + 3
-            } else {
-                1024 * 1024 + 1
-            })
-            .read_until(b'\n', &mut data)
-            .map_err(|_| ())?;
-        if data.last() != Some(&b'\n') {
-            return Err(());
+        let limit = if archive {
+            12 * 1024 * 1024 + 3
+        } else {
+            1024 * 1024 + 1
+        };
+        let mut reply = self.line(limit)?;
+        // The service sends one at most until its next command, so a stalled reply still times out.
+        while reply == NOTICE {
+            self.noticed = true;
+            reply = self.line(limit)?;
         }
-        serde_json::from_slice(&data).map_err(|_| ())
+        // The supervisor sleeps on the socket and sees nothing of what this thread read from it.
+        if self.noticed || !self.control.buffer().is_empty() {
+            self.bell.ring();
+        }
+        serde_json::from_slice(&reply).map_err(|_| ())
+    }
+
+    fn line(&mut self, limit: u64) -> Result<Vec<u8>, ()> {
+        let mut line = Vec::new();
+        (&mut self.control)
+            .take(limit)
+            .read_until(b'\n', &mut line)
+            .map_err(|_| ())?;
+        (line.last() == Some(&b'\n')).then_some(line).ok_or(())
+    }
+
+    /// Whether the service said that something changed since the last call. Nothing else may
+    /// come unasked.
+    pub(super) fn noticed(&mut self) -> Result<bool, ()> {
+        let fd = self.control.get_ref().as_raw_fd();
+        while !self.control.buffer().is_empty() || bell::poll(std::iter::once(fd), Duration::ZERO) {
+            if self.line(NOTICE.len() as u64)? != NOTICE {
+                return Err(());
+            }
+            self.noticed = true;
+        }
+        Ok(std::mem::take(&mut self.noticed))
+    }
+
+    // A copy to sleep on, never to read from. The child still sees its channel end while a copy
+    // is open, since stopping it shuts the stream down.
+    pub(super) fn source(&self) -> io::Result<OwnedFd> {
+        self.control.get_ref().as_fd().try_clone_to_owned()
     }
 
     pub fn call(&mut self, input: Value) -> Result<Value, ()> {
@@ -333,40 +344,50 @@ impl Process {
                 json!({"harness":access.client,"project":access.name()});
         }
         let reply = self.call(json!({
-            "command":"attach","profiles":profiles.targets(),"operations":OPERATIONS,"agents":agents
+            "command":"attach","profiles":profiles.targets(),"agents":agents
         }))?;
-        if reply["owner"] != json!(self.owner) || reply["operations"] != json!(OPERATIONS) {
+        if reply["owner"] != json!(self.owner) {
             return Err(());
         }
         self.lease = Some(serde_json::from_value(reply["ownerLease"].clone()).map_err(|_| ())?);
-        self.renew(reply)
+        self.renew(&reply)
     }
 
-    fn renew(&mut self, reply: Value) -> Result<(), ()> {
+    fn renew(&mut self, reply: &Value) -> Result<(), ()> {
         self.deadline = reply["deadline"].as_u64().ok_or(())?;
         if self.deadline <= crate::executor::now() {
             return Err(());
         }
-        self.heartbeat = Instant::now();
+        self.renewed = Instant::now();
         Ok(())
     }
 
-    pub fn tick(&mut self, profiles: &Profiles) -> Result<(), ()> {
+    /// Whether the host must renew its lease before it does anything else.
+    pub(super) fn due(&mut self) -> Result<bool, ()> {
         if self.child.wait(libc::WNOHANG)?.is_some() {
             return Err(());
         }
         // The monotonic clock can stop during sleep. The owner lease also expires on wall time.
-        if self.heartbeat.elapsed() < Duration::from_secs(8)
-            && crate::executor::now().saturating_add(1000) < self.deadline
-        {
-            return Ok(());
+        Ok(self.renewed.elapsed() >= Duration::from_secs(8)
+            || crate::executor::now().saturating_add(1000) >= self.deadline)
+    }
+
+    /// Renews the host's lease and all its cards' in one transaction, so that no sleep can end
+    /// one before the other. Tells whether the host had lapsed and attached again.
+    pub(super) fn maintain(
+        &mut self,
+        profiles: &Profiles,
+        leases: &[Value],
+    ) -> Result<(Value, bool), ()> {
+        let input = json!({"command":"maintain","leases":leases});
+        let mut reply = self.call(input.clone())?;
+        let lapsed = reply.is_null();
+        if lapsed {
+            self.attach(profiles)?;
+            reply = self.call(input)?;
         }
-        let reply = self.call(json!({"command":"heartbeat"}))?;
-        if reply.is_null() {
-            self.attach(profiles)
-        } else {
-            self.renew(reply)
-        }
+        self.renew(&reply)?;
+        Ok((reply, lapsed))
     }
 }
 
@@ -393,4 +414,29 @@ pub(super) fn check_interruptions(host: &mut Host) {
     peer.read_to_string(&mut sent).unwrap();
     assert_eq!(sent.lines().count(), 1);
     assert!(sent.contains("\"list\""));
+    let (control, mut peer) = UnixStream::pair().unwrap();
+    process.control = BufReader::new(control);
+    process.bell.clear();
+    // A notice before a reply and one right behind it: each answer goes to its own call, and
+    // the supervisor learns of what this thread took from the socket.
+    peer.write_all(&[NOTICE, b"{\"first\":1}\n", NOTICE].concat())
+        .unwrap();
+    assert_eq!(
+        process.call(json!({"command":"list"})),
+        Ok(json!({"first":1}))
+    );
+    assert!(process.bell.clear());
+    peer.write_all(b"{\"second\":2}\n").unwrap();
+    assert_eq!(
+        process.call(json!({"command":"list"})),
+        Ok(json!({"second":2}))
+    );
+    assert_eq!(process.noticed(), Ok(true));
+    assert_eq!(process.noticed(), Ok(false));
+    // Nothing else may come unasked, and a cut line is no line.
+    peer.write_all(b"{\"third\":3}\n").unwrap();
+    assert!(process.noticed().is_err());
+    peer.write_all(b"{\"chan").unwrap();
+    drop(peer);
+    assert!(process.noticed().is_err());
 }

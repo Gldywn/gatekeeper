@@ -46,6 +46,8 @@ export const scenario = {
   audit: params.get("audit"),
   // 1 shows a running read. Larger values set the elapsed seconds.
   running: num("running", 0),
+  // The waiting requests come together, this many milliseconds after the window opens.
+  arrive: num("arrive", 0),
   autoStopMinutes: num("autoStopMinutes", 0),
   // How long an approved read runs before its result comes back.
   delay: num("delay", automaticRead ? 3000 : 800),

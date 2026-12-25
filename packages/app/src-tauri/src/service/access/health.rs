@@ -30,6 +30,15 @@ impl Watch {
         self.failures > 3
     }
 
+    pub(super) fn answered(&self) -> bool {
+        self.probe.as_ref().is_some_and(|p| p.is_finished())
+    }
+
+    // A check that only confirms what the window shows is no news.
+    pub(super) fn moving(&self) -> bool {
+        self.lost() || self.probe.is_some() && self.checked.is_none()
+    }
+
     fn remaining(&self, now: Instant) -> Duration {
         let delay = if self.lost() { RETRY } else { PERIOD };
         self.checked.map_or(Duration::ZERO, |at| {

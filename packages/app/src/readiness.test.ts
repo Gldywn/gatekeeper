@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { guardPresses, guardScreenClicks, latest, revealTogether } from "./readiness";
+import { follow, guardPresses, guardScreenClicks, latest, revealTogether } from "./readiness";
 
 function region() {
   return {
@@ -352,4 +352,57 @@ it("reads once more for what changed during a read, and never twice at once", as
   expect(read).toHaveBeenCalledTimes(2);
   void refresh();
   expect(read).toHaveBeenCalledTimes(3);
+});
+
+it("reads on its own clock when an event is lost", async () => {
+  const page = Object.assign(new EventTarget(), { hidden: false });
+  let tell = () => {};
+  const stopped = vi.fn();
+  const listen = vi.fn(async (_: string, handler: () => void) => {
+    tell = handler;
+    return stopped;
+  });
+  vi.stubGlobal("document", page);
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { __TAURI__: { event: { listen } } }));
+  const read = vi.fn();
+  const stop = follow(read);
+  expect(listen).toHaveBeenCalledWith("changed", expect.any(Function));
+  tell();
+  expect(read).toHaveBeenCalledTimes(1);
+  // No event comes any more.
+  vi.advanceTimersByTime(2000);
+  expect(read).toHaveBeenCalledTimes(2);
+  // Nobody can see the window. It reads again as soon as somebody can.
+  page.hidden = true;
+  vi.advanceTimersByTime(10_000);
+  tell();
+  expect(read).toHaveBeenCalledTimes(2);
+  page.hidden = false;
+  page.dispatchEvent(new Event("visibilitychange"));
+  expect(read).toHaveBeenCalledTimes(3);
+  stop();
+  vi.advanceTimersByTime(10_000);
+  page.dispatchEvent(new Event("visibilitychange"));
+  window.dispatchEvent(new Event("focus"));
+  expect(read).toHaveBeenCalledTimes(3);
+  await vi.waitFor(() => expect(stopped).toHaveBeenCalled());
+});
+
+// A clock that asks whether something changed is what the host's event replaced. Before adding
+// one here, write its reason beside it and in docs/ARCHITECTURE.md.
+it("has one clock for the state", () => {
+  const files = import.meta.glob<string>(["./*.ts", "!./*.test.ts", "!./proof.ts"], {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  });
+  const clocks = Object.entries(files).flatMap(([file, text]) =>
+    Array(text.split("setInterval(").length - 1).fill(file),
+  );
+  expect(clocks.sort()).toEqual([
+    "./modes.ts", // The countdown to the next check, for whoever reads it.
+    "./readiness.ts", // The state, in case an event got lost.
+    "./review.ts", // The time left to each request.
+    "./update.ts", // An update waits until nobody is typing.
+  ]);
 });

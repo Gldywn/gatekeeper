@@ -36,10 +36,10 @@ export function upsertSession(
 }
 
 /** Presence ping: keep last_seen fresh while the agent's stream is open. */
-export function heartbeatSession(ctx: StoreContext, sessionId: string): void {
-  ctx.db
+export function heartbeatSession(ctx: StoreContext, sessionId: string): number {
+  return ctx.db
     .prepare("UPDATE sessions SET last_seen = ? WHERE session_id = ?")
-    .run(ctx.now(), sessionId);
+    .run(ctx.now(), sessionId).changes;
 }
 
 /** Record a clean disconnect so the roster shows the agent as gone at once. */

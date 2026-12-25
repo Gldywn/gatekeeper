@@ -138,11 +138,19 @@ tests. Send one JSON object per line (up to 21 MiB) with `owner`, `input` and
 `owner` must match `launch` exactly. Read one reply per line, in order. A
 rejected command returns `null`. An oversized line closes the channel.
 
-Send `attach` only after loading the complete directory. Include the exact list from
-`operations()` in order. Check the echoed owner and operations. No session or
+Between two replies the service can write `{"changed":true}`, alone on its line. It means that
+rows changed for another reason than a command of the host, or that a model answered. It says
+nothing else: read the state again with the commands below. At most one is outstanding until the
+next command, and a notice can be lost, so also read the state on a clock. Any other line without a
+command is an error. Close the channel.
+
+Send `attach` only after loading the complete directory. Check the echoed owner. No session or
 other command is admitted until reconciliation commits. One native owner
 covers all profiles. Echo the returned `ownerLease` on every command.
-Renew before the 30-second deadline. On wake, send `heartbeat` first. The
+Renew with `maintain` before the 30-second deadline. It extends the owner's lease and those of
+the listed requests in one transaction, with one timestamp, so that a sleep cannot end one
+without the other. List every open review: a request left out loses its running check and, in
+time, its lease. On wake, send `maintain` first. `null` means that the lease has expired. The
 service refuses a repeat `attach` while the lease is live. If the lease has
 expired, the same owner can repeat `attach` with its last lease and the full
 directory.
@@ -185,8 +193,7 @@ again. No command, output or driver credential crosses the service channel.
 
 | `input.command` | Other input fields | Reply |
 | --- | --- | --- |
-| `attach` | `profiles`, `operations` | `owner`, `ownerLease`, `operations`, `deadline` (epoch ms) |
-| `heartbeat` | None | `deadline` |
+| `attach` | `profiles`, optional `agents` | `owner`, `ownerLease`, `deadline` (epoch ms) |
 | `attention` | `ready` activation IDs for connections the host can claim | `count`, `alert`, `active` or `null` |
 | `model` | `input` for `list`, `test`, `status`, `drop` or `clear` | Model declarations, test token, status or `{}` |
 | `permissions` | `input` for `pending`, `get`, `save`, `correct`, `accept`, `reject`, `memory`, `forget`, `resume` or `undo` | Pending proposals, `revision` and `marks` for a destination, or `{}` after rejection |
@@ -199,10 +206,10 @@ again. No command, output or driver credential crosses the service channel.
 | `grants` | Optional `after` | `grants` with registration, profile, revision, generation and flags, optional `next` |
 | `decide` | `generation`, `decision` (`allow`, `decline` or `withdraw`) | `{}` |
 | `opening` | `profileId`, `destinationRevision`, optional `after` or `end` (`failed` or `cancelled`) | `pending`, `metadata`, optional `next` or `{}` after settlement |
-| `claim` | `profileId`, `destinationRevision`, optional `opened` and `model` | Proposal, `parser` availability, `verdict`, the current `mode` and `modeGeneration`, registration, generation, lease, deadline, `permissionPlan`, `revision`, `marks` and optional evaluation plan or `null` |
+| `claim` | `profileId`, `destinationRevision`, optional `opened` and `model` | Proposal, `verdict`, the current `mode` and `modeGeneration`, registration, generation, lease, deadline, `permissionPlan`, `revision`, `marks` and optional evaluation plan or `null` |
 | `collect` | Optional `checking` list of up to four profile IDs in readiness checks | Destination, `batch` and `structure` or `{}` |
 | `collected` | Destination, `batch` and `result` | `{}` or `null` for a stale batch |
-| `maintain` | Up to 256 request, lease and attempt IDs, optional `reviews` | Deadlines in order, `null` for each lost lease, or `deadlines` and `reviews` when requested |
+| `maintain` | Up to 256 request, lease and attempt IDs | The owner's `deadline`, `deadlines` in order with `null` for each lost lease, and `reviews` with the verdicts that have come |
 | `review` | Bound `action` | Evaluation status, reservation (including `routineCheck` and fresh `marks` for automatic reads), dispatch deadline, acknowledgment or `null` |
 | `history` | `profileId`, `destinationRevision`, optional `before` cursor or `labelsFor` (up to 256 request IDs) | `page`, `more`, and optional `labelRevision` after a rename. With `labelsFor`, only session IDs and labels of released decisions on this profile |
 | `audit` | Destination and `input.kind` of `days`, `count`, `file`, `next` or `stop` | Day summaries, totals, a file chunk, completion or `null` |
@@ -309,7 +316,7 @@ Roster entries come from a live session's authenticated registration. Version
 and label are display data. A closed or idle session disappears without
 changing the grant or any outstanding request.
 
-Poll `grants` for permission prompts and profiles to open. Read up to 256 grants
+Read `grants` for permission prompts and profiles to open, up to 256 grants
 at a time. Pass `next` as `after` until omitted.
 Start each refresh from the first page to pick up concurrent changes.
 A generation groups one registration's requests for the same installation,
@@ -340,7 +347,7 @@ before reporting success.
 
 | `command` | Other fields | Reply |
 | --- | --- | --- |
-| `register` | `channel` (`relay`) | `registrationId`, `secret` |
+| `register` | Optional `agent` with its `harness` and `project` names | `registrationId`, `secret` |
 | `list` | None | `accesses` with each `registrationId` and `channel` |
 | `renew` | `registrationId` | `secret` |
 | `revoke` | `registrationId` | `{}` even if already absent |

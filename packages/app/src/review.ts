@@ -462,8 +462,10 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     }
     if (marked !== selected) {
       marked = selected;
-      for (const row of panel.querySelectorAll<HTMLElement>("[data-row]"))
-        row.setAttribute("aria-current", String(row.dataset.row === selected));
+      for (const row of panel.querySelectorAll('[data-row][aria-current="true"]'))
+        row.setAttribute("aria-current", "false");
+      for (const row of panel.querySelectorAll(`[data-row="${CSS.escape(selected)}"]`))
+        row.setAttribute("aria-current", "true");
     }
     for (const age of list.querySelectorAll<HTMLElement>("[data-age]"))
       setText(age, relAge(Number(age.dataset.age)));

@@ -18,6 +18,25 @@ export function latest(read: () => Promise<void>) {
   };
 }
 
+// Reads again when the host says that something changed, never what, and when the window comes
+// back. An event can get lost, so it also reads every two seconds. A window that nobody can see
+// reads nothing. Returns how to stop.
+export function follow(read: () => void) {
+  const look = () => {
+    if (!document.hidden) read();
+  };
+  const events = window.__TAURI__.event.listen("changed", look);
+  window.addEventListener("focus", look);
+  document.addEventListener("visibilitychange", look);
+  const timer = setInterval(look, 2000);
+  return () => {
+    clearInterval(timer);
+    document.removeEventListener("visibilitychange", look);
+    window.removeEventListener("focus", look);
+    void events.then((stop) => stop());
+  };
+}
+
 // A second press can focus a control before its click, even open a select.
 // Keep double clicks within a screen without retaining a discarded password form.
 export function guardScreenClicks(main: HTMLElement) {

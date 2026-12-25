@@ -12,9 +12,11 @@ use std::sync::{
 pub(super) const LOAD_WAIT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 60 });
 // Requests taken before the host lets go of its lock.
 const SLICE: usize = 4;
+const SLICE_TIME: Duration = Duration::from_millis(4);
 // Requests the window holds, and checks that may start together.
 const CARDS: usize = if cfg!(test) { 20 } else { 256 };
 const CHECKS: usize = 16;
+const CHECK_PACE: Duration = Duration::from_millis(450);
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_BASE64: usize = 12 * 1024 * 1024;
 
@@ -77,10 +79,12 @@ pub(super) struct Reviews {
     cards: BTreeMap<Uuid, Card>,
     confirmation: Option<(Uuid, Uuid)>,
     checks: Vec<(Uuid, std::thread::JoinHandle<Result<Value, ()>>)>,
-    next: Option<Instant>,
-    // The connections still to ask, and the last one that gave a request.
-    turns: VecDeque<Uuid>,
+    pub(super) changed: bool,
+    // The connections still to ask, with those that already gave one, and the last that did.
+    turns: VecDeque<(Uuid, bool)>,
     served: Option<Uuid>,
+    // When the next check past the first ones may start.
+    pub(super) paced: Option<Instant>,
 }
 
 struct Held {
@@ -382,12 +386,6 @@ impl Reviews {
         tx
     }
 
-    // The next update renews leases and claims at once.
-    #[cfg(test)]
-    pub(super) fn renew_now(&mut self) {
-        self.next = None;
-    }
-
     // Every request expires, or the Mac sleeps past every lease, before the next maintenance.
     #[cfg(test)]
     pub(super) fn lapse(&mut self, lease: bool) {
@@ -425,6 +423,12 @@ impl Reviews {
             }
         }
         self.checks.len() != before
+    }
+
+    // What ends without a word: a thread, or a model that loads.
+    pub(super) fn unsettled(&self) -> bool {
+        !self.checks.is_empty()
+            || (self.cards.values()).any(|c| c.result.is_some() || c.waiting.is_some())
     }
 
     // Reads whose verdict has not come back.
@@ -1065,6 +1069,8 @@ impl Host {
                         card.view["startedAt"] = json!(now());
                         card.view["limitMs"] = json!(limit);
                     }
+                    state.reviews.changed = true;
+                    state.bell.ring();
                     let result = send();
                     #[cfg(feature = "proof")]
                     if let Some(card) = state.reviews.cards.get_mut(&reference) {
@@ -1082,8 +1088,10 @@ impl Host {
         card.result = Some(rx);
         card.view["startedAt"] = json!(now());
         self.reviews.cards.insert(reference, card);
+        let bell = self.bell.clone();
         let reply = move |value| {
             let _ = tx.send(value);
+            bell.ring();
         };
         let executor = &mut self.reviews.executor;
         if access == "read" {
@@ -1122,7 +1130,7 @@ impl Host {
 
     // The lease runs on while a local model loads. Start the review only once the model
     // can answer, so a cold start costs it no time.
-    fn evaluate_waiting(&mut self) -> bool {
+    fn evaluate_waiting(&mut self) {
         let waiting: Vec<_> = self
             .reviews
             .cards
@@ -1131,10 +1139,9 @@ impl Host {
             .filter_map(|(&reference, c)| Some((reference, c.waiting?)))
             .collect();
         if waiting.is_empty() {
-            return false;
+            return;
         }
         let settled = self.kev.settled();
-        let mut changed = false;
         for (reference, since) in waiting {
             if !settled && since.elapsed() < LOAD_WAIT {
                 continue;
@@ -1146,25 +1153,27 @@ impl Host {
                 }
             }
             self.evaluate_card(reference);
-            changed = true;
+            self.reviews.changed = true;
         }
-        changed
     }
 
-    pub(super) fn update_reviews(&mut self) -> Result<Turn, ()> {
-        let mut changed = self.collect_results()?;
-        let at = Instant::now();
-        if self.reviews.next.is_none_or(|next| next <= at) {
-            self.reviews.next = Some(at + Duration::from_millis(450));
-            changed |= self.maintain()?;
-            self.reviews.turns = self.in_turn();
+    pub(super) fn update_reviews(&mut self, look: bool) -> Result<Turn, ()> {
+        let ended = self.collect_results()?;
+        if look || ended {
+            // Verdicts and cancellations come with the renewal.
+            if !self.reviews.cards.is_empty() {
+                self.maintain()?;
+            }
+            self.approve_cleared();
+            self.queue_turns();
         }
-        changed |= self.claim_waiting()?;
-        changed |= self.evaluate_waiting();
+        self.claim_waiting()?;
+        self.evaluate_waiting();
         self.inspect();
         Ok(Turn {
-            changed,
+            changed: std::mem::take(&mut self.reviews.changed) || ended,
             more: !self.reviews.turns.is_empty(),
+            ..Turn::default()
         })
     }
 
@@ -1193,7 +1202,10 @@ impl Host {
         }
         changed |= !finished.is_empty();
         for (reference, value) in finished {
-            let mut card = self.reviews.cards.remove(&reference).unwrap();
+            // A renewal on the way can have dropped a card whose lease ended, and its outcome with it.
+            let Some(mut card) = self.reviews.cards.remove(&reference) else {
+                continue;
+            };
             if card.can_return_to_review(&value, self.access.route_id(card.profile, card.revision))
             {
                 let mut withdrawal = card.bound.clone();
@@ -1227,9 +1239,8 @@ impl Host {
         Ok(changed)
     }
 
-    // Renews every card's lease, reads the verdicts and sends the reads they clear.
-    fn maintain(&mut self) -> Result<bool, ()> {
-        let mut changed = false;
+    // Renews the host's lease and every card's, and reads the verdicts that have come.
+    pub(super) fn maintain(&mut self) -> Result<(), ()> {
         let leases: Vec<_> = self
             .reviews
             .cards
@@ -1242,37 +1253,41 @@ impl Host {
                 })
             })
             .collect();
-        if !leases.is_empty() {
-            let renewal = self
-                .service()?
-                .call(json!({"command":"maintain","leases":leases,"reviews":true}))?;
-            let updates = renewal["reviews"].as_array().ok_or(())?;
-            let deadlines = renewal["deadlines"]
-                .as_array()
-                .filter(|r| r.len() == self.reviews.cards.len())
-                .ok_or(())?;
-            let mut deadlines = deadlines.iter();
-            self.reviews.cards.retain(|_, card| {
-                card.deadline = deadlines.next().and_then(Value::as_u64).unwrap_or_default();
-                if card.model.is_some()
-                    && card.result.is_none()
-                    && let Some(update) = updates
-                        .iter()
-                        .find(|r| r["leaseId"] == card.bound["leaseId"])
-                {
-                    let decision = json!({"model":update["model"],"name":update["name"],
-                        "concerns":update["concerns"],"reason":update["reason"]});
-                    changed |= card.view["decision"] != decision;
-                    card.view["decision"] = decision;
-                }
-                let live = card.deadline > now();
-                if !live && let Some(id) = card.bound["attemptId"].as_str() {
-                    self.reviews.executor.interrupt(id);
-                }
-                changed |= !live;
-                live
-            });
-        }
+        let service = self.service.as_mut().ok_or(())?;
+        let (renewal, lapsed) = service.maintain(&self.profiles, &leases)?;
+        let mut changed = lapsed;
+        let updates = renewal["reviews"].as_array().ok_or(())?;
+        let deadlines = renewal["deadlines"]
+            .as_array()
+            .filter(|r| r.len() == self.reviews.cards.len())
+            .ok_or(())?;
+        let mut deadlines = deadlines.iter();
+        self.reviews.cards.retain(|_, card| {
+            card.deadline = deadlines.next().and_then(Value::as_u64).unwrap_or_default();
+            if card.model.is_some()
+                && card.result.is_none()
+                && let Some(update) = updates
+                    .iter()
+                    .find(|r| r["leaseId"] == card.bound["leaseId"])
+            {
+                let decision = json!({"model":update["model"],"name":update["name"],
+                    "concerns":update["concerns"],"reason":update["reason"]});
+                changed |= card.view["decision"] != decision;
+                card.view["decision"] = decision;
+            }
+            let live = card.deadline > now();
+            if !live && let Some(id) = card.bound["attemptId"].as_str() {
+                self.reviews.executor.interrupt(id);
+            }
+            changed |= !live;
+            live
+        });
+        self.reviews.changed |= changed;
+        Ok(())
+    }
+
+    // Sends the reads that Auto mode covers and whose check raised nothing.
+    fn approve_cleared(&mut self) {
         let candidates = self
             .reviews
             .cards
@@ -1282,57 +1297,71 @@ impl Host {
                     .then_some(reference)
             })
             .collect::<Vec<_>>();
-        changed |= !candidates.is_empty();
         let mut manual = vec![];
         for reference in candidates {
-            if self.approve_card(reference, None, true).is_err()
-                && let Some(card) = self.reviews.cards.get_mut(&reference)
-            {
-                card.activation = None;
-                card.model = None;
-                manual.push(card.bound["leaseId"].clone());
+            match self.approve_card(reference, None, true) {
+                // Every place of the executor is taken. Its next answer brings another look.
+                Ok(reply) if reply == "waiting" => continue,
+                Ok(_) => (),
+                Err(()) => {
+                    if let Some(card) = self.reviews.cards.get_mut(&reference) {
+                        card.activation = None;
+                        card.model = None;
+                        manual.push(card.bound["leaseId"].clone());
+                    }
+                }
             }
+            self.reviews.changed = true;
         }
         // A failed local approval can leave a passing review in the service.
         // Release its hold on attention while keeping the result on the card.
         self.clear_evaluations(Some(manual));
-        Ok(changed)
     }
 
-    // Every connected database once, after the one served last. A full window then resumes
-    // with the next connection instead of serving the first one again.
-    fn in_turn(&self) -> VecDeque<Uuid> {
+    // Gives each connected database one turn, after the one served last, so that a full window
+    // does not serve the same one again. A backlog keeps the turns it already has.
+    fn queue_turns(&mut self) {
         let mut ready: Vec<_> = self.access.ready().collect();
         ready.sort();
         ready.dedup();
         let first = ready.partition_point(|id| Some(*id) <= self.reviews.served);
         ready.rotate_left(first);
-        ready.into()
+        for id in ready {
+            if !self.reviews.turns.iter().any(|(turn, _)| *turn == id) {
+                self.reviews.turns.push_back((id, false));
+            }
+        }
     }
 
     // Takes a few requests, one per connection in turn, and leaves the rest to the next turn:
     // a click or a Stop must not wait for a whole backlog.
-    fn claim_waiting(&mut self) -> Result<bool, ()> {
-        let mut changed = false;
-        for _ in 0..SLICE {
+    fn claim_waiting(&mut self) -> Result<(), ()> {
+        let start = Instant::now();
+        let mut taken = 0;
+        while taken < SLICE && start.elapsed() < SLICE_TIME {
             if self.reviews.cards.len() >= CARDS {
                 self.reviews.turns.clear();
             }
-            let Some(profile) = self.reviews.turns.pop_front() else {
+            let Some((profile, again)) = self.reviews.turns.pop_front() else {
                 break;
             };
+            // Taking a read starts a check that is paid for. Past this many at once, the next
+            // ones come one at a time.
+            let crowded = self.model_for().is_some() && self.reviews.checking() >= CHECKS;
+            if crowded && (again || self.reviews.paced.is_some_and(|at| at > start)) {
+                self.reviews.paced.get_or_insert(start + CHECK_PACE);
+                continue;
+            }
             if !self.access.ready().any(|id| id == profile) || !self.claim(profile)? {
                 continue;
             }
-            changed = true;
+            taken += 1;
+            self.reviews.changed = true;
             self.reviews.served = Some(profile);
-            // A claimed read starts a check that is paid for. Past this many, a connection
-            // takes one more at each pass.
-            if self.model_for().is_none() || self.reviews.checking() < CHECKS {
-                self.reviews.turns.push_back(profile);
-            }
+            self.reviews.paced = crowded.then(|| start + CHECK_PACE);
+            self.reviews.turns.push_back((profile, true));
         }
-        Ok(changed)
+        Ok(())
     }
 
     fn claim(&mut self, profile: Uuid) -> Result<bool, ()> {

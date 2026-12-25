@@ -59,7 +59,6 @@ export const maintain = z
   .object({
     command: z.literal("maintain"),
     leases: z.array(lease).max(256),
-    reviews: z.boolean().optional(),
   })
   .strict();
 export const review = z
@@ -119,8 +118,8 @@ export function maintainLeases(
   ctx: StoreContext,
   reviewer: (id: string) => string,
   leases: z.infer<typeof maintain>["leases"],
+  now: number,
 ) {
-  const now = ctx.now();
   const renew = ctx.db.prepare(`UPDATE requests SET lease_expires_at =
     MAX(lease_expires_at, CASE WHEN state='executing'
     THEN @until ELSE MIN(expires_at,@until) END)

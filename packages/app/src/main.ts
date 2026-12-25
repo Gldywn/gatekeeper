@@ -35,7 +35,7 @@ import { permissionSettings } from "./permissions";
 import { confirmChange, type Directory, editProfile, type Profile } from "./profile";
 import { queue, sidebar } from "./queue";
 import { cells, labeled } from "./rail";
-import { guardPresses, guardScreenClicks, latest, revealTogether } from "./readiness";
+import { follow, guardPresses, guardScreenClicks, latest, revealTogether } from "./readiness";
 import { inbox, localReviews, type Snapshot } from "./review";
 import { canManageAgents, service, serviceStatus } from "./service";
 import { preferences } from "./settings";
@@ -47,7 +47,7 @@ declare global {
     __TAURI__: {
       core: { invoke(command: string, args: object): Promise<unknown> };
       event: {
-        listen(name: string, handler: (event: { payload: string }) => void): Promise<unknown>;
+        listen(name: string, handler: (event: { payload: string }) => void): Promise<() => void>;
       };
     };
   }
@@ -142,11 +142,7 @@ function mount(version: string, profiles: Profile[]) {
       await active?.update(state, numbers);
     }
   });
-  // The host says that something changed, never what. The clock covers an event that got lost.
-  void window.__TAURI__.event.listen("changed", () => void refresh());
-  window.addEventListener("focus", () => void refresh());
-  document.addEventListener("visibilitychange", () => void refresh());
-  setInterval(() => void refresh(), 750);
+  follow(() => void refresh());
   function showQueue(focus = true) {
     if (!profiles.length) return showConnection(focus);
     delete main.dataset.welcome;

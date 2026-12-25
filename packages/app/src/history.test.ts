@@ -23,7 +23,11 @@ function trail(selected: () => string) {
       },
     },
   });
-  const audit = { hidden: true, addEventListener: () => {} } as unknown as HTMLElement;
+  const audit = {
+    hidden: true,
+    isConnected: true,
+    addEventListener: () => {},
+  } as unknown as HTMLElement;
   const list = historyList(audit, profile, selected);
   return {
     list,
@@ -51,4 +55,16 @@ it("reads one page when nothing is open", async () => {
   await at(4);
   expect(await at(12)).toBe(1);
   expect(list.find("r4")).toBeUndefined();
+});
+
+it("stops reading down once the open request is left", async () => {
+  let selected = "r4";
+  const { at } = trail(() => {
+    const now = selected;
+    selected = "";
+    return now;
+  });
+  await at(4);
+  selected = "r4";
+  expect(await at(30)).toBe(2);
 });
