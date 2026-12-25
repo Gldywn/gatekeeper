@@ -1,5 +1,5 @@
 import clouds from "./cloud-models.json" with { type: "json" };
-import text from "./data-v3.json" with { type: "json" };
+import text from "./data-v4.json" with { type: "json" };
 import { fits, type InputBudget, type ModelSql, plainInput } from "./decision-input.js";
 
 export const policy = clouds.policy;

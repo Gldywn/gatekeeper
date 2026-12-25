@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { loadPgParser } from "../../sql/src/pg/parse.js";
-import text from "./data-v3.json" with { type: "json" };
+import text from "./data-v4.json" with { type: "json" };
 import {
   concerns,
   concernsFor,
@@ -91,7 +91,7 @@ it("tests a key with one fixed decision, ignores superseded tests and requires t
     available: [
       expect.objectContaining({
         id: jevId,
-        defaults: { identity: 0.385, money: 0.195, company: 0.175, secret: 0.075, unknown: 0.425 },
+        defaults: { identity: 0.345, money: 0.515, company: 0.305, secret: 0.085, unknown: 0.495 },
         provider: jevAdapter.provider,
         location: "cloud",
         state: "available",
@@ -108,11 +108,11 @@ it("tests a key with one fixed decision, ignores superseded tests and requires t
         credential: "apiKey",
         disclosure: "sql",
         defaults: {
-          identity: 0.263817,
-          money: 0.19977,
-          company: 0.232,
-          secret: 0.05,
-          unknown: 0.319,
+          identity: 0.336,
+          money: 0.162,
+          company: 0.082,
+          secret: 0.04,
+          unknown: 0.426,
         },
       }),
       expect.objectContaining({
@@ -383,7 +383,7 @@ it("sends the five named questions with only the sanitized SQL", async () => {
       concerns.map((id) => [id, { type: "noul", instructions: expect.any(String) }]),
     ),
   });
-  expect(policy).toBe("sql-v7");
+  expect(policy).toBe("sql-v8");
   expect(requests[0].body).not.toContain("marker");
   expect(concernsFor(evaluation, jevId, thresholds)).toEqual([]);
   expect(concernsFor(evaluation, jevId, scores)).toEqual(concerns);
@@ -392,10 +392,8 @@ it("sends the five named questions with only the sanitized SQL", async () => {
 });
 
 it.each([gemini, jev])("matches both measured request bodies byte for byte", async (connect) => {
-  const digest = createHash("sha256")
-    .update(`${JSON.stringify(text, null, 2)}\n`)
-    .digest("hex");
-  expect(digest).toBe("7f01b479cbd524b4cc65a521c6282e1779f6cf8f0316980837685dbeea55c9c7");
+  const digest = createHash("sha256").update(JSON.stringify(text)).digest("hex");
+  expect(digest).toBe("8ff14c9b2f3803ce0bd3b21ea42719c0559cd1ad355a65e770a263a0cf2274eb");
   const ids = ["identity", "money", "company", "secret", "unknown"] as const;
   const questions = Object.fromEntries(
     ids.map((id) => [

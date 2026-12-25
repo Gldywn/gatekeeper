@@ -23,7 +23,7 @@ const kev: Model = {
   },
 };
 const list = (patch: Partial<Model> = {}, revision?: string): Catalog => ({
-  policy: "sql-v7",
+  policy: "sql-v8",
   available: [{ ...kev, ...patch }],
   ...(revision && {
     selected: {

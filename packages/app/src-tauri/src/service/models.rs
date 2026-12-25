@@ -228,15 +228,22 @@ fn previous_policy_keeps_the_key_but_requires_consent_at_the_new_cutoffs() {
         profiles.save_registry(registry).unwrap();
         Profiles::open(&dir, id).unwrap().registry().clone()
     };
-    for (before, after) in [
-        ("jev-1.13.0", "jev-1.16.0"),
-        ("gemini-decision-2", "gemini-decision-2"),
+    for (before, after, policy) in [
+        ("jev-1.13.0", "jev-1.16.0", "sql-v6"),
+        ("gemini-decision-2", "gemini-decision-2", "sql-v6"),
+        ("jev-1.16.0", "jev-1.16.0", "sql-v7"),
+        ("gemini-decision-2", "gemini-decision-2", "sql-v7"),
     ] {
         let revision = Uuid::new_v4();
         let key = Uuid::new_v4().to_string();
-        for thresholds in [Value::Null, json!({"personal_disclosure":0.25})] {
+        let custom = if policy == "sql-v6" {
+            json!({"personal_disclosure":0.25})
+        } else {
+            json!({"identity":0.25,"money":0.2,"company":0.3,"secret":0.1,"unknown":0.4})
+        };
+        for thresholds in [Value::Null, custom] {
             let selection: Selection = serde_json::from_value(json!({
-                "model":before, "revision":revision, "policy":"sql-v6",
+                "model":before, "revision":revision, "policy":policy,
                 "thresholds":thresholds, "key":key
             }))
             .unwrap();
@@ -247,8 +254,9 @@ fn previous_policy_keeps_the_key_but_requires_consent_at_the_new_cutoffs() {
             assert!(registry.selection.is_none());
             let mut saved = registry.saved_models[0].clone();
             assert_eq!(credential(Some(&saved), Some(revision), None).unwrap(), key);
-            let models = json!({"policy":"sql-v7","available":[{
-                "id":after, "state":"available", "credential":"apiKey", "defaults":{"identity":0.3}
+            let models = json!({"policy":"sql-v8","available":[{
+                "id":after, "state":"available", "credential":"apiKey",
+                "defaults":{"identity":0.3,"money":0.2,"company":0.3,"secret":0.1,"unknown":0.4}
             }]});
             let catalog = settings(models.clone(), &registry);
             assert_eq!(catalog["hasSelection"], false);
@@ -259,7 +267,7 @@ fn previous_policy_keeps_the_key_but_requires_consent_at_the_new_cutoffs() {
                     "thresholds":null, "needsUpdate":true, "inUse":false
                 })
             );
-            saved.policy = "sql-v7".into();
+            saved.policy = "sql-v8".into();
             saved.thresholds = None;
             registry.save_model(saved, true);
             assert_eq!(

@@ -60,6 +60,13 @@ applies to the name itself, so a doubled quote counts as one byte.
 The model checks Identity, Finances and ID, Company data, Secrets and
 Unknown content. The questions exclude actions, read size, health and private
 life. Mark a health column in Permissions to require review.
+
+**Finances and ID** includes pay and tax documents. **Company data** covers
+partner clubs and schools, notice periods and exclusivity clauses.
+Cities or countries alone and service logins do not count as **Identity**.
+Key IDs and client IDs alone do not count as **Secrets**. The model judges
+calculated fields by their inputs.
+
 When a read returns a column under another name, Gatekeeper
 can also send a shorter SELECT with the same names. It makes the source of the
 renamed column clearer. Gatekeeper builds it from the masked SQL alone.
@@ -71,7 +78,7 @@ If either masked statement exceeds 52,000 characters, Gatekeeper skips the model
 and asks for approval. The selected model's own input limit can require
 approval sooner. Gatekeeper never truncates the statement to make it fit.
 The [long read measurements](../packages/service/evals/LONG-READS.md)
-used the previous questions.
+used the questions from `sql-v6`.
 
 Gatekeeper sends no rows, agent intent or catalog metadata. If the rewrite
 cannot preserve the statement structure, the request stays manual. For example,

@@ -507,7 +507,7 @@ describe("audit flags without the database", () => {
         ["Personal data", "Risky actions", "Unclear context"],
       ],
       [
-        "sql-v7",
+        "sql-v8",
         ["identity", "money", "company", "secret", "unknown"],
         ["Identity", "Finances and ID", "Company data", "Secrets", "Unknown content"],
       ],
