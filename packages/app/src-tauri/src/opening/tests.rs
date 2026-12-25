@@ -329,6 +329,39 @@ fn a_command_never_reuses_a_directory_or_follows_a_link() {
 }
 
 #[test]
+fn cleanup_waits_for_mounted_volumes_and_a_readable_mount_table() {
+    let root = fixture_root();
+    let dirs = CommandDirs::create(&root, Uuid::new_v4().as_u64_pair().1).unwrap();
+    let file = dirs.temp.join("file");
+    fs::write(&file, []).unwrap();
+    dirs.remove_unmounted(&[]);
+    for path in [
+        &dirs.temp,
+        &dirs.cwd,
+        &dirs.temp.join("volume"),
+        &dirs.cwd.join("volume"),
+        &Path::new("/tmp")
+            .join(dirs.temp.file_name().unwrap())
+            .join("volume"),
+        &Path::new("/System/Volumes/Data").join(dirs.cwd.strip_prefix("/").unwrap()),
+    ] {
+        let mut mount: libc::statfs = unsafe { std::mem::zeroed() };
+        for (c, byte) in mount
+            .f_mntonname
+            .iter_mut()
+            .zip(path.as_os_str().as_bytes())
+        {
+            *c = *byte as libc::c_char;
+        }
+        dirs.remove_unmounted(&[mount]);
+        assert!(file.is_file() && dirs.cwd.is_dir());
+    }
+    drop(dirs);
+    assert!(!file.exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 #[ignore = "killed by the restart test"]
 fn running_command() {
     let root = PathBuf::from(std::env::var_os("OPENING_ROOT").unwrap());

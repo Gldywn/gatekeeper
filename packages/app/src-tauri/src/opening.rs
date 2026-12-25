@@ -7,13 +7,14 @@ use crate::{
     profiles::Setup,
     trust::{Check, Refusal},
 };
-use std::ffi::CString;
+use std::ffi::{CStr, CString, OsStr};
 use std::fs;
 use std::io::{self, Read};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::os::{
     fd::AsRawFd,
     unix::{
+        ffi::OsStrExt,
         fs::{DirBuilderExt, MetadataExt},
         net::UnixStream,
     },
@@ -268,10 +269,23 @@ impl CommandDirs {
         check_dir(&dirs.temp)?;
         Ok(dirs)
     }
-}
 
-impl Drop for CommandDirs {
-    fn drop(&mut self) {
+    fn remove_unmounted(&self, mounts: &[libc::statfs]) {
+        // A mount can name the same private directory through a different parent.
+        let names = [self.temp.file_name(), self.cwd.file_name()];
+        if mounts.is_empty() {
+            return;
+        }
+        for mount in mounts {
+            let bytes = mount.f_mntonname.map(|c| (c as u8).to_ascii_lowercase());
+            let Ok(name) = CStr::from_bytes_until_nul(&bytes) else {
+                return;
+            };
+            let path = Path::new(OsStr::from_bytes(name.to_bytes()));
+            if !path.is_absolute() || path.iter().any(|part| names.contains(&Some(part))) {
+                return;
+            }
+        }
         // A tool can change the mode. The sticky parent prevents another user
         // from replacing a directory we own between this check and removal.
         match self.temp.symlink_metadata() {
@@ -288,6 +302,25 @@ impl Drop for CommandDirs {
     }
 }
 
+impl Drop for CommandDirs {
+    fn drop(&mut self) {
+        // remove_dir_all may cross mounts. Leave a spare slot to detect a growing table.
+        let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
+        if count <= 0 {
+            return;
+        }
+        let capacity = count as usize + 1;
+        let Ok(bytes) = i32::try_from(capacity * size_of::<libc::statfs>()) else {
+            return;
+        };
+        let mut mounts = vec![unsafe { std::mem::zeroed() }; capacity];
+        let read = unsafe { libc::getfsstat(mounts.as_mut_ptr(), bytes, libc::MNT_NOWAIT) };
+        if read > 0 && read <= count {
+            self.remove_unmounted(&mounts[..read as usize]);
+        }
+    }
+}
+
 // The installation lock excludes a live host. Never search shared temp space.
 pub(crate) fn clean_commands(root: &Path) {
     let Ok(entries) = root.read_dir() else { return };
@@ -295,7 +328,9 @@ pub(crate) fn clean_commands(root: &Path) {
         let name = entry.file_name();
         if let Some(id) = name.to_str().and_then(|s| s.strip_prefix("command-"))
             && id.len() == 16
-            && id.bytes().all(|b| b.is_ascii_hexdigit())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
             && entry.file_type().is_ok_and(|t| t.is_dir())
         {
             drop(CommandDirs {
