@@ -232,7 +232,7 @@ function requestHtml(item: HistItem, databaseType: string, cls: RiskClass): stri
     item.connection ? `on${mention(item.connection)}` : "",
   ].filter(Boolean);
   return `<div class="pd-who">${sessionHtml(item.session, item.session?.sessionId || item.id, "pd-name")}</div>
-        <div class="top">${riskBadge(cls)}${heavyBadge(item.heavy)}<span class="intent">${requestTitle(item, databaseType)}</span></div>
+        <div class="top">${riskBadge(cls)}${heavyBadge(item.heavy)}</div>
         ${factsLine(meta)}
         <div class="cs-matrix" id="detail-cm">${accessMatrix(item.sql, databaseType, cls)}</div>
         ${sqlBlockHtml(item.sql, cls === "unknown", databaseType, null, { bodyId: "detail-sqlbody" })}`;

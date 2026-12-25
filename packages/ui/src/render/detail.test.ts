@@ -147,7 +147,7 @@ describe("render/detail", () => {
     );
     expect(html).toContain('<span class="pd-name" title="audit review">audit review</span>');
     expect(html).not.toContain(">gatekeeper</span>");
-    expect(html).toContain('<span class="intent">List account contacts</span>');
+    expect(html.match(/List account contacts/g)).toHaveLength(1);
     expect(html).toContain(
       '<div class="meta parts"><code>q_ab12</code><span>s1</span><span>on <span',
     );
@@ -378,9 +378,7 @@ describe("render/detail", () => {
     );
     expect(auto).toMatch(/<div class="dt-sub dt-heavy"><svg[^>]*>.*<\/svg><span>Flagged heavy/);
     // The request line carries the card's badge after the class badge.
-    expect(auto).toMatch(
-      /<div class="top">.*<span class="risk-badge heavy">.*<span class="intent">/,
-    );
+    expect(auto).toMatch(/<div class="top">.*<span class="risk-badge heavy">/);
     const declined = detailHtml(
       { ...item, status: "rejected", declinedBy: "human", result: undefined, heavy: true },
       "hist",
