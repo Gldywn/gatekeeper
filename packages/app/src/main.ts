@@ -368,6 +368,8 @@ function mount(version: string, profiles: Profile[]) {
     const close = main.querySelector("button")!;
     close.onclick = closePage;
     const next = main.querySelector<HTMLButtonElement>(".btn")!;
+    const request = main.querySelector<HTMLButtonElement>(".more-data")!;
+    request.onclick = () => drafts.requestDatabase(request);
     const chooser = main.firstElementChild!;
     next.onclick = () =>
       editProfile(main, undefined, finishEdit, profiles, undefined, undefined, {
@@ -378,7 +380,7 @@ function mount(version: string, profiles: Profile[]) {
         },
       });
     if (!profiles.length) close.remove();
-    if (focus) main.querySelector("button")?.focus();
+    if (focus) (profiles.length ? close : next).focus();
     void offerImport(main, profiles, finishEdit);
   }
   if (profiles.length) showQueue(false);
