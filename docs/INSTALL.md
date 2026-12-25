@@ -44,6 +44,16 @@ address from your provider yourself.
 
 #### If the server certificate isn't trusted
 
+Keep **TLS mode** on `verify-full` to check the server's identity. Most providers
+offer the CA file on the page for your database. If you can't get it, you can
+choose `require` yourself. It encrypts the connection but [leaves the server
+unchecked](../SECURITY.md#desktop-app). Pasting a URL with `sslmode=require`
+doesn't select it.
+
+At the same host and port, switching to `require` keeps your saved CA file
+or trusted signer and **Server name**. The app ignores them until you switch
+back to `verify-full`.
+
 Many servers need no CA file. A public certificate authority (CA) signs them, or the app ships the CA their provider publishes. It does for Supabase, and for Amazon RDS and Aurora except in [a few regions](LIMITS.md#connecting). If **Host** is the IP address of the server, enter the name your provider gave your database in **Server name**.
 
 Other providers sign with a CA of their own, often one for each project. If the server sends its CA, **Test connection** can offer **Check and trust**. **Certificate details** shows the CA the server presented. The server must prove that it recognizes your password. Gatekeeper then trusts that signer for this connection only. Choose **Save** to keep it.

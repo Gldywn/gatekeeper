@@ -57,6 +57,12 @@ it("keeps the color picker in the connection forms and the saved color on the ra
     ).toContain(`<option value="${n}" selected>${n} min</option>`);
   }
   expect(sheet(undefined)).not.toMatch(/data-setting="readOnly"[^>]+checked/);
+  expect(sheet()).toContain(
+    '<option>verify-full</option><option value="require">require</option><option>disable</option>',
+  );
+  expect(sheet({ ...profile, tls: "require" })).toContain(
+    '<option value="require" selected>require</option>',
+  );
   expect(sheet(selected)).toMatch(/data-setting="readOnly"[^>]+checked/);
   expect(sheet({ ...selected, readOnly: false })).not.toMatch(
     /data-setting="readOnly"[^>]+checked/,

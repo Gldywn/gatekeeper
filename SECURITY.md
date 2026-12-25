@@ -24,11 +24,11 @@ The app stores connection details, profile identities, destination revisions,
 passwords, custom roots and Before connecting commands in Keychain.
 Renaming preserves access. Changing the destination or any command, its
 position or its wait choice rotates the revision and withdraws access. An
-older build cannot open a directory with setup, a separate TLS identity
-or an underscore in Host or Server name.
+older build cannot open a directory with setup, a separate TLS identity,
+`require` or an underscore in Host or Server name.
 Saved passwords cannot be reused to test a different endpoint. The database
 driver starts with explicit parameters and an empty environment apart from
-the OpenSSL configuration override. TLS verifies the certificate against
+the OpenSSL configuration override. The default TLS mode, `verify-full`, checks the certificate against
 Server name when set and Host otherwise. Host and Port determine the route.
 Without a CA file, it trusts the public roots that ship with the app's service
 runtime. For a name under a provider's own domain, it also trusts the private
@@ -38,6 +38,10 @@ in such a root limits the names it can sign, so whoever stole its key could
 pass for any database. That is why the app ignores these roots for every other
 name. A CA file, or a signer you trusted, replaces all of the roots.
 A server the app trusts can ask for the password itself, inside TLS.
+
+Only you can select `require`. It encrypts the connection but skips the
+certificate and name checks. Someone between the app and the server can
+read and change queries and results and can receive your password.
 Disabling TLS exposes traffic to interception. Use a least-privileged login.
 Read-only connection prevents arming Write or Destructive. It starts off for a new
 connection. An older profile without a stored value stays protected. The PostgreSQL
@@ -81,7 +85,7 @@ there. Anyone can copy the name, organization and dates of a certificate. Only i
 fingerprint can be compared with your provider's.
 
 Only Save keeps the name and signer for that connection. It asks for the password
-again and withdraws access, like a CA file. Later connections check the
+again and withdraws access, like a CA file. Later connections in `verify-full` check the
 certificate and the name with that signer. They accept the login methods any
 connection accepts. An older build shows the signer as a chosen file.
 
@@ -122,7 +126,7 @@ Disconnect blocks new work and waits for a sent read to settle. The app
 stops retained groups in reverse order. A separate process in each group
 watches a private socket for owner loss. Detached children, external
 browsers and provider logins can outlive the group. A loopback listener
-may be reachable by other local users. Check the expected server with TLS.
+may be reachable by other local users. Check the expected server with `verify-full`.
 
 The local view is trusted to display the original SQL and label its controls honestly.
 An isolated WebKit script reports trusted clicks on enabled controls in the main

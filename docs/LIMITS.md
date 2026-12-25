@@ -5,6 +5,8 @@ These are cases few people meet, and Gatekeeper does not handle them yet. If you
 
 ## Connecting
 
+The certificate checks below apply to `verify-full`.
+
 | Case | What happens today |
 | --- | --- |
 | A connection pooler refuses the startup options the app sends | The connection fails. [Use a direct connection](APP-READS.md#what-enforces-it). |
@@ -13,6 +15,7 @@ These are cases few people meet, and Gatekeeper does not handle them yet. If you
 | PostgreSQL reports different session and current users at login, or a pooler alternates between users | Gatekeeper refuses each change unless both names match the one saved for changes. Use a connection with one consistent user. |
 | The database reports a different name that cannot be shown in full | Gatekeeper cannot save it for changes. This includes names longer than 63 bytes, names with leading or trailing spaces and names with invisible characters or combining marks. |
 | The server listens only on a Unix socket | The app cannot connect. |
+| **Before connecting** pins the address to an IP and a proxy routes by TLS server name | In `require`, the app sends no server name. The proxy may refuse the connection or route it to a different server. |
 | The server requires Kerberos or a client certificate | The app cannot connect. |
 | The server's certificate comes from a CA you added to macOS Keychain | The app does not look there. Choose the CA file in the connection form. |
 | Your Amazon RDS or Aurora server is in GovCloud, in China or in a region Amazon opened after this version of the app | The app does not ship its CA. Choose [the CA file from Amazon](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html). |

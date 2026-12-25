@@ -559,7 +559,8 @@ function shell(body: Body): unknown {
       return true;
     case "test": {
       const { host, tls } = body.fields as Profile;
-      const { trust, cause } = scenario;
+      const { cause } = scenario;
+      const trust = tls === "verify-full" ? scenario.trust : null;
       offered = undefined;
       names.clear();
       if (trust?.startsWith("name") && !(body.fields as Profile).serverName) {

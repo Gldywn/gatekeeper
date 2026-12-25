@@ -271,6 +271,91 @@ fn only_an_empty_local_name_can_be_suggested_and_failure_only_gives_hints() {
 }
 
 #[test]
+fn require_preserves_saved_verification_settings_at_the_same_address() {
+    for trusted in [false, true] {
+        let (mut store, dir, id) = store();
+        let key = store.archive_key(true).unwrap();
+        let mut body = tunnel();
+        body["fields"]["serverName"] = json!(SERVERS[1]);
+        if trusted {
+            let click = offered(&mut store, &body);
+            body["trusted"] = proven(&mut store, &click);
+        } else {
+            body["ca"] = json!({"name":"example.pem","pem":PEM});
+        }
+        body["action"] = json!("save");
+        let saved = done(&mut store, &body).unwrap();
+        let first = &saved["profiles"][0];
+        let mut edit = tunnel();
+        edit["editId"] = first["editId"].clone();
+        edit["fields"]["tls"] = json!("require");
+        edit["password"] = Value::Null;
+        assert!(trial(&mut store, &edit).is_err());
+        edit["password"] = body["password"].clone();
+        let test = trial(&mut store, &edit).unwrap();
+        assert_eq!(test.check, Check::Chosen);
+        let result = store.settle(test, Ok(Some("lino".into())));
+        assert_eq!(result["changeUser"], "lino");
+        edit["testId"] = result["testId"].clone();
+        edit["action"] = json!("save");
+        let changed = done(&mut store, &edit).unwrap();
+        let row = &changed["profiles"][0];
+        assert_ne!(row["destinationRevision"], first["destinationRevision"]);
+        assert_eq!(row["tls"], "require");
+        assert_eq!(row["serverName"], SERVERS[1]);
+        let mut reopened = Profiles::open(&dir, id).unwrap();
+        assert_eq!(reopened.archive_key(false), Some(key));
+        edit["editId"] = row["editId"].clone();
+        edit["action"] = json!("test");
+        edit["password"] = Value::Null;
+        edit["testId"] = Value::Null;
+        let profile = serde_json::from_value(row["profileId"].clone()).unwrap();
+        let revision = reopened.revision(profile).unwrap();
+        let saved = reopened.current(profile, revision).unwrap();
+        assert_eq!(saved.change_user.as_deref(), Some("lino"));
+        assert_eq!(trial(&mut reopened, &edit).unwrap().check.mode(), "user");
+        let mut changed = edit.clone();
+        changed["password"] = body["password"].clone();
+        changed["forgetCa"] = json!(true);
+        assert!(
+            trial(&mut reopened, &changed)
+                .unwrap()
+                .connection
+                .ca
+                .is_none()
+        );
+        changed["forgetCa"] = json!(false);
+        changed["fields"]["host"] = json!("other.example.org");
+        let moved = trial(&mut reopened, &changed).unwrap().connection;
+        assert!(moved.fields.server_name.is_empty());
+        assert_eq!(moved.ca.is_some(), !trusted);
+        body["editId"] = edit["editId"].clone();
+        body["ca"] = Value::Null;
+        body["trusted"] = Value::Null;
+        let restored = done(&mut reopened, &body).unwrap();
+        let revision = reopened.revision(profile).unwrap();
+        let saved = reopened.current(profile, revision).unwrap();
+        assert_eq!(saved.change_user, None);
+        let last = &restored["profiles"][0];
+        for field in ["profileId", "tls", "serverName", "caName", "trusted"] {
+            assert_eq!(first[field], last[field]);
+        }
+        assert_ne!(last["destinationRevision"], row["destinationRevision"]);
+        body["editId"] = last["editId"].clone();
+        body["action"] = json!("test");
+        assert_eq!(
+            trial(&mut reopened, &body)
+                .unwrap()
+                .connection
+                .ca
+                .unwrap()
+                .pem,
+            PEM
+        );
+    }
+}
+
+#[test]
 fn a_proven_authority_reaches_the_profile_only_through_save() {
     let (mut store, dir, id) = store();
     let test = draft("test");

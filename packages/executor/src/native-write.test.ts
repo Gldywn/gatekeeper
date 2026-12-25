@@ -5,6 +5,7 @@ import type { RunOutcome } from "./contract.ts";
 import {
   backend,
   type FakeOptions,
+  makeCertificates,
   type Reply,
   rowsReply,
   type Seen,
@@ -88,16 +89,18 @@ function peer(
 }
 
 describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native change", () => {
-  it.runIf(process.platform === "darwin")(
-    "checks the pooler's answer on each change and never on a read",
-    async () => {
+  it.runIf(process.platform === "darwin").each(["disable", "require"] as const)(
+    "checks the pooler's answer on each change and never on a read with TLS mode %s",
+    async (mode) => {
+      const credentials = mode === "require" ? (await makeCertificates()).forName : undefined;
       const server = await peer({
+        tls: () => credentials,
         login: "lino",
         onStatement(sql, reply) {
           reply.send(...(sql === "SELECT 1" ? rowsReply([["n", 23]], [["1"]]) : updated(1)));
         },
       });
-      const config = target(server.port);
+      const config = { ...target(server.port), tls: { mode } };
       const original = native(config);
       try {
         expect(await original.probe()).toBe(true);
@@ -121,6 +124,7 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native change", () =
               affectedRows: 1,
             });
             const seen = server.connections.at(-1)!;
+            expect(seen.tls).toBe(mode === "require");
             expect(seen.startup?.user).toBe("writer");
             expect(seen.simple).toEqual([...setup(), "COMMIT"]);
           }

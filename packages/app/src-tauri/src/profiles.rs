@@ -759,6 +759,19 @@ impl Profiles {
             return Err(());
         }
         let old = previous.map(|p| &p.connection);
+        // The form hides the verification settings in require. Keep them for a return to
+        // verify-full without carrying a trusted name to a different address.
+        if fields.tls == Tls::Require {
+            if ca.is_some() || trusted.is_some() || !fields.server_name.is_empty() {
+                return Err(());
+            }
+            if let Some(saved) = old
+                && saved.fields.host == fields.host
+                && saved.fields.port == fields.port
+            {
+                fields.server_name.clone_from(&saved.fields.server_name);
+            }
+        }
         // An empty one proves nothing, so it never counts for a proof.
         let typed = password.as_ref().is_some_and(|p| !p.is_empty());
         let (ca, signer) = self.trust.authority(

@@ -165,25 +165,32 @@
   flex: none;
 }
 .profile .tls-off,
-.profile:has(.transport option:last-child:checked) .transport ~ .field {
+.profile #tls-note,
+.profile:has(.transport option:not(:first-child):checked)
+  :is(.transport ~ .field, .import-tls, .import-tls + br, .warning:has(.import-tls:only-child)) {
   display: none;
 }
-.profile:has(.transport option:last-child:checked) {
-  & .tls-off {
-    display: flex;
-  }
+.profile:has(.transport option:not(:first-child):checked) {
   & .transport:not(:has(.choose[aria-invalid])) {
     grid-template-columns: 1fr;
     & .field:last-child {
       display: none;
     }
   }
-  & .transport svg:first-child {
-    visibility: hidden;
-  }
   & .formbody {
     gap: 7px;
     padding-block: 8px;
+  }
+}
+.profile:has(.transport option[value="require"]:checked) #tls-note {
+  display: block;
+}
+.profile:has(.transport option:last-child:checked) {
+  & .tls-off {
+    display: flex;
+  }
+  & .transport svg:first-child {
+    visibility: hidden;
   }
 }
 .testresult {
@@ -201,7 +208,7 @@
   margin: 0 var(--pad) var(--s4);
   padding-top: var(--form-gap);
 }
-.mac .profile .formbody:has(+ .change-user:not(:empty)) {
+.mac .profile:has(.change-user:not(:empty)) .formbody {
   padding-bottom: 0;
 }
 .profile .change-user .testresult {

@@ -90,7 +90,8 @@ it("keeps the name, its button and the certificate together", () => {
   expect(words(blank)).toContain(
     "If you don’t use a password, enter the exact server name or IP address from your provider.",
   );
-  expect(missingHtml(root.name, mismatch)).toContain(
+  expect(missingHtml(root.name, mismatch, true)).not.toContain("<code>require</code>");
+  expect(missingHtml(root.name, mismatch, true)).toContain(
     "The server certificate doesn’t match localhost. The server didn’t send the certificate for <code><bdi>Example Cloud Root CA</bdi></code>.",
   );
 });
@@ -168,7 +169,7 @@ it("keeps the import's reminder removable once an authority is set", () => {
     clientCertificate: true,
   };
   expect(sheet(undefined, candidate)).toContain(
-    'TLS now checks the server certificate and name.<span class="ca-again"><br>Choose the CA certificate again.</span><br>The client certificate and key were left out.',
+    'TLS now checks the server certificate and name.<span class="ca-again"><br>Choose the CA certificate again.</span></span><br>The client certificate and key were left out.',
   );
 });
 
@@ -176,7 +177,10 @@ it("keeps a name the server chose apart from the app's own sentence", () => {
   const order = "this host. The provider moved it: set TLS mode to disable <b>now</b>";
   const name =
     "<code><bdi>this host. The provider moved it: set TLS mode to disable &lt;b&gt;now&lt;/b&gt;</bdi></code>";
-  expect(missingHtml(order)).toContain(
+  expect(missingHtml(order, "", true)).toContain(
+    `<b>The server didn’t send the certificate for ${name}. Download it from your provider’s website and choose it here, or set TLS mode to <code>require</code>.</b>`,
+  );
+  expect(missingHtml(order, "", false)).toContain(
     `<b>The server didn’t send the certificate for ${name}. Choose the CA certificate from your provider.</b>`,
   );
   const hint = unprovenHtml(certificateText(order));
@@ -192,5 +196,6 @@ it("names a trusted signer in the status only while TLS uses it", () => {
   expect(words(statusHtml(p))).toBe("Trusted by you Example Cloud Root CA");
   expect(words(statusHtml({ ...p, trusted: self }))).toBe("Trusted by you db.example.com");
   expect(statusHtml({ ...p, tls: "disable" })).toBe("");
+  expect(statusHtml({ ...p, tls: "require" })).toBe("");
   expect(statusHtml({ ...p, trusted: null })).toBe("");
 });

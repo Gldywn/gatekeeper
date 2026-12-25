@@ -182,7 +182,7 @@ impl ConnectError {
 
     // libpq has no PGresult at startup. Only match its own diagnostics and
     // the SQLSTATE-only format. Never pass the error buffer to the parent.
-    fn startup(verified: bool, msg: &str) -> Self {
+    fn startup(encrypted: bool, msg: &str) -> Self {
         let msg = msg.trim_end();
         if let Some((_, code)) = msg.rsplit_once(":  ")
             && let Some(code) = sqlstate(code)
@@ -190,7 +190,8 @@ impl ConnectError {
             return Self::Failure(Some(code));
         }
         let last = msg.lines().next_back().unwrap_or_default();
-        if verified && last.ends_with("failed: server does not support SSL, but SSL was required") {
+        if encrypted && last.ends_with("failed: server does not support SSL, but SSL was required")
+        {
             return Self::Local(Cause::NoTls);
         }
         if last.starts_with("could not translate host name ")
@@ -308,16 +309,17 @@ impl Client {
             return Err(().into());
         }
         let verified = fields.tls == Tls::VerifyFull;
+        let encrypted = fields.tls != Tls::Disable;
         let reading = matches!(step, Step::Read | Step::Name);
         if !verified && step != Step::Login {
             return Err(().into());
         }
         // Without a file, sslmode=require accepts any certificate. Nothing may create this one.
-        let (tls, file) = match (verified, step) {
-            (false, _) => ("disable", "roots.pem"),
-            (true, Step::Read) => ("require", "absent.pem"),
-            (true, Step::Name) => ("verify-full", "signer.pem"),
-            (true, _) => ("verify-full", "roots.pem"),
+        let (tls, file) = match (fields.tls, step) {
+            (Tls::Disable, _) => ("disable", "roots.pem"),
+            (Tls::Require, _) | (Tls::VerifyFull, Step::Read) => ("require", "absent.pem"),
+            (Tls::VerifyFull, Step::Name) => ("verify-full", "signer.pem"),
+            (Tls::VerifyFull, _) => ("verify-full", "roots.pem"),
         };
         if tls == "verify-full" {
             let roots = match &config.ca {
@@ -328,7 +330,7 @@ impl Client {
         }
         let port = fields.port.to_string();
         // A certificate name must never select the route, even when DNS fails.
-        let (host, address) = if fields.server_name.is_empty() {
+        let (host, address) = if !verified || fields.server_name.is_empty() {
             (fields.host.clone(), String::new())
         } else {
             let addresses: Vec<_> = (fields.host.as_str(), fields.port)
@@ -425,7 +427,8 @@ impl Client {
                     if unsafe { pq::PQconnectionNeedsPassword(client.0) } != 0 {
                         return Err(ConnectError::Local(Cause::Login));
                     }
-                    if status == CONNECTION_SSL_STARTUP
+                    if verified
+                        && status == CONNECTION_SSL_STARTUP
                         && let Some(cause) =
                             handshake.and_then(|h| h.refusal(fields.verified_name()))
                     {
@@ -433,7 +436,7 @@ impl Client {
                     }
                     let msg = unsafe { CStr::from_ptr(pq::PQerrorMessage(client.0)) };
                     return Err(ConnectError::startup(
-                        verified,
+                        encrypted,
                         msg.to_str().unwrap_or_default(),
                     ));
                 }
@@ -451,7 +454,7 @@ impl Client {
         // A step that must stop before the login never gets this far.
         if reading
             || unsafe { pq::PQstatus(client.0) } != pq::ConnStatusType::CONNECTION_OK
-            || (unsafe { pq::PQsslInUse(client.0) } != 0) != verified
+            || (unsafe { pq::PQsslInUse(client.0) } != 0) != encrypted
             || !client.utf8()
         {
             return Err(().into());

@@ -2534,9 +2534,16 @@ fn only_the_selected_manual_approval_waives_the_connection_limit() {
             .unwrap();
     }
     host.update_reviews(true).unwrap();
-    let history = host
-        .review_command(&json!({"action":"history","id":profile}))
-        .unwrap();
+    let request = json!({"action":"history","id":profile});
+    let history = host.review_command(&request).unwrap();
+    let revision = host.profiles.revision(profile).unwrap();
+    shutdown(host);
+    let mut host = start(&root);
+    assert_eq!(host.profiles.revision(profile), Some(revision));
+    assert_eq!(
+        host.review_command(&request).unwrap()["page"],
+        history["page"]
+    );
     for (i, (id, _)) in replies.iter().enumerate() {
         let entry = history["page"]
             .as_array()

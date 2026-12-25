@@ -85,17 +85,22 @@ const WEAK = "<p>A fake server could use this check to guess a weak password.</p
 const issue = (text: string) =>
   `<div id="ca-error" role="alert" class="warning failure issue">${xCircleIcon}<b>${text}</b></div>`;
 
-export const missingHtml = (signer: string, mismatch = "") =>
-  issue(
-    `${mismatch ? `${escapeHtml(mismatch)} ` : ""}The server didn’t send the certificate for ${quoted(certificateText(signer))}. Choose the CA certificate from your provider.`,
+export function missingHtml(signer: string, mismatch: string, defaultRoots: boolean) {
+  const hint =
+    defaultRoots && !mismatch
+      ? "Download it from your provider’s website and choose it here, or set TLS mode to <code>require</code>."
+      : "Choose the CA certificate from your provider.";
+  return issue(
+    `${mismatch ? `${escapeHtml(mismatch)} ` : ""}The server didn’t send the certificate for ${quoted(certificateText(signer))}. ${hint}`,
   );
+}
 // `signer` is ready to show: a name from the certificate, or the server's own address.
 export const unprovenHtml = (signer: string) =>
   issue(refusals.unproven) +
   (signer
     ? `<section class="trust"><span>CA certificate to look for</span> ${quoted(signer)}</section>`
     : "");
-// Without TLS there is no signer in use to name.
+// Only verify-full uses the saved signer.
 export const statusHtml = (p: Pick<Profile, "tls" | "trusted" | "serverName" | "host">) =>
   p.trusted && p.tls === "verify-full"
     ? `<div class="personal"><small>Trusted by you</small><span>${signerName(p.trusted, p.serverName || p.host)}</span></div>`
@@ -426,7 +431,15 @@ export function authority({
         const previous = !!signer();
         show({ kind: "offer", offer: certificate, login: login() }, previous ? choose : null);
       } else if (certificate && "missing" in certificate) {
-        show(text(missingHtml(certificate.missing, certificate.mismatch ? mismatch : "")));
+        show(
+          text(
+            missingHtml(
+              certificate.missing,
+              certificate.mismatch ? mismatch : "",
+              effective().kind === "none",
+            ),
+          ),
+        );
         if (certificate.mismatch)
           find('[name="serverName"]').setAttribute("aria-describedby", "ca-error");
       } else if (cause === "unproven") {

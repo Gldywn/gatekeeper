@@ -27,7 +27,7 @@ impl From<Cause> for Refusal {
 /// What a test in the form may do. Openings never get one of these.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Check {
-    /// The person chose a file. That is stronger evidence than a proof, so nothing replaces it.
+    /// No certificate offer, either because the person chose a file or verification is off.
     Chosen,
     /// Reads the certificate of a server that is not trusted.
     Read,
@@ -211,7 +211,7 @@ impl Trust {
             && signer.is_none()
         {
             Check::Names
-        } else if connection.ca.is_some() && signer.is_none() {
+        } else if fields.tls != Tls::VerifyFull || (connection.ca.is_some() && signer.is_none()) {
             Check::Chosen
         } else {
             Check::Read

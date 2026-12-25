@@ -647,6 +647,8 @@
   "import": ["view=import", "see .imports"],
   "import-many": ["view=import&imports=partial", "see .imports .filter"],
   "edit-form": ["", "click .cell .plain", "see .sheet.profile"],
+  "edit-require": ["requireTls", "click .cell .plain", "see .profile #tls-note"],
+  "require-trusted": ["requireTls&trusted", "click .cell .plain", "see .profile #tls-note"],
   "edit-bin-hover": ["", "click .cell .plain", "see .sheet.profile", "hover .profile .remove"],
   "edit-remove": [
     "",
@@ -817,6 +819,13 @@
   "test-user": [
     "profiles=0&view=test&changeUser=lino",
     "click .profile .test",
+    "see .testresult bdi"
+  ],
+  "test-user-require": [
+    "requireTls&changeUser=lino&lock=profile",
+    "click .cell .plain",
+    "click .profile .test",
+    "see .profile #tls-note",
     "see .testresult bdi"
   ],
   "test-user-long": [

@@ -38,7 +38,10 @@ const refused: RunOutcome = {
 export type ChangeRequest = Omit<RunRequest, "access"> & { access: "write" | "destructive" };
 
 export function native(
-  config: ExecutorConfig & { changeUser?: string },
+  config: Omit<ExecutorConfig, "tls"> & {
+    tls: ExecutorConfig["tls"] | { mode: "require" };
+    changeUser?: string;
+  },
   lease?: number,
   shortCommit = false,
   temporary = process.env.TMPDIR,

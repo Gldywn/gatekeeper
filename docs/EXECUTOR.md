@@ -58,6 +58,11 @@ On Linux, `GATEKEEPER_TEST_NATIVE=1` adds the libpq adapter to the same authenti
 fixture as the reference suite. On macOS, the native test files exercise TLS,
 wire messages, result limits and cancellation against private loopback peers.
 
+The native executor also accepts `require`. It uses libpq's `sslmode=require`
+without a root file and ignores **Server name**. Both `require` and `verify-full`
+refuse a server that declines TLS and send cancellation requests over TLS.
+Only `verify-full` checks the server's identity.
+
 ## The contract
 
 `src/contract.ts` holds the types; every value is plain JSON, so an executor in another
@@ -173,7 +178,7 @@ applicationName? }`, validated and copied once; a bad value throws. No connectio
 - **`pg.defaults` is process-wide.** Code in the same process that changes it (its `binary`
   flag, for one) changes this executor's sessions. The host's process is trusted with that.
   The executor clears the driver's inherited `query_timeout` on its own client.
-- **TLS** has two modes. `disable`, or `verify-full`: the CA you pass, or else the runtime's
+- **TLS** in the reference executor has two modes. `disable`, or `verify-full`: the CA you pass, or else the runtime's
   bundled roots, never the operating system's store and never what `NODE_EXTRA_CA_CERTS`
   adds; `rejectUnauthorized` always on; a DNS name is sent as SNI and checked, an IP address
   is checked against the certificate's IP entries with no SNI. A server that declines TLS is
