@@ -148,7 +148,6 @@ const STEP: Duration = Duration::from_millis(100);
 #[derive(Default)]
 struct Turn {
     changed: bool,
-    more: bool,
     looked: bool,
     reopen: bool,
     attention: Option<Value>,
@@ -397,6 +396,8 @@ impl Host {
             let mut sources = Vec::new();
             let mut pause = Duration::ZERO;
             loop {
+                // A click or a Stop takes the lock here, even when the next turn is due at once.
+                std::thread::sleep(Duration::from_millis(1));
                 bell.wait(&sources, pause);
                 let Some(host) = weak.upgrade() else {
                     break;
@@ -408,7 +409,7 @@ impl Host {
                     break;
                 }
                 let turn = state.turn();
-                pause = state.pause(turn.more);
+                pause = state.pause();
                 sources = state.sources();
                 drop(state);
                 if turn.changed {
@@ -486,11 +487,7 @@ impl Host {
     }
 
     // How long the supervisor may sleep if nothing wakes it.
-    fn pause(&self, more: bool) -> Duration {
-        // While requests still wait, this gap only lets a click or a Stop take the lock.
-        if more {
-            return Duration::from_millis(1);
-        }
+    fn pause(&self) -> Duration {
         let now = Instant::now();
         let mut until = self.look;
         // No turn collects a thread or answers the service while it is off.
@@ -501,7 +498,7 @@ impl Host {
             if self.heard {
                 until = until.min(self.looked + GAP);
             }
-            until = self.held_until().map_or(until, |at| until.min(at));
+            until = self.next_claim().map_or(until, |at| until.min(at));
         }
         if self.retry > now {
             until = until.min(self.retry);

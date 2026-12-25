@@ -357,11 +357,17 @@ it("reads once more for what changed during a read, and never twice at once", as
 it("reads on its own clock when an event is lost", () => {
   const page = Object.assign(new EventTarget(), { hidden: false });
   vi.stubGlobal("document", page);
-  vi.stubGlobal("window", new EventTarget());
-  const tell = () => window.dispatchEvent(new Event("changed"));
+  const listen = vi.fn();
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { __TAURI__: { event: { listen } } }));
   const read = vi.fn();
   const stop = follow(read);
+  const sheet = vi.fn();
+  follow(sheet)();
+  // One listener for the page, whatever opens and closes.
+  expect(listen).toHaveBeenCalledExactlyOnceWith("changed", expect.any(Function));
+  const tell = listen.mock.calls[0][1];
   tell();
+  expect(sheet).not.toHaveBeenCalled();
   expect(read).toHaveBeenCalledTimes(1);
   // No event comes any more.
   vi.advanceTimersByTime(2000);

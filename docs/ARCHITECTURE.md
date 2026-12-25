@@ -68,8 +68,8 @@ allows COMMIT. The decision uses the executor's attempt state without waiting
 for the host mutex. Losing the commit reply leaves the outcome unknown.
 
 A fixed read probe checks a connected profile every 15 seconds while someone can see the window,
-while Write, Destructive or Auto mode is on, or while a request waits. After a pause, only a new
-success allows a change. The PostgreSQL
+while Write, Destructive or Auto mode is on, or while a request waits. After a pause, it runs every
+three seconds until it succeeds, and only then can a change run. The PostgreSQL
 adapter checks recovery. The first three failures warn the user. A further
 failure returns the connection to Read and starts retries every three seconds.
 Disconnect also resets the mode. Neither reset clears the Auto mode setting.
@@ -241,8 +241,9 @@ tests lose a notice on purpose
 (`reads on its own clock when an event is lost`).
 
 The clocks also limited what an agent could cost. Two limits replace them. The host leaves 50 ms
-between two looks the service asks for, and a person's command does not wait for it. A selected model
-starts sixteen checks together, then one every 450 ms, whether the others have answered or not.
+between two looks the service asks for, and a person's command does not wait for it. With a selected
+model, it takes up to sixteen requests to check at once and gets one place back every 450 ms, whether
+the others have answered or not.
 
 Do not add a regular clock without the reason written beside it. A test counts those of the window
 (`has one clock for the state`). The service has one, for expiry. The host has the look above, a

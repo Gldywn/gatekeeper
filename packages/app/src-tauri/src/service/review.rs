@@ -435,11 +435,10 @@ impl Reviews {
             || (self.cards.values()).any(|c| c.result.is_some() || c.waiting.is_some())
     }
 
-    // When the next check may start, if it has to wait. Each one is paid for, so CHECKS may start
-    // together and then one every CHECK_PACE, however soon the others end or are cancelled.
+    // From when the next check may start. Each one is paid for, so CHECKS may start together and
+    // then one every CHECK_PACE, however soon the others end or are cancelled.
     fn next_check(&self) -> Option<Instant> {
-        let at = self.paced?.checked_sub(CHECK_PACE * (CHECKS - 1))?;
-        (at > Instant::now()).then_some(at)
+        self.paced?.checked_sub(CHECK_PACE * (CHECKS - 1))
     }
 
     fn count_check(&mut self) {
@@ -1180,7 +1179,6 @@ impl Host {
         self.inspect();
         Ok(Turn {
             changed: std::mem::take(&mut self.reviews.changed) || ended,
-            more: !self.reviews.turns.is_empty() && self.held_until().is_none(),
             ..Turn::default()
         })
     }
@@ -1358,7 +1356,7 @@ impl Host {
             if self.reviews.cards.len() >= CARDS {
                 self.reviews.turns.clear();
             }
-            if self.held_until().is_some() {
+            if !self.claimable() {
                 break;
             }
             let Some(profile) = self.reviews.turns.pop_front() else {
@@ -1375,10 +1373,18 @@ impl Host {
         Ok(())
     }
 
-    // Until when requests wait because taking one could start a check too soon.
-    pub(super) fn held_until(&self) -> Option<Instant> {
-        self.model_for()?;
-        (!self.reviews.turns.is_empty()).then(|| self.reviews.next_check())?
+    // When the requests that wait can be taken: now, or when the next check may start.
+    pub(super) fn next_claim(&self) -> Option<Instant> {
+        if self.reviews.turns.is_empty() {
+            return None;
+        }
+        let now = Instant::now();
+        let held = (self.reviews.next_check()).filter(|&at| at > now && self.model_for().is_some());
+        Some(held.unwrap_or(now))
+    }
+
+    pub(super) fn claimable(&self) -> bool {
+        self.next_claim().is_some_and(|at| at <= Instant::now())
     }
 
     fn claim(&mut self, profile: Uuid) -> Result<bool, ()> {

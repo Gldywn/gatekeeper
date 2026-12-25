@@ -963,9 +963,9 @@ fn shown(host: &Host, ids: [Uuid; 2]) -> [Vec<String>; 2] {
 
 // Ends when no request waits for a turn, or the window is full.
 fn take_all(host: &mut Host) {
-    let mut turn = host.update_reviews(true).unwrap();
-    while turn.more {
-        turn = host.update_reviews(false).unwrap();
+    host.update_reviews(true).unwrap();
+    while host.claimable() {
+        host.update_reviews(false).unwrap();
     }
 }
 
@@ -973,13 +973,13 @@ fn take_all(host: &mut Host) {
 #[ignore = "uses the bundled service and Unix sockets"]
 fn requests_sent_together_come_a_few_at_a_time_and_in_turn() {
     let (root, mut host, ids) = two_connections("gatekeeper-service", [9, 1]);
-    let mut turn = host.update_reviews(true).unwrap();
+    let turn = host.update_reviews(true).unwrap();
     // The lock is free again after a few calls.
-    assert!(turn.changed && turn.more);
+    assert!(turn.changed && host.claimable());
     assert!(host.reviews.waiting().len() <= 4);
     while shown(&host, ids)[0].len() < 2 {
-        assert!(turn.more);
-        turn = host.update_reviews(false).unwrap();
+        assert!(host.claimable());
+        host.update_reviews(false).unwrap();
     }
     // One request of each connection comes before a second one of the first.
     let [billing, stock] = shown(&host, ids);
@@ -997,7 +997,8 @@ fn requests_sent_together_come_a_few_at_a_time_and_in_turn() {
     let [billing, stock] = shown(&host, ids);
     assert_eq!(billing.len(), 9);
     assert!(stock.is_empty());
-    assert!(!host.update_reviews(true).unwrap().more);
+    host.update_reviews(true).unwrap();
+    assert!(!host.claimable());
     shutdown(host);
     fs::remove_dir_all(root).unwrap();
 }
@@ -1006,7 +1007,8 @@ fn requests_sent_together_come_a_few_at_a_time_and_in_turn() {
 #[ignore = "uses the bundled service and Unix sockets"]
 fn a_withdrawal_between_two_turns_leaves_the_rest_unclaimed() {
     let (root, mut host, ids) = two_connections("gatekeeper-service", [9, 0]);
-    assert!(host.update_reviews(true).unwrap().more);
+    host.update_reviews(true).unwrap();
+    assert!(host.claimable());
     let grant = host.grants().unwrap()[0]["generation"].clone();
     host.access_command(&json!({"action":"withdraw","id":grant}))
         .unwrap()
@@ -1042,7 +1044,6 @@ fn a_full_window_gives_its_free_places_in_turn() {
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
 fn sixteen_checks_start_together_and_the_next_ones_one_at_a_time() {
-    // Its model is still loading. Whether a check has answered changes nothing here.
     let mut cold = Cold::new();
     let ids = ["Stock", "Archive"].map(|name| connection(&mut cold.host, &cold.reference, name, 9));
     let total = |host: &Host| shown(host, ids).iter().map(Vec::len).sum::<usize>();
@@ -1050,13 +1051,23 @@ fn sixteen_checks_start_together_and_the_next_ones_one_at_a_time() {
     // The read that `Cold` starts with is a check too.
     std::thread::sleep(pace);
     let start = Instant::now();
+    let late = || (start.elapsed().as_millis() / pace.as_millis()) as usize;
     take_all(&mut cold.host);
-    let late = (start.elapsed().as_millis() / pace.as_millis()) as usize;
-    assert!((16..=16 + late).contains(&total(&cold.host)));
-    while total(&cold.host) < 18 {
+    let first = total(&cold.host);
+    assert!((16..=16 + late()).contains(&first));
+    // Refusing them all ends their checks, and gives no place back before its time.
+    for (reference, ..) in cold.host.reviews.waiting() {
+        cold.host
+            .review_command(&json!({"action":"review","reference":reference,"decision":"reject"}))
+            .unwrap();
+    }
+    take_all(&mut cold.host);
+    assert!(first + total(&cold.host) <= 16 + late());
+    while first + total(&cold.host) < 18 {
         assert!(start.elapsed() < Duration::from_secs(5));
-        // Nothing else would bring the host back to the ones that wait.
-        assert!(cold.host.pause(false) <= pace);
+        // Nothing else brings the host back to the ones that wait.
+        cold.host.look = Instant::now() + Duration::from_secs(3600);
+        assert!(cold.host.pause() <= pace);
         cold.host.turn();
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -1068,10 +1079,8 @@ fn sixteen_checks_start_together_and_the_next_ones_one_at_a_time() {
 fn told(host: &mut Host) -> Turn {
     let until = Instant::now() + Duration::from_secs(1);
     loop {
-        host.bell.wait(
-            &host.sources(),
-            host.pause(false).min(Duration::from_secs(1)),
-        );
+        host.bell
+            .wait(&host.sources(), host.pause().min(Duration::from_secs(1)));
         let turn = host.turn();
         if turn.changed {
             return turn;
@@ -1083,7 +1092,7 @@ fn told(host: &mut Host) -> Turn {
 // Until the host has nothing left to do. It then looks by itself in an hour.
 fn settle(host: &mut Host) {
     let until = Instant::now() + Duration::from_secs(5);
-    while host.turn().changed || host.pause(false) < NET / 2 {
+    while host.turn().changed || host.pause() < NET / 2 {
         assert!(Instant::now() < until);
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -1195,7 +1204,7 @@ fn an_agent_that_never_pauses_leaves_the_host_time_for_a_person() {
     host.looked = Instant::now();
     let turn = host.turn();
     assert!(!turn.looked && !turn.changed);
-    assert!(host.pause(false) <= GAP);
+    assert!(host.pause() <= GAP);
     // A person does not wait.
     host.wake();
     host.looked = Instant::now();
@@ -1216,7 +1225,7 @@ fn auto_mode_approves_a_read_without_waiting_for_a_clock() {
     while cold.view("SELECT 1").unwrap()["automatic"].is_null() {
         assert!(Instant::now() < until, "never approved");
         cold.host.look = Instant::now() + Duration::from_secs(3600);
-        let pause = cold.host.pause(false).min(Duration::from_secs(1));
+        let pause = cold.host.pause().min(Duration::from_secs(1));
         cold.host.bell.wait(&cold.host.sources(), pause);
         cold.host.turn();
     }
