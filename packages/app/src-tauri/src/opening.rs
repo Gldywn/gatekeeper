@@ -443,7 +443,7 @@ pub(crate) struct Attempt {
     probes: Arc<Probes>,
     pub state: Arc<Mutex<Progress>>,
     // What a refused server showed to a test in the form.
-    pub certificate: Arc<Mutex<Option<Presented>>>,
+    pub certificate: Arc<Mutex<Option<Box<Presented>>>>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -477,6 +477,17 @@ impl Attempt {
         probe: impl FnOnce(Connection) -> Result<(), Cause> + Send + 'static,
     ) -> Self {
         Self::spawn(root, setup, conn, false, probe)
+    }
+
+    /// A form's test whose server is played by `probe`.
+    #[cfg(test)]
+    pub fn form(
+        root: PathBuf,
+        setup: Setup,
+        conn: Connection,
+        probe: impl FnOnce(Connection) -> Result<(), Cause> + Send + 'static,
+    ) -> Self {
+        Self::spawn(root, setup, conn, true, probe)
     }
 
     fn spawn(

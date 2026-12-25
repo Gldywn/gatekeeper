@@ -12,7 +12,7 @@ mod tests;
 /// Why a test in the form failed, and what the server showed when that can help.
 pub struct Refusal {
     pub cause: Cause,
-    pub certificate: Option<Presented>,
+    pub certificate: Option<Box<Presented>>,
 }
 
 impl From<Cause> for Refusal {
@@ -33,6 +33,17 @@ pub enum Check {
     Read,
     /// Asks the server to recognize the password on the certificate it presents.
     Proof,
+}
+
+impl Check {
+    /// The word that asks the child for more than a connection. A chosen file asks for nothing.
+    pub(crate) fn mode(self) -> Option<&'static str> {
+        match self {
+            Self::Chosen => None,
+            Self::Read => Some("certificate"),
+            Self::Proof => Some("proof"),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -120,7 +131,8 @@ impl Trust {
                 trusted: None,
                 forget: false,
             } => Ok(match saved {
-                // A person trusted this signer for one server. Another one starts over.
+                // A trusted signer follows the address, whatever commands lead there. Another address
+                // starts over.
                 Some((conn, Some(_))) if server(&conn.fields) != server(fields) => (None, None),
                 Some((conn, signer)) => (conn.ca.clone(), signer.cloned()),
                 None => (None, None),
@@ -159,13 +171,6 @@ impl Trust {
         }
     }
 
-    /// The test before this click already asked about a short password.
-    pub fn accepted(&self, offer: Uuid, password: &str) -> bool {
-        self.offer.as_ref().is_some_and(|o| {
-            o.id == offer && o.tested.typed && o.tested.connection.password == password
-        })
-    }
-
     pub fn test(
         &mut self,
         profile: Option<Uuid>,
@@ -189,7 +194,7 @@ impl Trust {
         self.start(check, connection, tested, None)
     }
 
-    /// One click, one attempt, on the draft that was tested and nothing else.
+    /// One click, one attempt, on the draft and the commands that were tested and nothing else.
     pub fn prove(
         &mut self,
         id: Uuid,
@@ -262,7 +267,7 @@ impl Trust {
             (Ok(()), Some(_)) => failed(Cause::Unproven, &trial.connection),
             (Err(refusal), _) => {
                 let mut reply = failed(refusal.cause, &trial.connection);
-                match refusal.certificate.filter(|_| current) {
+                match refusal.certificate.filter(|_| current).map(|c| *c) {
                     Some(Presented::Offered { signer, pem }) => {
                         let id = Uuid::new_v4();
                         reply["certificate"] = json!({"offer":id,"signer":signer});

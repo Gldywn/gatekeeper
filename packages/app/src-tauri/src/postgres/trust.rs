@@ -38,7 +38,9 @@ pub(super) fn examine(config: &Connection) -> (Cause, Option<Presented>) {
     let until = Instant::now() + Duration::from_secs(5);
     let found = Client::negotiate(config, Step::Read, until)
         .map_err(|_| Cause::Untrusted)
-        .and_then(|client| read(&client).unwrap_or(Err(Cause::Untrusted)));
+        .and_then(|client| {
+            read(&client, config.fields.verified_name()).unwrap_or(Err(Cause::Untrusted))
+        });
     let (signer, pem) = match found {
         Ok(Presented::Offered { signer, pem }) => (signer, pem),
         Ok(missing) => return (Cause::Untrusted, Some(missing)),
@@ -72,7 +74,7 @@ struct Verdict {
     end: *mut ssl::X509,
 }
 
-fn read(client: &Client) -> Option<Result<Presented, Cause>> {
+fn read(client: &Client, name: &str) -> Option<Result<Presented, Cause>> {
     // The chain and every certificate in it belong to the live TLS state.
     unsafe {
         let state: *mut ssl::SSL = pq::PQsslStruct(client.0, c"OpenSSL".as_ptr()).cast();
@@ -106,6 +108,10 @@ fn read(client: &Client) -> Option<Result<Presented, Cause>> {
             ssl::X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT
             | ssl::X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY
             | ssl::X509_V_ERR_UNABLE_TO_VERIFY_LEAF_SIGNATURE => {
+                // A CA file would not help a certificate made for another server.
+                if wrong_name(state, name) {
+                    return Some(Err(Cause::Verification));
+                }
                 let issuer = ssl::X509_get_issuer_name(path.end);
                 Some(Ok(Presented::Missing(label(issuer)?)))
             }

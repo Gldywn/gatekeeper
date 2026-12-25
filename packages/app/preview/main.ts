@@ -70,7 +70,7 @@ if (view) {
             host: trust || scenario.remote || invalid ? "db.example.com" : "localhost",
             user: "analyst",
             database: "books",
-            password: crypto.randomUUID().slice(0, 10),
+            password: trust === "blank" ? "" : crypto.randomUUID().slice(0, 10),
           };
       if (invalid === "url") {
         document.querySelector<HTMLInputElement>(".profile [name=url]")!.value =

@@ -267,7 +267,7 @@ export function editProfile(
         ...["host", "port", "serverName", "database", "user"].map((key) => field(key).value),
         mode.value,
       ]),
-      password: password.querySelector(".saved") ? undefined : field("password").value,
+      password: password.querySelector(".saved") ? undefined : field("password").value || undefined,
     }),
     ask() {
       if (password.querySelector(".saved")) replace();

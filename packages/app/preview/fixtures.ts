@@ -63,7 +63,7 @@ export const scenario = {
   cause: params.get("cause"),
   invalid: params.get("invalid"),
   tlsOff: params.has("tlsOff"),
-  // What a refused server shows to a test in the form: offer, long, self, missing, unproven or
+  // What a refused server shows to a test in the form: offer, blank (no password typed), long, self, missing, unproven or
   // change. With profiles, the test runs on the first saved connection.
   trust: params.get("trust"),
   // The first saved connection already trusts an authority.

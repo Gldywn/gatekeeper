@@ -1974,6 +1974,84 @@ fn both_command_behaviors_can_be_tested_and_saved_from_the_menu() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_test_behind_commands_offers_an_authority_and_keeps_it_after_one_proof() {
+    use crate::connection::{Cause, Presented, Signer};
+    use crate::{opening::Attempt, profiles::Setup, trust::Check};
+    let (root, mut conn) = crate::opening::tests::fixture();
+    let server = std::net::TcpListener::bind(("127.0.0.1", conn.fields.port)).unwrap();
+    conn.fields.name = "Books".into();
+    let mut host = start(&root);
+    let rows = json!([{"line":"true","keep":false}]);
+    let setup = Setup {
+        steps: serde_json::from_value(rows.clone()).unwrap(),
+    };
+    let session = Uuid::new_v4();
+    host.editor_steps(Some(session), None).unwrap();
+    let mut body = json!({"action":"test","fields":conn.fields,"password":conn.password,
+        "readOnly":true,"confirmed":false});
+    // The commands and the wait for the address run. Only the server's answer is played.
+    let play = |host: &mut Host, outcome: Result<(), Cause>, shown| {
+        let attempt = Attempt::form(root.clone(), setup.clone(), conn.clone(), move |_| outcome);
+        *attempt.certificate.lock().unwrap() = shown;
+        let id = attempt.id;
+        host.access.draft = Some(attempt);
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            let reply = host.test_progress(id).unwrap();
+            if reply["connected"] == true || !reply["phase"]["cause"].is_null() {
+                host.access.stop_test();
+                return reply;
+            }
+            assert!(Instant::now() < until, "{reply}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let offered = Presented::Offered {
+        signer: Signer {
+            name: "Example Cloud Root CA".into(),
+            organization: None,
+            from: 0,
+            until: 1,
+            digest: "2E 4B".into(),
+            self_signed: false,
+        },
+        pem: "presented".into(),
+    };
+    host.local_edit(session, &body, &rows, None).unwrap();
+    let refused = play(&mut host, Err(Cause::Untrusted), Some(Box::new(offered)));
+    assert_eq!(refused["phase"]["cause"], "untrusted");
+    let offer = refused["certificate"]["offer"].clone();
+    assert!(offer.is_string() && !refused.to_string().contains("presented"));
+
+    body["action"] = json!("trust");
+    body["offer"] = offer;
+    host.local_edit(session, &body, &rows, None).unwrap();
+    let trial = host.access.trial.as_ref().unwrap();
+    assert_eq!(trial.check, Check::Proof);
+    assert_eq!(trial.connection.ca.as_ref().unwrap().pem, "presented");
+    let proven = play(&mut host, Ok(()), None);
+    // The same click cannot be used again.
+    assert!(host.local_edit(session, &body, &rows, None).is_err());
+
+    let mut save = body.clone();
+    save["action"] = json!("save");
+    save.as_object_mut().unwrap().remove("offer");
+    save["trusted"] = proven["trusted"]["id"].clone();
+    let saved = host
+        .local_edit(session, &save, &rows, None)
+        .unwrap()
+        .finish(|_| panic!());
+    assert_eq!(
+        saved["profiles"][0]["trusted"]["name"],
+        "Example Cloud Root CA"
+    );
+    drop(server);
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
 fn with_statements(statements: &[&str]) -> (PathBuf, Host, Uuid) {
     let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
     fs::DirBuilder::new().mode(0o700).create(&path).unwrap();

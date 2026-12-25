@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
 import { randomUUID, X509Certificate } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
+import type { ExecutorConfig } from "./contract.ts";
 import {
   type Auth,
   backend,
@@ -15,6 +16,7 @@ import {
   startFake,
   statementLimit,
 } from "./fake-peer.ts";
+import { native as nativeHost } from "./native-adapter.ts";
 
 const app = fileURLToPath(
   new URL("../../app/src-tauri/target/release/gatekeeper-app", import.meta.url),
@@ -321,6 +323,7 @@ it.runIf(native)(
           ["weakSignature", servers.sha1],
           ["weakKey", servers.small],
           ["verification", servers.wrong],
+          ["verification", servers.strayed],
           ["untrusted", servers.client],
         ] as const
       ).map(async ([name, server]) => expect(await cause(server)).toEqual(plain(name))),
@@ -332,6 +335,7 @@ it.runIf(native)(
           ["weakSignature", servers.sha1],
           ["weakKey", servers.small],
           ["verification", servers.wrong],
+          ["verification", servers.strayed],
         ] as const
       ).map(async ([name, server]) => {
         for (const structure of [null, "certificate"]) {
@@ -390,6 +394,57 @@ it.runIf(native)(
     for (const attempt of [blind, typo])
       expect(attempt).toEqual({ reply: refused, proof: bound, login: true });
     expect(stranger).toEqual({ reply: refused, proof: undefined, login: false });
+  },
+  30000,
+);
+
+it.runIf(native)(
+  "asks the child for no more than the form needs, and keeps nothing it left on disk",
+  async () => {
+    const { root, servers } = await makeChains("127.0.0.1", "IP");
+    const secret = randomUUID();
+    const temporary = await mkdtemp(join(tmpdir(), "native-host-"));
+    const server = await startFake({ tls: () => servers.good, auth: () => "scram", secret });
+    const host = (ca?: string) =>
+      nativeHost(
+        {
+          host: "127.0.0.1",
+          port: server.port,
+          user: "analyst",
+          database: "books",
+          password: secret,
+          tls: { mode: "verify-full", ca },
+          connectTimeoutMs: 5000,
+        } as ExecutorConfig,
+        undefined,
+        false,
+        temporary,
+      );
+    const count = () => server.connections.length;
+    const open = host();
+    const trusting = host(root);
+    try {
+      // An agent's opening and a file the person chose connect once and read nothing.
+      expect(await open.probe()).toBe(false);
+      expect(count()).toBe(1);
+      expect(await open.form("chosen")).toEqual({ cause: "untrusted", certificate: null });
+      expect(count()).toBe(2);
+      expect(await open.form("read")).toMatchObject({
+        cause: "untrusted",
+        certificate: { offered: { pem: root } },
+      });
+      expect(count()).toBe(5);
+      expect(server.connections.every((seen) => !seen.startup)).toBe(true);
+      // Only the proof forces the login. Another test accepts what any connection accepts.
+      expect(await trusting.form("proof")).toBe(true);
+      expect(server.connections[5]!.proof).toBe("SCRAM-SHA-256-PLUS");
+      expect(await readdir(temporary)).toEqual([]);
+    } finally {
+      await open.close();
+      await trusting.close();
+      await server.close();
+      await rm(temporary, { recursive: true, force: true });
+    }
   },
   30000,
 );

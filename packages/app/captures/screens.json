@@ -622,6 +622,11 @@
   ],
   "add-commands": ["profiles=0&view=test&commands=1", "see .test[data-control=test]:enabled"],
   "trust-offer": ["profiles=0&view=test&trust=offer", "see .trust.offer", "active .more-facts"],
+  "trust-blank": [
+    "profiles=0&view=test&trust=blank",
+    "see .trust.offer",
+    "see .allow:not([data-offer])"
+  ],
   "trust-details": [
     "profiles=0&view=test&trust=offer",
     "see .trust.offer",

@@ -48,15 +48,17 @@ draft that was tested. The server must complete SCRAM-SHA-256 with channel
 binding under that signer alone. The app refuses any other login, so the
 password itself is never sent. A relay fails because the exchange is tied to
 the certificate the app received. The server does learn the user name and the
-database name. It also gets an answer that someone could use to guess a weak
-password.
+database name. It also gets an answer to test guesses against, offline and at a
+cost it chooses, so a short or common password can fall in seconds. If the name
+leads to several servers, more than one can get that answer.
 
 A success proves that the server holds what PostgreSQL stores for this
 password. It does not prove who runs the signer, that the server is healthy or
 that it is the same database. Someone who knows the password, or has a copy of
 what PostgreSQL stores for it, passes too. A CA file from your provider
 resists both. That is why the app never offers to replace a file you chose.
-Anyone can copy the name, organization and dates of a certificate. Only its
+The signer follows the address, not the Before connecting commands that lead
+there. Anyone can copy the name, organization and dates of a certificate. Only its
 fingerprint can be compared with your provider's.
 
 Only Save keeps the signer, for that connection alone. It asks for the password

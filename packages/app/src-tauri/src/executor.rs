@@ -179,12 +179,10 @@ impl Probes {
         #[derive(Deserialize)]
         struct Answer {
             cause: Cause,
-            certificate: Option<Presented>,
+            certificate: Option<Box<Presented>>,
         }
-        let mode = match check {
-            Check::Chosen => return self.test(connection).map_err(Refusal::from),
-            Check::Read => "certificate",
-            Check::Proof => "proof",
+        let Some(mode) = check.mode() else {
+            return self.test(connection).map_err(Refusal::from);
         };
         #[cfg(feature = "proof")]
         if !isolated_database(&connection) {
@@ -713,8 +711,8 @@ fn supervise(
         }
         value
     })();
-    let _ = fs::remove_file(dir.join("roots.pem"));
-    let _ = fs::remove_dir(dir);
+    // The child leaves the authorities it checked here. None may outlive the test.
+    let _ = fs::remove_dir_all(dir);
     result
 }
 

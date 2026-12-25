@@ -496,7 +496,7 @@ export async function makeCertificates(): Promise<Certificates> {
 }
 
 // Servers signed by a private authority, each with its own flaw. Needs OpenSSL 3.4 or later.
-export async function makeChains(host: string) {
+export async function makeChains(host: string, kind: "DNS" | "IP" = "DNS") {
   const dir = await mkdtemp(join(tmpdir(), "executor-chain-"));
   const openssl = (...args: string[]) => run("openssl", args, { cwd: dir });
   const read = (file: string) => readFile(join(dir, file), "utf8");
@@ -526,7 +526,7 @@ export async function makeChains(host: string) {
   }
   const ca = "basicConstraints = critical,CA:TRUE\nsubjectKeyIdentifier = hash\n";
   const leaf = (name = host, usage = "serverAuth") =>
-    `basicConstraints = CA:FALSE\nextendedKeyUsage = ${usage}\nsubjectAltName = DNS:${name}\n`;
+    `basicConstraints = CA:FALSE\nextendedKeyUsage = ${usage}\nsubjectAltName = ${kind}:${name}\n`;
   const own = { CN: host };
   try {
     await Promise.all([
@@ -546,7 +546,9 @@ export async function makeChains(host: string) {
       certificate("early", own, leaf(), { signer: "root", from: "20330101000000Z" }),
       certificate("sha1", own, leaf(), { signer: "root", digest: "sha1" }),
       certificate("small", own, leaf(), { signer: "root", bits: 1024 }),
-      certificate("wrong", own, leaf("other.example.com"), { signer: "root" }),
+      certificate("wrong", own, leaf(kind === "IP" ? "127.0.0.2" : "other.example.com"), {
+        signer: "root",
+      }),
       certificate("client", own, leaf(host, "clientAuth"), { signer: "root" }),
       // Without a key identifier, OpenSSL picks the shipped root of that name and fails on it.
       certificate("named", own, `${leaf()}authorityKeyIdentifier = none\n`, { signer: "copy" }),
@@ -574,6 +576,7 @@ export async function makeChains(host: string) {
         sha1: await serve("sha1", "root"),
         small: await serve("small", "root"),
         wrong: await serve("wrong", "root"),
+        strayed: await serve("wrong"),
         client: await serve("client", "root"),
         named: await serve("named", "copy"),
         strange: await serve("strange", "odd"),

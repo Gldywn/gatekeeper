@@ -17,6 +17,8 @@ These are cases few people meet, and Gatekeeper does not handle them yet. If you
 | You mistype the database name before **Check and trust** | The app only says that it couldn't verify the server. Check that name too. |
 | Google Cloud SQL with its default CA and no Private Service Connect | [Its certificate holds no host name](https://docs.cloud.google.com/sql/docs/postgres/authorize-ssl). The connection fails, even with the CA file. |
 | The CA signs with Ed25519 | The app cannot log in with a SCRAM password. |
+| You trust a signer, then change the **Before connecting** commands so that they lead to another server with the same address and name | The signer stays, like a CA file. The other server must hold a certificate from that signer for the same name. |
+| You go back to an older version, change a connection there, then update again | A signer you trusted shows as a chosen file. |
 | Your login shell is neither zsh nor bash | A connection with **Before connecting** commands does not open. |
 
 ## What Auto mode does not see

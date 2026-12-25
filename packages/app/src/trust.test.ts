@@ -19,20 +19,23 @@ const root: Signer = {
   selfSigned: false,
 };
 const self: Signer = { ...root, name: "", selfSigned: true };
-const view = { server: "db.example.com", editing: false, asks: false };
+const view = { server: "db.example.com", editing: false };
 const words = (html: string) =>
   html
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 
-it("shows a certificate's own words without what could hide, reorder or overflow them", () => {
-  expect(certificateText("Example\u0007 Cloud\u200b \u202eAC\u2066\n")).toBe("Example Cloud AC");
-  expect(certificateText('<b title="x">&')).toBe("&lt;b title=&quot;x&quot;&gt;&amp;");
-  expect(certificateText("a".repeat(200))).toBe(`${"a".repeat(100)}…`);
-  expect(certificateText("😀".repeat(200))).toBe(`${"😀".repeat(100)}…`);
+it("shows a certificate's own words without what could hide, reorder, mark or overflow them", () => {
+  const inner = (value: string) => /^<bdi>(.*)<\/bdi>$/.exec(certificateText(value))![1];
+  expect(inner("Example\u0007 Cloud\u200b \u202eAC\u2066\n")).toBe("Example Cloud AC");
+  expect(inner('<b title="x">&')).toBe("&lt;b title=&quot;x&quot;&gt;&amp;");
+  expect(inner("Example Root ✓✅ Verified")).toBe("Example Root  Verified");
+  expect(inner(`e${"\u0301".repeat(50)}`)).toBe("e\u0301\u0301");
+  expect(inner("a".repeat(200))).toBe(`${"a".repeat(100)}…`);
+  expect(inner("𝒜".repeat(200))).toBe(`${"𝒜".repeat(100)}…`);
   // A name made only of hidden characters stays visible as such.
-  expect(certificateText("\u200b\u202e")).toBe("[U+200B][U+202E]");
+  expect(inner("\u200b\u202e")).toBe("[U+200B][U+202E]");
 });
 
 it("offers a check that binds the button to one offer and claims nothing about the name", () => {
@@ -47,7 +50,14 @@ it("offers a check that binds the button to one offer and claims nothing about t
 });
 
 it("asks for the saved password first, on a button that carries no offer", () => {
-  const html = offerHtml({ offer: "one", signer: root }, { ...view, editing: true, asks: true });
+  const html = offerHtml(
+    { offer: "one", signer: root },
+    {
+      ...view,
+      editing: true,
+      asks: "Enter password again",
+    },
+  );
   expect(html).toContain(">Enter password again<");
   expect(html).not.toMatch(/data-offer|Check and trust/);
   expect(html).toContain(

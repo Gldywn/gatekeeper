@@ -431,7 +431,7 @@ function connectionStatus(
         : "";
       const reason = cause ? `<div class="check-line">${escapeName(cause)}</div>` : "";
       const own =
-        p.trusted && !lost
+        p.trusted && p.tls === "verify-full" && !lost
           ? `<div class="personal"><small>Trusted by you</small><span>${signerName(p.trusted, p.serverName || p.host)}</span></div>`
           : "";
       const change = own

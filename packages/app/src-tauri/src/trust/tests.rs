@@ -38,10 +38,10 @@ fn trial(store: &mut Profiles, body: &Value) -> Result<Trial, ()> {
 fn presented() -> Refusal {
     Refusal {
         cause: Cause::Untrusted,
-        certificate: Some(Presented::Offered {
+        certificate: Some(Box::new(Presented::Offered {
             signer: signer("Example Cloud Root CA"),
             pem: PEM.into(),
-        }),
+        })),
     }
 }
 
@@ -82,7 +82,7 @@ fn a_proven_authority_reaches_the_profile_only_through_save() {
     let test = draft("test");
     let click = offered(&mut store, &test);
     let kept = proven(&mut store, &click);
-    assert!(Profiles::open(&dir, id).unwrap().has_connections() == false);
+    assert!(!Profiles::open(&dir, id).unwrap().has_connections());
 
     let mut save = test.clone();
     save["trusted"] = kept.clone();
@@ -316,26 +316,39 @@ fn an_authority_stays_with_the_server_that_proved_itself() {
 }
 
 #[test]
-fn a_short_password_is_asked_about_once() {
+fn a_short_password_is_asked_about_again_before_an_unproven_server_gets_an_answer() {
     let (mut store, ..) = store();
     let mut body = draft("test");
     body["password"] = json!(&Uuid::new_v4().to_string()[..6]);
     assert_eq!(done(&mut store, &body).unwrap(), json!({"weak":true}));
     body["confirmed"] = json!(true);
     let mut click = offered(&mut store, &body);
+    // Accepting it for a login under TLS says nothing about a server nobody knows.
     click["confirmed"] = json!(false);
-    trial(&mut store, &click).unwrap();
-
-    // Typed only for the proof, it is asked about before the offer is used.
-    let saved = done(&mut store, &draft("save")).unwrap();
-    let mut test = draft("test");
-    test["editId"] = saved["profiles"][0]["editId"].clone();
-    test["password"] = Value::Null;
-    let mut click = offered(&mut store, &test);
-    click["password"] = body["password"].clone();
     assert_eq!(done(&mut store, &click).unwrap(), json!({"weak":true}));
+    // The question does not use the offer up.
     click["confirmed"] = json!(true);
     trial(&mut store, &click).unwrap();
+}
+
+#[test]
+fn an_empty_password_never_counts_for_a_proof() {
+    let (mut store, ..) = store();
+    let mut body = draft("test");
+    body["password"] = json!("");
+    let click = offered(&mut store, &body);
+    assert!(trial(&mut store, &click).is_err());
+    // Typed after the offer, it belongs to it.
+    let mut click = offered(&mut store, &body);
+    click["password"] = json!(Uuid::new_v4());
+    trial(&mut store, &click).unwrap();
+}
+
+#[test]
+fn each_test_asks_the_child_for_its_own_work_only() {
+    assert_eq!(Check::Chosen.mode(), None);
+    assert_eq!(Check::Read.mode(), Some("certificate"));
+    assert_eq!(Check::Proof.mode(), Some("proof"));
 }
 
 #[test]
@@ -346,7 +359,7 @@ fn a_missing_signer_gives_its_name_and_no_button() {
         test,
         Err(Refusal {
             cause: Cause::Untrusted,
-            certificate: Some(Presented::Missing("Example Cloud Root CA".into())),
+            certificate: Some(Box::new(Presented::Missing("Example Cloud Root CA".into()))),
         }),
     );
     assert_eq!(

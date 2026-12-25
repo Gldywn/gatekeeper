@@ -30,14 +30,17 @@ export const refusal = (cause: ConnectionFailure["cause"]) =>
 export const concernsCertificate = (cause: ConnectionFailure["cause"]) =>
   cause === "untrusted" || !!refusal(cause);
 
-// The server wrote this text. Drop what draws nothing or reorders its neighbours, and cut it.
+// The server wrote this text. Drop what draws nothing, reorders its neighbours or looks like a mark
+// of ours, thin out stacked accents, cut it, and keep its direction to itself.
 export function certificateText(value: string) {
-  const letters = Array.from(value.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "").trim());
-  if (!letters.length) return escapeName(value);
-  return escapeName(
-    letters.length > 100 ? `${letters.slice(0, 100).join("").trimEnd()}…` : letters.join(""),
-  );
+  const text = value.replace(/[\p{C}\p{Zl}\p{Zp}\p{So}]/gu, "").replace(/(\p{M}{2})\p{M}+/gu, "$1");
+  const letters = Array.from(text.trim());
+  const shown =
+    letters.length > 100 ? `${letters.slice(0, 100).join("").trimEnd()}…` : letters.join("");
+  return `<bdi>${escapeName(shown || value)}</bdi>`;
 }
+// Inside a sentence of ours, a name must not read as our own words.
+const quoted = (name: string) => `<code>${name}</code>`;
 
 // A self-signed certificate has no signer to name, so the server's own address stands for it.
 export const signerName = (signer: Signer, server: string) =>
@@ -74,13 +77,14 @@ type View = {
   server: string;
   // A saved connection asks for its password again and withdraws the agents' access.
   editing: boolean;
-  asks: boolean;
+  // What the button says while there is no password to check with.
+  asks?: string;
 };
 const impact = (editing: boolean) => (editing ? `<p class="impact">${IMPACT}</p>` : "");
 
 function question({ offer, signer }: Offer, { server, editing, asks }: View, extra: string) {
   const press = asks
-    ? '<button type="button" class="plain allow">Enter password again</button>'
+    ? `<button type="button" class="plain allow">${asks}</button>`
     : `<button type="button" class="plain allow" data-offer="${escapeHtml(offer)}">Check and trust</button>`;
   return `<p>Gatekeeper can check whether <code>${escapeHtml(server)}</code> recognizes your password.</p>
     <p>This sends your user name and database name. Your password stays on this Mac.</p>
@@ -161,24 +165,30 @@ export function authority({
   let shown: Shown | undefined;
   let proven = false;
   let drawn: Signer | undefined;
-  let asked = false;
+  let asked: string | undefined;
   let enabled = true;
   let looked = "";
-  const asks = () => !!form.querySelector(".credentials .saved");
+  const asks = () =>
+    form.querySelector(".credentials .saved")
+      ? "Enter password again"
+      : enabled && !login().password
+        ? "Enter your password"
+        : undefined;
+  // A signer proven for another address counts no more, and the saved choice is back.
+  const current = () =>
+    choice.kind === "trusted" && choice.address !== address() ? saved : choice;
   const signer = () => {
-    if (choice.kind === "trusted")
-      return choice.address === address() ? choice.trusted.signer : undefined;
-    if (choice.kind !== "saved" || savedAddress !== address()) return undefined;
+    const now = current();
+    if (now.kind === "trusted") return now.trusted.signer;
+    if (now.kind !== "saved" || savedAddress !== address()) return undefined;
     return profile?.trusted ?? undefined;
   };
-  // A signer trusted for another address leaves the public roots, as the host decides too.
-  const named = (): Choice["kind"] =>
-    choice.kind === "trusted" || (choice.kind === "saved" && profile?.trusted)
-      ? signer()
-        ? choice.kind
-        : "none"
-      : choice.kind;
-  const changed = () => choice !== saved;
+  // Without its server, a saved signer leaves the public roots, as the host decides too.
+  const named = () => {
+    const { kind } = current();
+    return kind === "saved" && profile?.trusted && !signer() ? "none" : kind;
+  };
+  const changed = () => current() !== saved;
 
   function reveal(node: Element | null, margin = 12) {
     if (!node) return;
@@ -287,17 +297,21 @@ export function authority({
   return {
     changed,
     // What the draft says of its authority. The host holds the certificate itself.
-    draft: (verified: boolean) => ({
-      trusted: verified && choice.kind === "trusted" && signer() ? choice.trusted.id : undefined,
-      forgetCa: choice.kind === "none" && !!profile?.caName,
-    }),
+    draft: (verified: boolean) => {
+      const now = current();
+      return {
+        trusted: verified && now.kind === "trusted" ? now.trusted.id : undefined,
+        forgetCa: now.kind === "none" && !!profile?.caName,
+      };
+    },
     chosen: (name: string) => select({ kind: "file", name }),
     // Any edit withdraws what the last test found, unless it still describes this very draft.
     edited(ready: boolean) {
       enabled = ready;
       const stale = shown && !(shown.kind === "offer" && answers(shown.login));
       if (stale) shown = undefined;
-      if (stale || proven || asked !== asks() || drawn !== signer()) {
+      const asking = shown?.kind === "offer" && asked !== asks();
+      if (stale || proven || asking || drawn !== signer()) {
         proven = false;
         paint();
       }
@@ -325,7 +339,7 @@ export function authority({
         const previous = !!signer();
         show({ kind: "offer", offer: certificate, login: login() }, previous ? choose : null);
       } else if (certificate) {
-        const name = certificateText(certificate.missing);
+        const name = quoted(certificateText(certificate.missing));
         show(
           text(
             issue(
@@ -335,7 +349,7 @@ export function authority({
         );
       } else if (cause === "unproven") {
         const hint = looked
-          ? `<section class="trust"><span>CA certificate to look for</span> <b>${looked}</b></section>`
+          ? `<section class="trust"><span>CA certificate to look for</span> ${quoted(looked)}</section>`
           : "";
         show(text(issue(refusals.unproven) + hint));
       } else if (refusal(cause)) show(text(issue(refusal(cause)!), false));

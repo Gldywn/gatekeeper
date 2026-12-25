@@ -747,7 +747,8 @@ impl Profiles {
             return Err(());
         }
         let old = previous.map(|p| &p.connection);
-        let typed = password.is_some();
+        // An empty one proves nothing, so it never counts for a proof.
+        let typed = password.as_ref().is_some_and(|p| !p.is_empty());
         let (ca, signer) = self.trust.authority(
             Choice {
                 ca,
@@ -788,8 +789,6 @@ impl Profiles {
         if conn.password.len() > 16384 || conn.password.contains('\0') {
             return Ok(Response::Done(json!({"invalid":"password"})));
         }
-        let confirmed =
-            confirmed || offer.is_some_and(|id| self.trust.accepted(id, &conn.password));
         if !confirmed && !reused && !conn.password.is_empty() && conn.password.chars().count() < 8 {
             return Ok(Response::Done(json!({"weak":true})));
         }
