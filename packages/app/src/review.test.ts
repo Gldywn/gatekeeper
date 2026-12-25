@@ -229,7 +229,7 @@ it("follows approval below, wrapping past expired and executing requests", () =>
   expect(nextWaiting(rows, { ...a, reference: "stale" }, a.id)).toBeUndefined();
 });
 
-it("holds an advanced change or unknown until 800 ms after paint and cancels on redraw", () => {
+it("holds an arrived request or an advanced change until 800 ms after paint and cancels on redraw", () => {
   vi.useFakeTimers();
   let paint!: FrameRequestCallback;
   vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => {
@@ -239,14 +239,20 @@ it("holds an advanced change or unknown until 800 ms after paint and cancels on 
   vi.stubGlobal("cancelAnimationFrame", vi.fn());
   try {
     const resume = vi.fn();
-    expect(holdApproval(row("a", { verdict: "read" }), "a", resume)).toBeUndefined();
-    expect(holdApproval(row("a", { verdict: "write" }), "b", resume)).toBeUndefined();
-    for (const verdict of ["write", "destructive", "unknown"] as const) {
+    expect(holdApproval(row("a", { verdict: "read" }), "a", false, resume)).toBeUndefined();
+    expect(holdApproval(row("a", { verdict: "write" }), "b", true, resume)).toBeUndefined();
+    for (const [verdict, arrived] of [
+      ["write", false],
+      ["destructive", false],
+      ["unknown", false],
+      ["read", true],
+      ["write", true],
+    ] as const) {
       const current = row("a", { verdict });
-      const cancel = holdApproval(current, "a", resume)!;
+      const cancel = holdApproval(current, "a", arrived, resume)!;
       paint(0);
       cancel();
-      holdApproval(current, "a", resume);
+      holdApproval(current, "a", arrived, resume);
       vi.advanceTimersByTime(900);
       paint(0);
       vi.advanceTimersByTime(799);

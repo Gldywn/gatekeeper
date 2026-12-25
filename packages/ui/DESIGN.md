@@ -210,6 +210,8 @@ free of layout containment so fixed elements can reach the window edges.
 - A human decision can advance to the next waiting request. Start at the top
   of its SQL. A background change must preserve the open selection, scroll, draft
   and focus. Do not reopen an item someone left on a narrow window.
+- When the Queue advances by itself, keep Approve disabled for 800 ms. After a
+  human decision, do so only for a change or unreadable SQL.
 
 ### Pending and running requests
 
