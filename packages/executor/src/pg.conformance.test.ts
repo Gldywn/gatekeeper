@@ -119,11 +119,12 @@ it.skipIf(!target)("lists the values of a CHECK about one readable column", asyn
       CREATE TABLE shop.plain (id int);
       CREATE TABLE shop.events (kind text CHECK (kind IN ('in', 'out')), tenant text);
       CREATE TABLE shop.events_1 (CHECK (tenant IN ('acme', 'globex'))) INHERITS (shop.events);
-      CREATE TABLE shop.logs (kind text CHECK (kind IN ('in', 'out')), tenant text)
+      CREATE TABLE shop.logs (kind text CHECK (kind IN ('in', 'out')), tenant text, s shop.status)
         PARTITION BY LIST (tenant);
       CREATE TABLE shop.logs_1 (LIKE shop.logs INCLUDING CONSTRAINTS,
-        CHECK (tenant IN ('acme', 'globex')));
+        CHECK (tenant IN ('acme', 'globex'))) PARTITION BY LIST (kind);
       ALTER TABLE shop.logs ATTACH PARTITION shop.logs_1 FOR VALUES IN ('acme', 'globex');
+      CREATE TABLE shop.logs_1_in PARTITION OF shop.logs_1 FOR VALUES IN ('in');
       CREATE TABLE shop.restricted (id int, secret text CHECK (secret IN ('hidden', 'other')));
       GRANT USAGE ON SCHEMA shop TO check_reader;
       GRANT SELECT ON ALL TABLES IN SCHEMA shop TO check_reader;
@@ -164,8 +165,12 @@ it.skipIf(!target)("lists the values of a CHECK about one readable column", asyn
       n: ["1", "2"],
     });
     expect(values("others")).toEqual({ j: ["draft", "paid", "void"] });
-    for (const name of ["events", "events_1", "logs", "logs_1"])
-      expect(values(name)).toEqual({ kind: ["in", "out"] });
+    // A partition by hand or by PostgreSQL, at any level, can name whose rows it holds.
+    expect(values("events")).toEqual({ kind: ["in", "out"] });
+    expect(values("events_1")).toEqual({});
+    expect(values("logs")).toEqual({ kind: ["in", "out"], s: ["open", "closed"] });
+    for (const name of ["logs_1", "logs_1_in"])
+      expect(values(name)).toEqual({ s: ["open", "closed"] });
     expect(values("restricted")).toEqual({});
   } finally {
     await db.query("ROLLBACK");

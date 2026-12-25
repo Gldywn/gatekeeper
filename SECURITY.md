@@ -227,8 +227,8 @@ With Schema access on, an agent allowed on the connection gets the structure
 the login can read: tables, columns, types, keys, the labels of an enum and the
 values a `CHECK` lists for one column. None of them is read from a row. Whoever
 designed the database wrote these labels and values, so they can still be
-private. The app leaves out a `CHECK` with a single value, or one that a table
-does not share with the table it inherits from. Either can name the customer
+private. The app leaves out a `CHECK` with a single value, and those of a
+partition or a table that inherits from another. Both can name the customers
 whose rows a table holds.
 
 Remember mode keeps local destination and column identifiers, the setting
