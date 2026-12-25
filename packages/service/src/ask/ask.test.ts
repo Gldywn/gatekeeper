@@ -233,6 +233,8 @@ describe("the life of a reply", () => {
     await held.get(two)!.run();
     const second = await chat.replied(2);
     expect(words(second)).toContain(marker);
+    // The names PostgreSQL gave, as the host sent them.
+    expect(words(second)).toContain('"fields":[{"name":"v","typeOid":25}]');
     expect(chat.prompts().at(-1)).toMatch(new RegExp(`^Gatekeeper: .*${two}\\.`));
     await held.get(one)!.refuse("Use the replica");
     expect(words(await chat.replied(3))).toContain("Use the replica");
@@ -694,6 +696,22 @@ describe("what is kept", () => {
       "set_session_label",
       "submit_query",
     ]);
+  });
+
+  it("survives a store that refuses a write", async () => {
+    const app = await boot(folder());
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const chat = await talk(app);
+    app.ctx.db.exec(
+      "CREATE TRIGGER full BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT, 'private'); END",
+    );
+    await chat.send("select 1");
+    await until(() => log.mock.calls.length, "the report");
+    expect(log.mock.calls).toEqual([["[gatekeeper] Ask failed"]]);
+    app.ctx.db.exec("DROP TRIGGER full");
+    expect((await chat.open()).conversation.replying).toBe(false);
+    expect(await chat.send("say hello")).toEqual({});
+    expect((await chat.replied()).end).toBe("done");
   });
 
   it("renames and deletes, but never with an open request", async () => {

@@ -89,6 +89,11 @@ type Agents = Omit<Extract<Input, { action: "agents" }>, "action">;
 
 const adapters: Record<string, AskAgent> = { [codex.id]: codex };
 
+// A store that refuses a write must not end the service.
+function detached(work: Promise<unknown>) {
+  work.catch(() => console.error("[gatekeeper] Ask failed"));
+}
+
 interface Reply {
   id: number;
   parts: Part[];
@@ -98,6 +103,7 @@ interface Reply {
   /** The tool the agent uses now, for the window. */
   tool: string | null;
   saved: number;
+  end: End | null;
 }
 
 interface Access {
@@ -166,7 +172,7 @@ export class Ask {
         return this.send(conversation, input);
       case "stop":
         this.conversations.hush(id);
-        void this.halt(this.live.get(id), "stopped");
+        detached(this.halt(this.live.get(id), "stopped"));
         return {};
       case "rename":
         this.set(id, "title", input.title);
@@ -179,7 +185,7 @@ export class Ask {
         // Its tools stop answering with the row, before the process ends.
         this.ctx.db.prepare("DELETE FROM conversations WHERE id=?").run(id);
         const live = this.live.get(id);
-        if (live) void this.release(live);
+        if (live) detached(this.release(live));
         return {};
       }
     }
@@ -257,7 +263,7 @@ export class Ask {
     const [oldest] = [...this.live.values()]
       .filter(({ reply }) => !reply)
       .sort((a, b) => a.idle - b.idle);
-    if (oldest) void this.release(oldest);
+    if (oldest) detached(this.release(oldest));
     return !!oldest;
   }
 
@@ -279,7 +285,7 @@ export class Ask {
   ) {
     let live = this.live.get(id);
     if (live && (live.generation !== access.generation || !live.session?.alive())) {
-      void this.release(live);
+      detached(this.release(live));
       live = undefined;
     }
     const [asked, reply] = this.write(() => [
@@ -289,9 +295,18 @@ export class Ask {
     live ??= { id, agent, ...access, start: new AbortController(), sent: 0, idle: 0 };
     live.sent = this.conversations.sent(id);
     live.halted = undefined;
-    live.reply = { id: reply, parts: [], size: 0, telling, tool: null, saved: this.ctx.now() };
+    live.reply = {
+      id: reply,
+      parts: [],
+      size: 0,
+      telling,
+      tool: null,
+      saved: this.ctx.now(),
+      end: null,
+    };
     this.live.set(id, live);
     live.run = this.run(live, live.reply, prompt, asked ?? reply);
+    detached(live.run);
     this.tell();
   }
 
@@ -314,10 +329,11 @@ export class Ask {
       if (error instanceof AskFailure) end = error.kind;
     }
     if (live.halted && end !== "notClosed") end = live.halted;
+    reply.end = end;
     live.reply = undefined;
     live.idle = this.ctx.now();
     this.write(() => {
-      this.conversations.save(live.id, reply.id, reply.parts, end);
+      this.save(live, reply);
       // Told once, whatever the agent did with it. Only a service that leaves in the middle keeps
       // a decision nobody has read, for the next one to tell.
       if (!this.closed) this.conversations.told(reply.telling);
@@ -371,10 +387,12 @@ export class Ask {
     const unavailable = { ok: false, text: "Session unavailable." };
     if (!reply || !tools || live.halted) return unavailable;
     if (name === "submit_query" && ++live.sent > ASK_MAX_QUERIES) {
-      void this.halt(live, "tooLong");
+      detached(this.halt(live, "tooLong"));
       return unavailable;
     }
-    const answer = await tools.call(name, input, signal);
+    // A query that has left is in the queue, so a Stop must not lose its place in the text.
+    const waits = name === "submit_query" ? new AbortController().signal : signal;
+    const answer = await tools.call(name, input, waits);
     if (!answer.ok) return answer;
     const data = JSON.parse(answer.text);
     this.write(() => {
@@ -401,7 +419,7 @@ export class Ask {
     // As the window receives it, escapes included.
     reply.size += Buffer.byteLength(JSON.stringify(text));
     if (reply.size > ASK_MAX_REPLY) {
-      void this.halt(live, "tooLong");
+      detached(this.halt(live, "tooLong"));
       return;
     }
     reply.tool = null;
@@ -412,16 +430,19 @@ export class Ask {
   }
 
   private save(live: Live, reply: Reply) {
-    this.conversations.save(live.id, reply.id, reply.parts, null);
+    this.conversations.save(live.id, reply.id, reply.parts, reply.end);
     reply.saved = this.ctx.now();
   }
 
   private async halt(live: Live | undefined, end: End) {
     if (!live?.reply || live.halted) return;
     live.halted = end;
-    this.write(() => this.conversations.hush(live.id));
     live.start.abort();
-    await live.session?.interrupt();
+    try {
+      this.write(() => this.conversations.hush(live.id));
+    } finally {
+      await live.session?.interrupt();
+    }
   }
 
   private async release(live: Live) {
@@ -465,7 +486,7 @@ export class Ask {
       const lost = !askTarget(this.ctx, registrationId, { conversationId: id, generation }, agent);
       // An agent that waits for a decision stays as long as the request.
       if (lost || (!reply && now - live.idle >= ASK_IDLE_MS && !this.conversations.open(id)))
-        void this.release(live);
+        detached(this.release(live));
     }
     if (!this.agents) return;
     const due = new Map<string, ReturnType<Conversations["due"]>>();

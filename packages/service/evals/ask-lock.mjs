@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -58,9 +59,9 @@ function answer(tool, input) {
   if (!row.decided) return { requestId: input.request_id, state: "pending" };
   const count = /count\s*\(/i.test(row.sql) && !/\b(group|order)\s+by\b/i.test(row.sql);
   const terminal = count
-    ? { fields: [{ name: "count" }], rows: [["12"]] }
+    ? { fields: [{ name: "delivered_orders" }], rows: [["12"]] }
     : {
-        fields: [{ name: "name" }, { name: "spent" }],
+        fields: [{ name: "customer" }, { name: "spent" }],
         rows: [
           ["Ada Lopes", "912.40"],
           ["Bo Lindqvist", "655.00"],
@@ -85,13 +86,16 @@ const guard = setTimeout(
   Number(process.env.ASK_LOCK_MS ?? 100_000),
 );
 let session;
+let heard = () => {};
 async function turn(prompt) {
   const at = performance.now();
   let text = "";
   let end;
   for await (const event of session.prompt(prompt)) {
-    if ("text" in event) text += event.text;
-    else if ("tool" in event) say(`our tool ${event.tool}`);
+    if ("text" in event) {
+      text += event.text;
+      heard();
+    } else if ("tool" in event) say(`our tool ${event.tool}`);
     else end = event.end;
   }
   say(
@@ -127,7 +131,7 @@ try {
   say("2. two queries, none decided");
   await turn(
     question(
-      "How many orders were delivered last month, and who are the best customers? Send both queries, one count and one ranking, before you read a result.",
+      "How many orders were delivered last month (one column, delivered_orders), and who are the best customers (two columns, customer and spent)? Send both queries, one count and one ranking, before you read a result.",
     ),
   );
   if (requests.size !== 2) problems.add(`sent ${requests.size} queries instead of 2`);
@@ -148,8 +152,12 @@ try {
   if (!/Lopes/.test(both)) problems.add("did not name the best customer");
   if (/\b(12|twelve)\b/i.test(told[0] ?? "")) problems.add("knew a result before its decision");
   say("5. a Stop in the middle of a reply, then another question");
+  const words = new Promise((done) => {
+    heard = done;
+  });
   const long = turn(question("Without any tool, write one hundred short sentences about orders."));
-  await new Promise((done) => setTimeout(done, 3000));
+  const late = delay(20_000, "late", { ref: false });
+  if ((await Promise.race([words, late])) === "late") problems.add("said nothing to stop");
   await session.interrupt();
   await long;
   problems.delete("a reply ended as stopped");
