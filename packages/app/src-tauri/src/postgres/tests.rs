@@ -21,15 +21,21 @@ fn reach(host: &str, server_name: &str) -> String {
 #[test]
 fn a_provider_vouches_for_its_own_names_alone() {
     let amazon = include_str!("../../roots/rds.amazonaws.com.pem");
+    let direct = include_str!("../../roots/supabase.co.pem");
+    let pooled = include_str!("../../roots/supabase.com.pem");
     let own = "books.abc.eu-west-1.rds.amazonaws.com";
-    for (host, server_name) in [
-        (own, ""),
-        ("Books.abc.EU-WEST-1.RDS.AmazonAWS.com", ""),
-        ("books.abc.eu-west-1.rds.amazonaws.com.", ""),
-        ("localhost", own),
-        ("127.0.0.1", own),
+    let project = "db.abcdefghijklmnopqrst.supabase.co";
+    for (host, server_name, pem) in [
+        (own, "", amazon),
+        ("Books.abc.EU-WEST-1.RDS.AmazonAWS.com", "", amazon),
+        ("books.abc.eu-west-1.rds.amazonaws.com.", "", amazon),
+        ("localhost", own, amazon),
+        ("127.0.0.1", own, amazon),
+        (project, "", direct),
+        ("127.0.0.1", project, direct),
+        ("aws-0-eu-west-1.pooler.supabase.com", "", pooled),
     ] {
-        let expected = format!("{NODE}\n{amazon}");
+        let expected = format!("{NODE}\n{pem}");
         assert!(reach(host, server_name) == expected, "{host} {server_name}");
     }
     for (host, server_name) in [
@@ -42,6 +48,10 @@ fn a_provider_vouches_for_its_own_names_alone() {
         ("books-rds.amazonaws.com", ""),
         ("books.abc.rds.amazonaws.com.example.com", ""),
         ("books.abc.rds.amazonaws.com.cn", ""),
+        ("supabase.co", ""),
+        ("db.booksupabase.co", ""),
+        ("db.abcdefghijklmnopqrst.supabase.co.example.com", ""),
+        ("pooler.supabase.com.example.com", ""),
     ] {
         assert!(reach(host, server_name) == NODE, "{host} {server_name}");
     }

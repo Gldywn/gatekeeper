@@ -160,18 +160,27 @@ Some providers sign their servers with private roots and publish them. The app s
 | File | Source | Taken on | SHA-256 |
 | --- | --- | --- | --- |
 | `rds.amazonaws.com.pem` | The [global bundle](https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem) that [Amazon documents](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html) for RDS and Aurora | 2026-12-25 | `90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b` |
+| `supabase.co.pem` and `supabase.com.pem`, the same file twice | The [2021 root](https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt), at the address [Supabase's dashboard](https://github.com/supabase/supabase/blob/master/apps/studio/hooks/custom-content/custom-content.json) gives. [Supabase's CLI](https://github.com/supabase/cli/blob/b42c8917509717ebfa434c47cdb520ad511d306b/apps/cli/src/command-internal/supabase-ca-templates/prod-ca-2021.ts) holds the same certificate. | 2026-12-25 | `700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7` |
 
 They live in `packages/app/src-tauri/roots`, unchanged. Nothing in such a root limits the names it
 can sign, so the file name does. It is the only domain the file counts for, and the app adds the file to
 the Node roots for a name under that domain alone. `roots.mjs` holds the same SHA-256. The build
 stops if a file is changed, missing or not listed there.
 
-Compare the Amazon file with the published one before each minor release. It changes when Amazon opens a
+Compare each file with the published one before each minor release. Amazon's changes when it opens a
 region, or replaces or withdraws a root. If nobody does it, a server signed by a newer root is refused
 until the person chooses its CA file, and a withdrawn root stays trusted for names under the domain.
-Nothing else changes. The roots in the file expire from 2061 on.
+Nothing else changes. Amazon's roots expire from 2061 on.
 
-Download the new file from the address above to `new.pem`, then list what was added or removed:
+**Supabase's root expires on 26 April 2031.** Databases and dedicated poolers answer under `supabase.co`,
+shared poolers under `supabase.com`. Supabase's CLI also holds a root from 2025, valid until 1 September 2035, in
+[the same folder](https://github.com/supabase/cli/tree/develop/apps/cli/src/command-internal/supabase-ca-templates).
+The app does not ship that one. It has the same name as the 2021 root and another key, and we know of no
+server that uses it. OpenSSL looks for a root by name. When the certificate below it has no authority key
+identifier, OpenSSL can pick the wrong root of the two and refuse a good server. So before adding the 2025
+root, check that Supabase's intermediate certificate has that identifier. Never take the staging root.
+
+Download the new file from the address above to `new.pem`, then list what was added or removed, here for Amazon:
 
 ```bash
 fingerprints() (

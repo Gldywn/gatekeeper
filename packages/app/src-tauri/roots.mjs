@@ -20,6 +20,8 @@ writeFileSync(join(out, "roots.pem"), roots);
 // Nor must the file of a provider. Its name is the only domain its roots may vouch for.
 const reviewed = {
   "rds.amazonaws.com.pem": "90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b",
+  "supabase.co.pem": "700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7",
+  "supabase.com.pem": "700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7",
 };
 const folder = new URL("./roots/", import.meta.url);
 const files = readdirSync(folder).map((file) => [
