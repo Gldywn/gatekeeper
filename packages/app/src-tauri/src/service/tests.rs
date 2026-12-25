@@ -996,6 +996,11 @@ fn shown(host: &Host, ids: [Uuid; 2]) -> [Vec<String>; 2] {
 // Ends when no request waits for a turn, or the window is full.
 fn take_all(host: &mut Host) {
     host.update_reviews(true).unwrap();
+    take_rest(host);
+}
+
+// Even a claim that finds nothing can use up a turn. The supervisor then starts the next at once.
+fn take_rest(host: &mut Host) {
     while host.claimable() {
         host.update_reviews(false).unwrap();
     }
@@ -1029,8 +1034,9 @@ fn requests_sent_together_come_a_few_at_a_time_and_in_turn() {
     let [billing, stock] = shown(&host, ids);
     assert_eq!(billing.len(), 9);
     assert!(stock.is_empty());
-    host.update_reviews(true).unwrap();
-    assert!(!host.claimable());
+    // A look that finds nothing ends too.
+    take_all(&mut host);
+    assert_eq!(shown(&host, ids), [billing, stock]);
     shutdown(host);
     fs::remove_dir_all(root).unwrap();
 }
@@ -1141,6 +1147,7 @@ fn a_request_wakes_the_host_and_a_lost_notice_only_delays_it() {
     submit_to("Billing", &mut host, &reference, true, &["SELECT 1"]);
     let turn = told(&mut host);
     assert!(turn.changed && turn.attention.unwrap()["count"] == 1);
+    take_rest(&mut host);
     assert_eq!(shown(&host, ids)[0], ["SELECT 1"]);
     // The next notice is read and thrown away, as if it never came.
     settle(&mut host);
@@ -1154,6 +1161,7 @@ fn a_request_wakes_the_host_and_a_lost_notice_only_delays_it() {
     // Its own clock finds the request.
     host.look = Instant::now();
     host.turn();
+    take_rest(&mut host);
     assert_eq!(shown(&host, ids)[0].len(), 2);
     shutdown(host);
     fs::remove_dir_all(root).unwrap();
@@ -1274,11 +1282,6 @@ fn a_cloud_review_starts_at_its_own_claim() {
         .unwrap();
     host.service.as_mut().unwrap().calls.clear();
     take_all(&mut host);
-    let mut calls = host.service.as_ref().unwrap().calls.clone();
-    calls.retain(|call| call == "claim" || call == "evaluate");
-    // The last two find nothing more.
-    let pair = ["claim", "evaluate"];
-    assert_eq!(calls, [&pair[..], &pair, &["claim"; 2]].concat());
     // Each connection has its own check, and a change to one ends only that one.
     let ids: Vec<_> = host.profiles.targets().as_array().unwrap().to_vec();
     let row = |host: &mut Host, target: &Value| {
@@ -1286,8 +1289,15 @@ fn a_cloud_review_starts_at_its_own_claim() {
     };
     let cloud = &catalog["available"][0];
     let judge = json!({"model":cloud["id"],"name":cloud["name"],"automatic":false});
+    // A check shows until its verdict, which any look can bring.
+    let judged = |row: &Value| {
+        let done = !row["decision"].is_null();
+        let shown = if done { Value::Null } else { judge.clone() };
+        assert_eq!(row["judging"], shown);
+        done
+    };
     for target in &ids {
-        assert_eq!(row(&mut host, target)["judging"], judge);
+        judged(&row(&mut host, target));
     }
     let edit = serde_json::from_value(ids[0]["profileId"].clone()).unwrap();
     let edit = host.profiles.edit_id(edit);
@@ -1295,20 +1305,22 @@ fn a_cloud_review_starts_at_its_own_claim() {
         "host":"127.0.0.1","port":1,"database":"other","user":"analyst","tls":"disable"},
         "password":Uuid::new_v4(),"readOnly":true,"confirmed":true});
     host.handle(&body).unwrap();
-    assert!(row(&mut host, &ids[0])["judging"].is_null());
-    assert_eq!(row(&mut host, &ids[1])["judging"], judge);
+    let changed = row(&mut host, &ids[0]);
+    assert!(changed["judging"].is_null() && changed["decision"].is_null());
     let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let other = row(&mut host, &ids[1]);
-        if !other["decision"].is_null() {
-            assert!(other["judging"].is_null());
-            break;
-        }
-        assert_eq!(other["judging"], judge);
+    while !judged(&row(&mut host, &ids[1])) {
         assert!(Instant::now() < deadline, "no outcome");
         host.update_reviews(true).unwrap();
         std::thread::sleep(Duration::from_millis(20));
     }
+    // Each review was asked for once, by its own claim. Later looks add claims that find nothing,
+    // and how many depends on when the inspections end.
+    let mut calls = host.service.as_ref().unwrap().calls.clone();
+    calls.retain(|call| call == "claim" || call == "evaluate");
+    while calls.last().is_some_and(|call| call == "claim") {
+        calls.pop();
+    }
+    assert_eq!(calls, ["claim", "evaluate", "claim", "evaluate"]);
     shutdown(host);
     fs::remove_dir_all(root).unwrap();
 }
