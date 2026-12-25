@@ -17,7 +17,7 @@ export default defineConfig({
   // on Vercel, so no `base` subpath is needed.
   site: "https://www.trygatekeeper.dev",
   // No build-time image optimization: assets are hand-tuned, so skip the native
-  // sharp pipeline (which the workspace's allowBuilds gate would block anyway).
+  // sharp pipeline (the workspace leaves sharp out, see overrides in pnpm-workspace.yaml).
   image: { service: passthroughImageService() },
   // Off so the dev server shows what ships.
   devToolbar: { enabled: false },

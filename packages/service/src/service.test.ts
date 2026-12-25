@@ -170,7 +170,7 @@ async function checkTools(client: Client) {
   // The plugin route's skill sends no target. Validation refuses it before the queue.
   const legacy = await client.callTool({ name: propose, arguments: { sql: "SELECT 1" } });
   expect(legacy.isError).toBe(true);
-  expect(legacy.content).toEqual([{ type: "text", text: expect.stringContaining('"target"') }]);
+  expect(legacy.content).toEqual([{ type: "text", text: expect.stringContaining("at target") }]);
   for (const name of ["claim", "decide", "review", "run_query"]) {
     const result = await client.callTool({ name, arguments: {} });
     expect(result.isError).toBe(true);

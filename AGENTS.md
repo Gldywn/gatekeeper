@@ -50,7 +50,7 @@ Read before changing:
 ## Toolchain
 
 pnpm only (the version in `packageManager`), Node >= 22. Never npm, yarn or bun.
-Dependencies are exact-pinned and quarantined for 7 days (`.npmrc`, `pnpm-workspace.yaml`).
+Dependencies are exact-pinned and quarantined for 7 days (`pnpm-workspace.yaml`).
 Ask before adding or bumping one.
 For `packages/app`, review every `Cargo.lock` change before building (`SECURITY.md`, Supply-chain policy).
 
