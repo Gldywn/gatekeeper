@@ -651,7 +651,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
   };
   const unsent = { ok: false, dispatched: false };
   const held = (name?: string) => ({ ...unsent, kind: "routines", ...(name && { name }) });
-  it("holds restricted, volatile and set-returning built-ins before dispatch", async () => {
+  it("holds unsafe built-ins and stable lookups with hidden arguments before dispatch", async () => {
     const { job, verdict } = await automaticJobs();
     const executor = native(target);
     const auto = (sql: string) => executor.run(job(sql));
@@ -736,7 +736,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
           "SELECT (ARRAY[1])[pg_try_advisory_lock(1)::int]",
           "SELECT id FROM users WHERE id BETWEEN 0 AND pg_try_advisory_lock(1)::int",
           "SELECT make_interval(days => pg_try_advisory_lock(1)::int)",
-          "SELECT concat(VARIADIC ARRAY[pg_try_advisory_lock(1)::text])",
+          "SELECT concat(VARIADIC ARRAY[pg_try_advisory_lock(id)::text]) FROM users",
           // Every spelling of its name, and field notation.
           'SELECT "pg_try_advisory_lock"(1)',
           "SELECT PG_TRY_ADVISORY_LOCK /* x */ (1)",
@@ -746,6 +746,12 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
           "SELECT (t.x).pg_try_advisory_lock FROM (SELECT 1::bigint AS x) t",
           "SELECT t.pg_try_advisory_lock FROM abs(1::bigint) t",
         ].map((sql) => [sql, "pg_try_advisory_lock"]),
+        // The catalog cannot distinguish a lookup by a hidden name from formatting a constant.
+        ["SELECT current_setting('TimeZone') AS tz", "current_setting"],
+        ["SELECT lower(current_setting('TimeZone'::text))", "current_setting"],
+        ["SELECT pg_tablespace_location(24576)", "pg_tablespace_location"],
+        ["SELECT pg_get_indexdef('users_pkey'::regclass)", "pg_get_indexdef"],
+        ["SELECT concat('a', 'b')", "concat"],
         // Documented false holds: a restricted overload with the same count, or session state.
         ["SELECT age(now())", "age"],
         ["SELECT id FROM users ORDER BY random() LIMIT 1", "random"],
@@ -760,8 +766,9 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
       for (const sql of [
         "SELECT age(now(), now() - interval '1 day')",
         "SELECT ts_rewrite('a'::tsquery, 'a'::tsquery, 'b'::tsquery)",
-        "SELECT make_interval(days => 1), concat('a', 'b'), count(*) FROM users",
-        "SELECT pg_get_indexdef('users_pkey'::regclass)",
+        "SELECT count(1), sum(1), count(*) FROM users",
+        "SELECT make_interval(days => 1), to_char(now(), 'YYYY'), now()",
+        "SELECT 1 WHERE to_date('2024', 'YYYY') IS NOT NULL",
         "SELECT count(*)::int + int4('1'), row_number() OVER (), now() FROM users",
         "SELECT lower(email), now() FROM users LIMIT 1",
         // Field notation passes one row value, which no routine Auto mode holds accepts.
@@ -902,7 +909,7 @@ if (process.env.GATEKEEPER_TEST_NATIVE === "1") {
         ["SELECT CAST(1 AS guarded)"],
         ["SELECT guarded '1'"],
         ["SELECT '{1}'::guarded[]"],
-        ["SELECT * FROM json_to_record('{\"a\":1}') AS t(a guarded)"],
+        [`SELECT t.a FROM (VALUES ('{"a":1}'::json)) x(j), json_to_record(x.j) AS t(a guarded)`],
         ["SELECT 1::tag"],
       ];
       // A hold without a name does not say what caused it. PostgreSQL runs each of these as

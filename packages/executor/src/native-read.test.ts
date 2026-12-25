@@ -238,18 +238,6 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
       ).rows[0].added,
     ).toBe(true);
     const held = { ok: false, dispatched: false, kind: "routines" };
-    for (const sql of [
-      "SELECT current_setting('TimeZone') AS tz",
-      "SELECT lower(current_setting('TimeZone'::text))",
-      "SELECT pg_tablespace_location(24576)",
-    ])
-      expect(await auto(sql), sql).toMatchObject(held);
-    for (const sql of [
-      "SELECT count(1), sum(1), count(*)",
-      "SELECT make_interval(days => 1), to_char(now(), 'YYYY'), now()",
-      "SELECT 1 WHERE to_date('2024', 'YYYY') IS NOT NULL",
-    ])
-      expect(await auto(sql), sql).toMatchObject({ ok: true });
     expect(await auto("SELECT lower('ABC'), 2+3")).toMatchObject({ rows: [["abc", "5"]] });
     await observer.query(`ALTER ROLE gatekeeper_test SET search_path = ${schema}, pg_catalog`);
     try {
@@ -521,12 +509,12 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
         "the check of a domain in a row it names",
         `${code("valid", "text", "boolean", "true")} CREATE DOMAIN d AS text CHECK (valid(VALUE));
          CREATE TABLE t (v d)`,
-        `SELECT json_populate_record(NULL::t, '{"v": "x"}')`,
+        "SELECT json_populate_record(NULL::t, json_build_object('v', plain.t)) FROM plain",
       ],
       [
         "a cast of a type it names",
         `${code("convert", "mood", "json", "'1'")} CREATE CAST (mood AS json) WITH FUNCTION convert(mood)`,
-        "SELECT to_json('good'::mood)",
+        "SELECT to_json(CASE WHEN id = 1 THEN 'good'::mood END) FROM plain",
       ],
       ["an operator on two literals", "", "SELECT 'x' |/ 'y'"],
       ["an operator on a literal cast to unknown", "", "SELECT 'x'::unknown |/ 'y'"],
