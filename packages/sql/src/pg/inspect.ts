@@ -1,15 +1,11 @@
 import { dedupeRefs, formatRef, type Receipt, type TableOps, type TableRef } from "../schema";
 import { type PgText, readPg } from "./parse";
+import { node as isNode, type Node } from "./scope";
 
-type Node = Record<string, unknown>;
 interface RangeVar extends Node {
   relname: string;
   schemaname?: string;
   location?: number;
-}
-
-function isNode(value: unknown): value is Node {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 // Every object of the tree with the key it hangs under: libpg_query wraps a node in its type

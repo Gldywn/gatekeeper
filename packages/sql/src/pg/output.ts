@@ -27,8 +27,8 @@ import {
   type QueryOutput,
 } from "../schema";
 import { readPg } from "./parse";
+import { list, type Node, node } from "./scope";
 
-type Node = Record<string, unknown>;
 type Link = Pick<Relation, "joined" | "using" | "natural">;
 
 const FIRST: Link = { joined: false, using: [], natural: false };
@@ -81,14 +81,6 @@ const FIXED_LABELS: Record<string, string> = {
   JsonObjectAgg: "json_objectagg",
   JsonArrayAgg: "json_arrayagg",
 };
-
-function node(value: unknown): value is Node {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function list(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
-}
 
 // A wrapped node, { Kind: body }, as its kind and body. Kinds start upper case, fields do not.
 function only(value: unknown): [string, Node] | null {
