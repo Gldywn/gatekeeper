@@ -3,15 +3,20 @@
 use crate::{
     connection::{Cause, Connection, Presented, Tls},
     executor::Probes,
+    launch::check_dir,
     profiles::Setup,
     trust::{Check, Refusal},
 };
 use std::ffi::CString;
+use std::fs;
 use std::io::{self, Read};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::os::{
     fd::AsRawFd,
-    unix::{fs::DirBuilderExt, net::UnixStream},
+    unix::{
+        fs::{DirBuilderExt, MetadataExt},
+        net::UnixStream,
+    },
 };
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -236,13 +241,78 @@ fn reap(pid: i32) {
     }
 }
 
+struct CommandDirs {
+    cwd: PathBuf,
+    temp: PathBuf,
+}
+
+impl CommandDirs {
+    fn temp(id: &str) -> PathBuf {
+        PathBuf::from(format!("/private/tmp/gkc-{id}"))
+    }
+
+    fn create(root: &Path, id: u64) -> io::Result<Self> {
+        // Shells may load configuration from ancestors of the working directory.
+        // Keep it out of shared temp space and use its name for crash recovery.
+        let id = format!("{id:016x}");
+        let cwd = root.join(format!("command-{id}"));
+        let temp = Self::temp(&id);
+        let mut builder = fs::DirBuilder::new();
+        builder.mode(0o700).create(&cwd)?;
+        if let Err(e) = builder.create(&temp) {
+            let _ = fs::remove_dir(&cwd);
+            return Err(e);
+        }
+        let dirs = Self { cwd, temp };
+        check_dir(&dirs.cwd)?;
+        check_dir(&dirs.temp)?;
+        Ok(dirs)
+    }
+}
+
+impl Drop for CommandDirs {
+    fn drop(&mut self) {
+        // A tool can change the mode. The sticky parent prevents another user
+        // from replacing a directory we own between this check and removal.
+        match self.temp.symlink_metadata() {
+            Ok(meta) if meta.is_dir() && meta.uid() == unsafe { libc::geteuid() } => {
+                if fs::remove_dir_all(&self.temp).is_err() {
+                    return;
+                }
+            }
+            Ok(_) => (),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(_) => return,
+        }
+        let _ = fs::remove_dir_all(&self.cwd);
+    }
+}
+
+// The installation lock excludes a live host. Never search shared temp space.
+pub(crate) fn clean_commands(root: &Path) {
+    let Ok(entries) = root.read_dir() else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if let Some(id) = name.to_str().and_then(|s| s.strip_prefix("command-"))
+            && id.len() == 16
+            && id.bytes().all(|b| b.is_ascii_hexdigit())
+            && entry.file_type().is_ok_and(|t| t.is_dir())
+        {
+            drop(CommandDirs {
+                cwd: entry.path(),
+                temp: CommandDirs::temp(id),
+            });
+        }
+    }
+}
+
 struct Group {
     number: usize,
     pid: i32,
     leader: i32,
     _lifetime: UnixStream,
     output: UnixStream,
-    dir: PathBuf,
+    _dirs: CommandDirs,
     stopping: Option<Instant>,
 }
 
@@ -259,7 +329,7 @@ impl Group {
                 err: i32,
             ) -> i32;
         }
-        let dir = root.join(Uuid::new_v4().to_string());
+        let dirs = CommandDirs::create(root, Uuid::new_v4().as_u64_pair().1).map_err(|_| ())?;
         let shell = account.shell.to_str().ok_or(())?;
         let home = account.home.to_str().ok_or(())?;
         let args = std::iter::once(shell)
@@ -275,7 +345,7 @@ impl Group {
             format!("SHELL={shell}"),
             "PATH=/usr/bin:/bin:/usr/sbin:/sbin".into(),
             "LANG=en_US.UTF-8".into(),
-            format!("TMPDIR={}", dir.display()),
+            format!("TMPDIR={}", dirs.temp.display()),
         ]
         .into_iter()
         .map(CString::new)
@@ -288,7 +358,7 @@ impl Group {
                 .chain([std::ptr::null()])
                 .collect::<Vec<_>>()
         };
-        let cwd = CString::new(dir.as_os_str().as_encoded_bytes()).map_err(|_| ())?;
+        let cwd = CString::new(dirs.cwd.as_os_str().as_encoded_bytes()).map_err(|_| ())?;
         let executable = std::env::current_exe().map_err(|_| ())?;
         let binary = CString::new(executable.as_os_str().as_encoded_bytes()).map_err(|_| ())?;
         #[cfg(not(test))]
@@ -308,10 +378,6 @@ impl Group {
         if guard.as_raw_fd() <= 2 || writer.as_raw_fd() <= 2 {
             return Err(());
         }
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&dir)
-            .map_err(|_| ())?;
         let leader = unsafe {
             spawn_setup(
                 cwd.as_ptr(),
@@ -324,7 +390,6 @@ impl Group {
             )
         };
         if leader <= 1 {
-            let _ = std::fs::remove_dir(dir);
             return Err(());
         }
         let pid = unsafe {
@@ -343,7 +408,6 @@ impl Group {
                 libc::killpg(leader, libc::SIGKILL);
             }
             reap(leader);
-            let _ = std::fs::remove_dir(dir);
             return Err(());
         }
         Ok(Self {
@@ -352,7 +416,7 @@ impl Group {
             leader,
             _lifetime: lifetime,
             output,
-            dir,
+            _dirs: dirs,
             stopping: None,
         })
     }
@@ -432,8 +496,6 @@ impl Drop for Group {
         self.signal(libc::SIGKILL);
         reap(self.pid);
         reap(self.leader);
-        // A setup tool can leave files in its private TMPDIR.
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

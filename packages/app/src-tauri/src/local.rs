@@ -1,4 +1,4 @@
-use crate::launch::private;
+use crate::launch::{check_dir, private};
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::{CStr, CString, OsStr, c_char, c_int, c_void},
@@ -225,14 +225,6 @@ fn absent(result: io::Result<()>) -> io::Result<()> {
 
 fn make_dir(path: &Path) -> io::Result<()> {
     fs::DirBuilder::new().mode(0o700).create(path)
-}
-
-fn check_dir(path: &Path) -> io::Result<()> {
-    let dir = File::options()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-        .open(path)?;
-    private(&dir, 0o700)
 }
 
 fn create(path: &Path) -> io::Result<File> {

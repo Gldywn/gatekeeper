@@ -33,6 +33,33 @@ fn shutdown(host: Host) {
     assert!(!sockets.try_exists().unwrap());
 }
 
+#[test]
+fn restarting_after_a_kill_removes_only_the_commands_folders() {
+    let (root, _) = crate::opening::tests::fixture();
+    let record = root.join("fixture home/dir");
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "opening::tests::running_command"])
+        .env("OPENING_ROOT", &root)
+        .spawn()
+        .unwrap();
+    crate::opening::tests::wait(|| fs::read_to_string(&record).is_ok_and(|s| s.ends_with('\n')));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let dir = PathBuf::from(fs::read_to_string(&record).unwrap().trim());
+    assert!(dir.join("file").is_file());
+    let host = start_with_service(&root, "missing");
+    assert!(!dir.exists() && record.exists());
+    assert!(
+        !root
+            .read_dir()
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with("command-"))
+    );
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
 fn attach(host: &mut Host, reference: &str, accept: bool) {
     attach_with_grant(host, reference, accept, &[])
 }

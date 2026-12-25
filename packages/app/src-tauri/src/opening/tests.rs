@@ -2,7 +2,8 @@ use super::*;
 use crate::{connection::Fields, profiles::Step};
 use std::fs;
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::net::UnixListener;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU16, Ordering};
 
@@ -28,7 +29,7 @@ fn fixture_port() -> u16 {
 fn fixture_root() -> PathBuf {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../.scratch/state")
-        .join(Uuid::new_v4().to_string());
+        .join(format!("opening-fixture-{}", Uuid::new_v4()));
     let home = path.join("fixture home");
     fs::DirBuilder::new()
         .recursive(true)
@@ -103,6 +104,17 @@ fn helper() {
         0
     );
     let kind = std::env::var("FIXTURE_KIND").unwrap();
+    if kind == "socket" {
+        let dir = PathBuf::from(std::env::var_os("TMPDIR").unwrap());
+        let _socket = UnixListener::bind(dir.join("s".repeat(42))).unwrap();
+        assert_eq!(std::env::current_dir().unwrap().parent(), home.parent());
+        let meta = dir.symlink_metadata().unwrap();
+        assert!(meta.is_dir());
+        assert_eq!(meta.uid(), unsafe { libc::geteuid() });
+        assert_eq!(meta.mode() & 0o777, 0o700);
+        fs::write(home.join("tmpdir"), dir.as_os_str().as_encoded_bytes()).unwrap();
+        return;
+    }
     if kind == "detached" {
         assert_eq!(unsafe { libc::setsid() }, std::process::id() as i32);
     }
@@ -269,6 +281,62 @@ fn startup_failure_hang_and_unanswered_address_have_terminal_outcomes() {
         wait(|| matches!(stage(&attempt), Stage::Failed(_)));
         assert_eq!(stage(&attempt), Stage::Failed(failure));
     }
+}
+
+#[test]
+fn a_setup_command_can_bind_a_socket_under_tmpdir() {
+    let (root, conn) = fixture();
+    assert!(root.as_os_str().len() >= 66);
+    let home = root.join("fixture home");
+    let list = setup(&[
+        ("FIXTURE_KIND=socket fixture", false),
+        ("FIXTURE_KIND=route fixture", true),
+    ]);
+    let attempt = Attempt::start(root, list, conn, |_| Ok(()));
+    wait(|| matches!(stage(&attempt), Stage::Ready | Stage::Failed(_)));
+    assert_eq!(
+        stage(&attempt),
+        Stage::Ready,
+        "{}",
+        attempt.state.lock().unwrap().output()
+    );
+    let dir = fs::read_to_string(home.join("tmpdir")).unwrap();
+    assert_eq!(dir.len(), 33);
+    assert!(!Path::new(&dir).exists());
+}
+
+#[test]
+fn a_command_never_reuses_a_directory_or_follows_a_link() {
+    let root = fixture_root();
+    let id = Uuid::new_v4().as_u64_pair().1;
+    let temp = PathBuf::from(format!("/private/tmp/gkc-{id:016x}"));
+    fs::DirBuilder::new().mode(0o700).create(&temp).unwrap();
+    assert!(CommandDirs::create(&root, id).is_err());
+    fs::remove_dir(&temp).unwrap();
+    symlink(root.join("fixture home"), &temp).unwrap();
+    assert!(CommandDirs::create(&root, id).is_err());
+    let cwd = root.join(format!("command-{id:016x}"));
+    fs::create_dir(&cwd).unwrap();
+    clean_commands(&root);
+    assert!(!cwd.exists() && temp.is_symlink() && root.join("fixture home/zsh").exists());
+    fs::remove_file(temp).unwrap();
+    let dirs = CommandDirs::create(&root, id).unwrap();
+    fs::set_permissions(&dirs.temp, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = dirs.temp.clone();
+    drop(dirs);
+    assert!(!cwd.exists() && !path.exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "killed by the restart test"]
+fn running_command() {
+    let root = PathBuf::from(std::env::var_os("OPENING_ROOT").unwrap());
+    let _launch = crate::launch::Launch::acquire(&root).unwrap();
+    let account = Account::resolve(&root).unwrap();
+    let line = r#"touch "$TMPDIR/file" && ln -s "$HOME" "$TMPDIR/link" && echo "$TMPDIR" > "$HOME/dir" && sleep 15"#;
+    let _group = Group::spawn(&account, 1, line, &root).unwrap();
+    thread::sleep(Duration::from_secs(15));
 }
 
 #[test]

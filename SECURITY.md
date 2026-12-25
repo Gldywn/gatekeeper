@@ -89,7 +89,9 @@ variable. Native controls own the lines. Import and renderer IPC cannot
 supply them. Saving runs nothing. Test connection runs the current draft.
 
 Each row starts a fresh interactive login shell with closed input, a minimal
-environment and a private working directory. The configured zsh or bash,
+environment, a private working directory and a separate private `TMPDIR`.
+The app removes both directories when the command group ends. After a
+forced quit it retries cleanup on the next launch. The configured zsh or bash,
 its startup files and the tools they load run with the person's privileges.
 Changing them can change what runs without withdrawing access. Avoid
 secrets in command lines. Other local processes may see arguments. Only a
