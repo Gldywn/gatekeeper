@@ -149,6 +149,22 @@ fn an_existing_label_collision_can_be_repaired_without_blocking_other_saves() {
 }
 
 #[test]
+fn a_new_name_is_checked_even_if_protection_keeps_the_same_label() {
+    let mut store = store();
+    let mut literal = draft();
+    literal["fields"]["name"] = json!("Billing (read-only)");
+    literal["readOnly"] = json!(false);
+    let bare = store.handle(&literal, no_test).unwrap();
+    literal["readOnly"] = json!(true);
+    store.handle(&literal, no_test).unwrap();
+    let before = store.vault.read().unwrap();
+    let mut changed = draft();
+    changed["editId"] = bare["profiles"][0]["editId"].clone();
+    assert!(store.handle(&changed, no_test).is_err());
+    assert_eq!(store.vault.read().unwrap(), before);
+}
+
+#[test]
 fn tags_are_shared_and_label_conflicts_roll_back_the_whole_directory() {
     let mut store = store();
     let tag = |name: &str| json!({"action":"saveTag","color":"Rose","name":name});

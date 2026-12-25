@@ -23,6 +23,7 @@ import { pgEngine } from "../../sql/src/pg/engine";
 import { loadPgParser } from "../../sql/src/pg/parse";
 import { wasmBytes } from "../../sql/src/pg/wasm";
 import { gearIcon } from "../../ui/src/icons";
+import { connectionName } from "../../ui/src/render/connection";
 import { about } from "./about";
 import { accesses, presence, type Roster, sessionNumbers } from "./access";
 import type { Back } from "./appearance";
@@ -147,6 +148,11 @@ function mount(version: string, profiles: Profile[]) {
     }
   });
   main.addEventListener("tagschanged", () => {
+    const current = profiles.find((p) => p.profileId === selected);
+    // Keep the open grid and folds. Decisions for a previous destination have no mention.
+    if (current)
+      for (const mark of main.querySelectorAll(".gk .mention"))
+        mark.outerHTML = connectionName(current);
     updateSettings?.(roster);
     void refresh();
   });

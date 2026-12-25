@@ -590,11 +590,17 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
                 "hold" => vec!["SELECT pg_sleep(0)"],
                 _ => vec![update, "DELETE FROM public.proof_items"],
             };
+            // The proof turns off protection with the first request still waiting.
+            let target = if client == "create" {
+                "Billing (read-only)"
+            } else {
+                "Billing"
+            };
             for sql in statements {
                 let ticket = call(
                     81 + ids.len() as i32,
                     json!({"name":"submit_query","arguments":{
-                    "target":"Billing","sql":sql,"intent":"Test the connection"}}),
+                    "target":target,"sql":sql,"intent":"Test the connection"}}),
                 )?;
                 ids.push(ticket["requestId"].as_str().ok_or(())?.to_owned());
                 std::thread::sleep(Duration::from_millis(10));

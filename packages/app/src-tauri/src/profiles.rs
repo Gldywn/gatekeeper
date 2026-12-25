@@ -416,11 +416,11 @@ impl Directory {
         self.preferences.iter().find_map(|p| {
             let label = self.label(p);
             let name = &self.profiles[&p.id].connection.fields.name;
-            if before
-                .preferences
-                .iter()
-                .any(|old| old.id == p.id && before.label(old) == label)
-            {
+            if before.preferences.iter().any(|old| {
+                old.id == p.id
+                    && before.profiles[&old.id].connection.fields.name == *name
+                    && before.label(old) == label
+            }) {
                 return None;
             }
             self.preferences

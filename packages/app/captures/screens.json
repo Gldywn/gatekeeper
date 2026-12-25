@@ -37,6 +37,19 @@
   "tags-lock-tag": ["bank=demo&lock=profile", "see .bar .ct-mini-lock", "see .bar .ct-tag"],
   "tags-lock": ["bank=demo", "click .cell:last-child .select", "see .bar .ct-mini-lock"],
   "tags-audit": ["bank=demo&view=audit", "see [aria-controls=listAudit][aria-selected=true]"],
+  "tags-audit-edit": [
+    "bank=demo&view=audit",
+    "click .done",
+    "click [data-request-toggle]",
+    "click .cell .plain",
+    "click .ct-trigger",
+    "click .ct-pencil",
+    "click .ct-colors [data-color=Mint]",
+    "click .ct-submit",
+    "click .profile .cancel",
+    "see .bar .ct-tag[data-color=Mint]",
+    "see #detail .mention[data-color=Mint]"
+  ],
   "tags-remove-conflict": [
     "bank=one",
     "click .cell .plain",
