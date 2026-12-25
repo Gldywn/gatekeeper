@@ -82,19 +82,6 @@ html {
 body {
   margin: 0;
   min-height: 100vh;
-  /* One fixed, viewport-filling ground: the top-lit vignette plus a faint amber glow
-     off the top-left. Fixed + min-height so it never seams where the content ends. */
-  background:
-/* A nod to the logo's glossy gold: a warm highlight up where the logo sits, melting
-       through amber into bronze, then into the dark ground. No shape, just the gradient. */
-    radial-gradient(
-      120% 95% at 11% -10%,
-      color-mix(in oklab, oklch(90% 0.075 86) 17%, transparent) 0%,
-      color-mix(in oklab, oklch(80% 0.13 80) 12%, transparent) 26%,
-      color-mix(in oklab, oklch(55% 0.1 64) 9%, transparent) 52%,
-      transparent 72%
-    ),
-    var(--ground-lit);
   background-attachment: fixed;
   color: var(--text);
   font-family: var(--font-ui);
@@ -121,9 +108,7 @@ body {
   min-width: 0;
   position: relative;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--s3);
   padding: 12px 16px;
   border-radius: var(--r) var(--r) 0 0;
   background: linear-gradient(112deg, #222126, #191a1f 65%);
@@ -180,7 +165,6 @@ body {
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: var(--s3);
   flex: none;
 }
 
@@ -1004,7 +988,6 @@ body {
    selectors outrank Tabulator's single-class defaults whatever the bundle order. */
 
 .gk-grid.tabulator {
-  background: var(--sunken);
   border: 1px solid var(--edge);
   border-radius: var(--r);
   overflow: hidden;
@@ -2070,16 +2053,6 @@ code.name {
   font-size: 0.95em;
   color: var(--text);
 }
-/* An agent tool or skill named in prose (get_schema, install-gatekeeper): mono on a faint
-   neutral chip, never the keyword amber, so a tool name never reads as SQL. */
-code.tool {
-  padding: 1px 5px;
-  border-radius: 4px;
-  font-family: var(--font-mono);
-  font-size: 0.95em;
-  color: var(--text);
-  background: color-mix(in oklab, var(--text) 8%, transparent);
-}
 .set-row.recommend:has(.switch:checked) {
   background: color-mix(in srgb, var(--amber) 3.1%, transparent);
   border-color: color-mix(in srgb, var(--amber) 21.2%, transparent);
@@ -2121,12 +2094,8 @@ code.tool {
   color: var(--text);
   background-color: var(--surface);
 }
-/* Centring the box leaves the glyph 0.75px too high (measured at 5x). */
 .ver-dock svg {
   flex: none;
-  width: 14px;
-  height: 14px;
-  transform: translateY(0.75px);
 }
 
 /* ==== Inbox ========================================================== */
@@ -2142,14 +2111,12 @@ code.tool {
 .agents-strip {
   display: flex;
   align-items: center;
-  gap: var(--s2);
   min-width: 0;
   min-height: 42px;
   padding: 7px var(--s4);
   border: 1px solid var(--edge);
   border-top: 0;
   border-radius: 0 0 var(--r) var(--r);
-  background: #121318;
 }
 .strip-label {
   flex: none;
@@ -2262,7 +2229,6 @@ code.tool {
   gap: var(--s3);
 }
 .pane {
-  --pane-bg: #121318;
   min-height: 0;
   min-width: 0;
   display: flex;
@@ -2270,7 +2236,6 @@ code.tool {
   border: 1px solid var(--edge);
   border-radius: var(--r);
   background: var(--pane-bg);
-  box-shadow: inset 0 1px #ffffff06;
   overflow: hidden;
 }
 .pane-head {
@@ -2300,8 +2265,6 @@ code.tool {
   background: none;
   color: var(--faint);
   font: inherit;
-  font-size: 13px;
-  font-weight: 600;
   cursor: pointer;
   letter-spacing: -0.012em;
 }
@@ -2422,7 +2385,6 @@ code.tool {
   grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: start;
   column-gap: 9px;
-  width: 100%;
   padding: 10px 16px;
   border: 0;
   background: none;
