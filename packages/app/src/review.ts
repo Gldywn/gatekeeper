@@ -124,9 +124,10 @@ export function afterDecision(rows: Review[], current: Review | undefined, state
   const pending = rows.filter((r) => !r.startedAt && r.expiresAt > Date.now());
   return pending.find((r) => r.createdAt > current.createdAt) ?? pending[0];
 }
-// Auto-advance can put another Approve under the pointer after a first click.
-export function holdApproval(row: Review, advanced: string, resume: () => void) {
-  if (row.id !== advanced || row.verdict === "read") return;
+// Auto-advance can put another Approve under the pointer. After the person's own decision a
+// read can go at once, but one that arrived by itself can land under a click meant for Stop.
+export function holdApproval(row: Review, advanced: string, arrived: boolean, resume: () => void) {
+  if (row.id !== advanced || (!arrived && row.verdict === "read")) return;
   let timer: ReturnType<typeof setTimeout>;
   const frame = requestAnimationFrame(() => {
     timer = setTimeout(resume, 800);
@@ -267,6 +268,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
   const close = find("button.pane-close");
   let selected = "",
     advanced = "",
+    arrived = false,
     shown = "",
     previous = "";
   let numbers = new Map<string, number>();
@@ -578,6 +580,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     const id = event.target.closest<HTMLElement>("[data-row]")?.dataset.row;
     if (!id || rows.some((r) => r.id === id && r.waiting)) return;
     selected = id;
+    arrived = false;
     paint();
     if (back.offsetWidth) back.focus();
     else
@@ -585,7 +588,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         .querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`)
         ?.focus();
   };
-  function advance(next: Review | undefined) {
+  function advance(next: Review | undefined, alone: boolean) {
     if (!next || !audit.hidden || frame.dataset.show !== "detail" || frame.closest("[inert]"))
       return false;
     const focus = document.activeElement;
@@ -594,6 +597,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       pane.contains(focus) ||
       (focus as HTMLElement | null)?.dataset.row === selected;
     advanced = next.id;
+    arrived = alone;
     selected = next.id;
     paint();
     if (follow && !document.querySelector("dialog[open]")) {
@@ -715,7 +719,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           }
           return;
         }
-        advance(nextWaiting(rows, row, selected));
+        advance(nextWaiting(rows, row, selected), false);
       } catch {
         fail();
       } finally {
@@ -738,7 +742,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       current = latest;
       syncApproval();
     };
-    let hold = holdApproval(row, advanced, () => {
+    let hold = holdApproval(row, advanced, arrived, () => {
       hold = undefined;
       advanced = "";
       syncApproval();
@@ -911,7 +915,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         ...auditItem(entry, profile),
         sensitivity: entry.sensitivity,
       }));
-      if (advance(afterDecision(rows, current, trail.find(selected)?.state))) return;
+      if (advance(afterDecision(rows, current, trail.find(selected)?.state), true)) return;
       paint();
     },
     escape() {
