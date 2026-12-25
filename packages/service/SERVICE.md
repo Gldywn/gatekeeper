@@ -340,16 +340,13 @@ before reporting success.
 
 | `command` | Other fields | Reply |
 | --- | --- | --- |
-| `register` | `channel` (`relay` or `https`) | `registrationId`, `secret` |
+| `register` | `channel` (`relay`) | `registrationId`, `secret` |
 | `list` | None | `accesses` with each `registrationId` and `channel` |
 | `renew` | `registrationId` | `secret` |
 | `revoke` | `registrationId` | `{}` even if already absent |
-| `setIdentity` | `cert`, `key` (PEM) | `url` |
 
-Only a digest survives issuance or renewal. Renewal keeps the ID and disconnects
-relay streams. HTTPS sessions require the new secret on the next request.
-Revocation closes every session for that ID. A new registration gets a new ID.
-
-Only tests supply `testHttps` to enable `setIdentity` with `operations(true)`. The certificate must
-match the loopback IP and private key. A repeat returns the same URL. A different
-certificate requires a restart. No trust store changes are needed.
+Only a digest survives issuance or renewal. Renewal keeps the ID. Renewal and
+revocation close every stream for that ID. A new registration gets a new ID.
+Registrations saved for other channels remain visible to `list` and can be
+revoked. They cannot authenticate or renew. Attaching the host drops their
+grants and rejects unsent requests.

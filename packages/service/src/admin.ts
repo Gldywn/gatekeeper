@@ -1,12 +1,11 @@
-import { createPrivateKey, randomUUID, X509Certificate } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { Duplex } from "node:stream";
 import { toUSVString } from "node:util";
 import { z } from "zod";
 import type { AccessRegistry } from "./access.js";
 import { auditExport, auditInput } from "./audit-export.js";
-import { BROKER_HOST, LEASE_MS } from "./config.js";
-import type { listenHttp } from "./http.js";
+import { LEASE_MS } from "./config.js";
 import { collect, collected, complete } from "./metadata.js";
 import { ModelReviews, modelCommand } from "./models.js";
 import { editPermissions, permissionCommand, rules } from "./permissions.js";
@@ -133,7 +132,7 @@ const command = z.discriminatedUnion("command", [
   z
     .object({
       command: z.literal("register"),
-      channel: z.enum(["https", "relay"]),
+      channel: z.literal("relay"),
       agent: agent.optional(),
     })
     .strict(),
@@ -143,27 +142,18 @@ const command = z.discriminatedUnion("command", [
   feedbackCommand,
   z.object({ command: z.literal("renew"), registrationId }).strict(),
   z.object({ command: z.literal("revoke"), registrationId }).strict(),
-  z.object({ command: z.literal("setIdentity"), cert: z.string(), key: z.string() }).strict(),
 ]);
 
-export function operations(https = false) {
-  return command.options
-    .map((op) => op.shape.command.value)
-    .filter((name) => https || name !== "setIdentity");
+export function operations() {
+  return command.options.map((op) => op.shape.command.value);
 }
 
-export function nativeHost(
-  ctx: StoreContext,
-  control: Duplex,
-  launch: Launch,
-  https: boolean,
-  parser: boolean,
-) {
+export function nativeHost(ctx: StoreContext, control: Duplex, launch: Launch, parser: boolean) {
   const identity = owner.parse(launch);
   const agents = new Map<string, z.infer<typeof agent>>();
   // Only this control stream witnessed these handoffs. A fresh service cannot adopt them.
   const sent = new Map<string, { leaseId: string; attemptId: string; holder: string }>();
-  const supported = operations(https);
+  const supported = operations();
   const message = z.object({ input: command, owner, ownerLease: id.optional() }).strict();
   let ownerLease: string | undefined;
   let accepting = true;
@@ -278,9 +268,7 @@ export async function serveAdmin(
   control: Duplex,
   sessions: ServiceSessions,
   accesses: AccessRegistry,
-  testHttps?: typeof listenHttp,
 ) {
-  let https: { fingerprint: string; listener: Awaited<ReturnType<typeof listenHttp>> } | undefined;
   const models = new ModelReviews();
   const audit = auditExport(host.ctx);
   async function run(input: z.infer<typeof command>) {
@@ -459,7 +447,7 @@ export async function serveAdmin(
         return reply;
       }
       case "register": {
-        const access = accesses.register(input.channel);
+        const access = accesses.register();
         if (input.agent) host.agents.set(access.registrationId, input.agent);
         return access;
       }
@@ -499,17 +487,6 @@ export async function serveAdmin(
         accesses.revoke(input.registrationId);
         host.agents.delete(input.registrationId);
         return {};
-      case "setIdentity": {
-        if (!testHttps) return null;
-        const cert = new X509Certificate(input.cert);
-        if (!cert.checkIP(BROKER_HOST) || !cert.checkPrivateKey(createPrivateKey(input.key)))
-          return null;
-        // A lost reply must not strand the host without the assigned port.
-        const fingerprint = cert.fingerprint256;
-        if (https && https.fingerprint !== fingerprint) return null;
-        https ??= { fingerprint, listener: await testHttps(sessions, accesses, input) };
-        return { url: https.listener.url };
-      }
     }
   }
 
@@ -522,7 +499,7 @@ export async function serveAdmin(
       try {
         reply = await run(host.parse(line));
       } catch {
-        // Parser and TLS diagnostics may contain credentials.
+        // Parser diagnostics may contain credentials.
         reply = null;
       }
       if (!control.writable) break;
@@ -533,6 +510,5 @@ export async function serveAdmin(
     control.destroy();
   } finally {
     models.clear();
-    await https?.listener.close();
   }
 }

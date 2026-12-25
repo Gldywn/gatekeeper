@@ -39,11 +39,10 @@ on CREATE INDEX says nothing about how many rows the index covers.
 
 ## Auto mode
 
-Auto mode starts off. Enabling it covers new proposals from every granted
-access on that connection, including future grants. It survives a temporary
-loss of the connection. Quitting the app or changing the destination
-turns it off. The selected model checks reads on every
-connection, including reads that require manual approval.
+Auto mode starts off. It covers new proposals from every relay with access
+to that connection, including future grants. It survives a temporary disconnect.
+Quitting the app or changing the destination turns it off.
+The selected model checks reads on every connection, even those awaiting approval.
 
 The model sees SQL structure and identifiers. Gatekeeper removes comments,
 replaces literals with parameters and parses the result again. This includes

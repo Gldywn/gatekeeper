@@ -11,7 +11,6 @@ import { loadPgParser } from "../../sql/src/pg/parse.js";
 import { AccessRegistry } from "./access.js";
 import { type Launch, nativeHost, serveAdmin } from "./admin.js";
 import * as config from "./config.js";
-import type { listenHttp } from "./http.js";
 import { requirePrivateDir } from "./private.js";
 import { createTemporaryTables, expireMetadata, invalidate } from "./queue.js";
 import { ServiceSessions } from "./sessions.js";
@@ -42,17 +41,16 @@ function databasePath(dir: string) {
   return path;
 }
 
-// The transports suite drives these sessions over each listener.
 export function appSessions(
   ctx: StoreContext,
   version: string,
   { ready, agents }: Pick<ReturnType<typeof nativeHost>, "ready" | "agents">,
 ) {
   const present = new Map<string, () => boolean>();
-  const sessions = new ServiceSessions((active, registrationId) => {
+  const sessions = new ServiceSessions((registrationId) => {
     const sessionId = `sess_${randomUUID()}`;
     const server = new McpServer({ name: "gatekeeper-app", version }, { instructions });
-    const authorized = () => sessions.registrationFor(sessionId) === registrationId && active();
+    const authorized = () => sessions.registrationFor(sessionId) === registrationId;
     server.server.oninitialized = () => {
       const client = server.server.getClientVersion();
       if (!client || present.has(sessionId) || !authorized()) return;
@@ -113,7 +111,6 @@ export async function startAppService(options: {
   key: KeyObject;
   version: string;
   control: Duplex;
-  testHttps?: typeof listenHttp;
   launch: Launch;
   queueBusy?: () => void;
 }) {
@@ -223,17 +220,14 @@ export async function startAppService(options: {
 
     const parser = await loadPgParser();
     registerEngines({ postgresql: pgEngine });
-    const host = nativeHost(store, control, options.launch, !!options.testHttps, parser);
+    const host = nativeHost(store, control, options.launch, parser);
     app = appSessions(store, version, host);
     const { sessions, resume } = app;
-    // HTTPS authenticates each request and can refresh its proof without reconnecting.
-    unsubscribe = accesses.onChange(
-      (id, revoked) => void sessions.disconnect(id, revoked ? undefined : "relay"),
-    );
+    unsubscribe = accesses.onChange((id) => void sessions.disconnect(id));
     const socketPath = join(socketDir, "relay.sock");
     listener = await listenSocket(sessions, socketPath, accesses, key);
     if (lost || !control.readable || !control.writable) throw new Error("Channel closed.");
-    admin = serveAdmin(host, control, sessions, accesses, options.testHttps);
+    admin = serveAdmin(host, control, sessions, accesses);
     void admin.catch(disconnected);
     process.on("SIGCONT", resume);
     timer = setInterval(resume, config.SWEEP_INTERVAL_MS).unref();

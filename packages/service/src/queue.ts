@@ -69,7 +69,7 @@ export function createTemporaryTables({ db }: StoreContext) {
   CREATE TEMP TABLE metadata_timeouts (generation TEXT PRIMARY KEY, expires INTEGER NOT NULL);
   CREATE TEMP VIEW current_grants AS
     SELECT g.*, p.name, p.schema_access FROM grants g JOIN registrations r ON r.id = g.registration_id
-    JOIN profiles p USING (installation_id, profile_id, destination_revision);
+    JOIN profiles p USING (installation_id, profile_id, destination_revision) WHERE r.channel = 'relay';
   CREATE TEMP VIEW current_metadata AS
     SELECT m.*,g.allowed,g.profile_id,g.destination_revision,g.schema_access,g.registration_id
     FROM metadata m JOIN current_grants g USING (generation) WHERE m.target=g.name;

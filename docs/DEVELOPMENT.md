@@ -9,14 +9,10 @@ pnpm install
 pnpm build
 ```
 
-The service suite (`pnpm --filter @gatekeeper/service test`) tests the app's
-[shared service transports](ARCHITECTURE.md#shared-service-transports-standalone-app-only)
-in `packages/service/src/transports.test.ts`: the HTTPS and socket listeners, `relay.swift`,
-`AccessRegistry` and `ServiceSessions`, carrying the app's own MCP sessions.
-
-The HTTPS tests need OpenSSL 3 or newer on `PATH` to issue temporary certificates.
-Without it, local runs skip those tests and CI fails. The native relay tests run
-on macOS with the Xcode command line tools.
+The service suite (`pnpm --filter @gatekeeper/service test`) exercises the
+[shared service and relay](ARCHITECTURE.md#shared-service-and-relay) in
+`packages/service/src/transports.test.ts`. Tests that compile `relay.swift`
+run on macOS with the Xcode command line tools.
 
 `packages/service/src/lifecycle.test.ts` runs random sequences of agent, host and clock commands
 on the real service and its SQLite file. After every step it checks that no request is sent

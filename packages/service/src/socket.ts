@@ -28,7 +28,7 @@ async function serve(
   }
   socket.write(`${serviceProof(hello, key)}\n`);
   const secret = (await input.next()).value || undefined;
-  const registrationId = accesses.authenticate("relay", secret);
+  const registrationId = accesses.authenticate(secret);
   if (socket.destroyed) return;
   if (!registrationId) {
     socket.end("Denied\n");
@@ -51,7 +51,7 @@ async function serve(
       transport.onclose?.();
     },
   };
-  const session = service.open(transport, "relay", registrationId);
+  const session = service.open(transport, registrationId);
   if (!session) {
     // Capacity is temporary. EOF lets the relay retry initialization.
     socket.destroy();
@@ -62,7 +62,7 @@ async function serve(
     socket.write("Gatekeeper/1\n");
     let phase: "initialize" | "initialized" | "ready" = "initialize";
     for await (const line of input) {
-      const current = accesses.authenticate("relay", secret);
+      const current = accesses.authenticate(secret);
       if (socket.destroyed || !current || current !== service.registrationFor(session.sessionId))
         return;
       const msg = deserializeMessage(line);

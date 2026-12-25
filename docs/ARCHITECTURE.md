@@ -12,7 +12,7 @@ Gatekeeper has three parts. The agent never holds database credentials.
 ```
 
 The agent talks MCP to the relay the app installs for it, which forwards to the service over a
-private Unix socket (or, for tests, an HTTPS listener). The service keeps the queue and the
+private Unix socket. The service keeps the queue and the
 audit trail; it never connects to a database. The native host holds the connection profiles,
 shows each proposal in the window, claims the work under a lease and runs an approved statement in a
 separate driver process.
@@ -138,12 +138,7 @@ daily request counts and setup flags from the local service. Rust converts
 counts into ranges before sending them. The daily version ping runs separately
 and never consults the service.
 
-## Shared service transports (standalone app only)
-
-The shared MCP service, its HTTPS listener, native relay and per-client registrations
-are for the standalone app only. They live in `packages/service/src/`.
-Only the test harness enables HTTPS.
-The signed app must provision credentials and the service identity through a trusted channel.
+## Shared service and relay
 
 The app requests login registration through `SMAppService.mainAppService`.
 Registration failure leaves the local service running. After removal in
@@ -172,60 +167,25 @@ off in Settings > General. macOS controls permission, volume and Focus. A click 
 the queue. Quitting ends the app and service, with confirmation if a
 read is in progress.
 
-In the tests, each Streamable HTTP session and each private Unix stream gets a fresh MCP
-server from the same runtime. Neither inherits a project from the working directory.
-Open sessions share one heartbeat timer. A private stream ends on disconnect.
-HTTP sessions end on DELETE or after 30 minutes without a tool call. Heartbeats and open
-event streams never extend this deadline. Closing a session stops its waits and presence.
-The history and retention rules still apply.
+Each authenticated relay stream gets a fresh MCP server. Open sessions share one
+heartbeat timer. Disconnecting ends the session, its waits and its presence.
+`ServiceSessions` allows 32 sessions per registration and 128 in total, including
+incomplete handshakes. Each session owns its label, proposals, results and
+idempotency keys. A new session starts empty even with the same registration.
 
-Both listeners require authentication. `ServiceSessions` keeps each registration ID
-in memory and allows up to 32 open sessions per registration, including incomplete
-handshakes. Each session owns its label, proposals, results and idempotency keys.
-A new session starts empty even with the same registration.
+`AccessRegistry` stores a random `registrationId`, the channel and a digest of
+the secret in SQLite. Only relay registrations can authenticate, renew or hold
+active grants. The host can list and revoke older registrations under their
+original channel. Renewal keeps the ID. Both renewal and revocation close all
+streams for that ID. A registration alone grants no database access.
 
-One service owns an `AccessRegistry` in a private SQLite database. Each client setup has
-a random `registrationId` and a separate random secret for HTTPS or the relay. The
-registry stores only the digest of the secret.
-The secret lasts until renewal or revocation. Renewal replaces it for every
-holder and preserves the ID. Revocation closes the sessions. Proposals already
-recorded can still be approved. A new registration gets a new ID. Neither the ID
-nor the name in `clientInfo` proves access. No registration grants database access
-or ownership of another session's requests.
-
-Streamable HTTP uses HTTPS on `127.0.0.1` at `/mcp`. The listener requires its exact
-Host and port and refuses every Origin, including `null`. It checks a single bearer
-credential on every request and checks it again after reading a POST. The transport
-session must belong to that registration. Clients can repeat submissions after 401
-or 404. Both refusals precede dispatch. Tool failures travel in MCP responses.
-After a lost reply, check the original session or ask the user to check the Audit Trail.
-An empty session after reconnect tells you nothing about an earlier submission.
-
-The test issuer `issueIdentity` runs OpenSSL from `PATH`. The Mac package must issue
-certificates without relying on an installed tool. The issuer creates a local CA,
-signs one certificate for the loopback IP and discards the encrypted CA key and
-its temporary passphrase. The CA has no name
-constraints because Claude Code rejected the IP restriction in testing. Clients need
-the public root before connecting. Renewal requires a new root and client restart.
-Never add the root to system trust. Use the private relay when the launcher cannot
-pass `CODEX_CA_CERTIFICATE` to Codex at startup.
-
-`headers-fixture.mjs` models the JSON output of `headersHelper` and `http_headers_helper`.
-The test supplies the secret over a pipe. The fixture has no credential store. A signed
-helper must authenticate its caller and verify the approved registration and destination
-before releasing a short-lived credential. That requires separate expiring credentials
-per registration. Calling `renew` on each launch would invalidate other clients.
-Verify which registration the service actually receives. A project can inherit
-a competing account credential such as
-`bearer_token_env_var`. Reject conflicting sources during setup. These protections do
-not isolate processes that can read the same user's private files.
-
-Tests supply the relay with a pinned Ed25519 public key and its own credential on
-descriptor 3. The relay checks the private directory, socket and peer owner on every
-connection. It sends `Gatekeeper/1 <version> <nonce>` on its own line. The service signs
+The bundled relay gets its pinned Ed25519 public key and credential from the
+host over `access.sock`. Tests supply them on descriptor 3. The relay checks
+the private directory, socket and peer owner on every connection.
+It sends `Gatekeeper/1 <version> <nonce>` on its own line. The service signs
 that line and its PID, separated by a space. The relay verifies the signature using
 the peer PID from the kernel before sending its credential. The service checks access
-before creating a session and again for every message. Renewal closes the stream.
+before creating a session and again for every message.
 The service confirms with `Gatekeeper/1` or rejects an unknown protocol with
 `Unsupported`. On `Denied` from the verified service, the relay exits. A new launch
 must supply a valid credential. Preserve the service signing key across updates.
@@ -235,8 +195,8 @@ the relay treats the service as unavailable.
 The protocol number determines compatibility.
 The version is informational and defaults to `Unknown`. Protocol 1 carries client
 requests, client notifications and service replies with stdio framing. A service
-must not initiate requests over this protocol. Both transports require `initialize`
-and negotiate only MCP revisions `2025-06-18` and `2025-11-25`.
+must not initiate requests over this protocol. The service requires `initialize`
+and negotiates only MCP revisions `2025-06-18` and `2025-11-25`.
 
 When the service disappears, the relay fails pending calls and keeps stdio open. It
 repeats only `initialize` and `notifications/initialized`, checking the negotiated revision
