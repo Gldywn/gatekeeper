@@ -140,16 +140,11 @@ const route = (tools: { name: string; inputSchema: { required?: string[] } }[]) 
 };
 it("keeps the staged app instructions separate from the plugin route", () => {
   const submit = (required: string[]) => [{ name: "submit_query", inputSchema: { required } }];
-  const installed = route(submit(["sql"]))!;
-  expect(installed).toContain("Beekeeper");
-  const desktop = installed.split("## Plugin")[0];
-  expect(desktop).toContain("If `submit_query` requires `target`");
-  for (const text of [appSkill, desktop]) {
-    expect(text).toContain("Billing (Prod, read-only)");
-    expect(text).toContain("Ask which connection to use before trying a suggested label.");
-  }
+  expect(route(submit(["sql"]))).toContain("Beekeeper");
   expect(route(submit(["target", "sql"]))).toBe(appSkill);
   expect(route([])).toBeNull();
+  expect(appSkill).toContain("Billing (Prod, read-only)");
+  expect(appSkill).toContain("Ask which connection to use before trying a suggested label.");
   expect(appSkill).toContain("Never switch tools, servers or targets");
   expect(appSkill).toContain("never resubmit");
   expect(appSkill).not.toMatch(/Beekeeper|plugin|pairing|run_query|_targeted_/);

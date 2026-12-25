@@ -6,18 +6,6 @@ version: 1.3.1 # x-release-please-version
 
 # Gatekeeper
 
-## Desktop app
-
-If `submit_query` requires `target`, use only this section. The rest of this file covers the plugin. If you cannot inspect the tool, ask which setup is in use.
-
-1. Call `set_session_label` with a short description of the task. Leave out personal data, secrets and connection details.
-2. Use the exact connection label as `target`. If you don't know it, ask. A tag and read-only protection are part of the label, as in `Billing (Prod, read-only)`. Ask which connection to use before trying a suggested label. Keep using the same server and session.
-3. Propose one statement per `submit_query` with a brief reason in `intent`. Only propose changes the user requested. Never connect directly or change the approval mode.
-4. Keep each `requestId` and wait with `poll_results` or `get_query_result` until the query reaches a final state. A wait ending is not a decision. For an uncertain result, check the original `request_id`. Never repeat a change after uncertainty or a reconnect. On `execution_unknown`, stop and ask the user to check the Audit Trail and the database.
-5. On denial or connection loss, stop and tell the user. Never switch tools, servers or targets to get around a refusal.
-
-## Plugin
-
 Gatekeeper is a bridge to a live database with manual approval by default. You **propose** SQL; the plugin runs approved queries in Beekeeper Studio and returns rows to you. You never hold credentials, connect to the database or run SQL yourself. Only the human can enable Auto mode for restricted reads. Never enable or configure it on their behalf, ask for its provider key, or treat agent intent as authorization. Writes always require human approval.
 
 Use Gatekeeper whenever your task touches the database at all: reading data, exploring a schema, checking analytics, verifying a migration, debugging against real data, or making an approved change. It is the default path to the database, not a special case. If you are tempted to reach for a direct connection or your own credentials, use Gatekeeper instead.
