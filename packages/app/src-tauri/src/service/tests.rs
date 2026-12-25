@@ -1042,22 +1042,42 @@ fn a_full_window_gives_its_free_places_in_turn() {
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
 fn sixteen_checks_start_together_and_the_next_ones_one_at_a_time() {
-    // Its model is still loading, so no verdict makes room.
+    // Its model is still loading. Whether a check has answered changes nothing here.
     let mut cold = Cold::new();
     let ids = ["Stock", "Archive"].map(|name| connection(&mut cold.host, &cold.reference, name, 9));
     let total = |host: &Host| shown(host, ids).iter().map(Vec::len).sum::<usize>();
+    let pace = Duration::from_millis(450);
+    // The read that `Cold` starts with is a check too.
+    std::thread::sleep(pace);
+    let start = Instant::now();
     take_all(&mut cold.host);
-    assert_eq!(total(&cold.host), 16);
-    // Nothing else would bring the host back to the two that wait.
-    assert!(cold.host.pause(false) <= Duration::from_millis(450));
-    let until = Instant::now() + Duration::from_secs(2);
-    while total(&cold.host) == 16 {
-        assert!(Instant::now() < until);
+    let late = (start.elapsed().as_millis() / pace.as_millis()) as usize;
+    assert!((16..=16 + late).contains(&total(&cold.host)));
+    while total(&cold.host) < 18 {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        // Nothing else would bring the host back to the ones that wait.
+        assert!(cold.host.pause(false) <= pace);
         cold.host.turn();
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(total(&cold.host), 17);
+    assert!(start.elapsed() >= 2 * pace);
     cold.end();
+}
+
+// The turn that follows what the service said, without waiting for the host's own clock.
+fn told(host: &mut Host) -> Turn {
+    let until = Instant::now() + Duration::from_secs(1);
+    loop {
+        host.bell.wait(
+            &host.sources(),
+            host.pause(false).min(Duration::from_secs(1)),
+        );
+        let turn = host.turn();
+        if turn.changed {
+            return turn;
+        }
+        assert!(Instant::now() < until, "nobody told the host");
+    }
 }
 
 // Until the host has nothing left to do. It then looks by itself in an hour.
@@ -1078,10 +1098,7 @@ fn a_request_wakes_the_host_and_a_lost_notice_only_delays_it() {
     let reference = host.profiles.registry().registrations.keys().next();
     let reference = reference.unwrap().clone();
     submit_to("Billing", &mut host, &reference, true, &["SELECT 1"]);
-    let at = Instant::now();
-    host.bell.wait(&host.sources(), Duration::from_secs(5));
-    assert!(at.elapsed() < Duration::from_secs(1));
-    let turn = host.turn();
+    let turn = told(&mut host);
     assert!(turn.changed && turn.attention.unwrap()["count"] == 1);
     assert_eq!(shown(&host, ids)[0], ["SELECT 1"]);
     // The next notice is read and thrown away, as if it never came.
@@ -1143,6 +1160,47 @@ fn a_change_waits_for_a_new_check_after_a_pause() {
     assert!(!host.can_write(id, revision));
     host.finish_probe(id, Ok(json!({"readOnly":false})));
     assert!(host.can_write(id, revision));
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_change_waits_for_a_new_check_after_the_host_lapsed() {
+    let (root, mut host, [id, _]) = two_connections("gatekeeper-service", [0, 0]);
+    let revision = host.profiles.revision(id).unwrap();
+    received(&mut host, |_| true);
+    assert!(host.can_write(id, revision));
+    let live = host.service.as_mut().unwrap().lapse();
+    host.maintain().unwrap();
+    assert!(!host.can_write(id, revision));
+    host.finish_probe(id, Ok(json!({"readOnly":false})));
+    assert!(host.can_write(id, revision));
+    drop(live);
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn an_agent_that_never_pauses_leaves_the_host_time_for_a_person() {
+    let (root, mut host, _) = two_connections("gatekeeper-service", [0, 0]);
+    settle(&mut host);
+    std::thread::sleep(GAP);
+    host.heard = true;
+    assert!(host.turn().looked);
+    // Told again at once, it waits, and comes back by itself.
+    host.look = Instant::now() + Duration::from_secs(3600);
+    host.heard = true;
+    host.looked = Instant::now();
+    let turn = host.turn();
+    assert!(!turn.looked && !turn.changed);
+    assert!(host.pause(false) <= GAP);
+    // A person does not wait.
+    host.wake();
+    host.looked = Instant::now();
+    let turn = host.turn();
+    assert!(turn.looked && turn.changed);
     shutdown(host);
     fs::remove_dir_all(root).unwrap();
 }

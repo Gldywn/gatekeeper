@@ -115,6 +115,14 @@ const read = "get_query_result";
 const poll = "poll_results";
 const cancel = "cancel_query";
 
+// Settled by a signal, well before a wait would look again by itself.
+async function soon<T>(answer: Promise<T>) {
+  const at = performance.now();
+  const reply = await answer;
+  expect(performance.now() - at).toBeLessThan(WAIT_STEP_MS / 2);
+  return reply;
+}
+
 async function call(client: Client, name: string, args: Record<string, unknown> = {}) {
   const reply = await client.callTool({ name, arguments: args });
   expect(reply.isError).toBeFalsy();
@@ -488,7 +496,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         const ack = await app.send({ command: "collected", batch, ...scope, result });
         expect(ack).toEqual(cause === "stale" ? {} : null);
       }
-      const message = await answer;
+      const message = await soon(answer);
       expect(message.isError).toBe(true);
       expect(JSON.stringify(message)).not.toContain("canary");
       if (cause === "off")
@@ -1685,17 +1693,18 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
 
   it("wakes an agent on the answer to its metadata, not on a clock", async () => {
     const app = await labeled();
-    const { client, send } = app;
+    const { client, send, told } = app;
+    await send({ command: "list" });
+    told.count = 0;
     const info = call(client, "get_connection_info", { target: billing.name });
     await vi.waitFor(async () => expect(await app.grants()).toHaveLength(1));
+    // The host hears of the call while the agent still waits.
+    expect(told.count).toBe(1);
     await app.answer("allow");
     const { batch } = await send({ command: "collect" });
-    const waits = vi.spyOn(globalThis, "setTimeout");
     const result = { databaseName: "ledger", schema: "public", capturedAt: app.ctx.now() };
     await send({ command: "collected", batch, ...scopeOf(billing), result });
-    expect(await info).toMatchObject({ databaseName: "ledger" });
-    // No wait started again after the answer.
-    expect(waits.mock.calls.filter(([, ms]) => ms === WAIT_STEP_MS)).toEqual([]);
+    expect(await soon(info)).toMatchObject({ databaseName: "ledger" });
   });
 
   it("reports the last action of an agent Auto mode covers, never a heartbeat or a stranger", async () => {

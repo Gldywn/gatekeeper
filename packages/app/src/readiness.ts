@@ -20,12 +20,14 @@ export function latest(read: () => Promise<void>) {
 
 // Reads again when the host says that something changed, never what, and when the window comes
 // back. An event can get lost, so it also reads every two seconds. A window that nobody can see
-// reads nothing. Returns how to stop.
+// reads nothing. The page passes the host's event on (main.ts), since a sheet that closes could
+// not take back a listener of its own: the window may listen to the host, never stop listening.
+// Returns how to stop.
 export function follow(read: () => void) {
   const look = () => {
     if (!document.hidden) read();
   };
-  const events = window.__TAURI__.event.listen("changed", look);
+  window.addEventListener("changed", look);
   window.addEventListener("focus", look);
   document.addEventListener("visibilitychange", look);
   const timer = setInterval(look, 2000);
@@ -33,7 +35,7 @@ export function follow(read: () => void) {
     clearInterval(timer);
     document.removeEventListener("visibilitychange", look);
     window.removeEventListener("focus", look);
-    void events.then((stop) => stop());
+    window.removeEventListener("changed", look);
   };
 }
 

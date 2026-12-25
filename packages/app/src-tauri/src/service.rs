@@ -113,7 +113,10 @@ pub struct Host {
     pending: Option<Pending>,
     retry: Instant,
     bell: Arc<bell::Bell>,
+    // When it looks by itself, when it last looked, and whether the service has told it since.
     look: Instant,
+    looked: Instant,
+    heard: bool,
     stopped: bool,
     busy: bool,
     failed: bool,
@@ -135,6 +138,9 @@ pub struct Host {
 // often as PASS while an opening, a prompt or a retry is under way: nothing announces those.
 const NET: Duration = Duration::from_secs(2);
 const PASS: Duration = Duration::from_millis(400);
+// Between two looks the service asks for. An agent that calls without a pause must not keep the
+// host and the window busy, nor hold the lock a click waits for.
+const GAP: Duration = Duration::from_millis(50);
 // How often it checks whether a thread of its own has ended.
 const STEP: Duration = Duration::from_millis(100);
 
@@ -253,6 +259,8 @@ impl Host {
             retry: Instant::now(),
             bell: Arc::new(bell::Bell::new().map_err(|_| ())?),
             look: Instant::now(),
+            looked: Instant::now(),
+            heard: false,
             stopped: false,
             busy: false,
             failed: false,
@@ -280,7 +288,7 @@ impl Host {
     fn restart(&mut self) -> Result<(), ()> {
         self.busy = false;
         self.failed = self.start_child().is_err();
-        self.bell.ring();
+        self.wake();
         if self.failed {
             self.failure(crate::usage::Failure::ServiceStart);
             self.service.take();
@@ -419,8 +427,9 @@ impl Host {
         });
     }
 
-    /// Wakes the supervisor after a command that changes something.
-    pub fn wake(&self) {
+    /// Makes the supervisor look at once, after a command that changes something.
+    pub fn wake(&mut self) {
+        self.look = Instant::now();
         self.bell.ring();
     }
 
@@ -430,11 +439,7 @@ impl Host {
     }
 
     fn turn(&mut self) -> Turn {
-        let now = Instant::now();
-        let paced = self.reviews.paced.take_if(|at| *at <= now).is_some();
-        if self.bell.clear() || paced {
-            self.look = now;
-        }
+        self.bell.clear();
         self.access.reap(&self.reviews);
         if self
             .pending
@@ -451,6 +456,7 @@ impl Host {
         if self.serving() {
             turn = self.tick().unwrap_or_else(|()| {
                 self.look = Instant::now() + NET;
+                self.heard = false;
                 self.reviews.reset();
                 self.access.reset();
                 self.service.take();
@@ -487,11 +493,15 @@ impl Host {
         }
         let now = Instant::now();
         let mut until = self.look;
-        if self.access.unsettled() || self.reviews.unsettled() {
-            until = until.min(now + STEP);
-        }
-        if let Some(at) = self.reviews.paced {
-            until = until.min(at);
+        // No turn collects a thread or answers the service while it is off.
+        if self.serving() {
+            if self.access.unsettled() || self.reviews.unsettled() {
+                until = until.min(now + STEP);
+            }
+            if self.heard {
+                until = until.min(self.looked + GAP);
+            }
+            until = self.held_until().map_or(until, |at| until.min(at));
         }
         if self.retry > now {
             until = until.min(self.retry);
@@ -538,7 +548,7 @@ impl Host {
             look = true;
         }
         // Read before the state, so that a change during this turn rings again.
-        let noticed = self.service.as_mut().ok_or(())?.noticed()?;
+        self.heard |= self.service.as_mut().ok_or(())?.noticed()?;
         self.service()?;
         if !self.profiles.registry().revoking.is_empty()
             || !self.profiles.registry().withdrawing.is_empty()
@@ -549,7 +559,7 @@ impl Host {
         if let Ok((stream, _)) = self.listener.as_ref().ok_or(())?.socket.accept() {
             let _ = self.provision(stream);
         }
-        look |= noticed || self.access.settled();
+        look |= self.access.settled() || self.heard && self.looked.elapsed() >= GAP;
         // Asked before too: the last step of an opening leaves nothing moving.
         let moving = self.access.moving();
         if look {
@@ -557,11 +567,11 @@ impl Host {
         }
         let mut turn = self.update_reviews(look)?;
         turn.looked = look;
-        turn.changed |= noticed;
         if look {
-            turn.changed |= moving || self.access.moving();
+            turn.changed |= std::mem::take(&mut self.heard) || moving || self.access.moving();
             let pause = if self.access.unsettled() { PASS } else { NET };
-            self.look = Instant::now() + pause;
+            self.looked = Instant::now();
+            self.look = self.looked + pause;
         }
         Ok(turn)
     }

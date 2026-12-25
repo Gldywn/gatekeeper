@@ -240,6 +240,10 @@ tests lose a notice on purpose
 (`a_request_wakes_the_host_and_a_lost_notice_only_delays_it`), and so do the window's
 (`reads on its own clock when an event is lost`).
 
+The clocks also limited what an agent could cost. Two limits replace them. The host leaves 50 ms
+between two looks the service asks for, and a person's command does not wait for it. A selected model
+starts sixteen checks together, then one every 450 ms, whether the others have answered or not.
+
 Do not add a regular clock without the reason written beside it. A test counts those of the window
 (`has one clock for the state`). The service has one, for expiry. The host has the look above, a
 shorter one while an opening, a prompt or a retry is under way, and the renewal of its lease.

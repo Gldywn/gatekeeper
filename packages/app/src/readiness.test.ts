@@ -354,19 +354,13 @@ it("reads once more for what changed during a read, and never twice at once", as
   expect(read).toHaveBeenCalledTimes(3);
 });
 
-it("reads on its own clock when an event is lost", async () => {
+it("reads on its own clock when an event is lost", () => {
   const page = Object.assign(new EventTarget(), { hidden: false });
-  let tell = () => {};
-  const stopped = vi.fn();
-  const listen = vi.fn(async (_: string, handler: () => void) => {
-    tell = handler;
-    return stopped;
-  });
   vi.stubGlobal("document", page);
-  vi.stubGlobal("window", Object.assign(new EventTarget(), { __TAURI__: { event: { listen } } }));
+  vi.stubGlobal("window", new EventTarget());
+  const tell = () => window.dispatchEvent(new Event("changed"));
   const read = vi.fn();
   const stop = follow(read);
-  expect(listen).toHaveBeenCalledWith("changed", expect.any(Function));
   tell();
   expect(read).toHaveBeenCalledTimes(1);
   // No event comes any more.
@@ -384,8 +378,8 @@ it("reads on its own clock when an event is lost", async () => {
   vi.advanceTimersByTime(10_000);
   page.dispatchEvent(new Event("visibilitychange"));
   window.dispatchEvent(new Event("focus"));
+  tell();
   expect(read).toHaveBeenCalledTimes(3);
-  await vi.waitFor(() => expect(stopped).toHaveBeenCalled());
 });
 
 // A clock that asks whether something changed is what the host's event replaced. Before adding

@@ -51,7 +51,7 @@ impl Watch {
     }
 
     fn remaining(&self, now: Instant) -> Duration {
-        let delay = if self.lost() || !self.fresh && self.failures == 0 {
+        let delay = if self.lost() || !self.fresh {
             RETRY
         } else {
             PERIOD

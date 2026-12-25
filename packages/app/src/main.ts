@@ -142,6 +142,7 @@ function mount(version: string, profiles: Profile[]) {
       await active?.update(state, numbers);
     }
   });
+  void window.__TAURI__.event.listen("changed", () => window.dispatchEvent(new Event("changed")));
   follow(() => void refresh());
   function showQueue(focus = true) {
     if (!profiles.length) return showConnection(focus);

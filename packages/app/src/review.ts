@@ -164,23 +164,24 @@ export function judging(row: Review, now = Date.now()) {
 
 // Only the drawing waits. Newly arrived checks share one reveal, even in a busy queue.
 export function autoChecks(redraw: () => void) {
+  let current = new Set<string>();
   let revealed = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   return {
     update(rows: Review[]) {
-      const current = new Set(rows.filter((r) => judging(r)?.automatic).map((r) => r.reference));
+      current = new Set(rows.filter((r) => judging(r)?.automatic).map((r) => r.reference));
       for (const ref of revealed) if (!current.has(ref)) revealed.delete(ref);
-      if (timer !== undefined) {
+      if (current.size <= revealed.size) {
         clearTimeout(timer);
         timer = undefined;
+        return;
       }
-      if (current.size > revealed.size) {
-        timer = setTimeout(() => {
-          timer = undefined;
-          revealed = current;
-          redraw();
-        }, delay);
-      }
+      // Reads can follow each other faster than the delay, and must not put it off for ever.
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        revealed = new Set(current);
+        redraw();
+      }, delay);
     },
     visible: (row: Review) => revealed.has(row.reference) && !!judging(row)?.automatic,
   };

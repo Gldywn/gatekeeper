@@ -175,7 +175,7 @@ async fn shell(window: WebviewWindow, request: Request<'_>) -> Result<Value, ()>
     let host = window.state::<Arc<Mutex<Host>>>().inner().clone();
     let reply = run(window, body);
     if decides(body)
-        && let Ok(host) = host.lock()
+        && let Ok(mut host) = host.lock()
     {
         host.wake();
     }

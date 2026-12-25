@@ -160,10 +160,29 @@ impl Process {
         self.child.pid
     }
 
+    // The next renewal finds a host whose lease ended while the Mac slept. Keep what this
+    // returns: the child's own channel, and the other end of the one that answers for it.
+    #[cfg(test)]
+    pub(super) fn lapse(&mut self) -> (BufReader<UnixStream>, UnixStream) {
+        let (control, mut peer) = UnixStream::pair().unwrap();
+        let deadline = crate::executor::now() + 30_000;
+        for reply in [
+            Value::Null,
+            json!({"owner":self.owner,"ownerLease":Uuid::new_v4(),"deadline":deadline}),
+            json!({"deadline":deadline,"deadlines":[],"reviews":[]}),
+        ] {
+            writeln!(peer, "{reply}").unwrap();
+        }
+        let live = std::mem::replace(&mut self.control, BufReader::new(control));
+        (live, peer)
+    }
+
     pub(super) fn authority(&self) -> Option<(Uuid, u64)> {
         Some((self.lease?, self.deadline))
     }
 
+    // Everything one child needs, once, from the only two places that start one.
+    #[allow(clippy::too_many_arguments)]
     pub fn spawn(
         entry: &Path,
         root: &Path,
@@ -337,7 +356,7 @@ impl Process {
         reply
     }
 
-    fn attach(&mut self, profiles: &Profiles) -> Result<(), ()> {
+    pub(super) fn attach(&mut self, profiles: &Profiles) -> Result<(), ()> {
         let mut agents = json!({});
         for access in profiles.registry().registrations.values() {
             agents[access.id.to_string()] =
@@ -353,7 +372,7 @@ impl Process {
         self.renew(&reply)
     }
 
-    fn renew(&mut self, reply: &Value) -> Result<(), ()> {
+    pub(super) fn renew(&mut self, reply: &Value) -> Result<(), ()> {
         self.deadline = reply["deadline"].as_u64().ok_or(())?;
         if self.deadline <= crate::executor::now() {
             return Err(());
@@ -370,24 +389,6 @@ impl Process {
         // The monotonic clock can stop during sleep. The owner lease also expires on wall time.
         Ok(self.renewed.elapsed() >= Duration::from_secs(8)
             || crate::executor::now().saturating_add(1000) >= self.deadline)
-    }
-
-    /// Renews the host's lease and all its cards' in one transaction, so that no sleep can end
-    /// one before the other. Tells whether the host had lapsed and attached again.
-    pub(super) fn maintain(
-        &mut self,
-        profiles: &Profiles,
-        leases: &[Value],
-    ) -> Result<(Value, bool), ()> {
-        let input = json!({"command":"maintain","leases":leases});
-        let mut reply = self.call(input.clone())?;
-        let lapsed = reply.is_null();
-        if lapsed {
-            self.attach(profiles)?;
-            reply = self.call(input)?;
-        }
-        self.renew(&reply)?;
-        Ok((reply, lapsed))
     }
 }
 

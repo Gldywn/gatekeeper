@@ -597,7 +597,7 @@ impl Host {
         if body == &json!({"action":"accesses"}) {
             if !self.access.watched() {
                 // Checks of the connections wait for someone to look.
-                self.bell.ring();
+                self.wake();
             }
             self.access.watched = Some(Instant::now());
             return Some(self.snapshot());

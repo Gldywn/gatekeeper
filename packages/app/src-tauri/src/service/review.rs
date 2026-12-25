@@ -15,7 +15,7 @@ const SLICE: usize = 4;
 const SLICE_TIME: Duration = Duration::from_millis(4);
 // Requests the window holds, and checks that may start together.
 const CARDS: usize = if cfg!(test) { 20 } else { 256 };
-const CHECKS: usize = 16;
+const CHECKS: u32 = 16;
 const CHECK_PACE: Duration = Duration::from_millis(450);
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_BASE64: usize = 12 * 1024 * 1024;
@@ -80,11 +80,11 @@ pub(super) struct Reviews {
     confirmation: Option<(Uuid, Uuid)>,
     checks: Vec<(Uuid, std::thread::JoinHandle<Result<Value, ()>>)>,
     pub(super) changed: bool,
-    // The connections still to ask, with those that already gave one, and the last that did.
-    turns: VecDeque<(Uuid, bool)>,
+    // The connections still to ask, and the last one that gave a request.
+    turns: VecDeque<Uuid>,
     served: Option<Uuid>,
-    // When the next check past the first ones may start.
-    pub(super) paced: Option<Instant>,
+    // When the checks started so far would end at one every CHECK_PACE.
+    paced: Option<Instant>,
 }
 
 struct Held {
@@ -435,12 +435,16 @@ impl Reviews {
             || (self.cards.values()).any(|c| c.result.is_some() || c.waiting.is_some())
     }
 
-    // Reads whose verdict has not come back.
-    fn checking(&self) -> usize {
-        self.cards
-            .values()
-            .filter(|c| c.model.is_some() && c.result.is_none() && c.view["decision"].is_null())
-            .count()
+    // When the next check may start, if it has to wait. Each one is paid for, so CHECKS may start
+    // together and then one every CHECK_PACE, however soon the others end or are cancelled.
+    fn next_check(&self) -> Option<Instant> {
+        let at = self.paced?.checked_sub(CHECK_PACE * (CHECKS - 1))?;
+        (at > Instant::now()).then_some(at)
+    }
+
+    fn count_check(&mut self) {
+        let now = Instant::now();
+        self.paced = Some(self.paced.map_or(now, |at| at.max(now)) + CHECK_PACE);
     }
 
     pub(super) fn refresh_permissions(
@@ -1176,7 +1180,7 @@ impl Host {
         self.inspect();
         Ok(Turn {
             changed: std::mem::take(&mut self.reviews.changed) || ended,
-            more: !self.reviews.turns.is_empty(),
+            more: !self.reviews.turns.is_empty() && self.held_until().is_none(),
             ..Turn::default()
         })
     }
@@ -1243,7 +1247,8 @@ impl Host {
         Ok(changed)
     }
 
-    // Renews the host's lease and every card's, and reads the verdicts that have come.
+    // Renews the host's lease and every card's in one transaction, so that no sleep can end one
+    // before the other, and reads the verdicts that have come.
     pub(super) fn maintain(&mut self) -> Result<(), ()> {
         let leases: Vec<_> = self
             .reviews
@@ -1258,11 +1263,15 @@ impl Host {
             })
             .collect();
         let service = self.service.as_mut().ok_or(())?;
-        let (renewal, lapsed) = service.maintain(&self.profiles, &leases)?;
-        if lapsed {
+        let input = json!({"command":"maintain","leases":leases});
+        let mut renewal = service.call(input.clone())?;
+        let mut changed = renewal.is_null();
+        if changed {
+            service.attach(&self.profiles)?;
             self.access.distrust();
+            renewal = service.call(input)?;
         }
-        let mut changed = lapsed;
+        service.renew(&renewal)?;
         let updates = renewal["reviews"].as_array().ok_or(())?;
         let deadlines = renewal["deadlines"]
             .as_array()
@@ -1334,8 +1343,8 @@ impl Host {
         let first = ready.partition_point(|id| Some(*id) <= self.reviews.served);
         ready.rotate_left(first);
         for id in ready {
-            if !self.reviews.turns.iter().any(|(turn, _)| *turn == id) {
-                self.reviews.turns.push_back((id, false));
+            if !self.reviews.turns.contains(&id) {
+                self.reviews.turns.push_back(id);
             }
         }
     }
@@ -1349,26 +1358,27 @@ impl Host {
             if self.reviews.cards.len() >= CARDS {
                 self.reviews.turns.clear();
             }
-            let Some((profile, again)) = self.reviews.turns.pop_front() else {
+            if self.held_until().is_some() {
+                break;
+            }
+            let Some(profile) = self.reviews.turns.pop_front() else {
                 break;
             };
-            // Taking a read starts a check that is paid for. Past this many at once, the next
-            // ones come one at a time.
-            let crowded = self.model_for().is_some() && self.reviews.checking() >= CHECKS;
-            if crowded && (again || self.reviews.paced.is_some_and(|at| at > start)) {
-                self.reviews.paced.get_or_insert(start + CHECK_PACE);
-                continue;
-            }
             if !self.access.ready().any(|id| id == profile) || !self.claim(profile)? {
                 continue;
             }
             taken += 1;
             self.reviews.changed = true;
             self.reviews.served = Some(profile);
-            self.reviews.paced = crowded.then(|| start + CHECK_PACE);
-            self.reviews.turns.push_back((profile, true));
+            self.reviews.turns.push_back(profile);
         }
         Ok(())
+    }
+
+    // Until when requests wait because taking one could start a check too soon.
+    pub(super) fn held_until(&self) -> Option<Instant> {
+        self.model_for()?;
+        (!self.reviews.turns.is_empty()).then(|| self.reviews.next_check())?
     }
 
     fn claim(&mut self, profile: Uuid) -> Result<bool, ()> {
@@ -1420,6 +1430,9 @@ impl Host {
             }
         });
         let model = model.filter(|_| reply["planned"].is_object() && reply["verdict"] == "read");
+        if model.is_some() {
+            self.reviews.count_check();
+        }
         let local = self.profiles.registry().uses(KEV.id);
         self.reviews.cards.insert(
             reference,
