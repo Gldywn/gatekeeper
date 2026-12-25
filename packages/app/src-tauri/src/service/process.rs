@@ -178,6 +178,11 @@ impl Process {
 }
 
 impl Process {
+    #[cfg(test)]
+    pub(super) fn pid(&self) -> i32 {
+        self.child.pid
+    }
+
     pub(super) fn authority(&self) -> Option<(Uuid, u64)> {
         Some((self.lease?, self.deadline))
     }

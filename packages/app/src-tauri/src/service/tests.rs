@@ -1,4 +1,5 @@
 use super::*;
+mod measure;
 use std::process::{Command, Stdio};
 
 fn start(root: &Path) -> Host {
