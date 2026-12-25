@@ -485,11 +485,9 @@ describe("render/queue", () => {
 
     // A visible character beyond ASCII is part of the name too: no keyword is coloured in it.
     const dotted = "SELECT ssn FROM users u·WHERE·false";
-    for (const engine of ["postgresql"]) {
-      const html = cardHtml(ready("q24", dotted), engine);
-      expect(body(html), engine).not.toMatch(/<span class="kw">WHERE/);
-      expect(text(body(html) ?? ""), engine).toContain("u·WHERE·false");
-    }
+    const html = cardHtml(ready("q24", dotted), "postgresql");
+    expect(body(html)).not.toMatch(/<span class="kw">WHERE/);
+    expect(text(body(html) ?? "")).toContain("u·WHERE·false");
   });
 
   // A name read from the SQL shows its hidden characters as the SQL block does.
