@@ -160,7 +160,8 @@ It stops the container on exit. If the runner dies, an independent timer stops
 PostgreSQL after 15 minutes. Snapshots stay under `.scratch/state/<uuid>/`.
 
 Outside the checkout, the app uses `/private/tmp/gk-<installation-id>` for Unix
-sockets. A forced exit can leave that directory behind. macOS may keep preferences,
+sockets and `/private/tmp/gkc-<id>` for each Before connecting command.
+A forced exit can leave these directories behind. macOS may keep preferences,
 saved window state and WebKit caches for `dev.trygatekeeper.proof`.
 Cargo may update cache bookkeeping under `~/.cargo`.
 

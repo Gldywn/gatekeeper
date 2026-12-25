@@ -110,6 +110,14 @@ impl Launch {
     }
 }
 
+pub(crate) fn check_dir(path: &Path) -> io::Result<()> {
+    let dir = File::options()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)?;
+    private(&dir, 0o700)
+}
+
 pub(crate) fn private(file: &File, mode: u32) -> io::Result<()> {
     use libc::{c_int, c_void, geteuid};
     unsafe extern "C" {

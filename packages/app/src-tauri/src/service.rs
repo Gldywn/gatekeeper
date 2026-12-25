@@ -237,8 +237,9 @@ impl Host {
         if sockets.canonicalize().map_err(|_| ())? != sockets {
             return Err(());
         }
-        private(&File::open(&sockets).map_err(|_| ())?, 0o700).map_err(|_| ())?;
+        crate::launch::check_dir(&sockets).map_err(|_| ())?;
         let reopen = HostListener::bind(sockets.join("show.sock"))?;
+        crate::opening::clean_commands(&root);
         // The launch lock excludes concurrent downloads in this data folder.
         let kev = Arc::new(Installation::new(&root));
         let _ = KEV.cleanup(&kev.store);
