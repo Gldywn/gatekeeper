@@ -141,7 +141,7 @@ export function holdFinding({ kind, name }: Hold) {
       ? `${functionIcon}Functions`
       : `${tableGrid}${kind === "view" ? "Views" : "Tables"}`;
   const what = heldNouns[kind];
-  // The driver does not say what a "relation" is, only that it is not data stored here.
+  // The driver does not say what a "relation" is, only that it cannot vouch for reading it.
   const target = name
     ? `${kind === "relation" ? "" : `the ${what} `}<span class="punctuated">${reviewName(name)},</span>`
     : `a ${what} in this query,`;
