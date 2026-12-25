@@ -55,7 +55,11 @@ export function appSessions(
   const present = new Map<string, () => boolean>();
   const sessions = new ServiceSessions((registrationId) => {
     const sessionId = `sess_${randomUUID()}`;
-    const server = new McpServer({ name: "gatekeeper-app", version }, { instructions });
+    const server = new McpServer(
+      { name: "gatekeeper-app", version },
+      // Well above the largest valid call, 50 permission changes or about 300 values.
+      { instructions, maxToolInputElements: 1000 },
+    );
     const authorized = () => sessions.registrationFor(sessionId) === registrationId;
     server.server.oninitialized = () => {
       const client = server.server.getClientVersion();
