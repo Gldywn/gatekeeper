@@ -347,6 +347,42 @@ fn future_settings_survive_an_edit_without_reaching_the_view() {
 }
 
 #[test]
+fn import_and_editor_start_at_five_minutes_but_old_settings_keep_never() {
+    let mut store = store();
+    let mut request = draft();
+    let imported = store
+        .use_url(format!(
+            "postgres://analyst:{}@db.example.com/ledger",
+            Uuid::new_v4()
+        ))
+        .unwrap();
+    request["token"] = imported["token"].clone();
+    request["password"] = Value::Null;
+    let first = store
+        .prepare_editor(&request, None, |_| false)
+        .unwrap()
+        .finish(no_test);
+    assert_eq!(first["profiles"][0]["settings"]["autoStopMinutes"], 5);
+    let mut old = json!(store.directory);
+    for field in [Some(0), None] {
+        let preference = &mut old["preferences"][0];
+        if let Some(minutes) = field {
+            preference["settings"]["autoStopMinutes"] = json!(minutes);
+        } else {
+            preference["settings"]
+                .as_object_mut()
+                .unwrap()
+                .remove("autoStopMinutes");
+        }
+        let loaded: Directory = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(
+            loaded.summaries().unwrap()[0]["settings"]["autoStopMinutes"],
+            0
+        );
+    }
+}
+
+#[test]
 fn settings_follow_renames_but_never_a_new_destination() {
     let mut store = store();
     let mut request = draft();
@@ -355,7 +391,7 @@ fn settings_follow_renames_but_never_a_new_destination() {
     assert_eq!(preference["schemaAccess"], false);
     preference["schemaAccess"] = json!(true);
     preference["recentlyResolved"] = json!(50);
-    assert_eq!(preference["autoStopMinutes"], 0);
+    assert_eq!(preference["autoStopMinutes"], 5);
     preference["autoStopMinutes"] = json!(15);
     let change =
         json!({"action":"settings","editId":first["profiles"][0]["editId"],"settings":preference});
@@ -372,6 +408,7 @@ fn settings_follow_renames_but_never_a_new_destination() {
     assert_eq!(renamed["profiles"][0]["settings"], preference);
     let other = store.handle(&draft(), no_test).unwrap();
     assert_eq!(other["profiles"][1]["settings"]["schemaAccess"], false);
+    assert_eq!(other["profiles"][1]["settings"]["autoStopMinutes"], 5);
     request["editId"] = renamed["profiles"][0]["editId"].clone();
     request["fields"]["database"] = json!("books");
     let replaced = store.handle(&request, no_test).unwrap();
@@ -554,4 +591,5 @@ fn native_connection_colors_match_the_window() {
 fn legacy_preferences_without_protection_stay_locked() {
     let pref: Preference = serde_json::from_value(json!({"id":Uuid::new_v4()})).unwrap();
     assert!(pref.read_only);
+    assert_eq!(pref.settings.auto_stop_minutes, 0);
 }

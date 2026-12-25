@@ -498,9 +498,11 @@ function shell(body: Body): unknown {
         editId: profileId,
         destinationRevision: same ? current.destinationRevision : crypto.randomUUID(),
         settings: {
-          color: body.color as Profile["settings"]["color"],
           schemaAccess: false,
           recentlyResolved: 20,
+          autoStopMinutes: 5,
+          ...(same && current.settings),
+          color: body.color as Profile["settings"]["color"],
         },
         hasPassword: !!body.password || !!current?.hasPassword,
         caName: null,

@@ -755,20 +755,23 @@ impl Profiles {
                 edit_id: Uuid::new_v4(),
             },
         );
+        // Settings::default also decodes old connections, which keep Never.
+        let fresh = Settings {
+            color,
+            auto_stop_minutes: 5,
+            ..Settings::default()
+        };
         if let Some(pref) = next.preferences.iter_mut().find(|p| p.id == id) {
             pref.read_only = read_only;
             if previous.is_none_or(|p| p.destination_revision != revision) {
-                pref.settings = Settings::default();
+                pref.settings = fresh;
             }
             pref.settings.color = color;
         } else {
             next.preferences.push(Preference {
                 id,
                 read_only,
-                settings: Settings {
-                    color,
-                    ..Settings::default()
-                },
+                settings: fresh,
                 extra: BTreeMap::new(),
             });
         }
