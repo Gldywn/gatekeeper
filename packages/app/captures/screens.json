@@ -1,4 +1,50 @@
 {
+  "session-queue": [
+    "agents=1&sessions=3&history=3",
+    "see .pend .ix-who[title='Quarterly revenue']",
+    "see .done .ix-who[title='Invoice review']"
+  ],
+  "session-single": [
+    "agents=1&view=pending",
+    "see #queue .pd-name[title='Quarterly revenue · Claude Code · sess_8f2c1d07']",
+    "see .agent-chip .harness-badge[aria-label='Claude Code']"
+  ],
+  "session-audit": ["agents=1&sessions=3&view=audit", "see .act-sess-name[title='Invoice review']"],
+  "session-access": [
+    "open=agents&sessions=2",
+    "click [data-agent]",
+    "see .access .lined .harness-badge"
+  ],
+  "session-none": [
+    "agents=1&sessions=2&labels=none&queue=2&history=0",
+    "see .pend .ix-who[title='Claude Code #1'] .session-number"
+  ],
+  "session-same": [
+    "agents=1&sessions=2&labels=same&queue=2&history=0",
+    "see .pend .ix-who[title='Quarterly revenue #2'] .session-number"
+  ],
+  "session-long-pair": [
+    "agents=1&sessions=2&longNames&queue=2&history=0",
+    "see .pend .ix-who[title$=' #1'] .session-number",
+    "see .pend .ix-who[title$=' #2'] .session-number"
+  ],
+  "session-long": [
+    "view=pending&longNames&agents=1&sessions=2",
+    "see #queue .pd-who .session-number"
+  ],
+  "session-long-audit": [
+    "view=audit&longNames&agents=1&sessions=2",
+    "see .act-sess-name .session-number"
+  ],
+  "session-long-result": [
+    "view=recent&longNames&agents=1&sessions=2&changes=error",
+    "see #detail .pd-name .session-number"
+  ],
+  "session-long-access": [
+    "open=agents&longNames&agents=1&sessions=2",
+    "click [data-agent]",
+    "see .access .lined .session-number"
+  ],
   "app-settings": ["", "click .app-settings", "see .servicebox"],
   "app-settings-return": [
     "",
@@ -211,6 +257,8 @@
   "main-modes": ["mode=write&auto=1&profiles=3"],
   "main-review": ["view=pending", "see [data-approve]"],
   "main-write": ["view=pending&changes=1&mode=write", "see [data-approve]"],
+  "held-view": ["story=review&queue=4", "click .ix-row.pend:nth-child(3)", "see .cs-auto.fn"],
+  "held-table": ["story=review&queue=4", "click .ix-row.pend:nth-child(5)", "see .cs-auto.fn"],
   "main-running": ["view=pending&running=12&autoStopMinutes=5", "see [data-stop]"],
   "main-result": ["view=recent", "see .res-zoom"],
   "result-export": [
@@ -265,6 +313,100 @@
     "open=settings",
     "click .tabs .models",
     "see .tabs .models[aria-pressed=true]"
+  ],
+  "keys-list": ["open=settings&view=model", "see .library .needs"],
+  "gemini-empty": [
+    "open=settings&view=model&model=gemini",
+    "active #model-key",
+    "focus #model-key"
+  ],
+  "gemini-pasted": [
+    "open=settings&view=model&model=gemini&stage=pasted",
+    "see .key .test",
+    "focus #model-key"
+  ],
+  "gemini-checking": [
+    "open=settings&view=model&model=gemini&stage=test&wait=30000",
+    "see .key .spin"
+  ],
+  "gemini-refused": [
+    "open=settings&view=model&model=gemini&stage=test&cause=refused",
+    "see #key-error:not(:empty)",
+    "active #model-key",
+    "focus #model-key"
+  ],
+  "gemini-unreachable": [
+    "open=settings&view=model&model=gemini&stage=test&cause=unreachable",
+    "see #key-error:not(:empty)"
+  ],
+  "gemini-unknown": [
+    "open=settings&view=model&model=gemini&stage=test&cause=unknown",
+    "see #key-error:not(:empty)"
+  ],
+  "gemini-delete": [
+    "open=settings&view=model&model=gemini&stage=test",
+    "click .model .delete",
+    "see dialog.confirm-change[open]"
+  ],
+  "gemini-delete-active": [
+    "open=settings&view=model&model=gemini&stage=use",
+    "click .model .delete",
+    "see dialog.confirm-change[open]"
+  ],
+  "gemini-saved": [
+    "open=settings&view=model&model=gemini&stage=test",
+    "see .resource .passed",
+    "active .model .use"
+  ],
+  "gemini-use": ["open=settings&view=model&model=gemini&stage=use", "see .model .using"],
+  "gemini-replace": [
+    "open=settings&view=model&model=gemini&stage=replace",
+    "see .model .cancel",
+    "active #model-key",
+    "focus #model-key"
+  ],
+  "jev-empty": ["open=settings&view=model&model=jev", "active #model-key", "focus #model-key"],
+  "jev-pasted": [
+    "open=settings&view=model&model=jev&stage=pasted",
+    "see .key .test",
+    "focus #model-key"
+  ],
+  "jev-checking": ["open=settings&view=model&model=jev&stage=test&wait=30000", "see .key .spin"],
+  "jev-refused": [
+    "open=settings&view=model&model=jev&stage=test&cause=refused",
+    "see #key-error:not(:empty)",
+    "active #model-key",
+    "focus #model-key"
+  ],
+  "jev-unreachable": [
+    "open=settings&view=model&model=jev&stage=test&cause=unreachable",
+    "see #key-error:not(:empty)"
+  ],
+  "jev-unknown": [
+    "open=settings&view=model&model=jev&stage=test&cause=unknown",
+    "see #key-error:not(:empty)"
+  ],
+  "jev-delete": [
+    "open=settings&view=model&model=jev&stage=test",
+    "click .model .delete",
+    "see dialog.confirm-change[open]"
+  ],
+  "jev-delete-active": [
+    "open=settings&view=model&model=jev&stage=use",
+    "click .model .delete",
+    "see dialog.confirm-change[open]"
+  ],
+  "jev-saved": [
+    "open=settings&view=model&model=jev&stage=test",
+    "see .resource .passed",
+    "active .model .use"
+  ],
+  "jev-use": ["open=settings&view=model&model=jev&stage=use", "see .model .using"],
+  "jev-replace": [
+    "open=settings&view=model&model=jev&stage=replace",
+    "see .model .cancel",
+    "active #model-key",
+    "focus #model-key"
   ],
   "settings-model": [
     "open=settings",
@@ -518,6 +660,22 @@
     "click .bar .gear",
     "click .preferences [data-model]",
     "see .tabs .models[aria-pressed=true]"
+  ],
+  "local-model": [
+    "open=settings&view=model&kev=download",
+    "click .library section:last-child [data-open]",
+    "see .model .download"
+  ],
+  "local-remove": [
+    "open=settings&view=model&kev=installed",
+    "click .library section:last-child [data-open]",
+    "click .model .remove",
+    "see dialog.confirm-change[open]"
+  ],
+  "inactive-cutoffs": [
+    "open=settings&view=model&model=gemini&stage=cutoffs",
+    "click .cutoffs .save",
+    "see dialog.confirm-change[open]"
   ],
   "model-cutoffs": [
     "open=settings",

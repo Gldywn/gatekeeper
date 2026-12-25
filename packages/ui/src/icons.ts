@@ -6,16 +6,21 @@ import { svg as kimiSvg } from "@thesvg/icons/kimi";
 export { svg as openaiIcon } from "@thesvg/icons/openai";
 
 import { svg as opencodeSvg } from "@thesvg/icons/opencode";
+import { escapeName } from "./html";
 
 // Neutral mark for an unrecognised harness. Every icon renders in currentColor
 // (the CSS forces fill), so they inherit the badge colour rather than brand hues.
 const PLACEHOLDER = `<svg viewBox="0 0 20 22" aria-hidden="true"><polygon points="10,1.2 18.7,6.1 18.7,15.9 10,20.8 1.3,15.9 1.3,6.1" opacity="0.55"/></svg>`;
 
+// The badge or adjacent text names the registration. A vendor title would override its tooltip.
 // The strict CSP blocks style attributes. SVG reads the same properties as plain attributes.
 const bare = (svg: string) =>
-  svg.replace(/ style="([^"]*)"/g, (_, css: string) =>
-    css.replace(/([\w-]+):([^;]+);?/g, ' $1="$2"'),
-  );
+  svg
+    .replace(/<title>[^<]*<\/title>/g, "")
+    .replace("<svg ", '<svg aria-hidden="true" ')
+    .replace(/ style="([^"]*)"/g, (_, css: string) =>
+      css.replace(/([\w-]+):([^;]+);?/g, ' $1="$2"'),
+    );
 const MARKS: Record<string, string> = {
   claude: bare(claudeSvg),
   codex: bare(codexSvg),
@@ -100,8 +105,12 @@ export const gearIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentCol
 export const externalLinkIcon = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h4v4"/><path d="M13 3l-6 6"/><path d="M11 9v3.5H3.5V4.5H7"/></svg>`;
 
 // The left agent icon: the harness mark, wrapped in the fill-forcing badge.
-export function agentBadge(harness: string | null): string {
-  return `<span class="harness-badge">${harnessIcon(harness)}</span>`;
+export function agentBadge(harness: string | null, agent?: string, adjacent = false): string {
+  const name = agent && escapeName(agent);
+  const label = name
+    ? `${adjacent ? ' aria-hidden="true"' : ` role="img" aria-label="${name}"`} title="${name}"`
+    : "";
+  return `<span class="harness-badge"${label}>${harnessIcon(harness)}</span>`;
 }
 
 // The connection target: a database cylinder leading the header chip.

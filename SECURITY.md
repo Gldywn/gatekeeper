@@ -78,6 +78,10 @@ An isolated WebKit script reports trusted clicks on enabled controls in the main
 document. Native code checks the visible, focused window and consumes the matching
 action once within one second. A scripted click cannot remove connection
 protection, approve SQL or arm a mode.
+For its buttons and the Auto mode switches, the view also drops a click whose
+press began on another control, on a disabled one or before the control declared
+another action. The later clicks of a double click and the repeats of a held key
+keep that first target. Stop alone takes a new press at once.
 The debug proof bundle alone accepts synthetic clicks. These checks cannot prove
 intent if a compromised view misrepresents a control. The view supplies no SQL
 or access class for execution. The service classifies the original SQL at
@@ -106,12 +110,16 @@ direct call must also resolve only to parallel-safe built-ins that are
 neither volatile nor set-returning. PostgreSQL 16 marks built-ins that
 interpret masked arguments as SQL or relation names as parallel restricted
 or unsafe. A test pins those markings.
-A read that names a view also waits for review, since the checks
-cannot see what its definition runs. A materialized view is stored data and
-passes. Row security policies, foreign tables, operator classes and the
-expressions of indexes, constraints, extended statistics and partition keys
-can still conceal calls, and a read they hide can escape Always ask or a data
-mark. A type named in a masked argument can also run user code during
+Auto mode runs a read only if every relation it names is of a kind stored in
+the connected database: an ordinary or partitioned table, a materialized view
+or a sequence. Partitions and inheritance children count too. Any other kind
+waits for review, such as a foreign table, or a view, since the checks cannot
+see what its definition runs. The kind does not show an extension that keeps
+the rows of an ordinary table elsewhere. Row security policies, operator
+classes and the expressions of indexes, constraints, extended statistics and
+partition keys can still conceal calls, and a read they hide can escape Always
+ask or a data mark. A policy can also read a view or a foreign table. A type
+named in a masked argument can also run user code during
 conversion. Some stable built-ins that read server settings or file metadata,
 such as `current_setting` and `pg_tablespace_location`, still depend on the model.
 For direct references the driver checks names in the same session
@@ -119,8 +127,11 @@ before automatic dispatch. A matching permission, unknown relation or
 unsupported statement requires human review. If only column resolution
 fails, any mark on a referenced table or dependency requires review. The service
 rechecks the settings revision at dispatch. Both modes return at most 10,000 rows
-and 8 MiB and report truncation. Quitting, changing
-the destination or saving the decision model settings ends the delegation.
+and 8 MiB and report truncation. Quitting or changing the destination ends
+the delegation. Each delegation is tied to the active model's revision.
+Switching models or changing the active model's key or cutoffs ends all
+delegations. Saving, replacing or deleting a key for another model leaves
+the revision, delegations and pending checks unchanged.
 See [PostgreSQL reads](docs/APP-READS.md) for the limits of these checks.
 
 The private service database stores permission settings and pending proposals,
@@ -140,7 +151,12 @@ The app stores the model key in its Keychain vault. Saving the first key
 does not activate the model. Only selecting the model lets the private
 service send reads for evaluation. The connection test never sends a proposed read.
 It asks Google for model metadata. It sends TypeSafe the masked form of `SELECT 1`
-with the same five questions as a read.
+with the same five questions as a read. The test reports only success or a fixed
+failure reason. A 401 or Google's explicit `API_KEY_INVALID` detail on a 400
+indicates a rejected key. DNS and connection failures indicate an unreachable
+provider. Other failures leave the reason unknown.
+The host opens the model's fixed key page only on a matching foreground gesture.
+The window sends the model ID alone, never an address or credential for that link.
 The selected model checks reads across connections, even when Auto mode is
 off. A cloud provider receives SQL structure and identifiers, including
 aliases, routine names and unknown names. Identifiers themselves can be
@@ -275,6 +291,7 @@ The app makes the following outbound requests.
 | --- | --- |
 | The configured database server | Connection tests, schema and catalog reads, and approved queries. Before connecting commands you configure can also open their own connections. |
 | `api.typesafe.ai` | Testing a TypeSafe key or evaluating reads with TypeSafe Jev selected, as described above. |
+| `console.typesafe.ai` and `aistudio.google.com` | Opening the selected provider's key page in your browser on request. |
 | `generativelanguage.googleapis.com` | Testing a Gemini key or evaluating reads with Gemini Decision selected, as described above. |
 | Hugging Face and GitHub Releases | Explicit downloads of local models and helpers, including the redirects listed above. |
 | This repository's GitHub Releases | Update checks and installation. The app can also open the repository, releases page and usage instructions in your browser on request. |

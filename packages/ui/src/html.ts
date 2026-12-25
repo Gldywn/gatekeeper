@@ -1,5 +1,5 @@
 import { visibleControls } from "../../sql/src/sanitize";
-import type { ActivityEntry, SessionMeta } from "./types";
+import type { ActivityEntry } from "./types";
 
 export function escapeHtml(value: string): string {
   return value
@@ -42,13 +42,8 @@ export function relAge(createdAt: number): string {
   return `${Math.floor(s / 86_400)}d ago`;
 }
 
-export function sessionDisplayName(session: SessionMeta | null, fallback: string): string {
-  const project = session?.project?.trim();
-  if (project) {
-    return project;
-  }
-  const harness = session?.harness?.trim();
-  return harness || session?.sessionId || fallback;
+export function shortSession(id: string): string {
+  return id.length > 14 ? `${id.slice(0, 9)}…${id.slice(-4)}` : id;
 }
 
 // Local calendar-day key (YYYY-MM-DD) that groups the activity feed by day.

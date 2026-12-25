@@ -143,7 +143,9 @@ it("tests a key with one fixed decision, ignores superseded tests and requires t
   content = JSON.stringify({ ...reply, model: "other" });
   const first = checks.settings(settings) as { token: string };
   const result = (token: string) => checks.settings({ kind: "status", token });
-  await vi.waitFor(() => expect(result(first.token)).toEqual({ connected: false }));
+  await vi.waitFor(() =>
+    expect(result(first.token)).toEqual({ connected: false, reason: "unknown" }),
+  );
   // The highest scores flag every concern. They still prove that the key works.
   content = JSON.stringify(reply).replaceAll("0.1", "1");
   const second = checks.settings(settings) as { token: string };
@@ -151,7 +153,12 @@ it("tests a key with one fixed decision, ignores superseded tests and requires t
   await vi.waitFor(() => expect(result(second.token)).toEqual({ connected: true }));
   for (status of [302, 400, 401, 422, 429, 500]) {
     const { token } = checks.settings(settings) as { token: string };
-    await vi.waitFor(() => expect(result(token)).toEqual({ connected: false }));
+    await vi.waitFor(() =>
+      expect(result(token)).toEqual({
+        connected: false,
+        reason: status === 401 ? "refused" : "unknown",
+      }),
+    );
   }
   const last = checks.settings(settings) as { token: string };
   checks.clear();
@@ -166,6 +173,40 @@ it("tests a key with one fixed decision, ignores superseded tests and requires t
     expect(sent).toMatchObject({ model: jevId, state: { sql: "SELECT $1" } });
     expect(Object.keys(sent.questions)).toEqual(concerns);
   }
+});
+
+it.each([jevId, geminiId])("returns only a closed reason for a failed %s probe", async (model) => {
+  await local(model === geminiId ? "https://generativelanguage.googleapis.com" : undefined);
+  const checks = new ModelReviews();
+  async function check(reason: string) {
+    const { token } = checks.settings({ kind: "test", model, key }) as { token: string };
+    await vi.waitFor(() =>
+      expect(checks.settings({ kind: "status", token })).toEqual({ connected: false, reason }),
+    );
+  }
+  metadata = content = JSON.stringify({
+    error: {
+      message: key,
+      details: [
+        {
+          "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+          domain: "googleapis.com",
+          reason: "API_KEY_INVALID",
+        },
+      ],
+    },
+  });
+  status = 400;
+  await check(model === geminiId ? "refused" : "unknown");
+  metadata = content = key;
+  for (status of [400, 401, 403, 429, 503]) await check(status === 401 ? "refused" : "unknown");
+  server.closeAllConnections();
+  await new Promise<void>((done) => server.close(() => done()));
+  await check("unreachable");
+  vi.stubGlobal("fetch", async () => {
+    throw Error(key);
+  });
+  await check("unknown");
 });
 
 it.each([jevId, geminiId])(

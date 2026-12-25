@@ -1,8 +1,9 @@
 import type { AccessMode } from "@gatekeeper/shared";
 import type { RiskClass } from "../../sql/src/risk";
+import { visibleControls } from "../../sql/src/sanitize";
 import { recordedSensitivity } from "../../sql/src/schema";
-import { capitalize, clock, escapeHtml } from "../../ui/src/html";
-import { agentBadge, checkIcon, historyIcon, terminalIcon, xCircleIcon } from "../../ui/src/icons";
+import { clock } from "../../ui/src/html";
+import { checkIcon, historyIcon, terminalIcon, xCircleIcon } from "../../ui/src/icons";
 import { overflowCue, SCROLL_NOTE } from "../../ui/src/overflow-cue";
 import { detailHtml } from "../../ui/src/render/detail";
 import {
@@ -12,6 +13,7 @@ import {
   paneEmptyHtml,
   queueRowHtml,
   recentRowHtml,
+  sessionHtml,
 } from "../../ui/src/render/inbox";
 import {
   AUTO_EVALUATING,
@@ -79,13 +81,19 @@ type Snapshot = {
 export function localReviews(
   reviews: Review[],
   profile: Pick<Profile, "profileId" | "destinationRevision">,
+  numbers?: Map<string, number>,
 ) {
   return reviews
     .filter(
       (r) =>
         r.profileId === profile.profileId && r.destinationRevision === profile.destinationRevision,
     )
-    .sort((a, b) => a.createdAt - b.createdAt);
+    .sort((a, b) => a.createdAt - b.createdAt)
+    .map((row) =>
+      numbers && row.session
+        ? { ...row, session: { ...row.session, sessionNumber: numbers.get(row.sessionId) } }
+        : row,
+    );
 }
 export function reviewCard(
   card: Card,
@@ -261,6 +269,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     advanced = "",
     shown = "",
     previous = "";
+  let numbers = new Map<string, number>();
   let rows: Review[] = [],
     history: HistItem[] = [];
   let release: (() => void) | undefined;
@@ -397,8 +406,16 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       setText(badge.querySelector(".n"), String(pending));
     }
     const key = JSON.stringify([
-      rows.map((r) => [r.reference, r.startedAt, r.waiting, checks.visible(r) && r.judging?.name]),
-      history.map((h) => h.id),
+      rows.map((r) => [
+        r.reference,
+        r.session?.sessionLabel,
+        r.startedAt,
+        r.waiting,
+        checks.visible(r) && r.judging?.name,
+      ]),
+      history.map((h) => [h.id, h.session?.sessionLabel]),
+      trail.labelRevision,
+      [...numbers],
       trail.unavailable(),
       trail.empty(),
       selected,
@@ -506,6 +523,22 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       else if (item && entry) void showResult(item, entry);
       keep?.restore();
     }
+    // The accessible name of the mark depends on the adjacent text. Keep the
+    // controls, draft, SQL selection and result grid intact when either changes.
+    const name = pane.querySelector<HTMLElement>(".pd-name");
+    const session = (row ?? item)?.session;
+    const label = session?.sessionLabel?.trim() || session?.project;
+    if (name && label && session) {
+      const text = visibleControls(label);
+      const number = session?.sessionNumber;
+      if (
+        name.firstChild?.textContent !== text ||
+        name.querySelector(".session-number")?.textContent !== (number ? ` #${number}` : undefined)
+      ) {
+        name.parentElement?.querySelector(".harness-badge")?.remove();
+        name.outerHTML = sessionHtml(session, session.sessionId, row ? "approval" : "pd-name");
+      }
+    }
     if (row && (redraw || finding !== modelHtml)) {
       // The verdict must not replace the SQL selection, a draft or the focused action.
       const card = find("#queue .card");
@@ -579,8 +612,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     const card = proposal(row);
     if (failed === row.reference) card.notRun = true;
     Object.assign(card, assessment(card.sql, row.facts));
-    const who = card.session;
-    queue.innerHTML = `<div class="pd-who">${agentBadge(who?.harness ?? null)}<span class="pd-name">${escapeHtml(who?.project ?? card.sessionId)}</span><span class="pd-task">${escapeHtml(capitalize(who?.sessionLabel ?? ""))}</span></div>${reviewCard(card, row, protection)}`;
+    queue.innerHTML = `<div class="pd-who">${sessionHtml(card.session, card.sessionId, "approval")}</div>${reviewCard(card, row, protection)}`;
     find("#queue .pd-who").append(close);
     const note = find(".cs-auto");
     const legend = find(".cs-legend");
@@ -854,8 +886,9 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       paint();
       refresh();
     },
-    async update(snapshot: Snapshot) {
-      const recent = await trail.refresh();
+    async update(snapshot: Snapshot, currentNumbers: Map<string, number>) {
+      numbers = currentNumbers;
+      const recent = await trail.refresh(numbers);
       if (!live || !panel.isConnected) return;
       const current = rows.find((r) => r.id === selected);
       forgetClosed(new Set(snapshot.reviews.map((row) => row.reference)));
@@ -864,7 +897,9 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           profile,
           snapshot.modes?.find((mode) => mode.profileId === profile.profileId),
         )?.text ?? false;
-      rows = localReviews(snapshot.reviews, profile);
+      // The host captured the label when it claimed this request. A later rename
+      // must not change who appears to be asking while the person reads the SQL.
+      rows = localReviews(snapshot.reviews, profile, numbers);
       if (rows.length && !ticker) ticker = setInterval(tick, 1000);
       if (!rows.length && ticker) {
         clearInterval(ticker);

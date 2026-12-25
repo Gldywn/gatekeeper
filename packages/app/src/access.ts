@@ -1,6 +1,9 @@
+import { visibleControls } from "../../sql/src/sanitize";
 import { escapeName } from "../../ui/src/html";
 import { agentBadge, botIcon, chevronRight } from "../../ui/src/icons";
 import { mention } from "../../ui/src/render/connection";
+import { sessionNameHtml } from "../../ui/src/render/inbox";
+import type { SessionMeta } from "../../ui/src/types";
 import { addBack, type Back, heading } from "./appearance";
 import { opening, type Route } from "./controls";
 import { tabs } from "./models";
@@ -9,6 +12,7 @@ import { identity } from "./rail";
 import { revealTogether } from "./readiness";
 
 type Session = {
+  sessionId: string;
   label: string | null;
   version: string | null;
   active: number;
@@ -57,7 +61,7 @@ function allowed(agent: Agent, profiles: Profile[]) {
     return grant ? [{ ...profile, generation: grant.generation }] : [];
   });
 }
-export function detail(agent: Agent, profiles: Profile[]) {
+export function detail(agent: Agent, profiles: Profile[], numbers = new Map<string, number>()) {
   const version = agent.sessions.find((s) => s.version)?.version;
   const recent = agent.sessions.length
     ? minutes(Math.max(...agent.sessions.map((s) => s.seen)))
@@ -69,10 +73,10 @@ export function detail(agent: Agent, profiles: Profile[]) {
     )
     .join("");
   const sessions = agent.sessions
-    .map(
-      (s) =>
-        `<div class="lined"><b>${escapeName(s.label || agent.name)}</b>${status(s.active)}</div>`,
-    )
+    .map((s) => {
+      const name = s.label?.trim() || agent.name;
+      return `<div class="lined">${agentBadge(agent.client, agent.name, name === agent.name)}<b>${sessionNameHtml(name, numbers.get(s.sessionId), "access-session")}</b>${status(s.active)}</div>`;
+    })
     .join("");
   return `<section class="sheet flow access" aria-labelledby="heading">${heading("Agent access", { back: "Agents" })}
  <div class="flowbody"><div class="identity">${agentBadge(agent.client)}<b>${escapeName(agent.name)}${version ? ` <span class="client-version">${escapeName(version)}</span>` : ""}
@@ -88,6 +92,7 @@ export function accesses(
   service: () => void,
   models: () => void,
   permissions: () => void,
+  numbers: Map<string, number>,
   returnTo?: Back,
   restore?: number,
 ) {
@@ -108,7 +113,9 @@ export function accesses(
   function paint(focus?: string) {
     const agent = roster.agents.find((a) => a.id === selected);
     if (!agent) selected = undefined;
-    const content = agent ? detail(agent, profiles) : list(roster.agents, !!profiles.length);
+    const content = agent
+      ? detail(agent, profiles, numbers)
+      : list(roster.agents, !!profiles.length);
     const identity = JSON.stringify([content, roster.agents.map((a) => a.id), agent?.allowed]);
     if (previous === identity && !focus) return;
     previous = identity;
@@ -207,6 +214,51 @@ export function accesses(
   }).catch(close);
 }
 
+// A restart can leave the window with an empty snapshot until the host
+// reclaims pending requests. Only pin numbers already shown on a request.
+export function sessionNumbers() {
+  const pinned = new Map<string, { number: number; expiresAt: number }>();
+  const numbers = new Map<string, number>();
+  function refresh(agents: Agent[], reviews: { session: SessionMeta | null; expiresAt: number }[]) {
+    const groups = new Map<string, Set<string>>();
+    function add(id: string, client: string | null, label: string) {
+      const key = JSON.stringify([client, visibleControls(label).replace(/[ \t\r\n]+/g, " ")]);
+      const group = groups.get(key) ?? new Set<string>();
+      group.add(id);
+      groups.set(key, group);
+    }
+    for (const agent of agents)
+      for (const s of agent.sessions) add(s.sessionId, agent.client, s.label?.trim() || agent.name);
+    const pending = new Map<string, number>();
+    for (const { session: s, expiresAt } of reviews) {
+      if (!s) continue;
+      add(s.sessionId, s.harness, s.sessionLabel?.trim() || s.project || s.sessionId);
+      pending.set(s.sessionId, Math.max(pending.get(s.sessionId) ?? 0, expiresAt));
+    }
+    const now = Date.now();
+    for (const [id, pin] of pinned) if (pin.expiresAt <= now) pinned.delete(id);
+    const showing = new Set<string>();
+    for (const group of groups.values())
+      if (group.size > 1) for (const id of group) showing.add(id);
+    for (const id of pending.keys()) if (pinned.has(id)) showing.add(id);
+    for (const id of numbers.keys()) if (!showing.has(id)) numbers.delete(id);
+
+    const taken = new Set(numbers.values());
+    for (const pin of pinned.values()) taken.add(pin.number);
+    let next = 1;
+    for (const id of showing) {
+      const pin = pinned.get(id);
+      while (taken.has(next)) next++;
+      const number = pin?.number ?? numbers.get(id) ?? next++;
+      numbers.set(id, number);
+      const expiresAt = pending.get(id);
+      if (expiresAt)
+        pinned.set(id, { number, expiresAt: Math.max(pin?.expiresAt ?? 0, expiresAt) });
+    }
+  }
+  return { numbers, refresh };
+}
+
 export function activeSessions(
   agent: Agent,
   profile?: Pick<Profile, "profileId" | "destinationRevision">,
@@ -222,27 +274,25 @@ export function activeSessions(
 export function sessionEntries(
   agent: Agent,
   profile?: Pick<Profile, "profileId" | "destinationRevision">,
+  numbers = new Map<string, number>(),
 ) {
-  const sessions = activeSessions(agent, profile);
-  const names = sessions.map((s) => s.label?.trim() || agent.name);
-  return sessions.map((s, i) => {
-    const name = names[i];
-    const duplicate = names.indexOf(name) !== names.lastIndexOf(name);
-    const label = sessions.length === 1 ? agent.name : duplicate ? `#${i + 1} ${name}` : name;
-    return `<span class="agent-chip" data-harness="${escapeName(agent.client)}" title="${escapeName(agent.name)}${s.label ? `&#10;${escapeName(s.label)}` : ""}">${agentBadge(agent.client)}<span class="ac-name">${escapeName(label)}</span>${status(s.active, "ac-meta")}</span>`;
+  return activeSessions(agent, profile).map((s) => {
+    const name = s.label?.trim() || agent.name;
+    return `<span class="agent-chip" data-harness="${escapeName(agent.client)}">${agentBadge(agent.client, agent.name, name === agent.name)}${sessionNameHtml(name, numbers.get(s.sessionId), "ac-name")}${status(s.active, "ac-meta")}</span>`;
   });
 }
 
 export function presence(
   main: HTMLElement,
   roster: Roster,
+  numbers: Map<string, number>,
   profile: Profile | undefined,
   edit: () => void,
 ) {
   const link = document.querySelector<HTMLButtonElement>(".setup-link");
   const strip = main.querySelector<HTMLElement>(".agents-strip");
   if (!strip || !link) return;
-  const active = roster.agents.flatMap((agent) => sessionEntries(agent, profile));
+  const active = roster.agents.flatMap((agent) => sessionEntries(agent, profile, numbers));
   const label = roster.agents.length ? "Agents" : "Connect an agent";
   link.classList.toggle("invite", !roster.agents.length);
   link.disabled = !profile && !roster.agents.length;

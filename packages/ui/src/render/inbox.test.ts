@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { ActivityEntry, Card, HistItem } from "../types";
-import { auditItem, emptyListHtml, paneEmptyHtml, queueRowHtml, recentRowHtml } from "./inbox";
+import {
+  auditItem,
+  emptyListHtml,
+  paneEmptyHtml,
+  queueRowHtml,
+  recentRowHtml,
+  sessionHtml,
+} from "./inbox";
 import { AUTO_EVALUATING } from "./queue";
 
 const T = new Date("2026-01-01T00:00:00Z").getTime();
@@ -129,6 +136,74 @@ describe("auditItem", () => {
 });
 
 describe("queueRowHtml", () => {
+  it("keeps a session number outside the shrinking name and announces it separately", () => {
+    const literal = queueRowHtml(
+      card({ session: entry({ sessionLabel: "Review #1" }) }),
+      "read",
+      false,
+      T,
+    );
+    const numbered = queueRowHtml(
+      card({ session: { ...entry({ sessionLabel: "Review" }), sessionNumber: 1 } }),
+      "read",
+      false,
+      T,
+    );
+    expect(literal).not.toContain("session-number");
+    expect(numbered).toContain(
+      'title="Review #1"><span class="session-text">Review</span><span class="session-number" role="img" aria-label="Session 1"> #1</span>',
+    );
+    expect(literal).not.toContain('aria-label="Session 1"');
+  });
+
+  it("puts the agent and full session ID in the approval name's tooltip only", () => {
+    const session = entry({
+      sessionId: 'sess_long_"<id>\u200b_1234',
+      project: 'Other "2"',
+      sessionLabel: "Check <b>\u202e",
+      sessionNumber: 2,
+    });
+    const html = sessionHtml(session, session.sessionId, "approval");
+    expect(html).toContain(
+      'title="Check &lt;b&gt;[U+202E] #2 · Other &quot;2&quot; · sess_long_&quot;&lt;id&gt;[U+200B]_1234"',
+    );
+    expect(html).not.toMatch(/[\u200b\u202e]|<id>/);
+    expect(sessionHtml(session, session.sessionId, "pd-name")).not.toContain("sess_long");
+    expect(sessionHtml({ ...session, sessionLabel: null }, "s", "approval")).toContain(
+      'title="Other &quot;2&quot; #2 · sess_long_',
+    );
+  });
+
+  it("uses the registered name instead of the icon's vendor title", () => {
+    const html = queueRowHtml(
+      card({ session: entry({ project: "Claude Code 2" }) }),
+      "read",
+      false,
+      T,
+    );
+    expect(html).toContain('aria-label="Claude Code 2" title="Claude Code 2"');
+    expect(html).not.toContain("<title>");
+  });
+
+  it("shows the same safe session label before and after a decision", () => {
+    const session = entry({
+      project: 'Other "2"',
+      harness: "other",
+      sessionLabel: '  fix <draft>\u202e & "retry"  ',
+    });
+    for (const html of [
+      queueRowHtml(card({ session }), "read", false, T),
+      recentRowHtml(auditItem(session, null), false),
+    ]) {
+      expect(html).toContain(
+        'role="img" aria-label="Other &quot;2&quot;" title="Other &quot;2&quot;"',
+      );
+      const name = "fix &lt;draft&gt;[U+202E] &amp; &quot;retry&quot;";
+      expect(html).toContain(`class="ix-who" title="${name}">${name}</span>`);
+      expect(html).not.toContain("\u202e");
+    }
+  });
+
   it("shows a ready proposal's lease, amber once it runs low", () => {
     expect(queueRowHtml(card({}), "read", false, T)).toContain(
       '<span class="ix-side" data-lease>1:30</span>',
@@ -209,7 +284,7 @@ describe("recentRowHtml", () => {
       false,
       "postgresql",
     );
-    expect(html).toContain('<span class="ix-who">billing</span>');
+    expect(html).toContain('<span class="ix-who" title="billing">billing</span>');
     expect(html).toContain('<span class="ix-fact">2 affected</span>');
     expect(html).toContain('<span class="act-flag pii">PII</span>');
     expect(html).toContain('<span class="act-flag client">Client</span>');

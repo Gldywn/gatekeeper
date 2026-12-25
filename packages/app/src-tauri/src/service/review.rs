@@ -299,6 +299,8 @@ impl Card {
         self.model = None;
         let kind = match result["kind"].as_str() {
             Some("views") => Some("view"),
+            Some("foreign") => Some("foreign"),
+            Some("relations") => Some("relation"),
             Some("routines") if result["custom"] == true => Some("custom"),
             Some("routines") => Some("function"),
             _ => None,
@@ -832,6 +834,9 @@ impl Host {
                 json!({"command":"history","profileId":id,"destinationRevision":revision});
             if let Some(cursor) = body.get("before") {
                 query["before"] = cursor.clone();
+            }
+            if let Some(ids) = body.get("labelsFor") {
+                query["labelsFor"] = ids.clone();
             }
             return self.service()?.call(query);
         }
@@ -1748,20 +1753,26 @@ fn facts_arriving_during_a_reservation_survive_a_routine_hold() {
 }
 
 #[test]
-fn a_view_hold_reaches_the_card_without_a_permission_hold() {
-    let mut reviews = Reviews::with_read(Uuid::new_v4());
-    let card = reviews.cards.values_mut().next().unwrap();
-    card.bound = json!({"requestId":"one","leaseId":"same","sql":"SELECT 1",
-        "source":"automatic","access":"read","attemptId":"old"});
-    card.view = json!({"id":"one","decision":{"concerns":[]}});
-    let hold = json!({"kind":"views","dispatched":false,
-        "name":"public.monthly"});
-    assert!(!card.permission_hold(&hold));
-    card.return_to_review(&hold).unwrap();
-    assert_eq!(
-        card.view["hold"],
-        json!({"kind":"view","name":"public.monthly"})
-    );
+fn a_relation_hold_reaches_the_card_without_a_permission_hold() {
+    for (kind, shown) in [
+        ("views", "view"),
+        ("foreign", "foreign"),
+        ("relations", "relation"),
+    ] {
+        let mut reviews = Reviews::with_read(Uuid::new_v4());
+        let card = reviews.cards.values_mut().next().unwrap();
+        card.bound = json!({"requestId":"one","leaseId":"same","sql":"SELECT 1",
+            "source":"automatic","access":"read","attemptId":"old"});
+        card.view = json!({"id":"one","decision":{"concerns":[]}});
+        let hold = json!({"kind":kind,"dispatched":false,
+            "name":"public.monthly"});
+        assert!(!card.permission_hold(&hold));
+        card.return_to_review(&hold).unwrap();
+        assert_eq!(
+            card.view["hold"],
+            json!({"kind":shown,"name":"public.monthly"})
+        );
+    }
 }
 
 #[test]

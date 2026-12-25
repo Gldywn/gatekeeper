@@ -1,17 +1,8 @@
 import { statementReceipt } from "../../../sql/src/inspect";
 import type { RiskClass } from "../../../sql/src/risk";
 import { parseStopNote } from "../../../sql/src/stop";
+import { EXECUTION_UNKNOWN, escapeHtml, escapeName, factsLine, formatCount } from "../html";
 import {
-  capitalize,
-  EXECUTION_UNKNOWN,
-  escapeHtml,
-  escapeName,
-  factsLine,
-  formatCount,
-  sessionDisplayName,
-} from "../html";
-import {
-  agentBadge,
   checkIcon,
   chevronDown,
   clockIcon,
@@ -28,7 +19,7 @@ import {
 import type { HistItem } from "../types";
 import { mention } from "./connection";
 import { flyoutMenu } from "./controls";
-import { recordedClass } from "./inbox";
+import { recordedClass, sessionHtml } from "./inbox";
 import { accessMatrix, heavyBadge, requestTitle, riskBadge, sqlBlockHtml } from "./queue";
 
 // An agent cancellation is stored as an expiry; this note is what tells the two apart.
@@ -239,14 +230,12 @@ export function resultsDialogHtml(item: HistItem, pending: number, databaseType:
 }
 
 function requestHtml(item: HistItem, databaseType: string, cls: RiskClass): string {
-  const harness = item.session?.harness?.trim() || null;
-  const task = item.session?.sessionLabel?.trim();
   const meta = [
     escapeHtml(item.id),
     item.session?.sessionId ? escapeHtml(item.session.sessionId) : "",
     item.connection ? `on${mention(item.connection)}` : "",
   ].filter(Boolean);
-  return `<div class="pd-who">${agentBadge(harness)}<span class="pd-name">${escapeHtml(sessionDisplayName(item.session, item.id))}</span>${task ? `<span class="pd-task" title="${escapeHtml(capitalize(task))}">${escapeHtml(capitalize(task))}</span>` : ""}</div>
+  return `<div class="pd-who">${sessionHtml(item.session, item.session?.sessionId || item.id, "pd-name")}</div>
         <div class="top">${riskBadge(cls)}${heavyBadge(item.heavy)}<span class="intent">${requestTitle(item, databaseType)}</span></div>
         ${factsLine(meta)}
         <div class="cs-matrix" id="detail-cm">${accessMatrix(item.sql, databaseType, cls)}</div>

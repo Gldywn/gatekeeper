@@ -288,6 +288,12 @@ function shell(body: Body): unknown {
       return { state: scenario.service };
     }
     case "history":
+      if (Array.isArray(body.labelsFor)) {
+        const ids = new Set(body.labelsFor);
+        return (decided.get(String(body.id)) ?? [])
+          .filter((entry) => ids.has(entry.id))
+          .map(({ sessionId, sessionLabel }) => ({ sessionId, label: sessionLabel }));
+      }
       return page(String(body.id), body.before as { decidedAt: number; id: string } | undefined);
     case "auditDays": {
       if (scenario.audit === "unavailable") throw Error("unavailable");
@@ -386,13 +392,35 @@ function shell(body: Body): unknown {
       kev.checking = true;
       setTimeout(() => (kev.checking = false), 3000);
       return structuredClone(models);
-    case "saveModel":
-      if (!body.activate) throw Error("no fixture for an inactive model");
-      models.selected = { ...models.selected!, model: String(body.model), revision: "next" };
+    case "saveModel": {
+      const model = String(body.model);
+      const saved = [...(models.selected ? [models.selected] : []), ...(models.saved ?? [])];
+      const next = {
+        model,
+        revision: "next",
+        inUse: !!body.activate,
+        hasKey:
+          body.key === undefined ? !!saved.find((m) => m.model === model)?.hasKey : !!body.key,
+        thresholds: null,
+        needsUpdate: false,
+      };
+      models.saved = saved
+        .filter((m) => m.model !== model && (!m.inUse || next.inUse))
+        .map((m) => ({ ...m, inUse: false }));
+      if (next.inUse) models.selected = next;
+      else {
+        if (models.selected?.model === model) models.selected = undefined;
+        if (next.hasKey) models.saved.push(next);
+      }
       return structuredClone(models);
+    }
+    case "openModelKeys":
+      return true;
     case "testModel":
       return { token: "test" };
     case "modelStatus":
+      if (scenario.view === "model" && scenario.cause)
+        return { connected: false, reason: scenario.cause };
       return { connected: true };
     case "cancelDownload":
     case "removeModel":

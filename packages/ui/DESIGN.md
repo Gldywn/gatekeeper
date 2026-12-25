@@ -99,10 +99,19 @@ accent bars and strings of facts joined by dots.
 
 ### Page foreword
 
-Use [foreword](../app/src/appearance.ts) directly below the tabs when one
+Reserve the [foreword](../app/src/appearance.ts) for the main pages of Settings.
+Place it directly below the tabs when one
 or two sentences explain the whole page, as in Decision model and Permissions.
 Emphasize the key words. The crystal can hold a single icon for the page.
 Keep actions, alerts, field instructions and individual section details out.
+On a cloud model without a saved key, go straight from the heading to the key
+card. Pair the field label with the provider link. Test and save in one action.
+Show Use and Cutoffs only after saving. Choosing the model stays a separate action.
+
+Use a plain paragraph under Cloud and Local in the list. On model sheets,
+including the key form and Replace, put a small information icon beside the
+privacy title. Name where the model runs, then say what data leaves the Mac.
+Use the connection form’s plain `set-note` for Keychain under the field.
 
 ### Names and marks
 
@@ -163,9 +172,20 @@ to the ordinary treatment. Keep the version in Settings, General, under Usage
 statistics. The dashboard corner stays empty until Later leaves an update
 pending. Only then show the green arrow, which opens General.
 
-- In the connection's Agents row, show each session with its own status.
-  Use the session label to tell sessions of the same agent apart. Keep the
-  row scrollable when the names no longer fit.
+- In the connection's Agents row and the Sessions list in Agent access,
+  show each session with its own status. Keep the row scrollable.
+- In every session view, put the agent mark before the session label,
+  even for a single session. Give the mark the registered agent name on
+  hover and for screen readers. Use that name when the label is missing.
+  Keep the label from the host's claim through approval. On the open
+  request, show the registered agent name and full session ID when the
+  person hovers over the label. Decisions show the last recorded label.
+  Number matching names for the same client across registrations. Keep
+  any number already shown on a pending request through the decision,
+  even across a temporary service interruption within the window.
+  Use the same type and colour for the name and number, one space apart.
+  Put the number after the name, including on hover and for screen readers.
+  Truncate only the name. Keep the full name on hover.
 - Expand Connections on hover or focus. Inset the row highlight, give long names
   room and show only active modes. Keep the check on the hexagon between probes.
   Use amber for early failures and red for repeated failure. Show retries,
@@ -203,7 +223,7 @@ Use `gk-inbox` container queries for the switch to a single pane. Leave `.gk`
 free of layout containment so fixed elements can reach the window edges.
 
 - Start a row with status and intent. Align time and marks at the right.
-  Show project and one outcome fact below. Omit repeated session facts in a
+  Show the session and one outcome fact below. Omit repeated session facts in a
   session group. Leave reasons and errors to the detail. Use tone for selection.
 - Distinguish an operation from its load, disclosures and outcome. Show the Auto
   mode bolt once. Keep the Heavy query gauge on the row. Preserve recorded flags.
@@ -213,7 +233,7 @@ free of layout containment so fixed elements can reach the window edges.
 
 ### Pending and running requests
 
-Read from the agent and project to intent, tables, findings, SQL and decision.
+Read from the session to intent, tables, findings, SQL and decision.
 Center risk on the first intent line. Keep the decision bar aligned with the SQL
 and reachable at the foot of the pane. Scroll through the statement before any
 approval. Keep the SQL corner brackets and the operation tones. Writes and

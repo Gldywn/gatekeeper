@@ -1,18 +1,20 @@
 import type {
-  ActivityEntry,
   ApprovalAttribution,
   Proposal,
+  ActivityEntry as RecordedEntry,
+  SessionMeta as RecordedSession,
   SensitivityRecord,
-  SessionMeta,
 } from "@gatekeeper/shared";
 import type { LoadResult } from "../../sql/src/load";
 import type { SchemaContext } from "../../sql/src/schema";
 import type { HistResult } from "./result";
 
-// Re-export the shared types so existing `./types` imports keep resolving here.
-export type { ActivityEntry, SessionMeta };
+// Temporary numbers belong only to the window, never to the recorded session or export.
+export type SessionMeta = RecordedSession & { sessionNumber?: number };
+export type ActivityEntry = RecordedEntry & { sessionNumber?: number };
 
 export interface Card extends Proposal {
+  session: SessionMeta | null;
   // Kept across redraws of the same request, never shared with a new card.
   endSeen?: boolean;
   // Keep the Copy column at the same width when the pane redraws mid-scroll.

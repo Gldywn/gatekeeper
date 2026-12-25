@@ -145,9 +145,8 @@ describe("render/detail", () => {
     expect(detailHtml(item, "hist", pg, true)).toContain(
       '<span class="rq-label">Hide request</span>',
     );
-    expect(html).toContain(
-      '<span class="pd-name">gatekeeper</span><span class="pd-task" title="Audit review">Audit review</span>',
-    );
+    expect(html).toContain('<span class="pd-name" title="audit review">audit review</span>');
+    expect(html).not.toContain(">gatekeeper</span>");
     expect(html).toContain('<span class="intent">List account contacts</span>');
     expect(html).toContain(
       '<div class="meta parts"><code>q_ab12</code><span>s1</span><span>on <span',
