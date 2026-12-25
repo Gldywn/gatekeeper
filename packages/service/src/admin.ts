@@ -402,15 +402,22 @@ export async function serveAdmin(
         for (const entry of entries.slice(0, 20)) {
           const meta = ctx.db
             .prepare(`SELECT json_extract(policy_json,'$.sentCount') AS sentCount,
+            withheld IS NOT NULL AND result_json IS NULL AS unshared,
             json_extract(policy_json,'$.truncated') AS truncated, destination_revision != ? AS previous
             FROM requests WHERE id=? AND released=1 AND profile_id=?`)
             .get(input.destinationRevision, entry.id, input.profileId) as
-            | { sentCount: number | null; truncated: number | null; previous: number }
+            | {
+                sentCount: number | null;
+                truncated: number | null;
+                previous: number;
+                unshared: number;
+              }
             | undefined;
           if (!meta) throw Error();
           const item = {
             ...entry,
             sentCount: meta.sentCount,
+            ...(meta.unshared && { shared: false }),
             truncated: meta.truncated === 1,
             ...(meta.previous && { previousDestination: true }),
           };

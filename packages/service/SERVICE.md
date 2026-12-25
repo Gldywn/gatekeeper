@@ -243,7 +243,9 @@ Stop an interrupted export with `stop` and the token. Discard partial files.
 Resolution carries at most 8 MiB of ordered fields and array rows, plus an
 optional 9 MiB sealed copy encoded as base64. Only the archive reply allows
 12 MiB of base64. Other control replies stay within 1 MiB. The service records
-the number of rows sent and any cut alongside the decision. An unknown total
+the number of rows the host retained after applying the cap (`sentCount`) and
+any cut alongside the decision. History marks an unshared Ask outcome with
+`shared: false`, even when sharing was on but sealing failed. An unknown total
 stays unknown after the retained rows expire.
 
 If the permission plan would take a claim over the reply limit, the

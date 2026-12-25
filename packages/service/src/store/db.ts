@@ -270,7 +270,7 @@ const MIGRATIONS = [
   ALTER TABLE sessions ADD COLUMN conversation_id TEXT;
   -- Only a dispatched Ask request has a sharing decision.
   ALTER TABLE requests ADD COLUMN withheld INTEGER CHECK(withheld IN (0,1));
-  CREATE INDEX idx_ask_errors ON requests(decided_at)
+  CREATE INDEX idx_ask_errors ON requests(state, decided_at)
     WHERE state='failed' AND withheld=0 AND result_json GLOB '{"databaseMessage":*';`,
 ];
 

@@ -205,6 +205,10 @@ describe("durable audit counts", () => {
       expect(
         JSON.stringify(ctx.db.prepare(`EXPLAIN QUERY PLAN ${purgeSql}`).all(10 ** 12)),
       ).toContain("idx_requests_result_purge");
+      const errorSql = statements.find((sql) => sql.includes("$.databaseMessage"))!;
+      expect(
+        JSON.stringify(ctx.db.prepare(`EXPLAIN QUERY PLAN ${errorSql}`).all(10 ** 12)),
+      ).toContain("idx_ask_errors");
       const sessionsSql = statements.find((sql) => sql.includes("DELETE FROM sessions"))!;
       const sessionsPlan = JSON.stringify(
         ctx.db.prepare(`EXPLAIN QUERY PLAN ${sessionsSql}`).all(10 ** 12),

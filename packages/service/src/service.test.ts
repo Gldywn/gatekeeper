@@ -767,6 +767,13 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await app.grants()).toEqual([]);
     expect((await app.send(grant)).generation).not.toEqual(generation);
     expect((await client.callTool(label)).isError).toBe(true);
+    const changed = { ...billing, destinationRevision: "2" };
+    await app.send({ command: "setProfiles", profiles: [changed] });
+    expect(await app.send({ ...grant, ...scopeOf(changed) })).toBeNull();
+    expect(await app.grants()).toEqual([]);
+    expect(
+      await app.send({ ...grant, ...scopeOf(changed), conversationId: randomUUID() }),
+    ).toMatchObject({ generation: expect.any(String) });
     await app.send({ command: "revoke", registrationId });
     expect(app.sessions.registrationFor(session.sessionId)).toBeUndefined();
     expect(await app.grants()).toEqual([]);
@@ -790,7 +797,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       rowCount: 1,
       truncated: false,
     };
-    const counts = { status: "approved", sentCount: 1, rowCount: 1, truncated: false };
+    const counts = { status: "approved", sentCount: 1, rowCount: 2, truncated: true };
     const error = {
       status: "failed",
       error: "The query failed at execution.",
@@ -835,8 +842,10 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(page).toHaveLength(2);
     expect(page.find((r: { state: string }) => r.state === "approved")).toMatchObject({
       ...agent,
-      rowCount: 1,
+      rowCount: 2,
       sentCount: 1,
+      shared: false,
+      truncated: true,
       kept: true,
     });
     for (const format of ["md", "csv", "json"]) {
@@ -922,6 +931,18 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         expect(await act({ ...done, outcome: hidden })).toEqual({});
         expect((await readBack()).state).toBe("settled");
         expect(get(app.ctx, bound.requestId)?.withheld).toBe(false);
+        if (key === "seal") {
+          const { page } = await app.send({ command: "history", ...target });
+          expect(page).toContainEqual(
+            expect.objectContaining({
+              id: bound.requestId,
+              rowCount: 1,
+              sentCount: 1,
+              shared: false,
+              kept: false,
+            }),
+          );
+        }
       } else {
         expect(await act({ ...done, archive })).toEqual({});
         expect((await readBack()).terminal).toMatchObject(
@@ -952,7 +973,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
   it("keeps Ask decisions distinct from withheld outcomes through Stop, expiry and restart", async () => {
     const dir = root();
     const app = await start(dir, [billing]);
-    const { act, claim, dispatch, client, agent, target, registrationId } = await askSession(app);
+    const { act, claim, dispatch, client, agent, target, registrationId, share } =
+      await askSession(app);
     const result = async (request_id: string) =>
       (await call(client, read, { request_id })).terminal;
     const refused = await claim("declined");
@@ -970,6 +992,16 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const stop = { status: "failed", error: "Stop requested" };
     expect(await act({ ...setup.bound, kind: "resolve", outcome: stop })).toEqual({});
     expect(await result(setup.bound.requestId)).toEqual(stop);
+    const rollback = { status: "failed", error: "The query failed at execution." };
+    for (const sharing of [true, false]) {
+      share(sharing);
+      const { bound } = await dispatch(`rollback-${sharing}`);
+      const outcome = sharing ? rollback : { status: "failed" };
+      expect(await act({ ...bound, kind: "resolve", outcome })).toEqual({});
+      expect(await result(bound.requestId)).toEqual(
+        sharing ? rollback : { status: "settled", shared: false },
+      );
+    }
     const { bound } = await dispatch("unknown");
     const unknown = { status: "failed", error: "execution_unknown" };
     expect(await act({ ...bound, kind: "resolve", outcome: unknown })).toEqual({});
