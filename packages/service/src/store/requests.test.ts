@@ -52,7 +52,7 @@ function queue(options: StoreOptions) {
     resolve: (...args: Parameters<typeof resolve> extends [unknown, ...infer R] ? R : never) =>
       resolve(ctx, ...args),
     sweep: () => sweep(ctx),
-    readAudit: (requestId?: string) => readAudit(ctx, requestId),
+    readAudit: (requestId: string) => readAudit(ctx, requestId),
     listActivity: (destination = HOME) => listActivity(ctx, destination, 200),
     upsertSession: (input: Parameters<typeof upsertSession>[1]) => upsertSession(ctx, input),
     setSessionLabel: (sessionId: string, label: string) => setSessionLabel(ctx, sessionId, label),

@@ -148,7 +148,7 @@ gray, a hue in `oklch` can turn an accent blue in WebKit.
 - Geist (`--font-ui`) carries headings, labels, intent and prose. Geist Mono
   (`--font-mono`) carries SQL, identifiers, times and counts. Keep headings upright.
   Use `--ink` for primary text, `--sub` for descriptions and `--faint` for metadata.
-  In prose use `code.kw` for keywords, `code.name` for names and `code.tool` for tools.
+  In prose use `code.kw` for keywords and `code.name` for names.
 - State one fact per short sentence. Reuse wording for the same situation across
   providers and models. Give a blocked action its missing requirement in context,
   linked with `aria-describedby`. Keep raw database errors with their request.

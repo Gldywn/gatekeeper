@@ -1,7 +1,7 @@
 import type { ActivityEntry, SensitivityRecord } from "@gatekeeper/shared";
 import { textSchema } from "../../../sql/src/output";
 import { escapeHiddenJson, markBlankRuns, visibleControls } from "../../../sql/src/sanitize";
-import { type SchemaContext, sensitivityOf } from "../../../sql/src/schema";
+import { sensitivityOf } from "../../../sql/src/schema";
 import { csvFormulaGuard, csvQuote } from "../csv";
 import { activityLatency, capitalize, EXECUTION_UNKNOWN, outcomeLabel } from "../html";
 import { mdText as markdownText } from "../markdown";
@@ -11,17 +11,11 @@ const mdText = (text: string) => markdownText(visibleControls(text));
 
 // The decision's recorded flags when the service sends a well-formed record, else what the
 // SQL text shows. Either way the trail never queries the database it audits.
-export function entryFlags(e: ActivityEntry, text: SchemaContext | null): SensitivityRecord | null {
+export function entryFlags(e: ActivityEntry, databaseType: string): SensitivityRecord | null {
   const r = e.sensitivity;
-  if (
-    r &&
-    typeof r.pii === "boolean" &&
-    typeof r.value === "boolean" &&
-    typeof r.client === "boolean"
-  ) {
-    return r;
-  }
-  return text ? sensitivityOf(text) : null;
+  if (r && [r.pii, r.value, r.client].every((flag) => typeof flag === "boolean")) return r;
+  const text = textSchema(e.sql, databaseType);
+  return text && sensitivityOf(text);
 }
 
 // Spelled-out sensitivity labels for the export, from the same flags the row chips read.
@@ -50,7 +44,7 @@ type Flags = (entry: ActivityEntry) => string[];
 type Clock = { locale: string; timeZone: string };
 
 function recordedOrInferred(e: ActivityEntry): string[] {
-  const found = entryFlags(e, null) ?? entryFlags(e, textSchema(e.sql, "postgresql"));
+  const found = entryFlags(e, "postgresql");
   return found ? activityFlagLabels(found) : [];
 }
 

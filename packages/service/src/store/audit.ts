@@ -41,12 +41,11 @@ export function logAudit(
     });
 }
 
-/** Read the append-only audit trail, optionally scoped to one request. */
-export function readAudit(ctx: StoreContext, requestId?: string): AuditEntry[] {
-  const rows = requestId
-    ? ctx.db.prepare("SELECT * FROM audit WHERE request_id = ? ORDER BY id ASC").all(requestId)
-    : ctx.db.prepare("SELECT * FROM audit ORDER BY id ASC").all();
-  return (rows as RawAudit[]).map(toAudit);
+export function readAudit(ctx: StoreContext, requestId: string): AuditEntry[] {
+  const rows = ctx.db
+    .prepare("SELECT * FROM audit WHERE request_id = ? ORDER BY id ASC")
+    .all(requestId) as RawAudit[];
+  return rows.map(toAudit);
 }
 
 /** Where an older page of the activity view starts: strictly after this entry in
@@ -137,8 +136,7 @@ function activity(row: ActivityRow): ActivityEntry {
   };
 }
 
-/** A saved profile's released, decided requests, newest first, with scalar outcome facts and never
- *  the rows: Recently resolved reads this every few seconds, so counts come from their columns. */
+/** A saved profile's released decisions, newest first, with counts but never result rows. */
 export function listActivity(
   ctx: StoreContext,
   destination: Destination,

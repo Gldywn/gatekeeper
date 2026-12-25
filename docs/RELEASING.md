@@ -11,6 +11,7 @@ release. The repository keeps that plugin build, patched once and numbered 1.3.2
 `gatekeeper-1.3.2.zip`, with the file set of the release's `gatekeeper-1.3.1.zip`. The
 workflows that built and published them (`release-plugin.yml`, `publish-server.yml`,
 `publish-registry.yml`) are gone from `main`, with the plugin and server sources.
+The server's npm page still loads both `docs/assets/gatekeeper-lockup-*.png` files from `main`.
 
 ## The app's version
 

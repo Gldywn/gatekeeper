@@ -334,12 +334,16 @@ main[data-welcome]::before {
 .mac:has(> .app-sheet[open]) .sheet-host[open] *,
 .mac > .app-sheet[open]:has(~ .app-sheet[open]),
 .mac > .app-sheet[open]:has(~ .app-sheet[open]) * {
-  &,
-  &::before,
-  &::after {
-    /* biome-ignore lint/complexity/noImportantStyles: A covered view must pause even high-specificity progress styles. */
-    animation-play-state: paused !important;
-  }
+  /* biome-ignore lint/complexity/noImportantStyles: A covered view must pause even high-specificity progress styles. */
+  animation-play-state: paused !important;
+}
+.mac::before,
+.mac::after,
+.mac *::before,
+.mac *::after {
+  /* Repeating :has() here slows every row in WebKit. */
+  /* biome-ignore lint/complexity/noImportantStyles: Override the animation shorthand. */
+  animation-play-state: inherit !important;
 }
 
 .hive-wrap::before {

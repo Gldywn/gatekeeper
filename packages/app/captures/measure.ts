@@ -91,6 +91,15 @@ async function press(name: string, act: () => void, target: string | (() => bool
   results[name].push(sample);
 }
 
+// Compare the actual rows outside the timed interval, including those in the hidden tab.
+async function selectRow(name: string, selector: string, target: string) {
+  const row = await find(selector);
+  const rows = document.querySelectorAll("#listQueue [data-row], #listAudit [data-row]");
+  await press(name, () => row.click(), target);
+  if (row.getAttribute("aria-current") !== "true" || [...rows].some((r) => !r.isConnected))
+    throw Error(`${name} did not select the row in place`);
+}
+
 function intercept(answer: (args: Args, next: () => Promise<unknown>) => Promise<unknown>) {
   const { core } = window.__TAURI__;
   const invoke = core.invoke.bind(core);
@@ -103,11 +112,11 @@ const suites: Record<string, () => Promise<void>> = {
   // A fresh page is one sample, so the plan names this suite as often as it needs.
   async start() {
     extra.visible = await painted();
-    const { wasmBytes } = await import("../../sql/src/pg/wasm");
+    const { decodeGrammar, wasmBytes } = await import("../../sql/src/pg/wasm");
     // The decode and the compilation the window waits for, each on its own.
     const text = btoa(Array.from(wasmBytes, (b) => String.fromCharCode(b)).join(""));
     let start = performance.now();
-    const bytes = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+    const bytes = decodeGrammar(text);
     extra.decode = performance.now() - start;
     start = performance.now();
     await WebAssembly.compile(bytes);
@@ -197,8 +206,11 @@ const suites: Record<string, () => Promise<void>> = {
       for (let i = 0; i < runs; i++) {
         probe();
         const at = `${total} entries ${state}`;
-        const entry = await click('#listAudit .ix-row[aria-current="false"]');
-        await press(`Open an entry, ${at}`, entry, "#detail > *");
+        await selectRow(
+          `Open an entry, ${at}`,
+          '#listAudit .ix-row[aria-current="false"]',
+          "#detail > *",
+        );
         const queue = await click("[aria-controls=listQueue]");
         await press(`Audit Trail to Queue, ${at}`, queue, "#listQueue");
         const audit = await click("[aria-controls=listAudit]");
@@ -210,8 +222,11 @@ const suites: Record<string, () => Promise<void>> = {
     const total = `${number("queue", 0)} waiting`;
     for (let i = 0; i < runs; i++) {
       probe();
-      const row = await click('#listQueue .ix-row.pend[aria-current="false"]');
-      await press(`Open a request, ${total}`, row, "#queue .card");
+      await selectRow(
+        `Open a request, ${total}`,
+        '#listQueue .ix-row.pend[aria-current="false"]',
+        "#queue .card",
+      );
       const audit = await click("[aria-controls=listAudit]");
       await press(`Queue to Audit Trail, ${total}`, audit, "#listAudit");
       const queue = await click("[aria-controls=listQueue]");

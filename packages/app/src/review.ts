@@ -953,7 +953,6 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     const intent = find(".rq-intent");
     title.append(...intent.childNodes, close);
     intent.remove();
-    detail.querySelector(".rq-body .intent")?.remove();
     pane.before(back, title);
     const toggle = find("[data-request-toggle]");
     toggle.onclick = () => {

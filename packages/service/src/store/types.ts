@@ -141,6 +141,4 @@ export interface StoreOptions {
   resultTtlMs?: number;
   /** How long technical audit events and unreferenced inactive sessions are kept. */
   retentionMs?: number;
-  /** How long a session may be idle before the roster stops listing it. */
-  rosterIdleTtlMs?: number;
 }
