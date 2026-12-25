@@ -1,5 +1,6 @@
 -- No argument evaluation or type-based overload choice. Every candidate in
--- scope that accepts the call's argument count must pass the catalog checks.
+-- scope that accepts the call's argument count must pass the catalog checks,
+-- except one that takes an added type no value in the read can have.
 WITH RECURSIVE refs AS (
   SELECT q.kind, q.name, q.schema, q.args, q.typed
   FROM jsonb_to_recordset($1::jsonb->'refs')
@@ -83,9 +84,11 @@ WITH RECURSIVE refs AS (
      OR p.oid IS NULL OR p.pronamespace <> 'pg_catalog'::regnamespace OR p.oid >= 16384
      OR EXISTS (SELECT FROM pg_depend d WHERE d.classid='pg_proc'::regclass
                 AND d.objid=p.oid AND d.deptype='e')) AS added,
-    -- A field without an argument count has a row as its base.
+    -- A field without an argument count has a row as its base. A function that returns unknown
+    -- keeps a literal bare.
     (c.kind<>'field' OR c.args IS NOT NULL) AND
-      (p.proparallel IS DISTINCT FROM 's' OR p.provolatile='v' OR p.proretset) AS opaque
+      (p.proparallel IS DISTINCT FROM 's' OR p.provolatile='v' OR p.proretset
+       OR p.prorettype='unknown'::regtype) AS opaque
   FROM candidates c LEFT JOIN pg_proc p ON p.oid=c.implementation
 ), rejected AS (
   SELECT * FROM judged WHERE added OR opaque

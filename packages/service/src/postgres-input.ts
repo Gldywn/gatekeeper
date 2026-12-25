@@ -60,13 +60,13 @@ type Reference = {
 };
 
 // PostgreSQL can read a bare string or NULL as any type, one added to the database included.
-// It gives each of these forms a type of its own. Any other form counts as a bare literal.
+// It gives each of these forms a type of its own. Any other form counts as a bare literal, a
+// field of a row included: (ROW('x')).f1 still is one.
 const typedForms = new Set([
   "ColumnRef",
   "FuncCall",
   "TypeCast",
   "A_Expr",
-  "A_Indirection",
   "CaseExpr",
   "CoalesceExpr",
   "MinMaxExpr",
@@ -212,7 +212,6 @@ const grammar = new Set([
   "WindowDef",
   "LockingClause",
   "FuncCall",
-  "TypeCast",
   "NamedArgExpr",
   "TypeCast",
   "TypeName",

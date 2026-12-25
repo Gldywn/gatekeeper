@@ -89,7 +89,8 @@ It records the effective search path and uses only pg_catalog for its own
 lookup, with JIT compilation off. A savepoint restores both before execution.
 
 For each function (including aggregates and window functions), operator
-and cast target, the driver checks every matching candidate in scope.
+and cast target, the driver checks every matching candidate in scope. The added
+types and candidates described below are the only exceptions.
 For a function call, it counts the arguments in the raw parse tree and
 skips candidates that cannot take that number, even with defaults or a
 variadic parameter. `VARIADIC` and `WITHIN GROUP` calls keep every candidate.

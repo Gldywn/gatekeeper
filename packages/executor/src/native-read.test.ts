@@ -514,6 +514,13 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
       // PostgreSQL gives a literal back untyped from a pseudo-type, in each notation.
       ["an operator on a literal passed to unknown", "", "SELECT unknown('x') |/ 'y'"],
       ["an operator on the field unknown of a literal", "", "SELECT ('x').unknown |/ 'y'"],
+      ["an operator on a literal passed to unknownin", "", "SELECT 'y' |/ unknownin('x')"],
+      ["an operator on a field of a row of literals", "", "SELECT 'y' |/ (ROW('x')).f1"],
+      [
+        "an operator on a field of a row from a subquery",
+        "",
+        "SELECT 'y' |/ (r.x).f1 FROM (SELECT ROW('x') AS x) r",
+      ],
       [
         "a function on a literal cast to anyelement",
         code("shown", "token", "text", "''"),
