@@ -1,5 +1,4 @@
-// TZ is pinned before the module's Date rendering so clockTime()/toLocaleString()
-// are byte-stable on any machine (dev or CI).
+// Pin the time zone so the rendered times match on every machine.
 process.env.TZ = "UTC";
 
 import { describe, expect, it, vi } from "vitest";

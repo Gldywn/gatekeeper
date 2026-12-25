@@ -1,4 +1,4 @@
-import { clockTime, dayKey, dayLabel, escapeHtml, escapeName, shortSession } from "../html";
+import { clockFormat, dayKey, dayLabel, escapeHtml, escapeName, shortSession } from "../html";
 import { alertTriangleIcon, chevronDown } from "../icons";
 import type { ActivityEntry } from "../types";
 import { entryFlags } from "./activity-export";
@@ -132,8 +132,9 @@ export function activityDayBodyHtml(
   databaseType: string,
 ): string {
   const sessions = groupBy(entries, (e) => e.sessionId);
+  const clock = clockFormat();
   return [...sessions.entries()]
-    .map(([sid, group]) => activityGroupHtml(sid, group, selected, databaseType))
+    .map(([sid, group]) => activityGroupHtml(sid, group, selected, databaseType, clock))
     .join("");
 }
 
@@ -154,13 +155,14 @@ export function activityGroupHtml(
   entries: ActivityEntry[],
   selected: string | null,
   databaseType: string,
+  clock = clockFormat(),
 ): string {
   return `
         <section class="act-group">
           <div class="act-group-head" title="${escapeName(sessionId)}">
             ${sessionHtml(entries[0], shortSession(sessionId), "act-sess-name")}
           </div>
-          <div class="act-entries">${entries.map((e) => activityEntryHtml(e, selected === e.id, databaseType)).join("")}</div>
+          <div class="act-entries">${entries.map((e) => activityEntryHtml(e, selected === e.id, databaseType, clock)).join("")}</div>
         </section>`;
 }
 
@@ -170,12 +172,13 @@ export function activityEntryHtml(
   e: ActivityEntry,
   selected: boolean,
   databaseType: string,
+  clock = clockFormat(),
 ): string {
   const ts = e.decidedAt ?? e.createdAt;
   return doneRowHtml(
     auditItem(e, null),
     selected,
-    `<span class="act-time">${escapeHtml(clockTime(ts))}</span>`,
+    `<span class="act-time">${escapeHtml(clock.format(ts))}</span>`,
     databaseType,
     entryFlags(e, databaseType),
     true,

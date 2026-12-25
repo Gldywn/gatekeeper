@@ -68,8 +68,9 @@ export function dayLabel(ts: number): string {
   });
 }
 
-export function clockTime(ts: number): string {
-  return new Date(ts).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+// Reuse it for one drawing, so the next picks up a change of time zone.
+export function clockFormat() {
+  return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
 export const EXECUTION_UNKNOWN = "execution_unknown";
