@@ -1281,34 +1281,40 @@ fn a_cloud_review_starts_at_its_own_claim() {
         "model":catalog["available"][0]["id"],"key":Uuid::new_v4(),"policy":catalog["policy"]}))
         .unwrap();
     host.service.as_mut().unwrap().calls.clear();
-    take_all(&mut host);
     // Each connection has its own check, and a change to one ends only that one.
     let ids: Vec<_> = host.profiles.targets().as_array().unwrap().to_vec();
-    let row = |host: &mut Host, target: &Value| {
-        received(host, |r| r["profileId"] == target["profileId"]).unwrap()
-    };
+    let row =
+        |host: &mut Host, target: &Value| received(host, |r| r["profileId"] == target["profileId"]);
     let cloud = &catalog["available"][0];
     let judge = json!({"model":cloud["id"],"name":cloud["name"],"automatic":false});
-    // A check shows until its verdict, which any look can bring.
+    // A check shows until its verdict, which any look can bring. The turn that claims a read
+    // cannot bring it, so each check shows at least once.
     let judged = |row: &Value| {
         let done = !row["decision"].is_null();
         let shown = if done { Value::Null } else { judge.clone() };
         assert_eq!(row["judging"], shown);
         done
     };
-    for target in &ids {
-        judged(&row(&mut host, target));
+    let mut checking = [false; 2];
+    let mut look = true;
+    while look || host.claimable() {
+        host.update_reviews(look).unwrap();
+        look = false;
+        for (seen, target) in checking.iter_mut().zip(&ids) {
+            *seen |= row(&mut host, target).is_some_and(|row| !judged(&row));
+        }
     }
+    assert_eq!(checking, [true; 2]);
     let edit = serde_json::from_value(ids[0]["profileId"].clone()).unwrap();
     let edit = host.profiles.edit_id(edit);
     let body = json!({"action":"save","editId":edit,"fields":{"name":ids[0]["name"],
         "host":"127.0.0.1","port":1,"database":"other","user":"analyst","tls":"disable"},
         "password":Uuid::new_v4(),"readOnly":true,"confirmed":true});
     host.handle(&body).unwrap();
-    let changed = row(&mut host, &ids[0]);
+    let changed = row(&mut host, &ids[0]).unwrap();
     assert!(changed["judging"].is_null() && changed["decision"].is_null());
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !judged(&row(&mut host, &ids[1])) {
+    while !judged(&row(&mut host, &ids[1]).unwrap()) {
         assert!(Instant::now() < deadline, "no outcome");
         host.update_reviews(true).unwrap();
         std::thread::sleep(Duration::from_millis(20));
