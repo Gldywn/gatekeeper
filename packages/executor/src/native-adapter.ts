@@ -41,10 +41,15 @@ export function native(
   config: ExecutorConfig,
   lease?: number,
   shortCommit = false,
-): Executor & { probe(): Promise<boolean>; change(request: ChangeRequest): Promise<RunOutcome> } {
+  temporary = process.env.TMPDIR,
+): Executor & {
+  probe(): Promise<boolean>;
+  form(check: "read" | "proof" | "chosen"): Promise<unknown>;
+  change(request: ChangeRequest): Promise<RunOutcome>;
+} {
   const child = spawn(binary, shortCommit ? ["--short-commit"] : [], {
     env: {
-      TMPDIR: process.env.TMPDIR,
+      TMPDIR: temporary,
       PGHOST: "ignored.invalid",
       PGOPTIONS: "-c application_name=ignored",
     },
@@ -101,6 +106,10 @@ export function native(
   return {
     probe() {
       return send({ method: "probe", connection }, false);
+    },
+    // A test in the connection form, through the process that starts and cleans up the child.
+    form(check) {
+      return send({ method: check, connection }, null);
     },
     run(request) {
       return call("run", request);

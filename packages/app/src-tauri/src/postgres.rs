@@ -1,14 +1,17 @@
-use crate::connection::{Cause, Connection, Fields, Tls};
+use crate::connection::{Cause, Connection, Tls};
+use openssl_sys as ssl;
 use pq_sys::{self as pq, ExecStatusType::*};
 use std::ffi::{CStr, CString};
 use std::io::{self, Read, Write};
 use std::net::ToSocketAddrs;
 use std::os::unix::fs::OpenOptionsExt;
 use std::ptr;
+use std::time::{Duration, Instant};
 
 pub mod read;
 mod references;
 mod structure;
+mod trust;
 
 pub(crate) const MAX_PERMISSION_HITS: usize = 64;
 
@@ -24,10 +27,22 @@ pub fn probe() -> Result<(), ()> {
         connection: conn,
         structure,
     } = serde_json::from_reader(io::stdin().take(2 * 1024 * 1024)).map_err(|_| ())?;
-    let mut client = match Client::connect(&conn, 5000, false) {
+    // Only a test in the connection form reads a certificate or asks for a proof.
+    let form = structure == "certificate";
+    let proof = structure == "proof";
+    let step = if proof { Step::Proof } else { Step::Login };
+    let mut client = match Client::open(&conn, 5000, false, step) {
         Ok(client) => client,
         Err(error) if structure.is_null() || structure == "opening" || structure == "health" => {
             return serde_json::to_writer(io::stdout(), &error.cause()).map_err(|_| ());
+        }
+        Err(error) if form || proof => {
+            let (cause, certificate) = match error.cause() {
+                Cause::Untrusted if form => trust::examine(&conn),
+                cause => (cause, None),
+            };
+            let reply = serde_json::json!({"cause":cause,"certificate":certificate});
+            return serde_json::to_writer(io::stdout(), &reply).map_err(|_| ());
         }
         // Catalog probes reserve null for a rejected login.
         Err(error) if error.cause() == Cause::Login => return rejection(),
@@ -54,7 +69,11 @@ pub fn probe() -> Result<(), ()> {
             };
             serde_json::json!({"readOnly":protected})
         }
-        serde_json::Value::String(ref mode) if mode == "opening" => serde_json::Value::Bool(true),
+        serde_json::Value::String(ref mode)
+            if matches!(mode.as_str(), "opening" | "certificate" | "proof") =>
+        {
+            serde_json::Value::Bool(true)
+        }
         serde_json::Value::Object(_) if structure.get("catalog").is_some() => {
             structure::tables(&mut client, &structure["catalog"])?
         }
@@ -115,10 +134,8 @@ impl Drop for Rows {
     }
 }
 
-fn wait(fd: i32, events: i16, until: std::time::Instant) -> Result<(), ()> {
-    let ms = until
-        .saturating_duration_since(std::time::Instant::now())
-        .as_millis();
+fn wait(fd: i32, events: i16, until: Instant) -> Result<(), ()> {
+    let ms = until.saturating_duration_since(Instant::now()).as_millis();
     let mut poll = libc::pollfd {
         fd,
         events,
@@ -150,7 +167,7 @@ impl ConnectError {
 
     // libpq has no PGresult at startup. Only match its own diagnostics and
     // the SQLSTATE-only format. Never pass the error buffer to the parent.
-    fn startup(fields: &Fields, msg: &str) -> Self {
+    fn startup(verified: bool, msg: &str) -> Self {
         let msg = msg.trim_end();
         if let Some((_, code)) = msg.rsplit_once(":  ")
             && let Some(code) = sqlstate(code)
@@ -158,19 +175,8 @@ impl ConnectError {
             return Self::Failure(Some(code));
         }
         let last = msg.lines().next_back().unwrap_or_default();
-        if fields.tls == Tls::VerifyFull {
-            if last.ends_with("failed: server does not support SSL, but SSL was required") {
-                return Self::Local(Cause::NoTls);
-            }
-            if last.contains("failed: SSL error: certificate verify failed") {
-                return Self::Local(Cause::Untrusted);
-            }
-            if last.ends_with(&format!(
-                "does not match host name \"{}\"",
-                fields.verified_name()
-            )) {
-                return Self::Local(Cause::Verification);
-            }
+        if verified && last.ends_with("failed: server does not support SSL, but SSL was required") {
+            return Self::Local(Cause::NoTls);
         }
         if last.starts_with("could not translate host name ")
             || last
@@ -196,30 +202,83 @@ fn sqlstate(code: &str) -> Option<String> {
     .then(|| code.to_string())
 }
 
+// What a negotiation is for. Only Login and Proof ever send a user name.
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    Login,
+    /// The server must complete SCRAM bound to the certificate it presented. A relay cannot, and
+    /// a server that asks for the password in any other way is refused.
+    Proof,
+    /// Accepts any certificate and stops before the startup packet.
+    Read,
+    /// Checks the certificate and its name, then stops at the same point.
+    Name,
+}
+
+// libpq reports a refused certificate as text and frees its TLS state at once. A reference of
+// our own keeps the verdict OpenSSL reached during that very handshake.
+struct Handshake(*mut ssl::SSL);
+
+impl Handshake {
+    fn of(client: &Client) -> Option<Self> {
+        let state: *mut ssl::SSL = unsafe { pq::PQsslStruct(client.0, c"OpenSSL".as_ptr()) }.cast();
+        (!state.is_null() && unsafe { SSL_up_ref(state) } == 1).then_some(Self(state))
+    }
+
+    fn refusal(&self, name: &str) -> Option<Cause> {
+        match unsafe { ssl::SSL_get_verify_result(self.0) } as i32 {
+            // Also the value before any check. libpq compares the name once OpenSSL accepted the
+            // chain and has no code for its answer, so OpenSSL must confirm it.
+            ssl::X509_V_OK => (unsafe { ssl::SSL_is_init_finished(self.0) } != 0
+                && trust::wrong_name(self.0, name))
+            .then_some(Cause::Verification),
+            code => Some(trust::refusal(code)),
+        }
+    }
+}
+
+impl Drop for Handshake {
+    fn drop(&mut self) {
+        unsafe { ssl::SSL_free(self.0) }
+    }
+}
+
+unsafe extern "C" {
+    fn SSL_up_ref(state: *mut ssl::SSL) -> i32;
+}
+
 impl Client {
-    fn connect(config: &Connection, timeout: u32, writable: bool) -> Result<Self, ConnectError> {
+    fn negotiate(config: &Connection, step: Step, until: Instant) -> Result<Self, ConnectError> {
         let fields = &config.fields;
         if !fields.valid() {
             return Err(().into());
         }
-        let tls = match fields.tls {
-            Tls::Disable => "disable",
-            Tls::VerifyFull => {
-                let roots = config
-                    .ca
-                    .as_ref()
-                    .map(|cert| cert.pem.as_str())
-                    .unwrap_or(include_str!(concat!(env!("OUT_DIR"), "/roots.pem")));
-                std::fs::File::options()
-                    .write(true)
-                    .create_new(true)
-                    .mode(0o600)
-                    .open("roots.pem")
-                    .and_then(|mut file| file.write_all(roots.as_bytes()))
-                    .map_err(|_| ())?;
-                "verify-full"
-            }
+        let verified = fields.tls == Tls::VerifyFull;
+        let reading = matches!(step, Step::Read | Step::Name);
+        if !verified && step != Step::Login {
+            return Err(().into());
+        }
+        // Without a file, sslmode=require accepts any certificate. Nothing may create this one.
+        let (tls, file) = match (verified, step) {
+            (false, _) => ("disable", "roots.pem"),
+            (true, Step::Read) => ("require", "absent.pem"),
+            (true, Step::Name) => ("verify-full", "signer.pem"),
+            (true, _) => ("verify-full", "roots.pem"),
         };
+        if tls == "verify-full" {
+            let roots = config
+                .ca
+                .as_ref()
+                .map(|cert| cert.pem.as_str())
+                .unwrap_or(include_str!(concat!(env!("OUT_DIR"), "/roots.pem")));
+            std::fs::File::options()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(file)
+                .and_then(|mut file| file.write_all(roots.as_bytes()))
+                .map_err(|_| ())?;
+        }
         let port = fields.port.to_string();
         // A certificate name must never select the route, even when DNS fails.
         let (host, address) = if fields.server_name.is_empty() {
@@ -238,18 +297,35 @@ impl Client {
                 addresses.join(","),
             )
         };
+        let (auth, binding) = if step == Step::Proof {
+            ("scram-sha-256", "require")
+        } else {
+            ("", "prefer")
+        };
+        // The reading must not hold a login, so that no libpq change could send it.
+        let (user, database, password) = if reading {
+            ("gatekeeper", "gatekeeper", "")
+        } else {
+            (
+                fields.user.as_str(),
+                fields.database.as_str(),
+                config.password.as_str(),
+            )
+        };
         // Empty libpq parameters can consult per-user files even with an empty environment.
         let params: &[(&CStr, &str)] = &[
             (c"host", &host),
             (c"hostaddr", &address),
             (c"port", &port),
-            (c"dbname", &fields.database),
-            (c"user", &fields.user),
-            (c"password", &config.password),
+            (c"dbname", database),
+            (c"user", user),
+            (c"password", password),
             (c"passfile", "/dev/null"),
+            (c"require_auth", auth),
+            (c"channel_binding", binding),
             (c"client_encoding", "UTF8"),
             (c"sslmode", tls),
-            (c"sslrootcert", "roots.pem"),
+            (c"sslrootcert", file),
             (c"sslcertmode", "disable"),
             (c"sslcert", "/dev/null"),
             (c"sslkey", "/dev/null"),
@@ -277,20 +353,20 @@ impl Client {
         keys.push(ptr::null());
         values.push(ptr::null());
         // Both pointer arrays are null-terminated and their backing strings outlive the call.
-        let mut client =
-            unsafe { Self(pq::PQconnectStartParams(keys.as_ptr(), values.as_ptr(), 0)) };
+        let client = unsafe { Self(pq::PQconnectStartParams(keys.as_ptr(), values.as_ptr(), 0)) };
         if client.0.is_null() {
             return Err(().into());
         }
         // Startup errors have no PGresult. Request severity and SQLSTATE only.
         unsafe { pq::PQsetErrorVerbosity(client.0, pq::PGVerbosity::PQERRORS_SQLSTATE) };
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
         // PQconnectStartParams has already started a nonblocking connect.
         // Polling before write readiness can miss the socket's pending error.
         let mut events = libc::POLLOUT;
+        let mut handshake: Option<Handshake> = None;
         loop {
-            use pq::PostgresPollingStatusType::*;
-            if unsafe { pq::PQstatus(client.0) } != pq::ConnStatusType::CONNECTION_BAD {
+            use pq::{ConnStatusType::*, PostgresPollingStatusType::*};
+            let status = unsafe { pq::PQstatus(client.0) };
+            if status != CONNECTION_BAD {
                 wait(unsafe { pq::PQsocket(client.0) }, events, until)
                     .map_err(|_| ConnectError::Local(Cause::Unreachable))?;
             }
@@ -302,20 +378,60 @@ impl Client {
                     if unsafe { pq::PQconnectionNeedsPassword(client.0) } != 0 {
                         return Err(ConnectError::Local(Cause::Login));
                     }
+                    if status == CONNECTION_SSL_STARTUP
+                        && let Some(cause) =
+                            handshake.and_then(|h| h.refusal(fields.verified_name()))
+                    {
+                        return Err(ConnectError::Local(cause));
+                    }
                     let msg = unsafe { CStr::from_ptr(pq::PQerrorMessage(client.0)) };
                     return Err(ConnectError::startup(
-                        fields,
+                        verified,
                         msg.to_str().unwrap_or_default(),
                     ));
                 }
             };
+            // With TLS in use, the next poll would send the startup packet.
+            if reading
+                && unsafe {
+                    pq::PQstatus(client.0) == CONNECTION_MADE && pq::PQsslInUse(client.0) != 0
+                }
+            {
+                return Ok(client);
+            }
+            handshake = Handshake::of(&client);
         }
-        if unsafe { pq::PQstatus(client.0) } != pq::ConnStatusType::CONNECTION_OK
-            || (unsafe { pq::PQsslInUse(client.0) } != 0) != (fields.tls == Tls::VerifyFull)
+        // A step that must stop before the login never gets this far.
+        if reading
+            || unsafe { pq::PQstatus(client.0) } != pq::ConnStatusType::CONNECTION_OK
+            || (unsafe { pq::PQsslInUse(client.0) } != 0) != verified
             || !client.utf8()
         {
             return Err(().into());
         }
+        Ok(client)
+    }
+
+    fn connect(config: &Connection, timeout: u32, writable: bool) -> Result<Self, ConnectError> {
+        Self::open(config, timeout, writable, Step::Login)
+    }
+
+    fn open(
+        config: &Connection,
+        timeout: u32,
+        writable: bool,
+        step: Step,
+    ) -> Result<Self, ConnectError> {
+        let fields = &config.fields;
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut client = Self::negotiate(config, step, until).map_err(|error| {
+            // Nobody has authenticated this server, so none of its reasons can be believed.
+            if step == Step::Proof && error.cause() != Cause::Unreachable {
+                ConnectError::Local(Cause::Unproven)
+            } else {
+                error
+            }
+        })?;
         // Only a change the service bound to write or destructive leaves the startup default.
         client.command(if writable {
             "BEGIN TRANSACTION READ WRITE"

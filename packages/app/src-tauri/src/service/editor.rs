@@ -1,7 +1,9 @@
 use super::*;
 use crate::{
-    opening::{Attempt, Stage},
+    executor::Probes,
+    opening::{Attempt, Failure, Stage},
     profiles::{Setup, Step},
+    trust::Refusal,
 };
 
 impl Host {
@@ -21,6 +23,21 @@ impl Host {
         }
     }
 
+    /// Runs a test without the host lock, then turns its outcome into the answer of the form.
+    pub fn answer(host: &Mutex<Self>, reply: Response, probes: &Probes) -> Result<Value, ()> {
+        match reply {
+            Response::Done(value) => Ok(value),
+            Response::Probe(trial) => {
+                let outcome = probes.check(trial.connection.clone(), trial.check);
+                Ok(host
+                    .lock()
+                    .map_err(|_| ())?
+                    .profiles
+                    .settle(*trial, outcome))
+            }
+        }
+    }
+
     pub fn protected_edit(&self, edit: Uuid) -> Result<bool, ()> {
         Ok(self.profiles.read_only(self.profiles.lookup(edit)?))
     }
@@ -35,6 +52,7 @@ impl Host {
         }
         self.access.editor = editor;
         self.access.stop_test();
+        self.profiles.forget_trials();
         if let Some(id) = id {
             self.access.dismiss_failure(id);
         }
@@ -103,13 +121,15 @@ impl Host {
             .profiles
             .prepare_editor(body, setup.clone(), |id| self.reviews.running_on(id))?;
         match self.publish(body, reply)? {
-            Response::Probe(conn) => {
+            Response::Probe(trial) => {
                 let Some(setup) = setup else {
-                    return Ok(Response::Probe(conn));
+                    return Ok(Response::Probe(trial));
                 };
-                let test = Attempt::launch(self.root.clone(), setup, conn, true);
+                let conn = trial.connection.clone();
+                let test = Attempt::launch(self.root.clone(), setup, conn, Some(trial.check));
                 let view = test.view(false, true);
                 self.access.draft = Some(test);
+                self.access.trial = Some(*trial);
                 Ok(Response::Done(view))
             }
             reply => Ok(reply),
@@ -127,13 +147,23 @@ impl Host {
         if attempt.finished() && state.stage == Stage::Ready && state.ready() {
             drop(state);
             self.access.draft.take();
-            return Ok(json!({"connected":true}));
+            let trial = self.access.trial.take().ok_or(())?;
+            return Ok(self.profiles.settle(trial, Ok(())));
         }
-        let failed = matches!(state.stage, Stage::Failed(_));
+        let failure = match state.stage {
+            Stage::Failed(failure) => Some(failure),
+            _ => None,
+        };
         drop(state);
-        let view = attempt.view(false, true);
-        if failed {
+        let mut view = attempt.view(false, true);
+        if let Some(failure) = failure {
+            let certificate = attempt.certificate.lock().unwrap().take();
             self.failure(crate::usage::Failure::ConnectionTest);
+            if let (Failure::Probe(cause, _), Some(trial)) = (failure, self.access.trial.take()) {
+                let refusal = Refusal { cause, certificate };
+                view["certificate"] =
+                    self.profiles.settle(trial, Err(refusal))["certificate"].take();
+            }
         }
         Ok(view)
     }

@@ -1,12 +1,22 @@
 import { spawn } from "node:child_process";
 import { randomUUID, X509Certificate } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { backend, makeCertificates, startFake, statementLimit } from "./fake-peer.ts";
+import type { ExecutorConfig } from "./contract.ts";
+import {
+  type Auth,
+  backend,
+  type Credentials,
+  makeCertificates,
+  makeChains,
+  startFake,
+  statementLimit,
+} from "./fake-peer.ts";
+import { native as nativeHost } from "./native-adapter.ts";
 
 const app = fileURLToPath(
   new URL("../../app/src-tauri/target/release/gatekeeper-app", import.meta.url),
@@ -150,4 +160,296 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
     }
   },
   20000,
+);
+
+type Reply = true | string | { cause: string; certificate: Presented | null };
+type Presented = {
+  offered?: { pem: string; signer: Record<string, unknown> };
+  missing?: string;
+};
+
+// One disposable child, as the app starts it.
+async function ask(
+  port: number,
+  structure: string | null,
+  { ca, password = "", host = "db.example.com" }: { ca?: string; password?: string; host?: string },
+): Promise<Reply | number> {
+  const cwd = await mkdtemp(join(tmpdir(), "native-trust-"));
+  try {
+    const child = spawn(app, ["--test-connection"], { cwd, env: { OPENSSL_CONF: "/dev/null" } });
+    let output = "";
+    child.stdout.on("data", (chunk) => {
+      output += chunk;
+    });
+    const done = once(child, "close");
+    child.stdin.end(
+      JSON.stringify({
+        structure,
+        fields: {
+          name: "Books",
+          host: "127.0.0.1",
+          serverName: host,
+          port,
+          user: "analyst",
+          database: "books",
+          tls: "verify-full",
+        },
+        ca: ca && { name: "signer.pem", pem: ca },
+        password,
+      }),
+    );
+    const [code] = await done;
+    for (const hidden of ["127.0.0.1", "analyst", ...(password ? [password] : [])])
+      expect(output.includes(hidden)).toBe(false);
+    return code === 0 ? JSON.parse(output) : code;
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+}
+const native = process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "darwin";
+
+it.runIf(native)(
+  "reads who signed a refused certificate without sending any login",
+  async () => {
+    const chains = await makeChains("db.example.com");
+    const { root, servers } = chains;
+    const secret = randomUUID();
+    // Each case has its own server, so they run together.
+    async function present(
+      credentials: Credentials,
+      {
+        structure = "certificate",
+        ca,
+        next,
+      }: { structure?: string | null; ca?: string; next?: Credentials } = {},
+    ) {
+      const server = await startFake({
+        tls: (index) => (index && next) || credentials,
+        auth: () => "scram",
+        secret,
+      });
+      try {
+        const reply = await ask(server.port, structure, { ca, password: secret });
+        await Promise.all(server.connections.map((seen) => seen.closed));
+        // A libpq that stopped any later than today would show a login here.
+        for (const seen of server.connections) {
+          expect(seen.startup).toBeUndefined();
+          expect(seen.password).toBeUndefined();
+          expect(seen.proof).toBeUndefined();
+        }
+        return { reply, connections: server.connections.map((seen) => seen.tls) };
+      } finally {
+        await server.close();
+      }
+    }
+    const cause = async (credentials: Credentials) => {
+      const { reply } = await present(credentials);
+      return reply;
+    };
+    const plain = (name: string) => ({ cause: name, certificate: null });
+    const offered = async (credentials: Credentials) => {
+      const reply = (await cause(credentials)) as Exclude<Reply, true | string>;
+      expect(reply.cause).toBe("untrusted");
+      return reply.certificate?.offered;
+    };
+    const digest = (pem: string) => new X509Certificate(pem).fingerprint256.replaceAll(":", " ");
+
+    await Promise.all([
+      // Only the form reads. An opening asked by an agent, and every later check, never does.
+      ...[null, "opening", "health"].map(async (structure) =>
+        expect(await present(servers.good, { structure })).toEqual({
+          reply: "untrusted",
+          connections: [false],
+        }),
+      ),
+      (async () => {
+        const { reply, connections } = await present(servers.good);
+        expect(reply).toEqual({
+          cause: "untrusted",
+          certificate: {
+            offered: {
+              pem: root,
+              signer: {
+                name: "Example Cloud Root CA",
+                organization: "Example Cloud",
+                from: Date.UTC(2025, 0, 1) / 1000,
+                until: Date.UTC(2034, 11, 31) / 1000,
+                digest: digest(root),
+                selfSigned: false,
+              },
+            },
+          },
+        });
+        // The refused attempt, the reading, then the name with that signer alone.
+        expect(connections).toEqual([false, true, true]);
+      })(),
+      ...[servers.deep, servers.crowded].map(async (server) =>
+        expect((await offered(server))?.pem).toBe(root),
+      ),
+      (async () => {
+        const own = await offered(servers.self);
+        expect(own?.pem).toBe(chains.self);
+        expect(own?.signer).toMatchObject({ selfSigned: true, digest: digest(chains.self) });
+      })(),
+      (async () => {
+        // Copying a public name gives neither a pass nor a special look.
+        const copy = await offered(servers.named);
+        expect(copy?.signer).toMatchObject({
+          name: "Amazon Root CA 1",
+          digest: digest(chains.copy),
+        });
+      })(),
+      (async () => {
+        // The window drops the characters that reorder or hide text.
+        const { name } = (await offered(servers.strange))!.signer;
+        expect(name).toBe("Cloud \u202eAC\u200b");
+      })(),
+      ...[servers.rootless, servers.alone, servers.decoy].map(async (server, i) =>
+        expect(await cause(server)).toEqual({
+          cause: "untrusted",
+          certificate: {
+            missing: ["Example Cloud Root CA", "Example Cloud Issuing CA", "Example Cloud Root CA"][
+              i
+            ],
+          },
+        }),
+      ),
+      // Trust would not help, so nothing is offered.
+      ...(
+        [
+          ["expired", servers.expired],
+          ["expired", servers.orphan],
+          ["notYetValid", servers.early],
+          ["weakSignature", servers.sha1],
+          ["weakKey", servers.small],
+          ["verification", servers.wrong],
+          ["verification", servers.strayed],
+          ["untrusted", servers.client],
+        ] as const
+      ).map(async ([name, server]) => expect(await cause(server)).toEqual(plain(name))),
+      // With the authority known, the handshake itself says why, and nothing is read.
+      ...(
+        [
+          ["expired", servers.expired],
+          ["notYetValid", servers.early],
+          ["weakSignature", servers.sha1],
+          ["weakKey", servers.small],
+          ["verification", servers.wrong],
+          ["verification", servers.strayed],
+        ] as const
+      ).map(async ([name, server]) => {
+        for (const structure of [null, "certificate"]) {
+          const { reply, connections } = await present(server, { structure, ca: root });
+          expect(reply).toEqual(structure ? plain(name) : name);
+          expect(connections).toHaveLength(1);
+        }
+      }),
+      (async () => {
+        // Another server answers the reading, and the connection already trusts that one.
+        const { reply } = await present(servers.decoy, { ca: chains.copy, next: servers.named });
+        expect(reply).toEqual(plain("untrusted"));
+      })(),
+      // libpq reports this one as a padding error, which used to read as an unknown failure.
+      expect(present(servers.named, { structure: "opening" })).resolves.toMatchObject({
+        reply: "untrusted",
+      }),
+    ]);
+  },
+  30000,
+);
+
+it.runIf(native)(
+  "accepts a proof only from a server that recognizes the password on its own certificate",
+  async () => {
+    const { root, other, servers } = await makeChains("db.example.com");
+    const secret = randomUUID();
+    async function prove(auth: Auth, { ca = root, password = secret, known = secret } = {}) {
+      const server = await startFake({ tls: () => servers.good, auth: () => auth, secret: known });
+      try {
+        const reply = await ask(server.port, "proof", { ca, password });
+        const [seen, ...more] = server.connections;
+        expect(more).toEqual([]);
+        // Never the password, whatever the server asks for.
+        expect(seen!.password).toBeUndefined();
+        return { reply, proof: seen!.proof, login: !!seen!.startup };
+      } finally {
+        await server.close();
+      }
+    }
+    const refused = { cause: "unproven", certificate: null };
+    const bound = "SCRAM-SHA-256-PLUS";
+    expect(await prove("scram")).toEqual({ reply: true, proof: bound, login: true });
+    const [clear, md5, none, unbound, blind, typo, stranger] = await Promise.all([
+      prove("clear"),
+      prove("md5"),
+      prove("none"),
+      prove("unbound"),
+      prove("blind"),
+      prove("scram", { password: randomUUID() }),
+      prove("scram", { ca: other }),
+    ]);
+    for (const attempt of [clear, md5, none, unbound])
+      expect(attempt).toEqual({ reply: refused, proof: undefined, login: true });
+    // An impostor and a mistyped password end the same way: neither side of that can be believed.
+    for (const attempt of [blind, typo])
+      expect(attempt).toEqual({ reply: refused, proof: bound, login: true });
+    expect(stranger).toEqual({ reply: refused, proof: undefined, login: false });
+  },
+  30000,
+);
+
+it.runIf(native)(
+  "asks the child for no more than the form needs, and keeps nothing it left on disk",
+  async () => {
+    const { root, servers } = await makeChains("127.0.0.1", "IP");
+    const secret = randomUUID();
+    const temporary = await mkdtemp(join(tmpdir(), "native-host-"));
+    let auth: Auth = "scram";
+    const server = await startFake({ tls: () => servers.good, auth: () => auth, secret });
+    const host = (ca?: string) =>
+      nativeHost(
+        {
+          host: "127.0.0.1",
+          port: server.port,
+          user: "analyst",
+          database: "books",
+          password: secret,
+          tls: { mode: "verify-full", ca },
+          connectTimeoutMs: 5000,
+        } as ExecutorConfig,
+        undefined,
+        false,
+        temporary,
+      );
+    const count = () => server.connections.length;
+    const open = host();
+    const trusting = host(root);
+    try {
+      // An agent's opening and a file the person chose connect once and read nothing.
+      expect(await open.probe()).toBe(false);
+      expect(count()).toBe(1);
+      expect(await open.form("chosen")).toEqual({ cause: "untrusted", certificate: null });
+      expect(count()).toBe(2);
+      expect(await open.form("read")).toMatchObject({
+        cause: "untrusted",
+        certificate: { offered: { pem: root } },
+      });
+      expect(count()).toBe(5);
+      expect(server.connections.every((seen) => !seen.startup)).toBe(true);
+      // The proof demands the binding. An ordinary login under the same signer does without it.
+      expect(await trusting.probe()).toBe(true);
+      expect(await trusting.form("proof")).toBe(true);
+      auth = "unbound";
+      expect(await trusting.probe()).toBe(true);
+      expect(await trusting.form("proof")).toEqual({ cause: "unproven", certificate: null });
+      expect(server.connections.at(-1)!.proof).toBeUndefined();
+      expect(await readdir(temporary)).toEqual([]);
+    } finally {
+      await open.close();
+      await trusting.close();
+      await server.close();
+      await rm(temporary, { recursive: true, force: true });
+    }
+  },
+  30000,
 );

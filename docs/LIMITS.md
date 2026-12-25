@@ -12,6 +12,14 @@ These are cases few people meet, and Gatekeeper does not handle them yet. If you
 | The server listens only on a Unix socket | The app cannot connect. |
 | The server requires Kerberos or a client certificate | The app cannot connect. |
 | The server's certificate comes from a CA you added to macOS Keychain | The app does not look there. Choose the CA file in the connection form. |
+| Your provider signs with its own CA, and a pooler without channel binding stands in front of the database, such as PgBouncer or Supabase's shared pooler | **Check and trust** cannot confirm the server. Choose the CA file. |
+| Your provider signs with its own CA, and PostgreSQL still stores your password as MD5 | **Check and trust** cannot confirm the server. Choose the CA file, or set the password again with SCRAM. |
+| You mistype the database name before **Check and trust** | The app only says that it couldn't verify the server. Check that name too. |
+| Google Cloud SQL with its default CA and no Private Service Connect | [Its certificate holds no host name](https://docs.cloud.google.com/sql/docs/postgres/authorize-ssl). The connection fails, even with the CA file. |
+| The CA signs with Ed25519 | The app cannot log in with a SCRAM password. |
+| You reach a server by IP address, its certificate gives that address only as its common name, and it does not send its CA certificate | The app reports a wrong name. Choosing the CA file still works. |
+| You trust a signer, then change the **Before connecting** commands so that they lead to another server with the same address and name | The signer stays, like a CA file. The other server must hold a certificate from that signer for the same name. |
+| You go back to an older version, use it, then update again | A signer you trusted shows as a chosen file. |
 | Your login shell is neither zsh nor bash | A connection with **Before connecting** commands does not open. |
 | The database stops answering while nobody looks at Gatekeeper | For the first few seconds after you come back, the countdown beside the connection is too long. |
 

@@ -65,7 +65,7 @@ export function preferences(
   profile: Profile,
   changed: () => void,
   configure: (tab: "models" | "tables", back: () => void) => void,
-  edit: () => void,
+  edit: (retest?: boolean) => void,
   refresh: () => void,
 ) {
   const gear = panel.querySelector<HTMLButtonElement>(".gear:not([data-control])")!;

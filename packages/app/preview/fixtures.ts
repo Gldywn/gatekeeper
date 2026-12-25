@@ -9,6 +9,7 @@ import type { Candidate, Profile } from "../src/profile";
 import type { Result } from "../src/result-row";
 import type { Review } from "../src/review";
 import { clients } from "../src/setup";
+import type { Signer } from "../src/trust";
 
 // The homepage runs story=invoices, so changes to its fixtures affect the public demo.
 // Use invented sessions, tables and addresses on example.com.
@@ -64,6 +65,13 @@ export const scenario = {
   cause: params.get("cause"),
   invalid: params.get("invalid"),
   tlsOff: params.has("tlsOff"),
+  // What a refused server shows to a test in the form: offer, blank (no password typed), long, self, missing, unproven or
+  // change. With profiles, the test runs on the first saved connection.
+  trust: params.get("trust"),
+  // The first saved connection already trusts an authority.
+  trusted: params.has("trusted"),
+  // With health=failed, whether the commands before it wrote anything.
+  output: params.has("output"),
   remote: params.has("remote"),
   commands: Math.max(0, Math.min(20, num("commands", 0))),
   changes: params.get("changes"),
@@ -197,6 +205,29 @@ const CONNECTIONS = [
   { name: "Warehouse", database: "warehouse", color: "Mint" },
 ] as const;
 
+const signer = (name: string, digest: string, selfSigned = false): Signer => ({
+  name,
+  organization: "Example Cloud",
+  from: Date.UTC(2025, 0, 1) / 1000,
+  until: Date.UTC(2034, 11, 31) / 1000,
+  digest,
+  selfSigned,
+});
+const first =
+  "2E 4B F7 91 A0 85 61 A3 32 9C B4 59 7D 20 57 EB B1 A5 C7 08 F3 0F C0 66 B6 3D 8A E0 4D 91 4A D0";
+export const signers = {
+  root: signer("Example Cloud Root CA", first),
+  next: signer(
+    "Example Cloud Root CA 2",
+    "B3 89 6A F7 A9 9F 02 71 3D 87 4A 5C 16 31 EC 7B 02 45 AA 0D 6E 5C B0 E3 65 67 62 F1 36 42 D2 15",
+  ),
+  long: signer(
+    "Example Cloud Database Services Europe Central Root Certificate Authority 2026",
+    first,
+  ),
+  self: signer("", first, true),
+};
+
 export function profiles(): Profile[] {
   return CONNECTIONS.slice(0, scenario.profiles).map((c, i) => ({
     name: (scenario.longNames && !i) || (scenario.peers && i === 1) ? "Billing Operations" : c.name,
@@ -216,7 +247,9 @@ export function profiles(): Profile[] {
     editId: `edit-${i + 1}-0`,
     readOnly: scenario.lock === "profile",
     hasPassword: true,
-    caName: null,
+    ...(!i && scenario.trusted
+      ? { caName: signers.root.name, trusted: signers.root }
+      : { caName: null }),
   }));
 }
 

@@ -27,6 +27,12 @@ New connections start with a five-minute limit for reads and changes. Set **Auto
 
 To delegate eligible reads, select a model under **Settings > Decision model**, then turn on **Auto mode** for the connection. The selected model checks reads across connections even when Auto mode is off. Review [what the model sees](APP-READS.md#auto-mode) before choosing one.
 
+#### If the server certificate isn't trusted
+
+Some providers sign their servers with their own certificate authority (CA). Amazon RDS does. **Test connection** then offers **Check and trust**. **Certificate details** shows the CA the server presented. The server must prove that it recognizes your password. Gatekeeper then trusts that signer for this connection only. Choose **Save** to keep it.
+
+The CA file from your provider is the safest choice. Pick it under **CA certificate** at any time. You need it when the server doesn't send its CA certificate, and with [some poolers and older passwords](LIMITS.md#connecting). See [what the check proves](../SECURITY.md#desktop-app).
+
 #### If the agent cannot connect
 
 Restart its session first. If the tools are still missing, reopen **Connect an agent** and use the newest prompt. The agent must connect within 15 minutes. Use **Settings > Agents** to check which connections the agent can use.

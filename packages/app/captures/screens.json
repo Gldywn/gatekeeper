@@ -621,6 +621,95 @@
     "see .test[data-control=test]:enabled"
   ],
   "add-commands": ["profiles=0&view=test&commands=1", "see .test[data-control=test]:enabled"],
+  "trust-offer": ["profiles=0&view=test&trust=offer", "see .trust.offer", "active .more-facts"],
+  "trust-blank": [
+    "profiles=0&view=test&trust=blank",
+    "see .trust.offer",
+    "see .allow:not([data-offer])"
+  ],
+  "trust-details": [
+    "profiles=0&view=test&trust=offer",
+    "see .trust.offer",
+    "click .more-facts",
+    "see .facts .digest"
+  ],
+  "trust-long": [
+    "profiles=0&view=test&trust=long",
+    "see .trust.offer",
+    "click .more-facts",
+    "see .facts .digest"
+  ],
+  "trust-proven": [
+    "profiles=0&view=test&trust=offer",
+    "click .allow",
+    "see .proved",
+    "see .testresult",
+    "active .profile footer .btn"
+  ],
+  "trust-unproven": [
+    "profiles=0&view=test&trust=unproven",
+    "click .allow",
+    "see .issue",
+    "active .choose"
+  ],
+  "trust-missing": ["profiles=0&view=test&trust=missing", "see .issue", "active .choose"],
+  "trust-self": ["profiles=0&view=test&trust=self", "see .trust.offer", "active .more-facts"],
+  "trust-self-proven": ["profiles=0&view=test&trust=self", "click .allow", "see .proved"],
+  "trust-expired": ["profiles=0&view=test&remote&cause=expired", "see .issue", "active .choose"],
+  "trust-early": ["profiles=0&view=test&remote&cause=notYetValid", "see .issue"],
+  "trust-weak-signature": ["profiles=0&view=test&remote&cause=weakSignature", "see .issue"],
+  "trust-weak-key": ["profiles=0&view=test&remote&cause=weakKey", "see .issue"],
+  "trust-untrusted": ["profiles=0&view=test&remote&cause=untrusted", "see .issue"],
+  "trust-wrong-name": [
+    "profiles=0&view=test&remote&cause=verification",
+    "see #field-error",
+    "active [name=serverName]"
+  ],
+  "trust-file": ["profiles=0&view=test&trust=file", "see .ca code"],
+  "trust-saved": ["view=test&trust=offer", "see .trust.offer", "active .more-facts"],
+  "trust-saved-password": [
+    "view=test&trust=offer",
+    "click .allow",
+    "see .profile [name=password]",
+    "see .allow[data-offer]",
+    "active .profile [name=password]"
+  ],
+  "trust-edit": ["trusted", "click .cell .plain", "see .trust-summary"],
+  "trust-forget": [
+    "trusted",
+    "click .cell .plain",
+    "click .forget-trust",
+    "see .trust .impact",
+    "active .profile [name=password]"
+  ],
+  "trust-change": ["trusted&view=test&trust=change", "see .trust.changing", "active .choose"],
+  "trust-change-details": [
+    "trusted&view=test&trust=change",
+    "see .trust.changing",
+    "click .more-facts",
+    "see .facts h4"
+  ],
+  "trust-import": [
+    "view=import&imports=mixed&trust=offer",
+    "click .imports .bunch [data-row='3']",
+    "see .ca-again",
+    "active .choose"
+  ],
+  "trust-import-offer": [
+    "view=import&imports=mixed&trust=offer",
+    "click .imports .bunch [data-row='3']",
+    "click .profile .test",
+    "see .trust.offer"
+  ],
+  "trust-status": ["trusted&view=status", "see #details .personal"],
+  "opening-refused": ["health=failed&cause=untrusted", "see .opening .edit"],
+  "opening-refused-output": ["health=failed&cause=untrusted&output", "see .opening .show"],
+  "opening-edit": [
+    "health=failed&cause=untrusted&trusted&trust=change",
+    "click .opening .edit",
+    "see .trust-summary",
+    "active .profile footer .test"
+  ],
   "test-tls": ["profiles=0&view=test&cause=noTls", "see .failure .retry"],
   "test-ok": ["profiles=0&view=test", "see .testresult"],
   "field-host-command": [

@@ -404,3 +404,36 @@ fn conflict_unsupported_shell_and_cancel_never_reach_the_driver() {
     drop(attempt);
     assert!(TcpStream::connect(addr).is_err());
 }
+
+#[test]
+fn only_a_form_test_carries_a_check_and_hands_over_what_the_server_showed() {
+    use crate::connection::Presented;
+    use crate::trust::{Check, Refusal};
+    let missing = || Box::new(Presented::Missing("Example Cloud Root CA".into()));
+    for check in [
+        None,
+        Some(Check::Chosen),
+        Some(Check::Read),
+        Some(Check::Proof),
+    ] {
+        let (root, conn) = fixture();
+        let server = TcpListener::bind(("127.0.0.1", conn.fields.port)).unwrap();
+        let list = setup(&[("true", false)]);
+        let attempt = Attempt::ask(root.clone(), list, conn, check, move |_, asked| {
+            assert_eq!(asked, check);
+            Err(Refusal {
+                cause: Cause::Untrusted,
+                certificate: Some(missing()),
+            })
+        });
+        wait(|| attempt.finished());
+        assert_eq!(
+            attempt.state.lock().unwrap().stage,
+            Stage::Failed(Failure::Probe(Cause::Untrusted, true))
+        );
+        assert_eq!(*attempt.certificate.lock().unwrap(), Some(missing()));
+        drop(server);
+        drop(attempt);
+        fs::remove_dir_all(root).unwrap();
+    }
+}

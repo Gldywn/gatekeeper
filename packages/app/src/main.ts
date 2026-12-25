@@ -14,6 +14,7 @@ import "./modes.css";
 import "./feedback.css";
 import "./audit-export.css";
 import "./imports.css";
+import "./trust.css";
 import "./sheet.css";
 import "./motion.css";
 import { registerEngines } from "../../sql/src/engine";
@@ -98,14 +99,14 @@ function mount(version: string, profiles: Profile[]) {
         profile,
         () => active?.preferences(),
         showSettings,
-        () => edit(profile),
+        (retest) => edit(profile, retest),
         () => void refresh(),
       );
     void refresh();
   }
   function renderPresence() {
     const p = profiles.find((p) => p.profileId === selected);
-    presence(main, roster, numbers, p, () => edit(p));
+    presence(main, roster, numbers, p, (retest) => edit(p, retest));
   }
   const refresh = latest(async () => {
     if (!main.querySelector(".gk")) return;
@@ -330,8 +331,9 @@ function mount(version: string, profiles: Profile[]) {
     else if (tab === "tables" && current) showPermissions(true);
     else service(host, version, agents, back, decision, permissions, tab === "restart");
   }
-  function edit(profile?: Profile) {
-    editProfile(page(), profile, (saved) => finishEdit(saved, !!profile), profiles);
+  function edit(profile?: Profile, retest = false) {
+    const close = (saved?: Directory) => finishEdit(saved, !!profile);
+    editProfile(page(), profile, close, profiles, undefined, undefined, undefined, retest);
   }
   function finishEdit(saved?: Directory, editing = false) {
     if (!saved) return closePage();

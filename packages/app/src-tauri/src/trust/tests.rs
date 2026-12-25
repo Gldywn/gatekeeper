@@ -1,0 +1,369 @@
+use super::*;
+use crate::profiles::{Profiles, Response};
+use std::os::unix::fs::DirBuilderExt;
+
+const PEM: &str = "the certificate the server presented";
+
+fn store() -> (Profiles, std::path::PathBuf, Uuid) {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let id = Uuid::new_v4();
+    (Profiles::open(&dir, id).unwrap(), dir, id)
+}
+
+fn draft(action: &str) -> Value {
+    json!({"action":action,"fields":{"name":"Books","host":"db.example.org","port":5432,
+        "database":"books","user":"analyst","tls":"verify-full"},
+        "password":Uuid::new_v4(),"readOnly":false,"confirmed":false})
+}
+
+fn signer(name: &str) -> Signer {
+    Signer {
+        name: name.into(),
+        organization: Some("Example Cloud".into()),
+        from: 0,
+        until: 1,
+        digest: "2E 4B".into(),
+        self_signed: false,
+    }
+}
+
+fn trial(store: &mut Profiles, body: &Value) -> Result<Trial, ()> {
+    match store.prepare(body, |_| false)? {
+        Response::Probe(trial) => Ok(*trial),
+        Response::Done(value) => panic!("{value}"),
+    }
+}
+
+fn presented() -> Refusal {
+    Refusal {
+        cause: Cause::Untrusted,
+        certificate: Some(Box::new(Presented::Offered {
+            signer: signer("Example Cloud Root CA"),
+            pem: PEM.into(),
+        })),
+    }
+}
+
+/// A test the server's certificate refused, up to the button the person sees.
+fn offered(store: &mut Profiles, body: &Value) -> Value {
+    let test = trial(store, body).unwrap();
+    let reply = store.settle(test, Err(presented()));
+    assert_eq!(reply["cause"], "untrusted");
+    assert!(!reply.to_string().contains(PEM));
+    let mut click = body.clone();
+    click["action"] = json!("trust");
+    click["offer"] = reply["certificate"]["offer"].clone();
+    assert!(click["offer"].is_string());
+    click
+}
+
+fn proven(store: &mut Profiles, click: &Value) -> Value {
+    let proof = trial(store, click).unwrap();
+    assert_eq!(proof.check, Check::Proof);
+    assert_eq!(proof.connection.ca.as_ref().unwrap().pem, PEM);
+    let reply = store.settle(proof, Ok(()));
+    assert_eq!(reply["connected"], true);
+    assert_eq!(reply["trusted"]["signer"]["name"], "Example Cloud Root CA");
+    assert!(!reply.to_string().contains(PEM));
+    reply["trusted"]["id"].clone()
+}
+
+fn done(store: &mut Profiles, body: &Value) -> Result<Value, ()> {
+    match store.prepare(body, |_| false)? {
+        Response::Done(value) => Ok(value),
+        Response::Probe(_) => panic!("unexpected test"),
+    }
+}
+
+#[test]
+fn a_proven_authority_reaches_the_profile_only_through_save() {
+    let (mut store, dir, id) = store();
+    let test = draft("test");
+    let click = offered(&mut store, &test);
+    let kept = proven(&mut store, &click);
+    assert!(!Profiles::open(&dir, id).unwrap().has_connections());
+
+    let mut save = test.clone();
+    save["trusted"] = kept.clone();
+    // Test connection with the new authority uses it like any other.
+    let again = trial(&mut store, &save).unwrap();
+    assert_eq!(again.check, Check::Read);
+    assert_eq!(again.connection.ca.as_ref().unwrap().pem, PEM);
+    assert_eq!(store.settle(again, Ok(())), json!({"connected":true}));
+
+    save["action"] = json!("save");
+    let saved = done(&mut store, &save).unwrap();
+    let row = &saved["profiles"][0];
+    assert_eq!(row["trusted"]["name"], "Example Cloud Root CA");
+    assert!(!saved.to_string().contains(PEM));
+    let mut reopened = Profiles::open(&dir, id).unwrap();
+    let rows = done(&mut reopened, &json!({"action":"profiles"})).unwrap();
+    assert_eq!(rows[0]["trusted"], row["trusted"]);
+    // Save forgets what the form held.
+    save["fields"]["name"] = json!("Invoices");
+    assert!(done(&mut store, &save).is_err());
+}
+
+#[test]
+fn a_click_counts_once_and_for_the_tested_draft_alone() {
+    let (mut store, ..) = store();
+    let test = draft("test");
+    let click = offered(&mut store, &test);
+    trial(&mut store, &click).unwrap();
+    assert!(trial(&mut store, &click).is_err());
+
+    let changes: [(&str, Value); 11] = [
+        ("/fields/host", json!("db.example.net")),
+        ("/fields/port", json!(5433)),
+        ("/fields/serverName", json!("other.example.org")),
+        ("/fields/user", json!("owner")),
+        ("/fields/database", json!("ledger")),
+        ("/fields/tls", json!("disable")),
+        ("/password", json!(Uuid::new_v4())),
+        ("/password", Value::Null),
+        ("/offer", json!(Uuid::new_v4())),
+        ("/ca", json!({"name":"example.pem","pem":"file"})),
+        ("/trusted", json!(Uuid::new_v4())),
+    ];
+    for (path, value) in changes {
+        let click = offered(&mut store, &test);
+        let mut changed = click.clone();
+        let (parent, key) = path.rsplit_once('/').unwrap();
+        changed.pointer_mut(parent).unwrap()[key] = value;
+        assert!(trial(&mut store, &changed).is_err(), "{path}");
+    }
+    // The connection's own name says nothing about the server.
+    let mut renamed = offered(&mut store, &test);
+    renamed["fields"]["name"] = json!("Invoices");
+    trial(&mut store, &renamed).unwrap();
+}
+
+#[test]
+fn only_the_trust_command_carries_an_offer() {
+    let (mut store, ..) = store();
+    let mut click = offered(&mut store, &draft("test"));
+    for action in ["test", "save"] {
+        click["action"] = json!(action);
+        assert!(store.prepare(&click, |_| false).is_err());
+    }
+    click["action"] = json!("trust");
+    click["offer"] = Value::Null;
+    assert!(store.prepare(&click, |_| false).is_err());
+}
+
+#[test]
+fn changed_commands_need_another_test() {
+    let (mut store, ..) = store();
+    let setup = |line: &str| {
+        Some(Setup {
+            steps: vec![crate::profiles::Step {
+                line: line.into(),
+                keep: false,
+            }],
+        })
+    };
+    let run = |store: &mut Profiles, body: &Value, line: &str| {
+        let reply = store.prepare_editor(body, setup(line), |_| false)?;
+        match reply {
+            Response::Probe(trial) => Ok(*trial),
+            Response::Done(_) => Err(()),
+        }
+    };
+    for (line, ok) in [("access", true), ("other", false)] {
+        let mut body = draft("test");
+        let test = run(&mut store, &body, "access").unwrap();
+        let reply = store.settle(test, Err(presented()));
+        body["action"] = json!("trust");
+        body["offer"] = reply["certificate"]["offer"].clone();
+        assert_eq!(run(&mut store, &body, line).is_ok(), ok);
+    }
+}
+
+#[test]
+fn a_late_answer_offers_and_keeps_nothing() {
+    let (mut store, ..) = store();
+    let body = draft("test");
+    let first = trial(&mut store, &body).unwrap();
+    let second = trial(&mut store, &body).unwrap();
+    assert!(
+        store
+            .settle(first, Err(presented()))
+            .get("certificate")
+            .is_none()
+    );
+    assert!(
+        store
+            .settle(second, Err(presented()))
+            .get("certificate")
+            .is_some()
+    );
+
+    let click = offered(&mut store, &body);
+    let proof = trial(&mut store, &click).unwrap();
+    // The form closed while the server was answering.
+    store.forget_trials();
+    assert_eq!(
+        store.settle(proof, Ok(())),
+        json!({"connected":false,"cause":"unproven","local":false})
+    );
+}
+
+#[test]
+fn a_failed_proof_and_an_abandoned_one_keep_the_previous_choice() {
+    let (mut store, ..) = store();
+    let mut body = draft("save");
+    body["ca"] = json!({"name":"example.pem","pem":"file"});
+    let saved = done(&mut store, &body).unwrap();
+    let row = &saved["profiles"][0];
+    assert_eq!(
+        (&row["caName"], &row["trusted"]),
+        (&json!("example.pem"), &Value::Null)
+    );
+
+    // A file the person chose is stronger than a proof, so nothing is read in its place.
+    let mut test = draft("test");
+    test["editId"] = row["editId"].clone();
+    assert_eq!(trial(&mut store, &test).unwrap().check, Check::Chosen);
+
+    test["forgetCa"] = json!(true);
+    let click = offered(&mut store, &test);
+    let proof = trial(&mut store, &click).unwrap();
+    let reply = store.settle(proof, Err(Cause::Unproven.into()));
+    assert_eq!(
+        reply,
+        json!({"connected":false,"cause":"unproven","local":false})
+    );
+    let rows = done(&mut store, &json!({"action":"profiles"})).unwrap();
+    assert_eq!(rows[0]["caName"], "example.pem");
+    assert_eq!(rows[0]["destinationRevision"], row["destinationRevision"]);
+}
+
+#[test]
+fn a_saved_password_never_takes_part_in_a_proof() {
+    let (mut store, ..) = store();
+    let saved = done(&mut store, &draft("save")).unwrap();
+    let before = saved["profiles"][0].clone();
+    let mut test = draft("test");
+    test["editId"] = before["editId"].clone();
+    test["password"] = Value::Null;
+    let click = offered(&mut store, &test);
+    assert!(trial(&mut store, &click).is_err());
+
+    let mut click = offered(&mut store, &test);
+    click["password"] = json!(Uuid::new_v4());
+    let kept = proven(&mut store, &click);
+    let mut save = click.clone();
+    save["action"] = json!("save");
+    save.as_object_mut().unwrap().remove("offer");
+    save["trusted"] = kept;
+    let mut silent = save.clone();
+    silent["password"] = Value::Null;
+    assert!(done(&mut store, &silent).is_err());
+    let after = done(&mut store, &save).unwrap();
+    let after = &after["profiles"][0];
+    // Agents lose their access, as with a file.
+    assert_ne!(before["destinationRevision"], after["destinationRevision"]);
+
+    // Another address is another server, and a trusted signer does not follow it there.
+    let mut moved = draft("test");
+    moved["editId"] = after["editId"].clone();
+    moved["fields"]["host"] = json!("db.example.net");
+    assert!(trial(&mut store, &moved).unwrap().connection.ca.is_none());
+
+    // The authority changed later: the form may read again, and Forget returns to the public roots.
+    let mut test = draft("test");
+    test["editId"] = after["editId"].clone();
+    test["password"] = Value::Null;
+    assert_eq!(trial(&mut store, &test).unwrap().check, Check::Read);
+    test["forgetCa"] = json!(true);
+    assert!(store.prepare(&test, |_| false).is_err());
+    let mut forget = draft("save");
+    forget["editId"] = after["editId"].clone();
+    forget["forgetCa"] = json!(true);
+    let last = done(&mut store, &forget).unwrap();
+    let last = &last["profiles"][0];
+    assert_eq!(
+        (&last["caName"], &last["trusted"]),
+        (&Value::Null, &Value::Null)
+    );
+    assert_ne!(after["destinationRevision"], last["destinationRevision"]);
+}
+
+#[test]
+fn an_authority_stays_with_the_server_that_proved_itself() {
+    let (mut store, ..) = store();
+    let click = offered(&mut store, &draft("test"));
+    let kept = proven(&mut store, &click);
+    let mut save = draft("save");
+    save["trusted"] = kept;
+    for (field, value) in [
+        ("host", json!("db.example.net")),
+        ("port", json!(5433)),
+        ("serverName", json!("other.example.org")),
+        ("tls", json!("disable")),
+    ] {
+        let mut other = save.clone();
+        other["fields"][field] = value;
+        assert!(done(&mut store, &other).is_err());
+    }
+    let mut both = save.clone();
+    both["forgetCa"] = json!(true);
+    assert!(done(&mut store, &both).is_err());
+    // Another login or database is still the same server.
+    save["fields"]["user"] = json!("owner");
+    done(&mut store, &save).unwrap();
+}
+
+#[test]
+fn a_short_password_is_asked_about_again_before_an_unproven_server_gets_an_answer() {
+    let (mut store, ..) = store();
+    let mut body = draft("test");
+    body["password"] = json!(&Uuid::new_v4().to_string()[..6]);
+    assert_eq!(done(&mut store, &body).unwrap(), json!({"weak":true}));
+    body["confirmed"] = json!(true);
+    let mut click = offered(&mut store, &body);
+    // Accepting it for a login under TLS says nothing about a server nobody knows.
+    click["confirmed"] = json!(false);
+    assert_eq!(done(&mut store, &click).unwrap(), json!({"weak":true}));
+    // The question does not use the offer up.
+    click["confirmed"] = json!(true);
+    trial(&mut store, &click).unwrap();
+}
+
+#[test]
+fn an_empty_password_never_counts_for_a_proof() {
+    let (mut store, ..) = store();
+    let mut body = draft("test");
+    body["password"] = json!("");
+    let click = offered(&mut store, &body);
+    assert!(trial(&mut store, &click).is_err());
+    // Typed after the offer, it belongs to it.
+    let mut click = offered(&mut store, &body);
+    click["password"] = json!(Uuid::new_v4());
+    trial(&mut store, &click).unwrap();
+}
+
+#[test]
+fn each_test_asks_the_child_for_its_own_work_only() {
+    assert_eq!(Check::Chosen.mode(), None);
+    assert_eq!(Check::Read.mode(), Some("certificate"));
+    assert_eq!(Check::Proof.mode(), Some("proof"));
+}
+
+#[test]
+fn a_missing_signer_gives_its_name_and_no_button() {
+    let (mut store, ..) = store();
+    let test = trial(&mut store, &draft("test")).unwrap();
+    let reply = store.settle(
+        test,
+        Err(Refusal {
+            cause: Cause::Untrusted,
+            certificate: Some(Box::new(Presented::Missing("Example Cloud Root CA".into()))),
+        }),
+    );
+    assert_eq!(
+        reply["certificate"],
+        json!({"missing":"Example Cloud Root CA"})
+    );
+}

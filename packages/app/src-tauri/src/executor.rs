@@ -1,4 +1,9 @@
 use crate::connection::{Cause, Connection};
+#[cfg(target_os = "macos")]
+use crate::{
+    connection::Presented,
+    trust::{Check, Refusal},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -165,6 +170,34 @@ impl Probes {
             Ok(Value::Bool(true)) => Ok(()),
             Ok(value) => Err(serde_json::from_value(value).unwrap_or(Cause::Unknown)),
             Err(()) => Err(Cause::Unknown),
+        }
+    }
+
+    /// A test the person asked for in the connection form. Nothing else may read a certificate.
+    #[cfg(target_os = "macos")]
+    pub fn check(&self, connection: Connection, check: Check) -> Result<(), Refusal> {
+        #[derive(Deserialize)]
+        struct Answer {
+            cause: Cause,
+            certificate: Option<Box<Presented>>,
+        }
+        let Some(mode) = check.mode() else {
+            return self.test(connection).map_err(Refusal::from);
+        };
+        #[cfg(feature = "proof")]
+        if !isolated_database(&connection) {
+            return self.test(connection).map_err(Refusal::from);
+        }
+        match self.probe(connection, json!(mode)) {
+            Ok(Value::Bool(true)) => Ok(()),
+            Ok(value) => Err(serde_json::from_value::<Answer>(value).map_or(
+                Cause::Unknown.into(),
+                |answer| Refusal {
+                    cause: answer.cause,
+                    certificate: answer.certificate,
+                },
+            )),
+            Err(()) => Err(Cause::Unknown.into()),
         }
     }
 
@@ -678,8 +711,8 @@ fn supervise(
         }
         value
     })();
-    let _ = fs::remove_file(dir.join("roots.pem"));
-    let _ = fs::remove_dir(dir);
+    // The child leaves the authorities it checked here. None may outlive the test.
+    let _ = fs::remove_dir_all(dir);
     result
 }
 

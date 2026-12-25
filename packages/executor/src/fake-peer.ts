@@ -1,6 +1,14 @@
 // Test support only: a loopback peer that speaks just enough of the PostgreSQL protocol to show
 // what the executor puts on the wire, and certificates made for one test run.
 import { execFile } from "node:child_process";
+import {
+  createHash,
+  createHmac,
+  pbkdf2Sync,
+  randomBytes,
+  timingSafeEqual,
+  X509Certificate,
+} from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
@@ -141,6 +149,8 @@ export interface Seen {
   tls: boolean;
   servername: string | false | null | undefined;
   startup?: Record<string, string>;
+  // The SCRAM mechanism the client chose, once it sent its proof.
+  proof?: string;
   password?: string;
   simple: string[];
   parsed: string[];
@@ -155,12 +165,22 @@ export interface Reply {
   destroy(): void;
 }
 
+// The certificates a server sends, its own first. `ciphers` lets it use a key too weak for Node.
+export type Credentials = { key: string; cert: string; ciphers?: string };
+
+// "clear" asks for the password itself. "scram" also offers channel binding, "unbound" does not.
+// "blind" accepts any proof and answers with a signature it cannot know.
+export type Auth = "clear" | "md5" | "none" | "scram" | "unbound" | "blind";
+
 export interface FakeOptions {
   serverVersion?: string;
   // Answers an SSLRequest with S and this certificate, without it with N; "close" closes the
   // connection unanswered and "stall" never answers.
-  tls?: (index: number) => { key: string; cert: string } | "close" | "stall" | undefined;
+  tls?: (index: number) => Credentials | "close" | "stall" | undefined;
   backendKey?: { processID: number; secretKey: number };
+  auth?: (index: number) => Auth;
+  // What a SCRAM server knows.
+  secret?: string;
   // Answering false ends the connection there, after anything sent through `reply`.
   beforeAuth?: (seen: Seen, reply: Reply) => unknown;
   onStatement?: (sql: string, reply: Reply, seen: Seen) => Promise<void> | void;
@@ -184,7 +204,7 @@ const defaultSimple = (sql: string, reply: Reply) =>
     backend.ready(sql.startsWith("ROLLBACK") ? "I" : "T"),
   );
 
-async function upgrade(raw: net.Socket, credentials: { key: string; cert: string }) {
+async function upgrade(raw: net.Socket, credentials: Credentials) {
   const server = tls.createServer(credentials);
   const secured = once(server, "secureConnection") as Promise<[tls.TLSSocket]>;
   const refused = once(server, "tlsClientError").then(() => null);
@@ -192,6 +212,56 @@ async function upgrade(raw: net.Socket, credentials: { key: string; cert: string
   const result = await Promise.race([secured.then(([socket]) => socket), refused]);
   server.close();
   return result;
+}
+
+const hmac = (key: Buffer, text: string) => createHmac("sha256", key).update(text).digest();
+
+// RFC 5802 and RFC 7677, the server's side of one login.
+async function scram(
+  reader: Reader,
+  reply: Reply,
+  seen: Seen,
+  auth: Auth,
+  secret: string,
+  cert?: string,
+) {
+  const mechanisms =
+    auth === "unbound" ? ["SCRAM-SHA-256"] : ["SCRAM-SHA-256-PLUS", "SCRAM-SHA-256"];
+  reply.send(message("R", int32(10), ...mechanisms.map(cstring), Buffer.from([0])));
+  const initial = await reader.typed();
+  if (!initial) return false;
+  const text = initial.body.toString("latin1");
+  const mechanism = text.split("\u0000")[0]!;
+  const opening = text.slice(mechanism.length + 5);
+  const bare = opening.slice(opening.indexOf("n="));
+  const salt = randomBytes(16);
+  const nonce = bare.slice(bare.indexOf("r=") + 2) + randomBytes(9).toString("base64");
+  const challenge = `r=${nonce},s=${salt.toString("base64")},i=4096`;
+  reply.send(message("R", int32(11), Buffer.from(challenge)));
+  const answer = await reader.typed();
+  if (!answer) return false;
+  seen.proof = mechanism;
+  const final = answer.body.toString("latin1");
+  const [unsigned, proof] = final.split(",p=") as [string, string];
+  const salted = pbkdf2Sync(secret, salt, 4096, 32, "sha256");
+  const signed = `${bare},${challenge},${unsigned}`;
+  const clientKey = hmac(salted, "Client Key");
+  const signature = hmac(createHash("sha256").update(clientKey).digest(), signed);
+  const expected = Buffer.from(clientKey.map((byte, i) => byte ^ signature[i]!));
+  const header = opening.slice(0, opening.length - bare.length);
+  const bound = mechanism.endsWith("-PLUS")
+    ? createHash("sha256").update(new X509Certificate(cert!).raw).digest()
+    : Buffer.alloc(0);
+  const binding = `c=${Buffer.concat([Buffer.from(header), bound]).toString("base64")}`;
+  const honest =
+    timingSafeEqual(Buffer.from(proof, "base64"), expected) && unsigned.startsWith(`${binding},`);
+  if (auth !== "blind" && !honest) {
+    reply.send(backend.error("28P01", "refused", "FATAL"));
+    return false;
+  }
+  const verifier = hmac(auth === "blind" ? randomBytes(32) : hmac(salted, "Server Key"), signed);
+  reply.send(message("R", int32(12), Buffer.from(`v=${verifier.toString("base64")}`)));
+  return true;
 }
 
 export async function startFake(options: FakeOptions = {}): Promise<Fake> {
@@ -203,6 +273,7 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
     const [first] = (await once(raw, "data")) as [Buffer];
     let socket: Duplex = raw;
     let reader: Reader;
+    let certificate: string | undefined;
     if (first.length === 8 && first.readInt32BE(4) === SSL_REQUEST) {
       seen.sslRequested = true;
       const credentials = options.tls?.(seen.index);
@@ -217,6 +288,7 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
         if (!secure) return raw.destroy();
         secure.on("error", () => {});
         seen.tls = true;
+        certificate = credentials.cert;
         seen.servername = secure.servername;
         socket = secure;
         reader = new Reader(secure);
@@ -241,10 +313,19 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
       destroy: () => socket.destroy(),
     };
     if ((await options.beforeAuth?.(seen, reply)) === false) return socket.end();
-    reply.send(message("R", int32(3)));
-    const password = await reader.typed();
-    if (!password) return;
-    seen.password = password.body.toString("utf8", 0, password.body.length - 1);
+    const auth = options.auth?.(seen.index) ?? "clear";
+    if (auth === "clear" || auth === "md5") {
+      reply.send(
+        auth === "clear" ? message("R", int32(3)) : message("R", int32(5), randomBytes(4)),
+      );
+      const password = await reader.typed();
+      if (!password) return;
+      seen.password = password.body.toString("utf8", 0, password.body.length - 1);
+    } else if (
+      auth !== "none" &&
+      !(await scram(reader, reply, seen, auth, options.secret ?? "", certificate))
+    )
+      return socket.end();
     reply.send(
       message("R", int32(0)),
       backend.parameterStatus("client_encoding", "UTF8"),
@@ -408,6 +489,101 @@ export async function makeCertificates(): Promise<Certificates> {
       otherCa: await read("other.pem"),
       forIp: { key, cert: await read("ip.pem") },
       forName: { key, cert: await read("name.pem") },
+    };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+// Servers signed by a private authority, each with its own flaw. Needs OpenSSL 3.4 or later.
+export async function makeChains(host: string, kind: "DNS" | "IP" = "DNS") {
+  const dir = await mkdtemp(join(tmpdir(), "executor-chain-"));
+  const openssl = (...args: string[]) => run("openssl", args, { cwd: dir });
+  const read = (file: string) => readFile(join(dir, file), "utf8");
+  const write = (file: string, text: string) => writeFile(join(dir, file), text);
+  // The names of a certificate are free text, so they go through a file and not an argument.
+  async function certificate(
+    name: string,
+    subject: Record<string, string>,
+    extensions: string,
+    {
+      signer = "",
+      bits = 2048,
+      digest = "sha256",
+      from = "20250101000000Z",
+      until = "20341231000000Z",
+    } = {},
+  ) {
+    const lines = Object.entries(subject).map(([key, value]) => `${key} = ${value}`);
+    const dn = `[req]\ndistinguished_name = dn\nprompt = no\nutf8 = yes\nstring_mask = utf8only\n`;
+    await write(`${name}.cnf`, `${dn}[dn]\n${lines.join("\n")}\n[ext]\n${extensions}`);
+    await openssl(
+      ...["req", "-x509", "-newkey", `rsa:${bits}`, "-nodes", "-keyout", `${name}.key`],
+      ...["-out", `${name}.pem`, "-config", `${name}.cnf`, "-extensions", "ext"],
+      ...["-not_before", from, "-not_after", until, `-${digest}`],
+      ...(signer ? ["-CA", `${signer}.pem`, "-CAkey", `${signer}.key`] : []),
+    );
+  }
+  const ca = "basicConstraints = critical,CA:TRUE\nsubjectKeyIdentifier = hash\n";
+  const leaf = (name = host, usage = "serverAuth") =>
+    `basicConstraints = CA:FALSE\nextendedKeyUsage = ${usage}\nsubjectAltName = ${kind}:${name}\n`;
+  const own = { CN: host };
+  try {
+    await Promise.all([
+      certificate("root", { O: "Example Cloud", CN: "Example Cloud Root CA" }, ca),
+      certificate("other", { O: "Example Other", CN: "Example Other Root CA" }, ca),
+      // The exact name of an authority the app ships.
+      certificate("copy", { C: "US", O: "Amazon", CN: "Amazon Root CA 1" }, ca),
+      certificate("odd", { CN: "Cloud\u0007 \u202eAC\u200b" }, ca),
+      certificate("self", own, leaf()),
+      certificate("old", { CN: "Example Old Root CA" }, ca, { until: "20250601000000Z" }),
+    ]);
+    await certificate("middle", { CN: "Example Cloud Issuing CA" }, ca, { signer: "root" });
+    await Promise.all([
+      certificate("good", own, leaf(), { signer: "root" }),
+      certificate("deep", own, leaf(), { signer: "middle" }),
+      certificate("expired", own, leaf(), { signer: "root", until: "20250601000000Z" }),
+      certificate("early", own, leaf(), { signer: "root", from: "20330101000000Z" }),
+      certificate("sha1", own, leaf(), { signer: "root", digest: "sha1" }),
+      certificate("small", own, leaf(), { signer: "root", bits: 1024 }),
+      certificate("wrong", own, leaf(kind === "IP" ? "127.0.0.2" : "other.example.com"), {
+        signer: "root",
+      }),
+      certificate("client", own, leaf(host, "clientAuth"), { signer: "root" }),
+      // Without a key identifier, OpenSSL picks the shipped root of that name and fails on it.
+      certificate("named", own, `${leaf()}authorityKeyIdentifier = none\n`, { signer: "copy" }),
+      certificate("strange", own, leaf(), { signer: "odd" }),
+      certificate("orphan", own, leaf(), { signer: "old" }),
+    ]);
+    const serve = async (name: string, ...sent: string[]): Promise<Credentials> => ({
+      key: await read(`${name}.key`),
+      cert: (await Promise.all([name, ...sent].map((file) => read(`${file}.pem`)))).join(""),
+      ciphers: "DEFAULT@SECLEVEL=0",
+    });
+    return {
+      root: await read("root.pem"),
+      other: await read("other.pem"),
+      copy: await read("copy.pem"),
+      self: await read("self.pem"),
+      servers: {
+        good: await serve("good", "root"),
+        deep: await serve("deep", "middle", "root"),
+        rootless: await serve("deep", "middle"),
+        alone: await serve("deep"),
+        self: await serve("self"),
+        expired: await serve("expired", "root"),
+        early: await serve("early", "root"),
+        sha1: await serve("sha1", "root"),
+        small: await serve("small", "root"),
+        wrong: await serve("wrong", "root"),
+        strayed: await serve("wrong"),
+        client: await serve("client", "root"),
+        named: await serve("named", "copy"),
+        strange: await serve("strange", "odd"),
+        orphan: await serve("orphan", "old"),
+        crowded: await serve("good", "other", "copy", "root"),
+        decoy: await serve("good", "other"),
+      },
     };
   } finally {
     await rm(dir, { recursive: true, force: true });

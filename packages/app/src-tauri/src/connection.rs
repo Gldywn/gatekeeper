@@ -6,6 +6,11 @@ use std::net::IpAddr;
 pub enum Cause {
     NoTls,
     Untrusted,
+    Expired,
+    NotYetValid,
+    WeakKey,
+    WeakSignature,
+    Unproven,
     Verification,
     Unreachable,
     Login,
@@ -42,6 +47,30 @@ pub struct Fields {
 pub struct Certificate {
     pub name: String,
     pub pem: String,
+}
+
+/// What a certificate says of itself. Whoever made it chose everything but the digest.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Signer {
+    pub name: String,
+    pub organization: Option<String>,
+    pub from: i64,
+    pub until: i64,
+    pub digest: String,
+    pub self_signed: bool,
+}
+
+/// What a refused server showed, when that can help the person.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Presented {
+    Offered {
+        signer: Signer,
+        pem: String,
+    },
+    /// The server named its signer without sending its certificate.
+    Missing(String),
 }
 
 #[derive(Clone, Deserialize, Serialize)]

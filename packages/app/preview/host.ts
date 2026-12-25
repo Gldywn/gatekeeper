@@ -4,6 +4,7 @@ import { dayKey } from "../../ui/src/html";
 import type { Entry } from "../src/history";
 import { type Profile, savedName } from "../src/profile";
 import type { Review } from "../src/review";
+import type { Signer } from "../src/trust";
 import {
   agents,
   catalog,
@@ -17,6 +18,7 @@ import {
   reviews,
   SQL,
   scenario,
+  signers,
   TABLES,
   tableMarks,
   voidDuplicates,
@@ -33,6 +35,8 @@ let editorSession: unknown;
 const savedMarks = new Map(
   (tableMarks as Change[]).map((mark) => [key(mark, mark.property), mark]),
 );
+let offered: { id: string; signer: Signer } | undefined;
+let proven: { id: string; signer: Signer } | undefined;
 let directory: Profile[] = profiles();
 const roster = agents(directory);
 let pending = reviews(directory);
@@ -214,6 +218,16 @@ function settle(body: Body) {
   }, scenario.delay);
 }
 
+function authority(body: Body, current?: Profile) {
+  if (body.trusted && proven) {
+    const { name } = proven.signer;
+    return { caName: name || (body.fields as Profile).host, trusted: proven.signer };
+  }
+  if (body.ca) return { caName: (body.ca as { name: string }).name, trusted: null };
+  if (body.forgetCa || !current) return { caName: null, trusted: null };
+  return { caName: current.caName, trusted: current.trusted };
+}
+
 function shell(body: Body): unknown {
   if (
     scenario.invalid &&
@@ -270,7 +284,18 @@ function shell(body: Body): unknown {
         drafts: drafts.length,
         agents: roster,
         lost: [],
-        routes: [],
+        routes:
+          scenario.health === "failed"
+            ? [
+                {
+                  id: directory[0].profileId,
+                  revision: directory[0].destinationRevision,
+                  attempt: "failed",
+                  phase: { state: "connection", number: 1, total: 1, cause: scenario.cause },
+                  hasOutput: scenario.output,
+                },
+              ]
+            : [],
         reviews: pending.map((row) => ({
           ...row,
           mode: modes.find((m) => m.profileId === row.profileId)?.mode,
@@ -514,10 +539,35 @@ function shell(body: Body): unknown {
       return true;
     case "test": {
       const { host, tls } = body.fields as Profile;
-      const cause = scenario.cause;
+      const { trust, cause } = scenario;
+      offered = undefined;
+      const settled = body.ca || body.trusted || (trust === "change" && scenario.view !== "test");
+      if (trust && !settled) {
+        const refused = { connected: false, cause: "untrusted", local: false };
+        if (trust === "missing") return { ...refused, certificate: { missing: signers.root.name } };
+        const signer =
+          trust === "self"
+            ? signers.self
+            : trust === "long"
+              ? signers.long
+              : trust === "change"
+                ? signers.next
+                : signers.root;
+        offered = { id: crypto.randomUUID(), signer };
+        return { ...refused, certificate: { offer: offered.id, signer } };
+      }
       return cause && !(cause === "noTls" && tls === "disable")
         ? { connected: false, cause, local: host === "localhost" }
         : { connected: true };
+    }
+    case "trust": {
+      if (!offered || offered.id !== body.offer) throw Error("stale offer");
+      const { signer } = offered;
+      offered = undefined;
+      if (scenario.trust === "unproven")
+        return { connected: false, cause: "unproven", local: false };
+      proven = { id: crypto.randomUUID(), signer };
+      return { connected: true, trusted: proven };
     }
     case "save": {
       const current = directory.find((profile) => profile.editId === body.editId);
@@ -526,6 +576,8 @@ function shell(body: Body): unknown {
       const same =
         current &&
         !body.ca &&
+        !body.trusted &&
+        !body.forgetCa &&
         (["host", "serverName", "port", "database", "user", "tls"] as const).every(
           (key) => (current[key] ?? "") === fields[key],
         );
@@ -544,7 +596,7 @@ function shell(body: Body): unknown {
           color: body.color as Profile["settings"]["color"],
         },
         hasPassword: !!body.password || !!current?.hasPassword,
-        caName: null,
+        ...authority(body, current),
         readOnly: !!body.readOnly,
       };
       directory = current

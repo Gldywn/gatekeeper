@@ -1,9 +1,10 @@
 //! Only the native host owns an opening. A driver gets the prepared route alone.
 
 use crate::{
-    connection::{Cause, Connection, Tls},
+    connection::{Cause, Connection, Presented, Tls},
     executor::Probes,
     profiles::Setup,
+    trust::{Check, Refusal},
 };
 use std::ffi::CString;
 use std::io::{self, Read};
@@ -441,17 +442,41 @@ pub(crate) struct Attempt {
     pub total: usize,
     probes: Arc<Probes>,
     pub state: Arc<Mutex<Progress>>,
+    // What a refused server showed to a test in the form.
+    pub certificate: Arc<Mutex<Option<Box<Presented>>>>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl Attempt {
-    pub fn launch(root: PathBuf, setup: Setup, conn: Connection, disposable: bool) -> Self {
+    /// `check` belongs to a test in the form, which ends with its answer. An opening has none, so
+    /// nothing an agent asks for can read a certificate.
+    pub fn launch(root: PathBuf, setup: Setup, conn: Connection, check: Option<Check>) -> Self {
         let probes = Arc::new(Probes::default());
         let driver = probes.clone();
-        let mut attempt = Self::spawn(root, setup, conn, disposable, move |route| {
-            driver.test(route)
+        let mut attempt = Self::ask(root, setup, conn, check, move |route, check| match check {
+            Some(check) => driver.check(route, check),
+            None => driver.test(route).map_err(Refusal::from),
         });
         attempt.probes = probes;
+        attempt
+    }
+
+    pub(crate) fn ask(
+        root: PathBuf,
+        setup: Setup,
+        conn: Connection,
+        check: Option<Check>,
+        answer: impl FnOnce(Connection, Option<Check>) -> Result<(), Refusal> + Send + 'static,
+    ) -> Self {
+        let certificate = Arc::new(Mutex::new(None));
+        let shown = certificate.clone();
+        let mut attempt = Self::spawn(root, setup, conn, check.is_some(), move |route| {
+            answer(route, check).map_err(|refusal| {
+                *shown.lock().unwrap_or_else(PoisonError::into_inner) = refusal.certificate;
+                refusal.cause
+            })
+        });
+        attempt.certificate = certificate;
         attempt
     }
 
@@ -503,6 +528,7 @@ impl Attempt {
             id: Uuid::new_v4(),
             total,
             probes: Arc::default(),
+            certificate: Arc::default(),
             state,
             worker: Some(worker),
         }

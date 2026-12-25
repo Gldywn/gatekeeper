@@ -49,7 +49,7 @@ extern "C" fn record_gesture(data: *const u8, len: usize) {
 
 fn needs_gesture(body: &Value, protected: bool) -> bool {
     match body["action"].as_str() {
-        Some("mode" | "autoMode" | "connect") => true,
+        Some("mode" | "autoMode" | "connect" | "trust") => true,
         Some("review") => matches!(
             body["decision"].as_str(),
             Some("approve" | "confirm" | "run")
@@ -62,7 +62,10 @@ fn needs_gesture(body: &Value, protected: bool) -> bool {
 fn consume_gesture(body: &Value, pending: &mut Option<(Instant, Value)>) -> Result<(), ()> {
     let (at, action) = pending.take().ok_or(())?;
     // Never pass credentials or the rest of the draft through the gesture channel.
-    let mut expected = if body["action"] == "save" {
+    let mut expected = if body["action"] == "trust" {
+        // The host made this identifier for one draft, one server and one certificate.
+        serde_json::json!({"action":"trust","offer":body["offer"]})
+    } else if body["action"] == "save" {
         serde_json::json!({"action":"save","editId":body["editId"],"readOnly":body["readOnly"]})
     } else {
         body.clone()
@@ -111,6 +114,7 @@ fn decides(body: &Value) -> bool {
                 | "openModelKeys"
                 | "settings"
                 | "save"
+                | "trust"
                 | "setUsage"
                 | "setAlertSound"
                 | "usageCommand"
@@ -366,7 +370,8 @@ fn run(window: WebviewWindow, body: &Value) -> Result<Value, ()> {
     }
     // Let the supervisor renew the lease and provision relays during a slow probe.
     let (response, probes) = {
-        let mut host = Host::for_form(&host, body["action"] == "test")?;
+        let test = body["action"] == "test" || body["action"] == "trust";
+        let mut host = Host::for_form(&host, test)?;
         let protected = body["action"] == "save"
             && !body["editId"].is_null()
             && host
@@ -376,7 +381,7 @@ fn run(window: WebviewWindow, body: &Value) -> Result<Value, ()> {
         }
         (host.handle(body)?, host.probes.clone())
     };
-    let result = response.finish(|connection| probes.test(connection));
+    let result = Host::answer(&host, response, &probes)?;
     #[cfg(not(feature = "proof"))]
     if body == &serde_json::json!({"action":"service"}) {
         unsafe extern "C" {
@@ -540,6 +545,27 @@ fn a_gesture_is_short_lived_and_single_use_for_exactly_one_action() {
     gesture = Some((Instant::now(), action.clone()));
     assert!(consume_gesture(&action, &mut gesture).is_ok());
     assert!(consume_gesture(&action, &mut gesture).is_err());
+}
+
+#[test]
+fn a_proof_needs_a_click_on_that_very_offer() {
+    use serde_json::json;
+    let click = json!({"action":"trust","offer":"one"});
+    let mut body = json!({"action":"trust","offer":"one","password":"","fields":{}});
+    assert!(needs_gesture(&body, false));
+    assert!(attended(&body, || Ok(false), || Ok(true)).is_err());
+    let mut pending = Some((Instant::now(), click.clone()));
+    assert!(consume_gesture(&body, &mut pending).is_ok());
+    assert!(consume_gesture(&body, &mut pending).is_err());
+    // A click on another button, or on an earlier offer, proves nothing.
+    for other in [
+        json!({"action":"trust","offer":"two"}),
+        json!({"action":"save","editId":null,"readOnly":false}),
+    ] {
+        assert!(consume_gesture(&body, &mut Some((Instant::now(), other))).is_err());
+    }
+    body["offer"] = json!("two");
+    assert!(consume_gesture(&body, &mut Some((Instant::now(), click))).is_err());
 }
 
 #[test]

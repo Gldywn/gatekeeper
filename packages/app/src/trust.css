@@ -1,0 +1,191 @@
+/* Keep the sheet and its actions still when the answer of a test grows. */
+.mac main > .profile {
+  height: calc(100% - 16px);
+  max-height: 738px;
+}
+.mac .sheet-host:has(.profile) > .profile {
+  height: min(620px, var(--limit));
+}
+.mac .profile .formbody {
+  grid-auto-rows: max-content;
+  align-content: start;
+}
+.formbody .trust {
+  overflow-wrap: anywhere;
+  color: var(--sub);
+  font: 400 12.5px / 1.45 var(--font-ui);
+}
+.trust :is(h3, p, dl) {
+  margin: 0;
+}
+.trust h3 {
+  font: 600 14px / 1.38 var(--font-ui);
+  color: var(--ink);
+  letter-spacing: -0.015em;
+}
+.trust p {
+  margin-top: var(--s1);
+  text-wrap: pretty;
+}
+.trust b {
+  color: var(--ink);
+  font-weight: 570;
+}
+.trust :is(code, .digest) {
+  font: 12px / 1.55 var(--font-mono);
+  color: var(--ink);
+}
+.trust .impact {
+  color: var(--honey);
+  margin-block: var(--s2);
+}
+.mac .profile .trust .proved {
+  margin-block: 0 var(--s2);
+  color: var(--ink);
+}
+.formbody .trust.offer {
+  padding: var(--s3) var(--card-inset);
+}
+.trust :is(.trust-actions, .trust-summary) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s3);
+}
+.trust .trust-actions {
+  margin-top: var(--s2);
+  justify-content: space-between;
+}
+.trust-summary > span {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+.trust-summary strong {
+  display: block;
+  color: var(--ink);
+  font-weight: 550;
+}
+.profile .formbody .trust .plain.danger,
+.profile .formbody .trust .plain:not(.danger, .more, .command-menu button) {
+  flex: none;
+  margin: 0;
+  padding: 3px 0;
+}
+.mac .profile .formbody .trust .allow {
+  font-size: 12.5px;
+  font-weight: 630;
+}
+.profile .formbody .trust .more-facts:not(.danger, .more, .command-menu button) {
+  color: var(--sub);
+  font-weight: 500;
+}
+.trust .more-facts svg {
+  width: 13px;
+  height: 13px;
+}
+.more-facts[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.trust .plain:enabled:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.trust .plain:focus-visible {
+  outline-offset: 2px;
+}
+.trust .facts {
+  margin-top: var(--s2);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--hair);
+}
+.mac .trust .facts p {
+  margin: var(--s2) 0 0;
+  font-size: 12px;
+}
+.facts dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s1) var(--s3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.facts dd {
+  margin: 0;
+  color: var(--ink);
+}
+.facts :is(.fingerprint, .digest) {
+  grid-column: 1 / -1;
+}
+.facts .fingerprint {
+  margin-top: var(--s1);
+}
+.facts .digest {
+  user-select: all;
+  word-spacing: 0.08em;
+}
+.trust.changing .compare {
+  margin: var(--s2) 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s1) var(--s3);
+}
+.compare dd {
+  margin: 0;
+  font-weight: 560;
+  color: var(--ink);
+}
+.trust.changing p {
+  color: var(--text);
+  margin-bottom: var(--s2);
+}
+.trust.changing .facts dl {
+  margin-bottom: var(--s2);
+}
+.trust.changing .facts h4 {
+  margin: 0 0 var(--s1);
+  color: var(--ink);
+}
+#details .personal {
+  display: block;
+  margin-top: var(--s2);
+  overflow-wrap: anywhere;
+}
+#details .personal span {
+  display: block;
+  color: var(--ink);
+}
+#details .personal small {
+  color: var(--sub);
+  font-size: 12px;
+}
+@media (max-width: 600px) {
+  /* Without Show output the first column of this grid is only the icon's width. */
+  .mac .opening:has(.edit) [role="status"] .edit {
+    grid-column: 3;
+  }
+}
+@media (max-width: 540px) {
+  .formbody .trust.offer {
+    padding: var(--s3);
+  }
+  .trust .trust-summary {
+    gap: var(--s1) var(--s2);
+  }
+  .trust.changing .compare {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .compare dd + dt {
+    margin-top: var(--s1);
+  }
+  .trust-summary > span {
+    flex: 1 0 100%;
+  }
+  .profile .formbody .trust .trust-summary .danger {
+    margin-left: auto;
+  }
+}
+/* Without TLS there is no certificate to talk about. */
+.profile:has(.transport option:last-child:checked) :is(.trust, .issue) {
+  display: none;
+}
