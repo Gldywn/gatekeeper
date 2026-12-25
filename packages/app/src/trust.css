@@ -7,6 +7,8 @@
   height: min(620px, var(--limit));
 }
 .mac .profile .formbody {
+  flex-grow: 0;
+  margin-bottom: auto;
   grid-auto-rows: max-content;
   align-content: start;
 }
@@ -209,7 +211,6 @@
     margin-left: auto;
   }
 }
-/* Without TLS there is no certificate to talk about. */
-.profile:has(.transport option:last-child:checked) :is(.trust, .issue) {
+.profile:has(.transport option:not(:first-child):checked) :is(.trust, .issue) {
   display: none;
 }

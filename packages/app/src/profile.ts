@@ -43,7 +43,7 @@ type Fields = {
   port: number;
   database: string;
   user: string;
-  tls: "verify-full" | "disable";
+  tls: "verify-full" | "require" | "disable";
 };
 export type Profile = Fields & {
   settings: Settings;
@@ -111,12 +111,14 @@ export function sheet(profile?: Profile, imported?: Imported, back?: string) {
       `These URL options were left out. Check the fields before saving.<br><code>${escapeName(url.ignored.join(", "))}</code>`,
     );
   if (candidate) {
-    if (candidate.tls === "verify-full")
-      notes.push("TLS now checks the server certificate and name.");
-    if (candidate.caCertificate)
+    if (candidate.tls === "verify-full") {
+      const again = candidate.caCertificate
+        ? '<span class="ca-again"><br>Choose the CA certificate again.</span>'
+        : "";
       notes.push(
-        `${notes.pop()}<span class="ca-again"><br>Choose the CA certificate again.</span>`,
+        `<span class="import-tls">TLS now checks the server certificate and name.${again}</span>`,
       );
+    }
     if (candidate.clientCertificate) notes.push("The client certificate and key were left out.");
   }
   return `<section class="sheet profile flow" aria-labelledby="heading">
@@ -129,12 +131,13 @@ export function sheet(profile?: Profile, imported?: Imported, back?: string) {
       <div class="formrow">${input("database", "Database", "Database name", fields?.database)}${input("user", "User", "User name", fields?.user)}</div>
       <div class="credentials">${credentials(profile?.hasPassword ? "saved" : url?.token ? "url" : candidate ? "import" : "empty")}</div>
       <div class="formrow transport">
-        <div class="field"><span>TLS mode</span><div class="choice">${lock}<select aria-label="TLS mode"><option>verify-full</option><option${fields?.tls === "disable" ? " selected" : ""}>disable</option></select>${chevronDown}</div></div>
+        <div class="field"><span>TLS mode</span><div class="choice">${lock}<select aria-label="TLS mode"><option>verify-full</option><option value="require"${fields?.tls === "require" ? " selected" : ""}>require</option><option${fields?.tls === "disable" ? " selected" : ""}>disable</option></select>${chevronDown}</div></div>
         <div class="field"><span>CA certificate</span><div class="choice">
           <span class="ca"></span>
           <input type="file" hidden><button type="button" class="plain choose"></button>
         </div></div>
       </div>
+      <span class="set-note" id="tls-note">TLS encrypts the connection but doesn’t verify the server’s identity.</span>
       ${input("serverName", "Server name", "Same as Host", fields?.serverName)}
       <div class="warning tls-off">${alertTriangleIcon}<span>TLS is off. Queries and results travel without encryption. Another app on this Mac could receive your password and queries.</span></div>
       <div class="toolrow"><div><b>Read-only connection</b><div class="set-desc">Prevents you from enabling Write or Destructive mode.</div></div>${switchInput("readOnly", "Read-only connection", original ? original.readOnly !== false : false)}</div>
@@ -303,6 +306,8 @@ export function editProfile(
   }
 
   function update() {
+    if (mode.value === "require") mode.setAttribute("aria-describedby", "tls-note");
+    else mode.removeAttribute("aria-describedby");
     result.replaceChildren();
     form.querySelector(".before .opening")?.remove();
     const source = profile?.hasPassword ? profile : token ? url : undefined;
@@ -310,7 +315,7 @@ export function editProfile(
       source &&
       password.querySelector(".saved") &&
       (field("host").value.trim() !== source.host ||
-        (mode.value !== "disable" &&
+        (mode.value === "verify-full" &&
           field("serverName").value.trim() !== (source.serverName ?? "")) ||
         Number(field("port").value) !== source.port ||
         identifierValue("user") !== source.user ||
@@ -534,7 +539,7 @@ export function editProfile(
     if (!chosen) return;
     trust.chosen(chosen.name);
     update();
-    if (mode.value === "disable") mode.focus();
+    if (mode.value !== "verify-full") mode.focus();
     else if (!profile) test.focus({ preventScroll: true });
   };
   function disableTls() {
@@ -547,7 +552,7 @@ export function editProfile(
       failedAttempt = undefined;
     }
     if (withoutTls) disableTls();
-    const chosen = file.files?.[0];
+    const chosen = mode.value === "require" ? undefined : file.files?.[0];
     const ca = chosen ? await readCertificate(chosen) : undefined;
     if (ca === null) return { invalid: "ca" } as const;
     return {

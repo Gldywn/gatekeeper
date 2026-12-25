@@ -647,6 +647,8 @@
   "import": ["view=import", "see .imports"],
   "import-many": ["view=import&imports=partial", "see .imports .filter"],
   "edit-form": ["", "click .cell .plain", "see .sheet.profile"],
+  "edit-require": ["requireTls", "click .cell .plain", "see .profile #tls-note"],
+  "require-trusted": ["requireTls&trusted", "click .cell .plain", "see .profile #tls-note"],
   "edit-bin-hover": ["", "click .cell .plain", "see .sheet.profile", "hover .profile .remove"],
   "edit-remove": [
     "",
