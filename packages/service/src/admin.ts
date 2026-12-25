@@ -27,7 +27,7 @@ import {
 import { decideReview, maintain, maintainLeases, review } from "./review.js";
 import type { ServiceSessions } from "./sessions.js";
 import { listActivity, readArchive } from "./store/audit.js";
-import { digest, queueTransaction, type StoreContext } from "./store/db.js";
+import { announce, digest, queueTransaction, type StoreContext } from "./store/db.js";
 import { feedback, feedbackCommand } from "./store/feedback.js";
 import { settleQueue } from "./store/requests.js";
 
@@ -56,11 +56,9 @@ const command = z.discriminatedUnion("command", [
     .object({
       command: z.literal("attach"),
       profiles,
-      operations: z.array(z.string()),
       agents: z.record(registrationId, agent).default({}),
     })
     .strict(),
-  z.object({ command: z.literal("heartbeat") }).strict(),
   z.object({ command: z.literal("usage"), day: z.number().int().nonnegative() }).strict(),
   modelCommand,
   permissionCommand,
@@ -132,7 +130,6 @@ const command = z.discriminatedUnion("command", [
   z
     .object({
       command: z.literal("register"),
-      channel: z.literal("relay"),
       agent: agent.optional(),
     })
     .strict(),
@@ -144,28 +141,25 @@ const command = z.discriminatedUnion("command", [
   z.object({ command: z.literal("revoke"), registrationId }).strict(),
 ]);
 
-export function operations() {
-  return command.options.map((op) => op.shape.command.value);
-}
-
 export function nativeHost(ctx: StoreContext, control: Duplex, launch: Launch, parser: boolean) {
   const identity = owner.parse(launch);
   const agents = new Map<string, z.infer<typeof agent>>();
   // Only this control stream witnessed these handoffs. A fresh service cannot adopt them.
   const sent = new Map<string, { leaseId: string; attemptId: string; holder: string }>();
-  const supported = operations();
   const message = z.object({ input: command, owner, ownerLease: id.optional() }).strict();
   let ownerLease: string | undefined;
   let accepting = true;
   let deadline = 0;
   let monotonic = 0;
   let wakeUntil = 0;
-  function heartbeat() {
+  // The host and its cards must lapse together: a Mac can sleep between two readings of a clock.
+  function renew(at: { wall: number; monotonic: number }) {
     wakeUntil = 0;
-    deadline = ctx.now() + LEASE_MS;
-    monotonic = performance.now() + LEASE_MS;
-    return { deadline };
+    deadline = at.wall + LEASE_MS;
+    monotonic = at.monotonic + LEASE_MS;
+    return deadline;
   }
+  const clocks = () => ({ wall: ctx.now(), monotonic: performance.now() });
   function ready() {
     if (deadline && (ctx.now() >= deadline || performance.now() >= monotonic)) deadline = -1;
     return deadline > 0 && control.readable && control.writable;
@@ -194,14 +188,7 @@ export function nativeHost(ctx: StoreContext, control: Duplex, launch: Launch, p
     return packet.input;
   }
   function attach(input: Extract<z.infer<typeof command>, { command: "attach" }>) {
-    if (
-      !accepting ||
-      !control.readable ||
-      !control.writable ||
-      ready() ||
-      JSON.stringify(input.operations) !== JSON.stringify(supported)
-    )
-      return null;
+    if (!accepting || !control.readable || !control.writable || ready()) return null;
     queueTransaction(ctx, () => {
       // Only a review lease proves the previous child did not send the SQL.
       ctx.db.exec("UPDATE requests SET lease_expires_at = 0 WHERE state = 'leased'");
@@ -224,7 +211,7 @@ export function nativeHost(ctx: StoreContext, control: Duplex, launch: Launch, p
     for (const [id, name] of Object.entries(input.agents)) agents.set(id, name);
     // Even on the same stream a buffered command from before sleep must stay fenced.
     ownerLease = randomUUID();
-    return { owner: identity, ownerLease, operations: supported, ...heartbeat() };
+    return { owner: identity, ownerLease, deadline: renew(clocks()) };
   }
   function update<T>(action: () => T) {
     return queueTransaction(ctx, () => {
@@ -255,7 +242,8 @@ export function nativeHost(ctx: StoreContext, control: Duplex, launch: Launch, p
     ready: () => accepting && ready(),
     stopAdmission,
     attach,
-    heartbeat,
+    clocks,
+    renew,
     update,
     parser,
     reviewer,
@@ -269,7 +257,16 @@ export async function serveAdmin(
   sessions: ServiceSessions,
   accesses: AccessRegistry,
 ) {
-  const models = new ModelReviews();
+  // One notice stands for every change until the host asks again, so a stalled host never
+  // finds a queue of them.
+  let told = false;
+  const ring = () => {
+    if (told || !control.writable) return;
+    told = true;
+    control.write('{"changed":true}\n');
+  };
+  host.ctx.ring = ring;
+  const models = new ModelReviews(ring);
   const audit = auditExport(host.ctx);
   async function run(input: z.infer<typeof command>) {
     if (input.command === "attach") {
@@ -294,8 +291,6 @@ export async function serveAdmin(
         if ("drained" in status) await sessions.disconnect();
         return status;
       }
-      case "heartbeat":
-        return host.heartbeat();
       case "usage": {
         const start = input.day * 86_400_000;
         return ctx.db
@@ -352,7 +347,7 @@ export async function serveAdmin(
         return host.update(() => {
           const row = claim(ctx, host.reviewer(), input, host.parser ? models : undefined);
           if (!row) return null;
-          const reply = { ...row, ...rules(ctx, input), parser: host.parser };
+          const reply = { ...row, ...rules(ctx, input) };
           // SQL, intent, relations and marks fit the host frame even when
           // escaped. The derived plan can repeat identifiers from the SQL.
           if (Buffer.byteLength(JSON.stringify(reply)) > MAX_INPUT) {
@@ -421,15 +416,17 @@ export async function serveAdmin(
         return { page, more: entries.length > page.length, labelRevision: ctx.labelRevision };
       }
       case "maintain": {
-        const deadlines = host.update(() => maintainLeases(ctx, host.reviewer, input.leases));
+        const at = host.clocks();
+        const deadlines = host.update(() =>
+          maintainLeases(ctx, host.reviewer, input.leases, at.wall),
+        );
         input.leases.forEach(({ requestId, attemptId, leaseId }, i) => {
           const entry = host.sent.get(requestId);
           if (!deadlines[i] && entry?.attemptId === attemptId && entry.leaseId === leaseId)
             host.sent.delete(requestId);
         });
         const active = new Set(input.leases.filter((_, i) => deadlines[i]).map((l) => l.leaseId));
-        const reviews = models.snapshot(active);
-        return input.reviews ? { deadlines, reviews } : deadlines;
+        return { deadline: host.renew(at), deadlines, reviews: models.snapshot(active) };
       }
       case "review": {
         const { action } = input;
@@ -495,6 +492,7 @@ export async function serveAdmin(
   try {
     for await (const line of lines(control, 21 * 1024 * 1024)) {
       if (!control.writable) break;
+      told = false;
       let reply: unknown;
       try {
         reply = await run(host.parse(line));
@@ -502,6 +500,8 @@ export async function serveAdmin(
         // Parser diagnostics may contain credentials.
         reply = null;
       }
+      // What the host wrote itself is no news to it, and a ring for it would never end.
+      announce(host.ctx, () => {});
       if (!control.writable) break;
       if (!control.write(`${JSON.stringify(reply)}\n`))
         await once(control, "drain", { signal: closed.signal });

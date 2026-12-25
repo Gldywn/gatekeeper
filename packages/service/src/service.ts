@@ -15,7 +15,13 @@ import { requirePrivateDir } from "./private.js";
 import { createTemporaryTables, expireMetadata, invalidate } from "./queue.js";
 import { ServiceSessions } from "./sessions.js";
 import { listenSocket } from "./socket.js";
-import { checkStoreFile, migrate, queueTransaction, type StoreContext } from "./store/db.js";
+import {
+  announce,
+  checkStoreFile,
+  migrate,
+  queueTransaction,
+  type StoreContext,
+} from "./store/db.js";
 import { sweep } from "./store/requests.js";
 import { heartbeatSession, markSessionLeft, upsertSession } from "./store/sessions.js";
 import { instructions, registerTools } from "./tools.js";
@@ -62,6 +68,7 @@ export function appSessions(
           harnessVersion: client.version,
         });
         present.set(sessionId, authorized);
+        announce(ctx);
       } catch {
         void server.close();
       }
@@ -73,6 +80,7 @@ export function appSessions(
         ctx.db.prepare("DELETE FROM session_targets WHERE session_id=?").run(sessionId);
         expireMetadata(ctx);
         ctx.db.prepare("DELETE FROM metadata WHERE session_id=?").run(sessionId);
+        announce(ctx);
       } catch {
         console.error("[gatekeeper] session heartbeat failed");
       }
@@ -93,11 +101,14 @@ export function appSessions(
       queueTransaction(ctx, () => {
         // Refresh live sessions before retention runs after a long sleep.
         if (now >= nextHeartbeat) {
-          for (const [id, active] of present) if (active()) heartbeatSession(ctx, id);
+          // Presence alone is no news for the host.
+          for (const [id, active] of present)
+            if (active()) ctx.written += heartbeatSession(ctx, id);
         }
         sweep(ctx);
       });
       if (now >= nextHeartbeat) nextHeartbeat = now + config.SESSION_HEARTBEAT_MS;
+      announce(ctx);
     } catch {
       console.error("[gatekeeper] sweep failed");
     }
@@ -184,6 +195,7 @@ export async function startAppService(options: {
       now: Date.now,
       waiters: new Set(),
       decisionPending: false,
+      written: 0,
       ttl: config.PROPOSAL_TTL_MS,
       resultTtl: config.RESULT_TTL_MS,
       retention: config.RETENTION_MS,

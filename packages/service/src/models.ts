@@ -120,6 +120,8 @@ export class ModelReviews {
     result?: Awaited<ReturnType<typeof probe>>;
   };
 
+  constructor(private readonly answered = () => {}) {}
+
   clear(profileId?: string) {
     if (!profileId) {
       this.probe?.controller.abort();
@@ -220,6 +222,7 @@ export class ModelReviews {
         check.controller.signal,
       ).then((result) => {
         check.result = result;
+        this.answered();
       });
     };
     this.checks.set(row.leaseId, check);

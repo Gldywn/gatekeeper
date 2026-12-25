@@ -13,7 +13,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as grammar from "../../sql/src/pg/parse.js";
-import { operations as supported } from "./admin.js";
+import { WAIT_STEP_MS } from "./config.js";
 import { concerns, policy } from "./decision.js";
 import { jevId } from "./jev.js";
 import { forget, requestMetadata } from "./metadata.js";
@@ -43,6 +43,7 @@ function root() {
 }
 
 const installationId = randomUUID();
+const notice = '{"changed":true}';
 function options(stateDir: string, socketDir = stateDir) {
   const [control, peer] = duplexPair();
   cleanup.push(() => peer.destroy());
@@ -64,17 +65,18 @@ async function start(dir: string, profiles: Profile[] | null = [], installation 
   listen.mockRestore();
   const replies = lines(config.peer);
   let lease: string | undefined;
+  const told = { count: 0 };
   async function send(input: unknown, owner = config.launch, ownerLease = lease) {
     config.peer.write(`${JSON.stringify({ input, owner, ownerLease })}\n`);
-    const reply = JSON.parse((await replies.next()).value!);
+    let line = (await replies.next()).value!;
+    for (; line === notice; line = (await replies.next()).value!) told.count++;
+    const reply = JSON.parse(line);
     if (reply?.ownerLease) lease = reply.ownerLease;
     return reply;
   }
-  const operations = supported();
   if (profiles)
-    expect(await send({ command: "attach", profiles, operations })).toMatchObject({
+    expect(await send({ command: "attach", profiles })).toMatchObject({
       owner: config.launch,
-      operations,
     });
   async function grants() {
     return (await send({ command: "grants" })).grants as {
@@ -93,7 +95,7 @@ async function start(dir: string, profiles: Profile[] | null = [], installation 
   }
   const claim = ({ profileId, destinationRevision }: Profile) =>
     send({ command: "claim", profileId, destinationRevision });
-  return { ...app, ...config, ctx, sessions, accesses, send, grants, answer, claim };
+  return { ...app, ...config, ctx, sessions, accesses, send, grants, answer, claim, told };
 }
 
 const billing = { name: "Billing", profileId: "a", destinationRevision: "1" };
@@ -112,6 +114,14 @@ const propose = "submit_query";
 const read = "get_query_result";
 const poll = "poll_results";
 const cancel = "cancel_query";
+
+// Settled by a signal, well before a wait would look again by itself.
+async function soon<T>(answer: Promise<T>) {
+  const at = performance.now();
+  const reply = await answer;
+  expect(performance.now() - at).toBeLessThan(WAIT_STEP_MS / 2);
+  return reply;
+}
 
 async function call(client: Client, name: string, args: Record<string, unknown> = {}) {
   const reply = await client.callTool({ name, arguments: args });
@@ -161,8 +171,7 @@ async function checkTools(client: Client) {
   const legacy = await client.callTool({ name: propose, arguments: { sql: "SELECT 1" } });
   expect(legacy.isError).toBe(true);
   expect(legacy.content).toEqual([{ type: "text", text: expect.stringContaining('"target"') }]);
-  const admin = supported();
-  for (const name of [...admin, "run_query"]) {
+  for (const name of ["claim", "decide", "review", "run_query"]) {
     const result = await client.callTool({ name, arguments: {} });
     expect(result.isError).toBe(true);
     expect(result.content).toEqual([{ type: "text", text: expect.stringContaining("not found") }]);
@@ -285,7 +294,6 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const first = await start(dir);
     const { secret } = await first.send({
       command: "register",
-      channel: "relay",
       agent: { harness: "codex-cli", project: "analytics" },
     });
     const name = "propose_feedback";
@@ -334,7 +342,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await call(independent, name, draft)).toEqual(pending);
     const receipts = app.ctx.db.prepare("SELECT count(*) FROM feedback_receipts").pluck();
     app.ctx.now = () => now + 86_400_000 - 1;
-    await app.send({ command: "attach", profiles: [], operations: supported() });
+    await app.send({ command: "attach", profiles: [] });
     requests.sweep(app.ctx);
     expect(receipts.get()).toBe(4);
     expect(await call(other, name, draft)).toEqual(pending);
@@ -488,7 +496,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         const ack = await app.send({ command: "collected", batch, ...scope, result });
         expect(ack).toEqual(cause === "stale" ? {} : null);
       }
-      const message = await answer;
+      const message = await soon(answer);
       expect(message.isError).toBe(true);
       expect(JSON.stringify(message)).not.toContain("canary");
       if (cause === "off")
@@ -650,7 +658,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(row.automatic).toBeUndefined();
     expect(row.planned).toBeUndefined();
     expect(drop).toHaveBeenCalledWith(row.leaseId);
-    expect(await app.send({ command: "heartbeat" })).not.toBeNull();
+    expect(await app.send({ command: "maintain", leases: [] })).not.toBeNull();
   });
 
   it.each([undefined, "Narrow it"])("separates Heavy warnings from the note %s", async (reason) => {
@@ -1107,7 +1115,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     // even when the approval's lease lapses while the withdrawal runs.
     const unheld = await approved("unheld");
     clock.mockReturnValue(now + 15_000);
-    expect(await send({ command: "heartbeat" })).not.toBeNull();
+    expect(await send({ command: "maintain", leases: [] })).not.toBeNull();
     clock.mockReturnValue(now + 29_999);
     await app.answer("withdraw");
     const refused = { state: "rejected" };
@@ -1195,9 +1203,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       expect(await act(evaluation)).toBeNull();
       const leases = [{ requestId, leaseId, attemptId: null }];
       await vi.waitFor(async () =>
-        expect(
-          (await app.send({ command: "maintain", leases, reviews: true })).reviews,
-        ).toHaveLength(1),
+        expect((await app.send({ command: "maintain", leases })).reviews).toHaveLength(1),
       );
       return {
         requestId,
@@ -1484,9 +1490,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(first.automatic).toBeDefined();
     expect(requests).toHaveLength(1);
     vi.spyOn(app.ctx, "now").mockReturnValue(app.ctx.now() + 31_000);
-    expect(
-      await app.send({ command: "attach", profiles: [billing], operations: supported() }),
-    ).not.toBeNull();
+    expect(await app.send({ command: "attach", profiles: [billing] })).not.toBeNull();
     expect(requests[0].aborted).toBe(true);
     const recovered = await claim();
     expect(recovered.requestId).toBe(first.requestId);
@@ -1520,9 +1524,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const stale = await app.send({ ...claim, model: { ...model, policy: "old" } });
     expect(stale.planned).toBeUndefined();
     vi.spyOn(app.ctx, "now").mockReturnValue(app.ctx.now() + 31_000);
-    expect(
-      await app.send({ command: "attach", profiles: [billing], operations: supported() }),
-    ).not.toBeNull();
+    expect(await app.send({ command: "attach", profiles: [billing] })).not.toBeNull();
     expect(await app.send(claim)).toMatchObject({
       requestId: stale.requestId,
       planned: { model: model.model },
@@ -1537,9 +1539,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await app.answer("allow");
     expect((await app.send(opening)).pending[0].id).toBe(first.requestId);
     vi.spyOn(app.ctx, "now").mockReturnValue(app.ctx.now() + 31_000);
-    expect(
-      await app.send({ command: "attach", profiles: [billing], operations: supported() }),
-    ).not.toBeNull();
+    expect(await app.send({ command: "attach", profiles: [billing] })).not.toBeNull();
     expect((await app.send(opening)).pending[0].id).toBe(first.requestId);
     const claim = { command: "claim", profileId: "a", destinationRevision: "1", opened: true };
     expect((await app.send(claim))?.requestId).toBe(first.requestId);
@@ -1572,9 +1572,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       clock.mockReturnValue(metadataUntil + (reason === "cancel" ? -100 : 100));
       if (reason === "reattach") {
         clock.mockReturnValue(metadataUntil + 6000);
-        expect(
-          await app.send({ command: "attach", profiles: [billing], operations: supported() }),
-        ).not.toBeNull();
+        expect(await app.send({ command: "attach", profiles: [billing] })).not.toBeNull();
       } else if (reason === "rename") {
         expect(
           await app.send({ command: "setProfiles", profiles: [{ ...billing, name: "Ledger" }] }),
@@ -1664,7 +1662,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     });
     expect(await send({ command: "drain" })).toEqual({ drained: true });
     expect(attempts).toBe(3);
-    expect(await send({ command: "heartbeat" })).toBeNull();
+    expect(await send({ command: "maintain", leases: [] })).toBeNull();
     expect(arrive()).toBeUndefined();
     await app.close();
     const again = await start(dir, [billing]);
@@ -1674,6 +1672,50 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       result: { reason: "Database unavailable.", gatekeeperWarnings: ["Database unavailable."] },
     });
     expect((await again.grants())[0].allowed).toBe(1);
+  });
+
+  it("tells the host of what others change, once until it asks, and never of its own writes", async () => {
+    const app = await labeled();
+    const { client, send, told } = app;
+    const quiet = () => send({ command: "list" });
+    await quiet();
+    told.count = 0;
+    await call(client, propose, proposal);
+    await call(client, propose, { ...proposal, idempotency_key: "next" });
+    await quiet();
+    expect(told.count).toBe(1);
+    // Everything here writes rows, and the host asked for all of it.
+    await app.answer("allow");
+    const { requestId, leaseId } = await app.claim(billing);
+    const leases = [{ requestId, leaseId, attemptId: null }];
+    expect((await send({ command: "maintain", leases })).deadlines[0]).toBeGreaterThan(0);
+    await send({ command: "attention" });
+    await quiet();
+    expect(told.count).toBe(1);
+    await call(client, cancel, { request_id: requestId });
+    await quiet();
+    expect(told.count).toBe(2);
+    await client.close();
+    await vi.waitFor(async () => {
+      await quiet();
+      expect(told.count).toBe(3);
+    });
+  });
+
+  it("wakes an agent on the answer to its metadata, not on a clock", async () => {
+    const app = await labeled();
+    const { client, send, told } = app;
+    await send({ command: "list" });
+    told.count = 0;
+    const info = call(client, "get_connection_info", { target: billing.name });
+    await vi.waitFor(async () => expect(await app.grants()).toHaveLength(1));
+    // The host hears of the call while the agent still waits.
+    expect(told.count).toBe(1);
+    await app.answer("allow");
+    const { batch } = await send({ command: "collect" });
+    const result = { databaseName: "ledger", schema: "public", capturedAt: app.ctx.now() };
+    await send({ command: "collected", batch, ...scopeOf(billing), result });
+    expect(await soon(info)).toMatchObject({ databaseName: "ledger" });
   });
 
   it("reports the last action of an agent Auto mode covers, never a heartbeat or a stranger", async () => {
@@ -1857,10 +1899,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const app = await labeled();
     vi.spyOn(app.sessions, "disconnect").mockRejectedValueOnce(Error());
     expect(await app.send({ command: "drain" })).toBeNull();
-    expect(await app.send({ command: "heartbeat" })).toBeNull();
-    expect(
-      await app.send({ command: "attach", profiles: [billing], operations: supported() }),
-    ).toBeNull();
+    expect(await app.send({ command: "maintain", leases: [] })).toBeNull();
+    expect(await app.send({ command: "attach", profiles: [billing] })).toBeNull();
   });
 
   it("binds the exact reviewed SQL and grant through handoff and settlement", async () => {
@@ -1959,8 +1999,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const leases = [{ requestId, leaseId, attemptId: bound.attemptId }];
     for (let i = 0; i < 50; i++) {
       now += 20_000;
-      expect(await send({ command: "heartbeat" })).toBeTruthy();
-      expect((await send({ command: "maintain", leases }))[0]).toBeGreaterThan(now);
+      expect(await send({ command: "maintain", leases: [] })).toBeTruthy();
+      expect((await send({ command: "maintain", leases })).deadlines[0]).toBeGreaterThan(now);
     }
     expect(await call(client, read, { request_id: requestId, wait_ms: 1 })).toMatchObject({
       state: "executing",
@@ -2095,7 +2135,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         expect(answer).toBeNull();
         expect(get(ctx, requestId)).toMatchObject({ state: "leased", leaseId, attemptId: null });
         const lease = { requestId, leaseId, attemptId: null };
-        expect((await send({ command: "maintain", leases: [lease] }))[0]).toBeGreaterThan(
+        expect((await send({ command: "maintain", leases: [lease] })).deadlines[0]).toBeGreaterThan(
           ctx.now(),
         );
         expect(
@@ -2139,8 +2179,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       const { bound } = answer;
       const renew = (attemptId: string) =>
         send({ command: "maintain", leases: [{ requestId, leaseId, attemptId }] });
-      expect(await renew("stale")).toEqual([null]);
-      expect((await renew(bound.attemptId))[0]).toBeGreaterThan(ctx.now());
+      expect((await renew("stale")).deadlines).toEqual([null]);
+      expect((await renew(bound.attemptId)).deadlines[0]).toBeGreaterThan(ctx.now());
       await app.answer("withdraw", generation);
       expect(await act({ ...bound, kind: "dispatch" })).toBeNull();
       ctx.db.prepare("UPDATE requests SET lease_expires_at=0 WHERE id=?").run(requestId);
@@ -2375,7 +2415,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const { generation: armed } = await arm("destructive");
     vi.spyOn(ctx, "now").mockReturnValue(ctx.now() + 31_000);
     const profiles = [open, warehouse];
-    expect(await send({ command: "attach", profiles, operations: supported() })).not.toBeNull();
+    expect(await send({ command: "attach", profiles })).not.toBeNull();
     expect(currentMode(ctx, open)).toEqual({ mode: "read", generation: expect.any(String) });
     expect(currentMode(ctx, open)?.generation).not.toBe(armed);
   });
@@ -2401,7 +2441,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       await call(app.client, propose, { ...proposal, sql, idempotency_key: randomUUID() });
       if (mode === "read") await app.answer("allow");
       const row = await app.send({ command: "claim", ...target, model });
-      expect(row).toMatchObject({ parser: false, verdict: "unknown", mode });
+      expect(row).toMatchObject({ verdict: "unknown", mode });
       expect(row.automatic).toBeUndefined();
       expect(plan).not.toHaveBeenCalled();
       const { requestId, leaseId, generation, registrationId, modeGeneration } = row;
@@ -2657,9 +2697,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       const clock = vi.spyOn(app.ctx, "now").mockReturnValue(app.ctx.now() + 1_000_000);
       if (event === "swept" || event === "abandoned") requests.sweep(app.ctx);
       if (event === "abandoned") clock.mockReturnValue(app.ctx.now() + 31_000);
-      expect(
-        await app.send({ command: "attach", profiles: [billing], operations: supported() }),
-      ).not.toBeNull();
+      expect(await app.send({ command: "attach", profiles: [billing] })).not.toBeNull();
     } else {
       app.peer.destroy();
       await vi.waitFor(() => expect(app.ctx.db.open).toBe(false));
@@ -2679,10 +2717,10 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const { requestId, leaseId, attemptId } = sent;
     const renew = () =>
       active.send({ command: "maintain", leases: [{ requestId, leaseId, attemptId }] });
-    expect(await renew()).toEqual([resumed ? expect.any(Number) : null]);
+    expect((await renew()).deadlines).toEqual([resumed ? expect.any(Number) : null]);
     expect(await act(receipt)).toEqual(resumed ? {} : null);
     expect(await act(receipt)).toBeNull();
-    expect(await renew()).toEqual([null]);
+    expect((await renew()).deadlines).toEqual([null]);
     if (event === "disconnect")
       expect((await active.claim(billing)).requestId).toBe(waiting.requestId);
     active.ctx.db.exec("UPDATE requests SET lease_expires_at = 0 WHERE state = 'executing'");
@@ -3019,9 +3057,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const open = () =>
       sessions.open(InMemoryTransport.createLinkedPair()[0], access.registrationId);
     expect(open()).toBeUndefined();
-    const attach = { command: "attach", profiles: [billing], operations: supported() };
+    const attach = { command: "attach", profiles: [billing] };
     expect(await send({ command: "list" })).toBeNull();
-    expect(await send({ ...attach, operations: ["claim"] })).toBeNull();
     for (const bad of [
       { name: " " },
       { profileId: "" },
@@ -3041,7 +3078,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     for (const key of Object.keys(launch))
       expect(await send(allow, { ...launch, [key]: randomUUID() })).toBeNull();
     const clock = vi.spyOn(ctx, "now").mockReturnValue(deadline - 1);
-    const heartbeat = { command: "heartbeat" };
+    const heartbeat = { command: "maintain", leases: [] };
     const extended = await send(heartbeat);
     expect(extended.deadline).toBeGreaterThan(deadline);
     clock.mockReturnValue(extended.deadline);
@@ -3501,7 +3538,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       { command: "openPairing" },
     ])
       expect(await send(invalid)).toBeNull();
-    const register = { command: "register", channel: "relay" };
+    const register = { command: "register" };
     const a = await send(register);
     const b = await send(register);
     const { registrationId } = a;
@@ -3539,7 +3576,6 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const agent = { harness: "claude-code", project: "Claude Code 2" };
     const { secret, registrationId } = await app.send({
       command: "register",
-      channel: "relay",
       agent,
     });
     const { client, sessionId } = await connect(app, secret);
@@ -3577,7 +3613,6 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await next.send({
       command: "attach",
       profiles: [billing],
-      operations: supported(),
       agents: { [registrationId]: agent },
     });
     const fresh = await connect(next, secret);
@@ -3591,7 +3626,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const dir = root();
     const app = await start(dir);
     const agent = { harness: "opencode", project: "OpenCode" };
-    const access = await app.send({ command: "register", channel: "relay", agent });
+    const access = await app.send({ command: "register", agent });
     const { client, sessionId } = await connect(app, access.secret);
     expect(client.getServerVersion()).toEqual({ name: "gatekeeper-app", version: app.version });
     expect(client.getInstructions()).not.toContain("Beekeeper");
@@ -3679,7 +3714,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     }
     await relay(randomBytes(32).toString("base64url"), "Denied");
     expect(open).not.toHaveBeenCalled();
-    const access = await app.send({ command: "register", channel: "relay" });
+    const access = await app.send({ command: "register" });
     const old = await relay(access.secret, "Gatekeeper/1");
     const disconnected = once(old, "close");
     const { registrationId } = access;
@@ -3691,7 +3726,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await app.send({ command: "revoke", registrationId });
     await revoked;
     await relay(secret, "Denied");
-    const next = await app.send({ command: "register", channel: "relay" });
+    const next = await app.send({ command: "register" });
     const socket = await relay(next.secret, "Gatekeeper/1");
     const client = new Client(info);
     await client.connect(new StdioServerTransport(socket, socket));
@@ -3794,11 +3829,16 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       app.ctx.db.prepare("UPDATE requests SET expires_at = 0 WHERE id = ?").run(request.id);
       return request.id;
     };
+    const ring = vi.spyOn(app.ctx, "ring");
     const first = pending();
     vi.advanceTimersByTime(4999);
     expect(get(app.ctx, first)?.state).toBe("pending");
     vi.advanceTimersByTime(1);
     expect(get(app.ctx, first)?.state).toBe("expired");
+    expect(ring).toHaveBeenCalledTimes(1);
+    // Two sweeps, one of them with the heartbeat of both sessions: nothing the host would show.
+    vi.advanceTimersByTime(10_000);
+    expect(ring).toHaveBeenCalledTimes(1);
     const second = pending();
     vi.setSystemTime(Date.now() + app.ctx.retention + 1);
     for (const hook of process.listeners("SIGCONT")) if (!hooks.includes(hook)) hook("SIGCONT");

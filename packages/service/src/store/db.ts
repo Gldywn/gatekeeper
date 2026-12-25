@@ -15,6 +15,10 @@ export interface StoreContext {
   labelRevision?: string;
   now: () => number;
   beforeLeaseSweep?: (now: number) => void;
+  /** Tells the host to read again. It never says what changed. */
+  ring?: () => void;
+  /** Rows written when the host last looked or was last told. */
+  written: number;
   /** How long a pending proposal lives before it self-expires. */
   ttl: number;
   /** Cap on un-terminal proposals per session (backpressure). */
@@ -44,6 +48,7 @@ export function createContext(options: StoreOptions = {}): StoreContext {
     db,
     waiters: new Set(),
     decisionPending: false,
+    written: 0,
     now: options.now ?? Date.now,
     ttl: options.proposalTtlMs ?? 15 * 60_000,
     maxPending: options.maxPendingPerSession ?? 32,
@@ -57,6 +62,14 @@ export function notifyDecision(ctx: StoreContext): void {
   ctx.decisionPending = ctx.db.inTransaction;
   if (ctx.decisionPending) return;
   for (const wake of ctx.waiters) wake();
+}
+
+/** Call it after any write the host did not ask for. Its own commands only settle the count. */
+export function announce(ctx: StoreContext, ring = ctx.ring): void {
+  if (!ctx.db.open) return;
+  const written = ctx.db.prepare("SELECT total_changes()").pluck().get() as number;
+  if (written !== ctx.written) ring?.();
+  ctx.written = written;
 }
 
 // A nested transaction releases a savepoint. Only the outer commit makes its

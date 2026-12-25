@@ -1,6 +1,7 @@
 export const LEASE_MS = 30_000;
 export const MAX_WAIT_MS = 25_000;
-export const POLL_MS = 250;
+// A wait ends on a signal. This bounds one whose signal never came.
+export const WAIT_STEP_MS = 2_000;
 export const PROPOSAL_TTL_MS = 15 * 60_000;
 // Keep an approved result long enough for the agent to fetch it, then strip it.
 export const RESULT_TTL_MS = 10 * 60_000;

@@ -92,13 +92,9 @@ fn key_page(body: &Value) -> Result<tauri::Url, ()> {
     tauri::Url::parse(model["keyPage"].as_str().ok_or(())?).map_err(|_| ())
 }
 
-// Nobody can decide in a window they cannot see or are not using.
-fn attended(
-    body: &Value,
-    visible: impl FnOnce() -> tauri::Result<bool>,
-    focused: impl FnOnce() -> tauri::Result<bool>,
-) -> Result<(), ()> {
-    let decides = matches!(
+// What only the person can start. Everything else reads, or follows a run already under way.
+fn decides(body: &Value) -> bool {
+    matches!(
         body["action"].as_str(),
         Some(
             "review"
@@ -136,8 +132,16 @@ fn attended(
                 | "repository"
                 | "installUpdate"
         )
-    );
-    if decides && !(visible().map_err(|_| ())? && focused().map_err(|_| ())?) {
+    )
+}
+
+// Nobody can decide in a window they cannot see or are not using.
+fn attended(
+    body: &Value,
+    visible: impl FnOnce() -> tauri::Result<bool>,
+    focused: impl FnOnce() -> tauri::Result<bool>,
+) -> Result<(), ()> {
+    if decides(body) && !(visible().map_err(|_| ())? && focused().map_err(|_| ())?) {
         return Err(());
     }
     Ok(())
@@ -168,7 +172,14 @@ async fn shell(window: WebviewWindow, request: Request<'_>) -> Result<Value, ()>
         }
         return gatekeeper_app::update::check_now(window.app_handle(), id).await;
     }
-    run(window, body)
+    let host = window.state::<Arc<Mutex<Host>>>().inner().clone();
+    let reply = run(window, body);
+    if decides(body)
+        && let Ok(mut host) = host.lock()
+    {
+        host.wake();
+    }
+    reply
 }
 
 fn run(window: WebviewWindow, body: &Value) -> Result<Value, ()> {

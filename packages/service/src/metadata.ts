@@ -4,7 +4,7 @@ import { MAX_WAIT_MS } from "./config.js";
 import { bindTarget, currentMode, expireMetadata } from "./queue.js";
 import { sanitizeSchema } from "./schema.js";
 import { type ConnectionInfo, type SchemaFilter, schemaPayload } from "./schema-payload.js";
-import { queueTransaction, type StoreContext } from "./store/db.js";
+import { notifyDecision, queueTransaction, type StoreContext } from "./store/db.js";
 import type { Destination } from "./store/types.js";
 
 export const collected = z
@@ -136,6 +136,7 @@ export function complete(ctx: StoreContext, input: z.infer<typeof collected>) {
     }
     write.run(JSON.stringify(answer), row.id);
   }
+  notifyDecision(ctx);
   return {};
 }
 

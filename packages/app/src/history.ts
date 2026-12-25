@@ -121,11 +121,18 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
         return [];
       }
       const count = profile.settings.recentlyResolved;
-      while (result.more && result.page.length < count) {
+      // More than a page can be new after an absence. Read down to what this list already shows,
+      // or the request open in it would close.
+      const known = new Set(entries.map((e) => e.id));
+      const meets = (page: Entry[]) => page.some((e) => known.has(e.id));
+      let met = meets(result.page);
+      while (result.more && audit.isConnected) {
         const cursor = result.page.at(-1);
-        if (!cursor) break;
+        const short = result.page.length < count || (!met && known.has(selected()));
+        if (!cursor || !short) break;
         const next = await fetchPage({ decidedAt: cursor.decidedAt, id: cursor.id });
         if (!next.page.length) break;
+        met ||= meets(next.page);
         result.page.push(...next.page);
         result.more = next.more;
       }

@@ -36,6 +36,13 @@ const savedMarks = new Map(
 let directory: Profile[] = profiles();
 const roster = agents(directory);
 let pending = reviews(directory);
+if (scenario.arrive) {
+  // The host takes them four at a time and tells the window after each turn.
+  const all = pending;
+  pending = [];
+  for (let n = 4; n < all.length + 4; n += 4)
+    later(() => (pending = all.slice(0, n)), scenario.arrive + n);
+}
 let followUp: Review | undefined;
 const automatic = new Set(scenario.auto && directory[0] ? [directory[0].profileId] : []);
 const opening = scenario.health === "opening";
@@ -65,7 +72,7 @@ if (scenario.judging) {
     .slice(0, scenario.judging)) {
     const source = { model: model.id, name: model.name };
     row.judging = { ...source, automatic: automatic.has(row.profileId) && !scenario.manual };
-    setTimeout(() => {
+    later(() => {
       if (row.startedAt || !pending.includes(row)) return;
       const delegated = row.judging?.automatic;
       row.judging = undefined;
@@ -114,6 +121,13 @@ const decided = new Map<string, Entry[]>(
 );
 const stopNotes = new Map<string, string>();
 const listeners = new Map<string, Handler[]>();
+// What the native host says after a change nobody in the window asked for.
+function later(change: () => void, wait?: number) {
+  setTimeout(() => {
+    change();
+    for (const handler of listeners.get("changed") ?? []) handler({ payload: "" });
+  }, wait);
+}
 const PAGE = 20;
 let sound = scenario.sound !== "off";
 let usage: boolean | undefined = scenario.usage === "on" ? true : undefined;
@@ -195,7 +209,7 @@ function settle(body: Body) {
     row.limitMs = 0;
     withoutAutoStop.add(row.reference);
   }
-  setTimeout(() => {
+  later(() => {
     if (pending.includes(row)) record("approved");
   }, scenario.delay);
 }

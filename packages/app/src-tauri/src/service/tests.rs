@@ -1,4 +1,5 @@
 use super::*;
+mod measure;
 use std::process::{Command, Stdio};
 
 fn start(root: &Path) -> Host {
@@ -327,7 +328,7 @@ fn a_busy_model_never_delays_the_service() {
     assert!(
         host.service()
             .unwrap()
-            .call(json!({"command":"heartbeat"}))
+            .call(json!({"command":"roster"}))
             .is_ok()
     );
     host.model_command(&json!({"action":"models"})).unwrap();
@@ -418,8 +419,7 @@ impl Cold {
             cards.iter().filter(|v| v["automatic"] == true).count()
         };
         let before = approved(&self.host);
-        self.host.reviews.renew_now();
-        self.host.update_reviews().unwrap();
+        self.host.update_reviews(true).unwrap();
         self.approvals += approved(&self.host).saturating_sub(before);
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -632,7 +632,7 @@ fn a_verdict_in_flight_at_takeover_remains_advisory() {
             .service()
             .unwrap()
             .call(json!({
-                "command":"maintain","leases":[lease],"reviews":true
+                "command":"maintain","leases":[lease]
             }))
             .unwrap();
         if reply["reviews"][0]["concerns"] == json!([]) {
@@ -922,39 +922,336 @@ fn a_failed_start_hides_neither_the_choice_nor_its_cutoffs() {
     cold.end();
 }
 
+// A connection nothing answers on, with its own waiting reads. Only a claim is missing.
+fn connection(host: &mut Host, reference: &str, name: &str, count: usize) -> Uuid {
+    let saved = host
+        .handle(
+            &json!({"action":"save","fields":{"name":name,"host":"127.0.0.1",
+            "port":1,"database":name,"user":"analyst","tls":"disable"},
+            "password":Uuid::new_v4(),"readOnly":false,"confirmed":false}),
+        )
+        .unwrap()
+        .finish(|_| panic!());
+    let profile: Uuid = serde_json::from_value(saved["profileId"].clone()).unwrap();
+    let revision = host.profiles.revision(profile).unwrap();
+    let reads: Vec<_> = (0..count).map(|i| format!("SELECT {i}")).collect();
+    let reads: Vec<_> = reads.iter().map(String::as_str).collect();
+    submit_to(name, host, reference, true, &reads);
+    host.access
+        .mark_ready((profile, host.profiles.edit_id(profile).unwrap()));
+    host.access.healthy(profile, revision);
+    profile
+}
+
+fn two_connections(entry: &str, reads: [usize; 2]) -> (PathBuf, Host, [Uuid; 2]) {
+    let root = private_root();
+    let mut host = start_with_service(&root, entry);
+    let reference = host.setup("codex-cli").unwrap()["reference"].clone();
+    let reference = reference.as_str().unwrap();
+    let ids = [("Billing", reads[0]), ("Stock", reads[1])]
+        .map(|(name, count)| connection(&mut host, reference, name, count));
+    (root, host, ids)
+}
+
+// The statements each connection has in the window, oldest first.
+fn shown(host: &Host, ids: [Uuid; 2]) -> [Vec<String>; 2] {
+    ids.map(|id| {
+        let mut cards = host.reviews.snapshot();
+        cards.retain(|v| v["profileId"] == json!(id));
+        cards.sort_by_key(|v| v["createdAt"].as_u64());
+        cards
+            .iter()
+            .map(|v| v["sql"].as_str().unwrap().into())
+            .collect()
+    })
+}
+
+// Ends when no request waits for a turn, or the window is full.
+fn take_all(host: &mut Host) {
+    host.update_reviews(true).unwrap();
+    while host.claimable() {
+        host.update_reviews(false).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn requests_sent_together_come_a_few_at_a_time_and_in_turn() {
+    let (root, mut host, ids) = two_connections("gatekeeper-service", [9, 1]);
+    let turn = host.update_reviews(true).unwrap();
+    // The lock is free again after a few calls.
+    assert!(turn.changed && host.claimable());
+    assert!(host.reviews.waiting().len() <= 4);
+    while shown(&host, ids)[0].len() < 2 {
+        assert!(host.claimable());
+        host.update_reviews(false).unwrap();
+    }
+    // One request of each connection comes before a second one of the first.
+    let [billing, stock] = shown(&host, ids);
+    assert_eq!(stock, ["SELECT 0"]);
+    assert_eq!(billing[..2], ["SELECT 0", "SELECT 1"]);
+    // A Stop, a click or a withdrawal takes the lock here.
+    let stocked = host.reviews.waiting();
+    let (reference, ..) = stocked
+        .iter()
+        .find(|(_, bound, _)| bound["profileId"] == json!(ids[1]))
+        .unwrap();
+    host.review_command(&json!({"action":"review","reference":reference,"decision":"reject"}))
+        .unwrap();
+    take_all(&mut host);
+    let [billing, stock] = shown(&host, ids);
+    assert_eq!(billing.len(), 9);
+    assert!(stock.is_empty());
+    host.update_reviews(true).unwrap();
+    assert!(!host.claimable());
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_withdrawal_between_two_turns_leaves_the_rest_unclaimed() {
+    let (root, mut host, ids) = two_connections("gatekeeper-service", [9, 0]);
+    host.update_reviews(true).unwrap();
+    assert!(host.claimable());
+    let grant = host.grants().unwrap()[0]["generation"].clone();
+    host.access_command(&json!({"action":"withdraw","id":grant}))
+        .unwrap()
+        .unwrap();
+    take_all(&mut host);
+    assert!(shown(&host, ids)[0].is_empty());
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_full_window_gives_its_free_places_in_turn() {
+    let (root, mut host, ids) = two_connections("gatekeeper-service", [12, 12]);
+    take_all(&mut host);
+    assert_eq!(shown(&host, ids).map(|sql| sql.len()), [10, 10]);
+    // Both free places come from the same connection, and each connection gets one.
+    for _ in 0..2 {
+        let waiting = host.reviews.waiting();
+        let (reference, ..) = waiting
+            .iter()
+            .find(|(_, bound, _)| bound["profileId"] == json!(ids[0]))
+            .unwrap();
+        host.review_command(&json!({"action":"review","reference":reference,"decision":"reject"}))
+            .unwrap();
+        take_all(&mut host);
+    }
+    assert_eq!(shown(&host, ids).map(|sql| sql.len()), [9, 11]);
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn sixteen_checks_start_together_and_the_next_ones_one_at_a_time() {
+    let mut cold = Cold::new();
+    let ids = ["Stock", "Archive"].map(|name| connection(&mut cold.host, &cold.reference, name, 9));
+    let total = |host: &Host| shown(host, ids).iter().map(Vec::len).sum::<usize>();
+    let pace = Duration::from_millis(450);
+    // The read that `Cold` starts with is a check too.
+    std::thread::sleep(pace);
+    let start = Instant::now();
+    let late = || (start.elapsed().as_millis() / pace.as_millis()) as usize;
+    take_all(&mut cold.host);
+    let first = total(&cold.host);
+    assert!((16..=16 + late()).contains(&first));
+    // Refusing them all ends their checks, and gives no place back before its time.
+    for (reference, ..) in cold.host.reviews.waiting() {
+        cold.host
+            .review_command(&json!({"action":"review","reference":reference,"decision":"reject"}))
+            .unwrap();
+    }
+    take_all(&mut cold.host);
+    assert!(first + total(&cold.host) <= 16 + late());
+    while first + total(&cold.host) < 18 {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        // Nothing else brings the host back to the ones that wait.
+        cold.host.look = Instant::now() + Duration::from_secs(3600);
+        assert!(cold.host.pause() <= pace);
+        cold.host.turn();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(start.elapsed() >= 2 * pace);
+    cold.end();
+}
+
+// The turn that follows what the service said, without waiting for the host's own clock.
+fn told(host: &mut Host) -> Turn {
+    let until = Instant::now() + Duration::from_secs(1);
+    loop {
+        host.bell
+            .wait(&host.sources(), host.pause().min(Duration::from_secs(1)));
+        let turn = host.turn();
+        if turn.changed {
+            return turn;
+        }
+        assert!(Instant::now() < until, "nobody told the host");
+    }
+}
+
+// Until the host has nothing left to do. It then looks by itself in an hour.
+fn settle(host: &mut Host) {
+    let until = Instant::now() + Duration::from_secs(5);
+    while host.turn().changed || host.pause() < NET / 2 {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    host.look = Instant::now() + Duration::from_secs(3600);
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_request_wakes_the_host_and_a_lost_notice_only_delays_it() {
+    let (root, mut host, ids) = two_connections("gatekeeper-service", [0, 0]);
+    settle(&mut host);
+    let reference = host.profiles.registry().registrations.keys().next();
+    let reference = reference.unwrap().clone();
+    submit_to("Billing", &mut host, &reference, true, &["SELECT 1"]);
+    let turn = told(&mut host);
+    assert!(turn.changed && turn.attention.unwrap()["count"] == 1);
+    assert_eq!(shown(&host, ids)[0], ["SELECT 1"]);
+    // The next notice is read and thrown away, as if it never came.
+    settle(&mut host);
+    submit_to("Billing", &mut host, &reference, true, &["SELECT 2"]);
+    host.bell.wait(&host.sources(), Duration::from_secs(5));
+    assert!(host.service.as_mut().unwrap().noticed().unwrap());
+    host.bell.clear();
+    host.look = Instant::now() + Duration::from_secs(3600);
+    host.turn();
+    assert_eq!(shown(&host, ids)[0].len(), 1);
+    // Its own clock finds the request.
+    host.look = Instant::now();
+    host.turn();
+    assert_eq!(shown(&host, ids)[0].len(), 2);
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn the_host_never_wakes_itself_through_what_it_writes() {
+    let (root, mut host, _) = two_connections("gatekeeper-service", [3, 0]);
+    settle(&mut host);
+    for _ in 0..5 {
+        // A look renews the leases, and the window reads the state. Both write or read rows.
+        host.look = Instant::now();
+        assert!(!host.turn().changed);
+        received(&mut host, |_| true).unwrap();
+    }
+    host.bell.clear();
+    let at = Instant::now();
+    host.bell.wait(&host.sources(), Duration::from_millis(300));
+    assert!(at.elapsed() >= Duration::from_millis(300));
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_change_waits_for_a_new_check_after_a_pause() {
+    let (root, mut host, [id, _]) = two_connections("gatekeeper-service", [0, 0]);
+    let revision = host.profiles.revision(id).unwrap();
+    received(&mut host, |_| true);
+    assert!(host.can_write(id, revision));
+    // The window is gone, and nothing on this connection can run alone.
+    host.access.unwatch();
+    host.refresh().unwrap();
+    assert!(!host.can_write(id, revision));
+    host.bell.clear();
+    let state = json!({"action":"accesses"});
+    let shown = host.handle(&state).unwrap().finish(|_| panic!());
+    let modes = shown["modes"].as_array().unwrap();
+    let mode = modes.iter().find(|m| m["profileId"] == json!(id)).unwrap();
+    assert!(mode["checking"] == true && mode["databaseReadOnly"].is_null());
+    // Someone looks again, so the host checks at once. A failure proves nothing.
+    assert!(host.bell.clear());
+    host.finish_probe(id, Err(()));
+    assert!(!host.can_write(id, revision));
+    host.finish_probe(id, Ok(json!({"readOnly":false})));
+    assert!(host.can_write(id, revision));
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_change_waits_for_a_new_check_after_the_host_lapsed() {
+    let (root, mut host, [id, _]) = two_connections("gatekeeper-service", [0, 0]);
+    let revision = host.profiles.revision(id).unwrap();
+    received(&mut host, |_| true);
+    assert!(host.can_write(id, revision));
+    let live = host.service.as_mut().unwrap().lapse();
+    host.maintain().unwrap();
+    assert!(!host.can_write(id, revision));
+    host.finish_probe(id, Ok(json!({"readOnly":false})));
+    assert!(host.can_write(id, revision));
+    drop(live);
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn an_agent_that_never_pauses_leaves_the_host_time_for_a_person() {
+    let (root, mut host, _) = two_connections("gatekeeper-service", [0, 0]);
+    settle(&mut host);
+    std::thread::sleep(GAP);
+    host.heard = true;
+    assert!(host.turn().looked);
+    // Told again at once, it waits, and comes back by itself.
+    host.look = Instant::now() + Duration::from_secs(3600);
+    host.heard = true;
+    host.looked = Instant::now();
+    let turn = host.turn();
+    assert!(!turn.looked && !turn.changed);
+    assert!(host.pause() <= GAP);
+    // A person does not wait.
+    host.wake();
+    host.looked = Instant::now();
+    let turn = host.turn();
+    assert!(turn.looked && turn.changed);
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+// Everything after the claim, the load of the model apart, comes from a ring.
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn auto_mode_approves_a_read_without_waiting_for_a_clock() {
+    let mut cold = Cold::new();
+    cold.submit("SELECT 1");
+    cold.release();
+    let until = Instant::now() + Duration::from_secs(10);
+    while cold.view("SELECT 1").unwrap()["automatic"].is_null() {
+        assert!(Instant::now() < until, "never approved");
+        cold.host.look = Instant::now() + Duration::from_secs(3600);
+        let pause = cold.host.pause().min(Duration::from_secs(1));
+        cold.host.bell.wait(&cold.host.sources(), pause);
+        cold.host.turn();
+    }
+    cold.end();
+}
+
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
 fn a_cloud_review_starts_at_its_own_claim() {
-    let root = private_root();
-    let mut host = start_with_service(&root, "test-service");
-    let reference = host.setup("codex-cli").unwrap()["reference"].clone();
-    for name in ["Billing", "Stock"] {
-        let saved = host
-            .handle(
-                &json!({"action":"save","fields":{"name":name,"host":"127.0.0.1",
-                "port":1,"database":name,"user":"analyst","tls":"disable"},
-                "password":Uuid::new_v4(),"readOnly":true,"confirmed":false}),
-            )
-            .unwrap()
-            .finish(|_| panic!());
-        let profile: Uuid = serde_json::from_value(saved["profileId"].clone()).unwrap();
-        let revision = host.profiles.revision(profile).unwrap();
-        let reference = reference.as_str().unwrap();
-        submit_to(name, &mut host, reference, true, &["SELECT 1"]);
-        host.access
-            .mark_ready((profile, host.profiles.edit_id(profile).unwrap()));
-        host.access.healthy(profile, revision);
-    }
+    let (root, mut host, _) = two_connections("test-service", [1, 1]);
     let catalog = host.model_command(&json!({"action":"models"})).unwrap();
     host.model_command(&json!({"action":"saveModel","activate":true,
         "model":catalog["available"][0]["id"],"key":Uuid::new_v4(),"policy":catalog["policy"]}))
         .unwrap();
     host.service.as_mut().unwrap().calls.clear();
-    host.reviews.renew_now();
-    host.update_reviews().unwrap();
+    take_all(&mut host);
     let mut calls = host.service.as_ref().unwrap().calls.clone();
     calls.retain(|call| call == "claim" || call == "evaluate");
-    assert_eq!(calls, ["claim", "evaluate", "claim", "evaluate"]);
+    // The last two find nothing more.
+    let pair = ["claim", "evaluate"];
+    assert_eq!(calls, [&pair[..], &pair, &["claim"; 2]].concat());
     // Each connection has its own check, and a change to one ends only that one.
     let ids: Vec<_> = host.profiles.targets().as_array().unwrap().to_vec();
     let row = |host: &mut Host, target: &Value| {
@@ -982,8 +1279,7 @@ fn a_cloud_review_starts_at_its_own_claim() {
         }
         assert_eq!(other["judging"], judge);
         assert!(Instant::now() < deadline, "no outcome");
-        host.reviews.renew_now();
-        host.update_reviews().unwrap();
+        host.update_reviews(true).unwrap();
         std::thread::sleep(Duration::from_millis(20));
     }
     shutdown(host);
@@ -1995,8 +2291,7 @@ fn with_statements(statements: &[&str]) -> (PathBuf, Host, Uuid) {
     let revision = host.profiles.revision(profile).unwrap();
     host.access.mark_ready((profile, revision));
     for _ in statements {
-        host.reviews.renew_now();
-        host.update_reviews().unwrap();
+        host.update_reviews(true).unwrap();
     }
     (root, host, profile)
 }
@@ -2062,7 +2357,7 @@ fn only_the_selected_manual_approval_waives_the_connection_limit() {
             .send(json!({"ok":true,"fields":[],"rows":[],"truncated":false}))
             .unwrap();
     }
-    host.update_reviews().unwrap();
+    host.update_reviews(true).unwrap();
     let history = host
         .review_command(&json!({"action":"history","id":profile}))
         .unwrap();
@@ -2113,8 +2408,7 @@ fn a_refused_outcome_does_not_cancel_other_queries() {
     for reply in &replies[..2] {
         reply.send(result.clone()).unwrap();
     }
-    host.reviews.renew_now();
-    host.update_reviews().unwrap();
+    assert!(host.update_reviews(true).unwrap().changed);
     assert_eq!(host.reviews.waiting(), vec![cards[2].clone()]);
     let history = host
         .review_command(&json!({"action":"history","id":profile}))
@@ -2129,7 +2423,7 @@ fn a_refused_outcome_does_not_cancel_other_queries() {
             .any(|e| e["id"] == cards[1].1["requestId"] && e["state"] == "approved")
     );
     replies[2].send(result).unwrap();
-    host.update_reviews().unwrap();
+    host.update_reviews(true).unwrap();
     assert!(host.reviews.waiting().is_empty());
     shutdown(host);
     fs::remove_dir_all(root).unwrap();
@@ -2141,8 +2435,7 @@ fn a_refused_change_or_unknown_stays_reviewable_until_rejected() {
     let (root, mut host, profile) =
         with_statements(&["UPDATE invoices SET paid = true", "SELEKT 1", "SELECT 1"]);
     let update = |host: &mut Host| {
-        host.reviews.renew_now();
-        host.update_reviews().unwrap();
+        host.update_reviews(true).unwrap();
     };
     let cards = host.reviews.waiting();
     assert_eq!(cards.len(), 3);
@@ -2234,7 +2527,7 @@ fn an_unknown_in_read_requires_a_current_second_action() {
     );
     host.access
         .mark_ready((id, host.profiles.edit_id(id).unwrap()));
-    host.update_reviews().unwrap();
+    host.update_reviews(true).unwrap();
     let reference = host.reviews.waiting()[0].0;
     let confirm = json!({"action":"review","reference":reference,"decision":"confirm"});
     let first = host.review_command(&confirm).unwrap();
@@ -2291,8 +2584,7 @@ fn mode_changes_fence_confirmations_and_unsent_approvals() {
         .mark_ready((id, host.profiles.edit_id(id).unwrap()));
     host.access.healthy(id, revision);
     for _ in statements {
-        host.reviews.renew_now();
-        host.update_reviews().unwrap();
+        host.update_reviews(true).unwrap();
     }
     let snapshot = |h: &mut Host| {
         h.handle(&json!({"action":"accesses"}))
