@@ -14,12 +14,18 @@ SELECT json_build_object(
   'columns', (
     SELECT json_agg(json_strip_nulls(json_build_object(
       'name', a.attname, 'type', format_type(a.atttypid, a.atttypmod),
+      -- One past the service cap so a partial list is never presented as complete.
+      'enum', CASE WHEN e.oid IS NOT NULL THEN json_build_object('values', ARRAY(
+        SELECT enumlabel FROM pg_enum WHERE enumtypid=e.oid ORDER BY enumsortorder LIMIT 101
+      )) END,
       'required', NULLIF((a.attnotnull OR ty.typnotnull) AND NOT flags.automatic, false),
       'automatic', NULLIF(flags.automatic, false),
       'primaryKey', EXISTS (SELECT FROM pg_index i WHERE i.indrelid=t.oid AND i.indisprimary
                             AND a.attnum=ANY((i.indkey::smallint[])[0:i.indnkeyatts-1]))
     )) ORDER BY a.attnum)
     FROM pg_attribute a JOIN pg_type ty ON ty.oid=a.atttypid
+    LEFT JOIN pg_type e ON e.typtype='e'
+      AND e.oid=coalesce(nullif(ty.typbasetype,0),nullif(ty.typelem,0),ty.oid)
     CROSS JOIN LATERAL (
       SELECT a.atthasdef OR a.attidentity<>''
         OR ty.typdefault IS NOT NULL AS automatic

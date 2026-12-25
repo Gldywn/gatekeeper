@@ -1,6 +1,7 @@
 mod access;
 mod audit;
 mod automatic;
+mod bell;
 mod editor;
 mod lifecycle;
 mod models;
@@ -25,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::{
-    fd::AsRawFd,
+    fd::{AsFd, AsRawFd, OwnedFd},
     unix::{
         fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt},
         net::{UnixListener, UnixStream},
@@ -111,6 +112,11 @@ pub struct Host {
     entry: PathBuf,
     pending: Option<Pending>,
     retry: Instant,
+    bell: Arc<bell::Bell>,
+    // When it looks by itself, when it last looked, and whether the service has told it since.
+    look: Instant,
+    looked: Instant,
+    heard: bool,
     stopped: bool,
     busy: bool,
     failed: bool,
@@ -126,6 +132,25 @@ pub struct Host {
     download: Option<models::Download>,
     // Until the next attempt, however often the models are listed.
     download_failed: bool,
+}
+
+// An event is never the only way to learn something. The host looks by itself this often, and as
+// often as PASS while an opening, a prompt or a retry is under way: nothing announces those.
+const NET: Duration = Duration::from_secs(2);
+const PASS: Duration = Duration::from_millis(400);
+// Between two looks the service asks for. An agent that calls without a pause must not keep the
+// host and the window busy, nor hold the lock a click waits for.
+const GAP: Duration = Duration::from_millis(50);
+// How often it checks whether a thread of its own has ended.
+const STEP: Duration = Duration::from_millis(100);
+
+// What a turn of the supervisor did. The window reads again after a change.
+#[derive(Default)]
+struct Turn {
+    changed: bool,
+    looked: bool,
+    reopen: bool,
+    attention: Option<Value>,
 }
 
 struct HostListener {
@@ -231,6 +256,10 @@ impl Host {
             relay,
             pending: None,
             retry: Instant::now(),
+            bell: Arc::new(bell::Bell::new().map_err(|_| ())?),
+            look: Instant::now(),
+            looked: Instant::now(),
+            heard: false,
             stopped: false,
             busy: false,
             failed: false,
@@ -258,6 +287,7 @@ impl Host {
     fn restart(&mut self) -> Result<(), ()> {
         self.busy = false;
         self.failed = self.start_child().is_err();
+        self.wake();
         if self.failed {
             self.failure(crate::usage::Failure::ServiceStart);
             self.service.take();
@@ -284,6 +314,7 @@ impl Host {
             &self.profiles,
             &mut self.busy,
             self.kev.clone(),
+            self.bell.clone(),
         )?;
         let mut registry = self.profiles.registry().clone();
         if registry.public.is_none() {
@@ -314,11 +345,12 @@ impl Host {
     }
 
     fn service(&mut self) -> Result<&mut Process, ()> {
-        let process = self.service.as_mut().ok_or(())?;
         // A lease renewal on the same stream preserves sessions and live
         // routes. Review authority is fenced by check() and maintain.
-        process.tick(&self.profiles)?;
-        Ok(process)
+        if self.service.as_mut().ok_or(())?.due()? {
+            self.maintain()?;
+        }
+        self.service.as_mut().ok_or(())
     }
 
     // A second launch may ask for the window and nothing else.
@@ -351,14 +383,22 @@ impl Host {
     pub fn supervise(
         host: &Arc<Mutex<Self>>,
         mut deliver: impl FnMut(bool, u64, bool) + Send + 'static,
+        changed: impl Fn() + Send + 'static,
     ) {
         let weak = Arc::downgrade(host);
-        host.lock().unwrap().reviews.host = weak.clone();
+        let bell = {
+            let mut state = host.lock().unwrap();
+            state.reviews.host = weak.clone();
+            state.bell.clone()
+        };
         std::thread::spawn(move || {
             let mut last = None;
-            let mut next = Instant::now();
+            let mut sources = Vec::new();
+            let mut pause = Duration::ZERO;
             loop {
-                std::thread::sleep(Duration::from_millis(100));
+                // A click or a Stop takes the lock here, even when the next turn is due at once.
+                std::thread::sleep(Duration::from_millis(1));
+                bell.wait(&sources, pause);
                 let Some(host) = weak.upgrade() else {
                     break;
                 };
@@ -368,52 +408,116 @@ impl Host {
                 if state.stopped {
                     break;
                 }
-                let Host {
-                    access, reviews, ..
-                } = &mut *state;
-                access.reap(reviews);
-                if state
-                    .pending
-                    .as_ref()
-                    .is_some_and(|p| p.expires <= Instant::now())
-                {
-                    state.pending = None;
+                let turn = state.turn();
+                pause = state.pause();
+                sources = state.sources();
+                drop(state);
+                if turn.changed {
+                    changed();
                 }
-                let reopen = state
-                    .reopen
-                    .as_ref()
-                    .is_some_and(|listener| listener.socket.accept().is_ok());
-                if !state.profiles.registry().disabled
-                    && !state.failed
-                    && state.retry <= Instant::now()
-                    && state.tick().is_err()
-                {
-                    state.reviews.reset();
-                    state.access.reset();
-                    state.service.take();
-                    state.retry = Instant::now() + Duration::from_secs(2);
-                }
-                if !reopen && next > Instant::now() {
+                let Some(attention) = turn.attention else {
                     continue;
-                }
-                next = Instant::now() + Duration::from_millis(500);
-                state.kev.expire(IDLE);
-                state.collect_usage();
-                let ready: Vec<_> = state
-                    .access
-                    .ready()
-                    .filter_map(|id| state.armed.get(&id).map(|mode| mode.token))
-                    .collect();
-                let attention = state.attention(ready);
+                };
                 let count = attention["count"].as_u64().unwrap_or_default();
                 let alert = attention["alert"] == true;
-                drop(state);
-                if reopen || last != Some(count) || alert {
+                if turn.reopen || last != Some(count) || alert {
                     last = Some(count);
-                    deliver(reopen, count, alert);
+                    deliver(turn.reopen, count, alert);
                 }
             }
         });
+    }
+
+    /// Makes the supervisor look at once, after a command that changes something.
+    pub fn wake(&mut self) {
+        self.look = Instant::now();
+        self.bell.ring();
+    }
+
+    // Whether a turn may talk to the service, or start it.
+    fn serving(&self) -> bool {
+        !self.profiles.registry().disabled && !self.failed && self.retry <= Instant::now()
+    }
+
+    fn turn(&mut self) -> Turn {
+        self.bell.clear();
+        self.access.reap(&self.reviews);
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.expires <= Instant::now())
+        {
+            self.pending = None;
+        }
+        let reopen = self
+            .reopen
+            .as_ref()
+            .is_some_and(|listener| listener.socket.accept().is_ok());
+        let mut turn = Turn::default();
+        if self.serving() {
+            turn = self.tick().unwrap_or_else(|()| {
+                self.look = Instant::now() + NET;
+                self.heard = false;
+                self.reviews.reset();
+                self.access.reset();
+                self.service.take();
+                self.retry = Instant::now() + Duration::from_secs(2);
+                Turn {
+                    changed: true,
+                    looked: true,
+                    ..Turn::default()
+                }
+            });
+        } else if self.look <= Instant::now() {
+            self.look = Instant::now() + NET;
+            turn.looked = true;
+        }
+        turn.reopen = reopen;
+        if reopen || turn.changed || turn.looked {
+            self.kev.expire(IDLE);
+            self.collect_usage();
+            let ready: Vec<_> = self
+                .access
+                .ready()
+                .filter_map(|id| self.armed.get(&id).map(|mode| mode.token))
+                .collect();
+            turn.attention = Some(self.attention(ready));
+        }
+        turn
+    }
+
+    // How long the supervisor may sleep if nothing wakes it.
+    fn pause(&self) -> Duration {
+        let now = Instant::now();
+        let mut until = self.look;
+        // No turn collects a thread or answers the service while it is off.
+        if self.serving() {
+            if self.access.unsettled() || self.reviews.unsettled() {
+                until = until.min(now + STEP);
+            }
+            if self.heard {
+                until = until.min(self.looked + GAP);
+            }
+            until = self.next_claim().map_or(until, |at| until.min(at));
+        }
+        if self.retry > now {
+            until = until.min(self.retry);
+        }
+        until.saturating_duration_since(now)
+    }
+
+    // What can wake it, besides its bell. A source that no turn will read would never let it
+    // sleep. A copy that fails to open costs the time until the next look.
+    fn sources(&self) -> Vec<OwnedFd> {
+        let serving = self.serving();
+        let listener = self.listener.as_ref().filter(|_| serving);
+        let listeners = listener
+            .into_iter()
+            .chain(&self.reopen)
+            .map(|listener| listener.socket.as_fd().try_clone_to_owned());
+        let service = self.service.as_ref().filter(|_| serving);
+        let service = service.into_iter().map(Process::source);
+        listeners.chain(service).flatten().collect()
     }
 
     fn attention(&mut self, ready: Vec<Uuid>) -> Value {
@@ -432,23 +536,41 @@ impl Host {
         reply
     }
 
-    fn tick(&mut self) -> Result<(), ()> {
+    fn tick(&mut self) -> Result<Turn, ()> {
+        let mut look = self.look <= Instant::now();
         if self.service.is_some() {
             self.check_installation()?;
-            self.service()?;
         } else {
             self.restart()?;
+            look = true;
         }
+        // Read before the state, so that a change during this turn rings again.
+        self.heard |= self.service.as_mut().ok_or(())?.noticed()?;
+        self.service()?;
         if !self.profiles.registry().revoking.is_empty()
             || !self.profiles.registry().withdrawing.is_empty()
         {
             self.reconcile()?;
         }
+        // One at a time, since a silent peer can hold the lock for a second. The next one wakes it.
         if let Ok((stream, _)) = self.listener.as_ref().ok_or(())?.socket.accept() {
             let _ = self.provision(stream);
         }
-        self.refresh()?;
-        self.update_reviews()
+        look |= self.access.settled() || self.heard && self.looked.elapsed() >= GAP;
+        // Asked before too: the last step of an opening leaves nothing moving.
+        let moving = self.access.moving();
+        if look {
+            self.refresh()?;
+        }
+        let mut turn = self.update_reviews(look)?;
+        turn.looked = look;
+        if look {
+            turn.changed |= std::mem::take(&mut self.heard) || moving || self.access.moving();
+            let pause = if self.access.unsettled() { PASS } else { NET };
+            self.looked = Instant::now();
+            self.look = self.looked + pause;
+        }
+        Ok(turn)
     }
 
     pub fn shutdown(&mut self) {
@@ -473,6 +595,7 @@ impl Host {
         let _ = stale(&self.sockets.join("relay.sock"));
         let _ = fs::remove_dir(&self.sockets);
         self.launch.release();
+        self.bell.ring();
     }
 
     fn reconcile(&mut self) -> Result<(), ()> {
@@ -548,7 +671,7 @@ impl Host {
         let number = registry.numbers.entry(client.clone()).or_default();
         *number = number.checked_add(1).ok_or(())?;
         let reply = self.service()?.call(json!({
-            "command":"register","channel":"relay",
+            "command":"register",
             "agent":{"harness":client,"project":access::agent_name(&client, *number)}
         }))?;
         let id = serde_json::from_value(reply["registrationId"].clone()).map_err(|_| ())?;

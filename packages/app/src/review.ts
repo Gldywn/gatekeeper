@@ -2,7 +2,7 @@ import type { AccessMode } from "@gatekeeper/shared";
 import type { RiskClass } from "../../sql/src/risk";
 import { visibleControls } from "../../sql/src/sanitize";
 import { recordedSensitivity } from "../../sql/src/schema";
-import { clock } from "../../ui/src/html";
+import { clock, relAge } from "../../ui/src/html";
 import { checkIcon, historyIcon, terminalIcon, xCircleIcon } from "../../ui/src/icons";
 import { overflowCue, SCROLL_NOTE } from "../../ui/src/overflow-cue";
 import { detailHtml } from "../../ui/src/render/detail";
@@ -82,11 +82,14 @@ export function localReviews(
   reviews: Review[],
   profile: Pick<Profile, "profileId" | "destinationRevision">,
   numbers?: Map<string, number>,
+  decided?: (id: string) => unknown,
 ) {
   return reviews
     .filter(
       (r) =>
-        r.profileId === profile.profileId && r.destinationRevision === profile.destinationRevision,
+        r.profileId === profile.profileId &&
+        r.destinationRevision === profile.destinationRevision &&
+        !decided?.(r.id),
     )
     .sort((a, b) => a.createdAt - b.createdAt)
     .map((row) =>
@@ -215,23 +218,24 @@ export function judging(row: Review, now = Date.now()) {
 
 // Only the drawing waits. Newly arrived checks share one reveal, even in a busy queue.
 export function autoChecks(redraw: () => void) {
+  let current = new Set<string>();
   let revealed = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   return {
     update(rows: Review[]) {
-      const current = new Set(rows.filter((r) => judging(r)?.automatic).map((r) => r.reference));
+      current = new Set(rows.filter((r) => judging(r)?.automatic).map((r) => r.reference));
       for (const ref of revealed) if (!current.has(ref)) revealed.delete(ref);
-      if (timer !== undefined) {
+      if (current.size <= revealed.size) {
         clearTimeout(timer);
         timer = undefined;
+        return;
       }
-      if (current.size > revealed.size) {
-        timer = setTimeout(() => {
-          timer = undefined;
-          revealed = current;
-          redraw();
-        }, delay);
-      }
+      // Reads can follow each other faster than the delay, and must not put it off for ever.
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        revealed = new Set(current);
+        redraw();
+      }, delay);
     },
     visible: (row: Review) => revealed.has(row.reference) && !!judging(row)?.automatic,
   };
@@ -324,6 +328,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     advanced = "",
     arrived = false,
     shown = "",
+    marked = "",
     previous = "";
   let numbers = new Map<string, number>();
   let rows: Review[] = [],
@@ -475,7 +480,6 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       [...numbers],
       trail.unavailable(),
       trail.empty(),
-      selected,
     ]);
     if (previous !== key) {
       previous = key;
@@ -511,6 +515,15 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           .querySelector<HTMLElement>(`[data-row="${CSS.escape(focus)}"]`)
           ?.focus({ preventScroll: true });
     }
+    if (marked !== selected) {
+      marked = selected;
+      for (const row of panel.querySelectorAll('[data-row][aria-current="true"]'))
+        row.setAttribute("aria-current", "false");
+      for (const row of panel.querySelectorAll(`[data-row="${CSS.escape(selected)}"]`))
+        row.setAttribute("aria-current", "true");
+    }
+    for (const age of list.querySelectorAll<HTMLElement>("[data-age]"))
+      setText(age, relAge(Number(age.dataset.age)));
     const row = rows.find((r) => r.id === selected && !r.waiting);
     const entry = trail.find(selected);
     // The current database name may be wrong for a decision from before an edit.
@@ -984,7 +997,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       received = true;
       // The host captured the label when it claimed this request. A later rename
       // must not change who appears to be asking while the person reads the SQL.
-      rows = localReviews(snapshot.reviews, profile, numbers);
+      // The history is read after the snapshot. A request it holds is decided for good.
+      rows = localReviews(snapshot.reviews, profile, numbers, trail.find);
       if (rows.length && !ticker) ticker = setInterval(tick, 1000);
       if (!rows.length && ticker) {
         clearInterval(ticker);

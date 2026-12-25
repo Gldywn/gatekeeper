@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import pg from "pg";
 import { afterAll, describe, expect, it } from "vitest";
+import { sanitizeSchema } from "../../service/src/schema.ts";
 import { conformance } from "./conformance.ts";
 import type { ExecutorConfig } from "./contract.ts";
 import { native, nativeFacts, nativeStructure } from "./native-adapter.ts";
@@ -18,6 +20,54 @@ const target: ExecutorConfig | undefined = port
       connectTimeoutMs: 5_000,
     }
   : undefined;
+
+it.skipIf(!target)("lists enum labels in type order only on readable columns", async () => {
+  const db = new pg.Client(target);
+  const query = new URL("../../app/src-tauri/src/postgres/structure.sql", import.meta.url);
+  const labels = Array.from({ length: 500 }, (_, i) => `v${i}`);
+  await db.connect();
+  try {
+    await db.query(`
+      BEGIN;
+      CREATE ROLE enum_reader;
+      CREATE SCHEMA shop;
+      CREATE SCHEMA kinds;
+      CREATE TYPE kinds.state AS ENUM ('paid', 'cancelled', '');
+      ALTER TYPE kinds.state ADD VALUE 'draft' BEFORE 'paid';
+      CREATE TYPE shop.state AS ENUM ('hidden');
+      CREATE DOMAIN shop.status AS kinds.state;
+      CREATE TYPE shop.code AS ENUM (${labels.map((v) => `'${v}'`).join(",")});
+      CREATE TABLE shop.orders (state kinds.state, history kinds.state[], status shop.status, code shop.code);
+      CREATE TABLE shop.restricted (id int, secret shop.state);
+      GRANT USAGE ON SCHEMA shop, kinds TO enum_reader;
+      GRANT SELECT ON shop.orders TO enum_reader;
+      GRANT SELECT (id) ON shop.restricted TO enum_reader;
+      SET LOCAL ROLE enum_reader;
+      SET LOCAL search_path = pg_catalog;
+    `);
+    const { rows } = await db.query(readFileSync(query, "utf8"));
+    const tables = rows.map((r) => r.json_build_object).filter((t) => t.schema === "shop");
+    expect(tables[0].columns[3].enum.values).toHaveLength(101);
+    expect(tables[1]).toMatchObject({
+      name: "restricted",
+      incomplete: true,
+      columns: [{ name: "id" }],
+    });
+    expect(JSON.stringify(tables)).not.toMatch(/secret|hidden/);
+    const [orders] = sanitizeSchema({ tables }).tables;
+    const state = { values: ["draft", "paid", "cancelled", ""] };
+    expect(orders.incomplete).toBeUndefined();
+    expect(orders.columns.map((c) => c.enum)).toEqual([
+      state,
+      state,
+      state,
+      { values: labels.slice(0, 100), incomplete: true },
+    ]);
+  } finally {
+    await db.query("ROLLBACK");
+    await db.end();
+  }
+});
 
 conformance({ name: "pg", create: createPgExecutor, target });
 if (process.env.GATEKEEPER_TEST_NATIVE === "1") {

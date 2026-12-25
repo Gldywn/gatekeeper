@@ -263,6 +263,8 @@ export function decide(
       .run(generation).changes
   )
     throw new Error();
+  // A call for the schema waits on this answer to learn whether sharing is off.
+  notifyDecision(ctx);
   return {};
 }
 

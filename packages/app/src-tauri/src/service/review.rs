@@ -1,7 +1,7 @@
 use super::*;
 use crate::executor::{Executor, Handoff, now};
 use std::cell::LazyCell;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::io;
 use std::sync::{
     Weak,
@@ -10,6 +10,13 @@ use std::sync::{
 
 // The service refuses to approve a read whose review starts later than this.
 pub(super) const LOAD_WAIT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 60 });
+// Requests taken before the host lets go of its lock.
+const SLICE: usize = 4;
+const SLICE_TIME: Duration = Duration::from_millis(4);
+// Requests the window holds, and checks that may start together.
+const CARDS: usize = if cfg!(test) { 20 } else { 256 };
+const CHECKS: u32 = 16;
+const CHECK_PACE: Duration = Duration::from_millis(450);
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_BASE64: usize = 12 * 1024 * 1024;
 
@@ -72,7 +79,12 @@ pub(super) struct Reviews {
     cards: BTreeMap<Uuid, Card>,
     confirmation: Option<(Uuid, Uuid, bool)>,
     checks: Vec<(Uuid, std::thread::JoinHandle<Result<Value, ()>>)>,
-    next: Option<Instant>,
+    pub(super) changed: bool,
+    // The connections still to ask, and the last one that gave a request.
+    turns: VecDeque<Uuid>,
+    served: Option<Uuid>,
+    // When the checks started so far would end at one every CHECK_PACE.
+    paced: Option<Instant>,
 }
 
 struct Held {
@@ -374,12 +386,6 @@ impl Reviews {
         tx
     }
 
-    // The next update renews leases and claims at once.
-    #[cfg(test)]
-    pub(super) fn renew_now(&mut self) {
-        self.next = None;
-    }
-
     // Every request expires, or the Mac sleeps past every lease, before the next maintenance.
     #[cfg(test)]
     pub(super) fn lapse(&mut self, lease: bool) {
@@ -390,6 +396,10 @@ impl Reviews {
                 card.view["expiresAt"] = json!(now());
             }
         }
+    }
+
+    pub(super) fn holds(&self, profile: Uuid) -> bool {
+        self.cards.values().any(|c| c.profile == profile)
     }
 
     pub(super) fn running(&self) -> Option<Uuid> {
@@ -405,7 +415,8 @@ impl Reviews {
             .any(|c| c.profile == id && c.result.is_some())
     }
 
-    fn collect_checks(&mut self) {
+    fn collect_checks(&mut self) -> bool {
+        let before = self.checks.len();
         while let Some(i) = self.checks.iter().position(|(_, job)| job.is_finished()) {
             let (reference, job) = self.checks.swap_remove(i);
             let data = job.join().ok().and_then(Result::ok).unwrap_or(Value::Null);
@@ -415,6 +426,24 @@ impl Reviews {
                 card.inspected(data);
             }
         }
+        self.checks.len() != before
+    }
+
+    // What ends without a word: a thread, or a model that loads.
+    pub(super) fn unsettled(&self) -> bool {
+        !self.checks.is_empty()
+            || (self.cards.values()).any(|c| c.result.is_some() || c.waiting.is_some())
+    }
+
+    // From when the next check may start. Each one is paid for, so CHECKS may start together and
+    // then one every CHECK_PACE, however soon the others end or are cancelled.
+    fn next_check(&self) -> Option<Instant> {
+        self.paced?.checked_sub(CHECK_PACE * (CHECKS - 1))
+    }
+
+    fn count_check(&mut self) {
+        let now = Instant::now();
+        self.paced = Some(self.paced.map_or(now, |at| at.max(now)) + CHECK_PACE);
     }
 
     pub(super) fn refresh_permissions(
@@ -490,6 +519,7 @@ impl Reviews {
     pub fn reset(&mut self) {
         self.confirmation = None;
         self.cards.clear();
+        self.turns.clear();
         self.executor = Executor::default();
     }
 
@@ -1059,6 +1089,8 @@ impl Host {
                     if let Some(card) = state.reviews.cards.get_mut(&reference) {
                         card.view["startedAt"] = json!(now());
                     }
+                    state.reviews.changed = true;
+                    state.bell.ring();
                     let result = send();
                     #[cfg(feature = "proof")]
                     if let Some(card) = state.reviews.cards.get_mut(&reference) {
@@ -1077,8 +1109,10 @@ impl Host {
         card.view["startedAt"] = json!(now());
         card.view["limitMs"] = json!(limit);
         self.reviews.cards.insert(reference, card);
+        let bell = self.bell.clone();
         let reply = move |value| {
             let _ = tx.send(value);
+            bell.ring();
         };
         let executor = &mut self.reviews.executor;
         if access == "read" {
@@ -1140,13 +1174,34 @@ impl Host {
                 }
             }
             self.evaluate_card(reference);
+            self.reviews.changed = true;
         }
     }
 
-    pub(super) fn update_reviews(&mut self) -> Result<(), ()> {
-        self.reviews.collect_checks();
+    pub(super) fn update_reviews(&mut self, look: bool) -> Result<Turn, ()> {
+        let ended = self.collect_results()?;
+        if look || ended {
+            // Verdicts and cancellations come with the renewal.
+            if !self.reviews.cards.is_empty() {
+                self.maintain()?;
+            }
+            self.approve_cleared();
+            self.queue_turns();
+        }
+        self.claim_waiting()?;
+        self.evaluate_waiting();
+        self.inspect();
+        Ok(Turn {
+            changed: std::mem::take(&mut self.reviews.changed) || ended,
+            ..Turn::default()
+        })
+    }
+
+    fn collect_results(&mut self) -> Result<bool, ()> {
+        let mut changed = self.reviews.collect_checks();
         let mut finished = vec![];
         for (reference, card) in &mut self.reviews.cards {
+            let before = card.view["stop"].clone();
             if card.result.is_some()
                 && card.bound["attemptId"]
                     .as_str()
@@ -1160,12 +1215,17 @@ impl Host {
                     card.stop = None;
                 }
             }
+            changed |= card.view["stop"] != before;
             if let Some(Ok(value)) = card.result.as_ref().map(Receiver::try_recv) {
                 finished.push((*reference, value));
             }
         }
+        changed |= !finished.is_empty();
         for (reference, value) in finished {
-            let mut card = self.reviews.cards.remove(&reference).unwrap();
+            // A renewal on the way can have dropped a card whose lease ended, and its outcome with it.
+            let Some(mut card) = self.reviews.cards.remove(&reference) else {
+                continue;
+            };
             if card.can_return_to_review(&value, self.access.route_id(card.profile, card.revision))
             {
                 let mut withdrawal = card.bound.clone();
@@ -1196,11 +1256,12 @@ impl Host {
             action["outcome"] = outcome;
             submit_outcome(action, |action| self.review_call(action, "resolve"))?;
         }
-        let at = Instant::now();
-        if self.reviews.next.is_some_and(|next| next > at) {
-            return Ok(());
-        }
-        self.reviews.next = Some(at + Duration::from_millis(450));
+        Ok(changed)
+    }
+
+    // Renews the host's lease and every card's in one transaction, so that no sleep can end one
+    // before the other, and reads the verdicts that have come.
+    pub(super) fn maintain(&mut self) -> Result<(), ()> {
         let leases: Vec<_> = self
             .reviews
             .cards
@@ -1213,35 +1274,48 @@ impl Host {
                 })
             })
             .collect();
-        if !leases.is_empty() {
-            let renewal = self
-                .service()?
-                .call(json!({"command":"maintain","leases":leases,"reviews":true}))?;
-            let updates = renewal["reviews"].as_array().ok_or(())?;
-            let deadlines = renewal["deadlines"]
-                .as_array()
-                .filter(|r| r.len() == self.reviews.cards.len())
-                .ok_or(())?;
-            let mut deadlines = deadlines.iter();
-            self.reviews.cards.retain(|_, card| {
-                card.deadline = deadlines.next().and_then(Value::as_u64).unwrap_or_default();
-                if card.model.is_some()
-                    && card.result.is_none()
-                    && let Some(update) = updates
-                        .iter()
-                        .find(|r| r["leaseId"] == card.bound["leaseId"])
-                {
-                    card.view["decision"] = json!({"model":update["model"],"name":update["name"],
-                        "concerns":update["concerns"],"reason":update["reason"]});
-                }
-                let live = card.deadline > now();
-                if !live && let Some(id) = card.bound["attemptId"].as_str() {
-                    self.reviews.executor.interrupt(id);
-                }
-                live
-            });
+        let service = self.service.as_mut().ok_or(())?;
+        let input = json!({"command":"maintain","leases":leases});
+        let mut renewal = service.call(input.clone())?;
+        let mut changed = renewal.is_null();
+        if changed {
+            service.attach(&self.profiles)?;
+            self.access.distrust();
+            renewal = service.call(input)?;
         }
-        let ready: Vec<_> = self.access.ready().collect();
+        service.renew(&renewal)?;
+        let updates = renewal["reviews"].as_array().ok_or(())?;
+        let deadlines = renewal["deadlines"]
+            .as_array()
+            .filter(|r| r.len() == self.reviews.cards.len())
+            .ok_or(())?;
+        let mut deadlines = deadlines.iter();
+        self.reviews.cards.retain(|_, card| {
+            card.deadline = deadlines.next().and_then(Value::as_u64).unwrap_or_default();
+            if card.model.is_some()
+                && card.result.is_none()
+                && let Some(update) = updates
+                    .iter()
+                    .find(|r| r["leaseId"] == card.bound["leaseId"])
+            {
+                let decision = json!({"model":update["model"],"name":update["name"],
+                    "concerns":update["concerns"],"reason":update["reason"]});
+                changed |= card.view["decision"] != decision;
+                card.view["decision"] = decision;
+            }
+            let live = card.deadline > now();
+            if !live && let Some(id) = card.bound["attemptId"].as_str() {
+                self.reviews.executor.interrupt(id);
+            }
+            changed |= !live;
+            live
+        });
+        self.reviews.changed |= changed;
+        Ok(())
+    }
+
+    // Sends the reads that Auto mode covers and whose check raised nothing.
+    fn approve_cleared(&mut self) {
         let candidates = self
             .reviews
             .cards
@@ -1253,108 +1327,170 @@ impl Host {
             .collect::<Vec<_>>();
         let mut manual = vec![];
         for reference in candidates {
-            if self.approve_card(reference, None).is_err()
-                && let Some(card) = self.reviews.cards.get_mut(&reference)
-            {
-                card.activation = None;
-                card.model = None;
-                manual.push(card.bound["leaseId"].clone());
+            match self.approve_card(reference, None) {
+                // Every place of the executor is taken. Its next answer brings another look.
+                Ok(reply) if reply == "waiting" => continue,
+                Ok(_) => (),
+                Err(()) => {
+                    if let Some(card) = self.reviews.cards.get_mut(&reference) {
+                        card.activation = None;
+                        card.model = None;
+                        manual.push(card.bound["leaseId"].clone());
+                    }
+                }
             }
+            self.reviews.changed = true;
         }
         // A failed local approval can leave a passing review in the service.
         // Release its hold on attention while keeping the result on the card.
         self.clear_evaluations(Some(manual));
-        for profile in ready {
-            if self.reviews.cards.len() >= 256 {
-                break;
-            }
-            let revision = self.profiles.revision(profile).ok_or(())?;
-            let opened = self.profiles.setup(profile).is_some();
-            if opened && self.access.route_id(profile, revision).is_none() {
-                continue;
-            }
-            let mut claim = json!({"command":"claim","profileId":profile,"destinationRevision":revision,"opened":opened});
-            let model = self.model_for().map(|m| {
-                claim["model"] = m.input();
-                m.revision
-            });
-            let reply = self.service()?.call(claim)?;
-            if reply.is_null() {
-                continue;
-            }
-            if reply["profileId"] != json!(profile)
-                || reply["destinationRevision"] != json!(revision)
-            {
-                return Err(());
-            }
-            let owner = self
-                .service
-                .as_ref()
-                .and_then(Process::authority)
-                .ok_or(())?
-                .0;
-            let reference = Uuid::new_v4();
-            let deadline = reply["leaseExpiresAt"].as_u64().ok_or(())?;
-            let bound = json!({
-                "source": "human", "requestId": reply["requestId"], "sql": reply["sql"],
-                "leaseId": reply["leaseId"], "registrationId": reply["registrationId"],
-                "generation": reply["generation"], "profileId": profile, "destinationRevision": revision,
-            });
-            let agent = self
-                .profiles
-                .registry()
-                .registrations
-                .values()
-                .find(|r| json!(r.id) == reply["registrationId"])
-                .ok_or(())?;
-            let view = json!({
-                "mode":reply["mode"],"modeGeneration":reply["modeGeneration"],
-                "permissionRevision":reply["revision"], "id":reply["requestId"], "reference":reference, "sql":reply["sql"],
-                "profileId":profile, "destinationRevision":revision, "intent":reply["intent"], "verdict":reply["verdict"],
-                "createdAt":reply["createdAt"], "expiresAt":reply["expiresAt"],
-                "sessionId":reply["sessionId"], "session":{
-                    "sessionId":reply["sessionId"], "sessionLabel":reply["sessionLabel"],
-                    "project":agent.name(), "harness":agent.client, "harnessVersion":null,
-                }
-            });
-            let model =
-                model.filter(|_| reply["planned"].is_object() && reply["verdict"] == "read");
-            let local = self.profiles.registry().uses(KEV.id);
-            self.reviews.cards.insert(
-                reference,
-                Card {
-                    reserved_revision: None,
-                    prior_hits: Vec::new(),
-                    held: None,
-                    corrected: false,
-                    #[cfg(feature = "proof")]
-                    sent: false,
-                    profile,
-                    revision,
-                    route: self.access.route_id(profile, revision),
-                    owner,
-                    model,
-                    judge: reply["planned"].clone(),
-                    waiting: model.filter(|_| local).map(|_| Instant::now()),
-                    activation: model.and_then(|_| {
-                        serde_json::from_value(reply["automatic"]["activation"].clone()).ok()
-                    }),
-                    deadline,
-                    bound,
-                    view,
-                    inspection: json!({"relations":reply["relations"],"plan":reply["permissionPlan"],"marks":reply["marks"]}),
-                    result: None,
-                    stop: None,
-                },
-            );
-            // Only a local model has to load first.
-            if !local {
-                self.evaluate_card(reference);
+    }
+
+    // Gives each connected database one turn, after the one served last, so that a full window
+    // does not serve the same one again. A backlog keeps the turns it already has.
+    fn queue_turns(&mut self) {
+        let mut ready: Vec<_> = self.access.ready().collect();
+        ready.sort();
+        ready.dedup();
+        let first = ready.partition_point(|id| Some(*id) <= self.reviews.served);
+        ready.rotate_left(first);
+        for id in ready {
+            if !self.reviews.turns.contains(&id) {
+                self.reviews.turns.push_back(id);
             }
         }
-        self.evaluate_waiting();
-        // Keep waiting work on its card. Removal or approval cancels a queued
-        // inspection without dropping the next card's column information.
+    }
+
+    // Takes a few requests, one per connection in turn, and leaves the rest to the next turn:
+    // a click or a Stop must not wait for a whole backlog.
+    fn claim_waiting(&mut self) -> Result<(), ()> {
+        let start = Instant::now();
+        let mut taken = 0;
+        while taken < SLICE && start.elapsed() < SLICE_TIME {
+            if self.reviews.cards.len() >= CARDS {
+                self.reviews.turns.clear();
+            }
+            if !self.claimable() {
+                break;
+            }
+            let Some(profile) = self.reviews.turns.pop_front() else {
+                break;
+            };
+            if !self.access.ready().any(|id| id == profile) || !self.claim(profile)? {
+                continue;
+            }
+            taken += 1;
+            self.reviews.changed = true;
+            self.reviews.served = Some(profile);
+            self.reviews.turns.push_back(profile);
+        }
+        Ok(())
+    }
+
+    // When the requests that wait can be taken: now, or when the next check may start.
+    pub(super) fn next_claim(&self) -> Option<Instant> {
+        if self.reviews.turns.is_empty() {
+            return None;
+        }
+        let now = Instant::now();
+        let held = (self.reviews.next_check()).filter(|&at| at > now && self.model_for().is_some());
+        Some(held.unwrap_or(now))
+    }
+
+    pub(super) fn claimable(&self) -> bool {
+        self.next_claim().is_some_and(|at| at <= Instant::now())
+    }
+
+    fn claim(&mut self, profile: Uuid) -> Result<bool, ()> {
+        let revision = self.profiles.revision(profile).ok_or(())?;
+        let opened = self.profiles.setup(profile).is_some();
+        if opened && self.access.route_id(profile, revision).is_none() {
+            return Ok(false);
+        }
+        let mut claim = json!({"command":"claim","profileId":profile,"destinationRevision":revision,"opened":opened});
+        let model = self.model_for().map(|m| {
+            claim["model"] = m.input();
+            m.revision
+        });
+        let reply = self.service()?.call(claim)?;
+        if reply.is_null() {
+            return Ok(false);
+        }
+        if reply["profileId"] != json!(profile) || reply["destinationRevision"] != json!(revision) {
+            return Err(());
+        }
+        let owner = self
+            .service
+            .as_ref()
+            .and_then(Process::authority)
+            .ok_or(())?
+            .0;
+        let reference = Uuid::new_v4();
+        let deadline = reply["leaseExpiresAt"].as_u64().ok_or(())?;
+        let bound = json!({
+            "source": "human", "requestId": reply["requestId"], "sql": reply["sql"],
+            "leaseId": reply["leaseId"], "registrationId": reply["registrationId"],
+            "generation": reply["generation"], "profileId": profile, "destinationRevision": revision,
+        });
+        let agent = self
+            .profiles
+            .registry()
+            .registrations
+            .values()
+            .find(|r| json!(r.id) == reply["registrationId"])
+            .ok_or(())?;
+        let view = json!({
+            "mode":reply["mode"],"modeGeneration":reply["modeGeneration"],
+            "permissionRevision":reply["revision"], "id":reply["requestId"], "reference":reference, "sql":reply["sql"],
+            "profileId":profile, "destinationRevision":revision, "intent":reply["intent"], "verdict":reply["verdict"],
+            "createdAt":reply["createdAt"], "expiresAt":reply["expiresAt"],
+            "sessionId":reply["sessionId"], "session":{
+                "sessionId":reply["sessionId"], "sessionLabel":reply["sessionLabel"],
+                "project":agent.name(), "harness":agent.client, "harnessVersion":null,
+            }
+        });
+        let model = model.filter(|_| reply["planned"].is_object() && reply["verdict"] == "read");
+        if model.is_some() {
+            self.reviews.count_check();
+        }
+        let local = self.profiles.registry().uses(KEV.id);
+        self.reviews.cards.insert(
+            reference,
+            Card {
+                reserved_revision: None,
+                prior_hits: Vec::new(),
+                held: None,
+                corrected: false,
+                #[cfg(feature = "proof")]
+                sent: false,
+                profile,
+                revision,
+                route: self.access.route_id(profile, revision),
+                owner,
+                model,
+                judge: reply["planned"].clone(),
+                waiting: model.filter(|_| local).map(|_| Instant::now()),
+                activation: model.and_then(|_| {
+                    serde_json::from_value(reply["automatic"]["activation"].clone()).ok()
+                }),
+                deadline,
+                bound,
+                view,
+                inspection: json!({"relations":reply["relations"],"plan":reply["permissionPlan"],"marks":reply["marks"]}),
+                result: None,
+                stop: None,
+            },
+        );
+        // Only a local model has to load first.
+        if !local {
+            self.evaluate_card(reference);
+        }
+        Ok(true)
+    }
+
+    // Keep waiting work on its card. Removal or approval cancels a queued
+    // inspection without dropping the next card's column information.
+    fn inspect(&mut self) {
         let checks = &mut self.reviews.checks;
         for (&reference, card) in &mut self.reviews.cards {
             if checks.len() >= 4 {
@@ -1379,7 +1515,6 @@ impl Host {
                 ));
             }
         }
-        Ok(())
     }
 }
 

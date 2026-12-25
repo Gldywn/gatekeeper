@@ -72,7 +72,8 @@ pub(super) struct Access {
     prompt: Option<Prompt>,
     watches: BTreeMap<Uuid, health::Watch>,
     manual: BTreeSet<(Uuid, Uuid)>,
-    next: Option<Instant>,
+    // When the window last read the state. It does so only while someone can see it.
+    watched: Option<Instant>,
     openings: BTreeMap<(Uuid, Uuid), Opening>,
     pending: BTreeSet<(Uuid, Uuid)>,
     collections: Vec<Collection>,
@@ -148,7 +149,6 @@ impl Access {
         self.openings.retain(|(id, _), state| {
             !matches!(state, Opening::Ready) || self.watches.contains_key(id)
         });
-        self.next = None;
     }
 
     pub fn shutdown(&mut self) {
@@ -164,6 +164,40 @@ impl Access {
                 let _ = worker.join();
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn unwatch(&mut self) {
+        self.watched = None;
+    }
+
+    fn watched(&self) -> bool {
+        self.watched
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(5))
+    }
+
+    /// Whether a thread this asked for has ended.
+    pub(super) fn settled(&self) -> bool {
+        self.openings
+            .values()
+            .any(|state| matches!(state, Opening::Checking(worker, _) if worker.is_finished()))
+            || self.collections.iter().any(|job| job.worker.is_finished())
+            || self.watches.values().any(health::Watch::answered)
+    }
+
+    /// What the window shows moving, with no event for its stages or its countdown.
+    pub(super) fn moving(&self) -> bool {
+        self.routes.values().any(routes::Route::moving)
+            || self.openings.iter().any(|(key, state)| match state {
+                Opening::Checking(..) => true,
+                Opening::Lost(..) => self.pending.contains(key),
+                Opening::Ready | Opening::Rejected => false,
+            })
+            || (self.watches.values()).any(|watch| watch.moving(self.watched()))
+    }
+
+    pub(super) fn unsettled(&self) -> bool {
+        self.moving() || self.prompt.is_some() || !self.collections.is_empty()
     }
 
     fn collect(&mut self, now: Instant) {
@@ -426,19 +460,15 @@ impl Host {
         Ok(())
     }
 
+    fn current_grants(&mut self) -> Result<Vec<Grant>, ()> {
+        let grants = self.grants()?.into_iter().map(serde_json::from_value);
+        grants.collect::<Result<_, _>>().map_err(|_| ())
+    }
+
     pub(super) fn refresh(&mut self) -> Result<(), ()> {
         let now = Instant::now();
-        if self.access.next.is_some_and(|next| now < next) {
-            return Ok(());
-        }
-        self.access.next = Some(now + Duration::from_millis(400));
         self.access.collect(now);
-        let grants: Vec<Grant> = self
-            .grants()?
-            .into_iter()
-            .map(serde_json::from_value)
-            .collect::<Result<_, _>>()
-            .map_err(|_| ())?;
+        let mut grants = self.current_grants()?;
         if let Some(prompt) = self.access.prompt.take() {
             match prompt.answer.try_recv() {
                 Ok(allowed)
@@ -451,7 +481,8 @@ impl Host {
                 {
                     let decision = if allowed { "allow" } else { "decline" };
                     self.service()?.call(json!({"command":"decide","generation":prompt.grant.generation,"decision":decision}))?;
-                    return Ok(());
+                    self.reviews.changed = true;
+                    grants = self.current_grants()?;
                 }
                 Err(TryRecvError::Empty) => self.access.prompt = Some(prompt),
                 _ => (),
@@ -566,6 +597,11 @@ impl Host {
 
     pub(super) fn access_command(&mut self, body: &Value) -> Option<Result<Value, ()>> {
         if body == &json!({"action":"accesses"}) {
+            if !self.access.watched() {
+                // Checks of the connections wait for someone to look.
+                self.wake();
+            }
+            self.access.watched = Some(Instant::now());
             return Some(self.snapshot());
         }
         let action = body["action"].as_str()?;

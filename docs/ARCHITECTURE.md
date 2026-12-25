@@ -76,7 +76,9 @@ A read rolls back. A writable attempt prepares its receipt before the parent
 allows COMMIT. The decision uses the executor's attempt state without waiting
 for the host mutex. Losing the commit reply leaves the outcome unknown.
 
-A fixed read probe checks connected profiles every 15 seconds. The PostgreSQL
+A fixed read probe checks a connected profile every 15 seconds while someone can see the window,
+while Write, Destructive or Auto mode is on, or while a request waits. After a pause, it runs every few
+seconds until it succeeds, and only then can a change run. The PostgreSQL
 adapter checks recovery. The first three failures warn the user. A further
 failure returns the connection to Read and starts retries every three seconds.
 Disconnect also resets the mode. Neither reset clears the Auto mode setting.
@@ -233,6 +235,29 @@ If the encoded link exceeds 1,800 bytes or a previous attempt failed, the next
 click copies the full text and opens a blank issue. A failed copy or launch
 keeps the sheet open. Only GitHub knows whether the person published.
 
+## Who learns what, and how
+
+Whoever changes something says so, and nothing more. The service writes one line on its private
+channel after a change the host did not ask for. The host sends the window an empty event. An agent
+that waits gets an empty signal. The other side then reads the state, with the checks it always
+makes, so nobody can approve, run or recover anything from a notice.
+
+An event is never the only way to learn something. The host, a visible window and a waiting agent
+each look again after two seconds at most, whatever they were told, unless they are busy. A lost
+notice costs that time, and two lost in a row cost it twice. It never gives a wrong answer. The host
+tests lose a notice on purpose
+(`a_request_wakes_the_host_and_a_lost_notice_only_delays_it`), and so do the window's
+(`reads on its own clock when an event is lost`).
+
+The clocks also limited what an agent could cost. Two limits replace them. The host leaves 50 ms
+between two looks the service asks for, and a person's command does not wait for it. With a selected
+model, it takes up to sixteen requests to check at once and gets one place back every 450 ms, whether
+the others have answered or not.
+
+Do not add a regular clock without the reason written beside it. A test counts those of the window
+(`has one clock for the state`). The service has one, for expiry. The host has the look above, a
+shorter one while an opening, a prompt or a retry is under way, and the renewal of its lease.
+
 ## The loop (non-blocking)
 
 1. The agent calls `submit_query` with a saved database name as `target`. The service enqueues
@@ -248,7 +273,7 @@ collect each result as its decision lands. Approval is **pre-execution**, on the
 
 When a decision, cancellation or expiry commits, the store wakes local tool calls
 with an empty signal. Each call reads its own session again. A decision in another
-session cannot end its wait. Calls also check every 250 ms. Disconnecting a call stops its
+session cannot end its wait. Calls also read again every two seconds. Disconnecting a call stops its
 wait and leaves its proposal in the queue.
 
 ## The reference executor
@@ -308,7 +333,8 @@ never file contents or a filesystem path.
 ## Compatibility
 
 **Standalone app only.** Bundle the native relay and the shared service together.
-A running relay can outlive a service update. Keep the previous minor's relay protocol
+A running relay can outlive a service update. From the first public release of the app on, keep
+the previous minor's relay protocol
 working on the next service. The service must support a new protocol before any relay
 requires it. On rollback, restart incompatible relays with the matching bundle.
 

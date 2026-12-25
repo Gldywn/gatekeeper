@@ -3,12 +3,12 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Result } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { scanPg } from "../../sql/src/pg/parse.js";
-import { MAX_WAIT_MS, POLL_MS } from "./config.js";
+import { MAX_WAIT_MS, WAIT_STEP_MS } from "./config.js";
 import { finishMetadata, forget, requestMetadata, waitingMetadata } from "./metadata.js";
 import { proposalFields, proposePermissions } from "./permissions.js";
 import { pollSession, submitTargeted, visible } from "./queue.js";
 import { schemaOff } from "./schema-payload.js";
-import { OPEN_STATES, queueTransaction, type StoreContext } from "./store/db.js";
+import { announce, OPEN_STATES, queueTransaction, type StoreContext } from "./store/db.js";
 import { feedbackSchema, proposeFeedback } from "./store/feedback.js";
 import { cancel, getForSession, settleQueue } from "./store/requests.js";
 import { getSession, setSessionLabel, upsertSession } from "./store/sessions.js";
@@ -85,7 +85,7 @@ async function wait(
   while (initial.length && ready()) {
     const remaining = Math.min(deadline - performance.now(), wallDeadline - Date.now());
     if (remaining <= 0 || initial.some((key) => !current.has(key))) return;
-    await waitForDecision(ctx, Math.min(remaining, POLL_MS), signal);
+    await waitForDecision(ctx, Math.min(remaining, WAIT_STEP_MS), signal);
     signal.throwIfAborted();
     current = open();
   }
@@ -112,6 +112,7 @@ export function registerTools(
         // A session only needs one outstanding wait per open slot. Extra
         // calls still get a checkpoint without adding recurring reads.
         if (ms && waits < ctx.maxPending) {
+          announce(ctx);
           waits++;
           try {
             await wait(ctx, sessionId, signal, ms, authorized, id);
@@ -258,9 +259,11 @@ export function registerTools(
       upsertSession(ctx, { sessionId });
       signal.throwIfAborted();
       id = requestMetadata(ctx, sessionId, registrationId, name, filter);
+      announce(ctx);
       const deadline = performance.now() + MAX_WAIT_MS;
       while (authorized() && waitingMetadata(ctx, id) && performance.now() < deadline) {
-        await waitForDecision(ctx, POLL_MS, signal);
+        const remaining = deadline - performance.now();
+        await waitForDecision(ctx, Math.min(remaining, WAIT_STEP_MS), signal);
         signal.throwIfAborted();
       }
       if (authorized() && performance.now() < deadline)
@@ -303,7 +306,7 @@ export function registerTools(
     "get_schema",
     {
       description:
-        "Read tables, columns, types and keys when Schema access is on. On insert, a required column needs a value and the database fills an automatic one. Use exact table names and pass the schema separately.",
+        "Read tables, columns, types and keys when Schema access is on. Enum columns list their labels in enum.values. Check enum.incomplete for a partial list. On insert, a required column needs a value and the database fills an automatic one. Use exact table names and pass the schema separately.",
       inputSchema: z
         .object({
           target,
@@ -317,6 +320,14 @@ export function registerTools(
   // The SDK validates and copies replies asynchronously. Carry just a reference
   // through validation so a withdrawal before transport.send still takes effect.
   return function finalize(result: Result) {
+    try {
+      return deliver(result);
+    } finally {
+      // Every reply passes here after its write, whatever the tool.
+      announce(ctx);
+    }
+  };
+  function deliver(result: Result) {
     const meta = result._meta;
     if (!meta) return result;
     try {
@@ -341,5 +352,5 @@ export function registerTools(
     } catch {
       return fail("Request unavailable.");
     }
-  };
+  }
 }

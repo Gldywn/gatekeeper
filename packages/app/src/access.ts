@@ -10,7 +10,7 @@ import { tabs } from "./models";
 import { signal as light } from "./motion";
 import { confirmChange, type Profile } from "./profile";
 import { identity } from "./rail";
-import { revealTogether } from "./readiness";
+import { follow, latest, revealTogether } from "./readiness";
 import { concernsCertificate } from "./trust";
 
 type Session = {
@@ -108,7 +108,7 @@ export function accesses(
     window.__TAURI__.core.invoke("shell", { action, id }) as Promise<Roster>;
   function exit(callback: () => void) {
     live = false;
-    clearInterval(timer);
+    stop?.();
     callback();
   }
   const find = (selector: string) => main.querySelector<HTMLButtonElement>(selector)!;
@@ -192,26 +192,20 @@ export function accesses(
       busy = false;
     }
   }
-  let reading = false;
-  async function refresh() {
-    if (busy || reading || !live) return;
-    reading = true;
-    try {
-      const next = await invoke("accesses");
-      if (!live || busy) return;
-      roster = next;
-      paint();
-    } finally {
-      reading = false;
-    }
-  }
-  let timer: ReturnType<typeof setInterval> | undefined;
+  const refresh = latest(async () => {
+    if (busy || !live) return;
+    const next = await invoke("accesses");
+    if (!live || busy) return;
+    roster = next;
+    paint();
+  });
+  let stop: (() => void) | undefined;
   void revealTogether(main, async () => {
     const next = await invoke("accesses");
     return () => {
       roster = next;
       paint(restore === undefined ? ".close" : ".connect");
-      timer = setInterval(() => void refresh().catch(() => {}), 1000);
+      stop = follow(() => void refresh());
     };
   }).catch(close);
 }

@@ -12,7 +12,7 @@ import {
 } from "./appearance";
 import { tabs } from "./models";
 import { confirmChange, type Message, runningHeading } from "./profile";
-import { delay } from "./readiness";
+import { delay, follow } from "./readiness";
 import { usageCard, usageSettings } from "./usage";
 
 type Service = {
@@ -107,7 +107,7 @@ export function service(
   function exit(callback: () => void) {
     if (busy) return;
     live = false;
-    clearInterval(timer);
+    stop();
     callback();
   }
   async function act(operation: "disable" | "permission" | "restart" | "retry") {
@@ -248,6 +248,6 @@ export function service(
       reading = false;
     }
   }
-  const timer = setInterval(() => void refresh(), 1000);
+  const stop = follow(() => void refresh());
   void refresh(true);
 }

@@ -1,4 +1,4 @@
-// The structure an agent reads when Schema access is on: tables, columns, types and keys, never a
+// Schema access shares tables, columns, types, enum labels and keys, never a
 // row, a default expression, a view or function body, or a comment. It comes from the database
 // through the host, so each field is read defensively and every list is capped.
 
@@ -8,6 +8,7 @@ export interface SchemaColumn {
   primaryKey: boolean;
   required?: true;
   automatic?: true;
+  enum?: { values: string[]; incomplete?: true };
 }
 
 export interface SchemaForeignKey {
@@ -36,6 +37,7 @@ export interface Schema {
 const MAX_TABLES = 5000;
 const MAX_COLUMNS = 1000;
 const MAX_FKS = 1000;
+const MAX_ENUM_VALUES = 100;
 const MAX_STR = 512;
 
 function str(value: unknown): string {
@@ -46,14 +48,26 @@ function arr(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
+function enumeration(input: unknown): SchemaColumn["enum"] {
+  const labels = input as Record<string, unknown> | undefined;
+  if (!Array.isArray(labels?.values)) return;
+  const values = labels.values
+    .slice(0, MAX_ENUM_VALUES)
+    .filter((v): v is string => typeof v === "string" && v.length <= MAX_STR);
+  const incomplete = labels.incomplete === true || values.length !== labels.values.length;
+  return { values, ...(incomplete && { incomplete: true }) };
+}
+
 function column(input: unknown): SchemaColumn {
   const c = (input ?? {}) as Record<string, unknown>;
+  const labels = enumeration(c.enum);
   return {
     name: str(c.name),
     type: str(c.type),
     primaryKey: c.primaryKey === true,
     ...(c.required === true && { required: true }),
     ...(c.automatic === true && { automatic: true }),
+    ...(labels && { enum: labels }),
   };
 }
 

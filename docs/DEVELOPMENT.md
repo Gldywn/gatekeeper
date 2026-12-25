@@ -79,7 +79,8 @@ drive a screen without building the app. URL parameters set the scenario: `profi
 0 opens the first connection screen), `queue` and `agents` for the selected connection,
 `sessions` per agent, `labels=same` for duplicate names or `labels=none` for missing names,
 `history` for its decided reads, `running=1` for a read already running, `delay` for how long an
-approved read runs, `auto=1` for Auto mode, `service` for the service state (`stopped`,
+approved read runs, `arrive` for how long before the waiting requests come, all together,
+`auto=1` for Auto mode, `service` for the service state (`stopped`,
 `permission`, `busy`...) and `open` for a menu command sent once the window is up (`settings`,
 `agents`, `connect`, `about`). `kev` sets the state of the local model (`download`, `progress`,
 `verifying`, `checking`, `ready`, `failed`, `memory`, and with cutoffs `installed` and `stalled`).
@@ -216,7 +217,7 @@ width 1000 and `GATEKEEPER_TEST_ACCEPT=fresh`. After exit, repeat with the
 same root, width 440 and `GATEKEEPER_TEST_ACCEPT=reuse`. The app checks
 session isolation, manual approvals, destination changes, loss of the
 service after dispatch, lease expiry and recovery of sealed exports.
-The host pauses heartbeats for 32 seconds to simulate sleep. No system
+The host pauses lease renewals for 32 seconds to simulate sleep. No system
 power settings change. Destroy both disposable databases after the run.
 
 For the Auto mode proof use the same seeded databases with a fresh test root,

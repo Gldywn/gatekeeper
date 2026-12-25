@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { guardPresses, guardScreenClicks, revealTogether } from "./readiness";
+import { follow, guardPresses, guardScreenClicks, latest, revealTogether } from "./readiness";
 
 function region() {
   return {
@@ -329,4 +329,80 @@ it("restores a failed region and leaves a concurrent region alone", async () => 
   await slow;
   expect(sidebar.inert).toBe(false);
   expect(show).toHaveBeenCalledTimes(1);
+});
+
+it("reads once more for what changed during a read, and never twice at once", async () => {
+  const ends: ((fail?: boolean) => void)[] = [];
+  const read = vi.fn(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        ends.push((fail) => (fail ? reject(Error()) : resolve()));
+      }),
+  );
+  const refresh = latest(read);
+  const idle = refresh();
+  void refresh();
+  void refresh();
+  expect(read).toHaveBeenCalledTimes(1);
+  // The failed read does not lose the change that came during it.
+  ends[0](true);
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  ends[1]();
+  await idle;
+  expect(read).toHaveBeenCalledTimes(2);
+  void refresh();
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
+it("reads on its own clock when an event is lost", () => {
+  const page = Object.assign(new EventTarget(), { hidden: false });
+  vi.stubGlobal("document", page);
+  const listen = vi.fn();
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { __TAURI__: { event: { listen } } }));
+  const read = vi.fn();
+  const stop = follow(read);
+  const sheet = vi.fn();
+  follow(sheet)();
+  // One listener for the page, whatever opens and closes.
+  expect(listen).toHaveBeenCalledExactlyOnceWith("changed", expect.any(Function));
+  const tell = listen.mock.calls[0][1];
+  tell();
+  expect(sheet).not.toHaveBeenCalled();
+  expect(read).toHaveBeenCalledTimes(1);
+  // No event comes any more.
+  vi.advanceTimersByTime(2000);
+  expect(read).toHaveBeenCalledTimes(2);
+  // Nobody can see the window. It reads again as soon as somebody can.
+  page.hidden = true;
+  vi.advanceTimersByTime(10_000);
+  tell();
+  expect(read).toHaveBeenCalledTimes(2);
+  page.hidden = false;
+  page.dispatchEvent(new Event("visibilitychange"));
+  expect(read).toHaveBeenCalledTimes(3);
+  stop();
+  vi.advanceTimersByTime(10_000);
+  page.dispatchEvent(new Event("visibilitychange"));
+  window.dispatchEvent(new Event("focus"));
+  tell();
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
+// A clock that asks whether something changed is what the host's event replaced. Before adding
+// one here, write its reason beside it and in docs/ARCHITECTURE.md.
+it("has one clock for the state", () => {
+  const files = import.meta.glob<string>(["./*.ts", "!./*.test.ts", "!./proof.ts"], {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  });
+  const clocks = Object.entries(files).flatMap(([file, text]) =>
+    Array(text.split("setInterval(").length - 1).fill(file),
+  );
+  expect(clocks.sort()).toEqual([
+    "./modes.ts", // The countdown to the next check, for whoever reads it.
+    "./readiness.ts", // The state, in case an event got lost.
+    "./review.ts", // The time left to each request.
+    "./update.ts", // An update waits until nobody is typing.
+  ]);
 });

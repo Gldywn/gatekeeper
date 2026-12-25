@@ -10,6 +10,11 @@ pub(super) struct Watch {
     failures: u8,
     cause: Option<Cause>,
     protected: Option<bool>,
+    // Whether the last answer is recent enough to allow a change. A pause ends that, and so does
+    // a lease that lapsed while the Mac slept.
+    fresh: bool,
+    // In Write or Destructive.
+    armed: bool,
     probe: Option<std::thread::JoinHandle<Result<Value, ()>>>,
 }
 
@@ -22,6 +27,8 @@ impl Watch {
             failures: 0,
             cause: None,
             protected: None,
+            fresh: false,
+            armed: false,
             probe: None,
         }
     }
@@ -30,8 +37,25 @@ impl Watch {
         self.failures > 3
     }
 
+    pub(super) fn answered(&self) -> bool {
+        self.probe.as_ref().is_some_and(|p| p.is_finished())
+    }
+
+    // A check that only confirms what the window shows is no news.
+    pub(super) fn moving(&self, watched: bool) -> bool {
+        if self.lost() {
+            watched
+        } else {
+            self.probe.is_some() && !self.fresh
+        }
+    }
+
     fn remaining(&self, now: Instant) -> Duration {
-        let delay = if self.lost() { RETRY } else { PERIOD };
+        let delay = if self.lost() || !self.fresh {
+            RETRY
+        } else {
+            PERIOD
+        };
         self.checked.map_or(Duration::ZERO, |at| {
             (at + delay).saturating_duration_since(now)
         })
@@ -42,6 +66,7 @@ impl Watch {
         let lost = self.lost();
         if let Some(locked) = protection {
             self.failures = 0;
+            self.fresh = true;
             let old = self.protected.replace(locked);
             return old.is_some_and(|was| was != locked);
         }
@@ -56,6 +81,22 @@ impl Access {
         let mut watch = Watch::new(revision, None);
         watch.result(Instant::now(), Some(false));
         self.watches.insert(id, watch);
+    }
+
+    fn arm(&mut self, id: Uuid, mode: &Value) {
+        if let Some(watch) = self.watches.get_mut(&id) {
+            watch.armed = mode != "read";
+        }
+    }
+
+    // The host lapsed. Every connection is back in Read, and a check must answer again: one still
+    // on its way asked before that.
+    pub(in crate::service) fn distrust(&mut self) {
+        for watch in self.watches.values_mut() {
+            watch.fresh = false;
+            watch.armed = false;
+            watch.probe = None;
+        }
     }
 
     pub(super) fn connection_status(
@@ -89,7 +130,12 @@ impl Access {
                     .checked
                     .map(|at| now.saturating_duration_since(at).as_secs())
             );
-            value["databaseReadOnly"] = json!(watch.protected);
+            value["databaseReadOnly"] =
+                json!(watch.protected.filter(|locked| *locked || watch.fresh));
+            if !watch.fresh && !watch.lost() && watch.failures == 0 {
+                value["checking"] = json!(true);
+                value["age"] = Value::Null;
+            }
             value["failures"] = json!(watch.failures.min(3));
             if watch.lost() {
                 value["retry"] = json!(watch.remaining(now).as_secs_f64().ceil() as u64);
@@ -132,6 +178,7 @@ impl Host {
             && self.access.watches.get(&id).is_some_and(|watch| {
                 watch.revision == revision
                     && watch.route == self.access.route_id(id, revision)
+                    && watch.fresh
                     && watch.protected == Some(false)
             })
     }
@@ -156,6 +203,7 @@ impl Host {
             && value["mode"] == mode
             && value["generation"].is_string()
         {
+            self.access.arm(id, &value["mode"]);
             self.reviews
                 .refresh_mode(id, &value["mode"], &value["generation"]);
             return Ok(value);
@@ -208,6 +256,8 @@ impl Host {
             let Some(conn) = self.access.connection(&self.profiles, id, revision) else {
                 continue;
             };
+            let held =
+                self.access.watched() || self.armed.contains_key(&id) || self.reviews.holds(id);
             let watch = self
                 .access
                 .watches
@@ -228,6 +278,9 @@ impl Host {
                 } else if watch.result(now, value.ok().and_then(|v| v["readOnly"].as_bool())) {
                     self.set_mode(id, revision, "read", None)?;
                 }
+            } else if watch.probe.is_none() && !(held || watch.armed || watch.lost()) {
+                // Nobody looks at this connection and nothing can run on it alone.
+                watch.fresh = false;
             } else if watch.probe.is_none() && watch.remaining(now).is_zero() && active < 4 {
                 let probes = self.probes.clone();
                 watch.probe = Some(std::thread::spawn(move || {
@@ -244,6 +297,7 @@ impl Host {
         let now = Instant::now();
         for value in modes.as_array_mut().ok_or(())? {
             let id: Uuid = serde_json::from_value(value["profileId"].clone()).map_err(|_| ())?;
+            self.access.arm(id, &value["mode"]);
             self.reviews
                 .refresh_mode(id, &value["mode"], &value["generation"]);
             let revision = self.profiles.revision(id).ok_or(())?;

@@ -1,6 +1,49 @@
 export const delay = 160;
 const minimum = 360;
 
+// One read at a time, and one more for whatever changed during it. A failed read is left to the
+// next one.
+export function latest(read: () => Promise<void>) {
+  let reading = false;
+  let again = false;
+  return async () => {
+    again = true;
+    if (reading) return;
+    reading = true;
+    while (again) {
+      again = false;
+      await read().catch(() => {});
+    }
+    reading = false;
+  };
+}
+
+let listening = false;
+
+// Reads again when the host says that something changed, never what, and when the window comes
+// back. An event can get lost, so it also reads every two seconds. A window that nobody can see
+// reads nothing. Returns how to stop.
+export function follow(read: () => void) {
+  const look = () => {
+    if (!document.hidden) read();
+  };
+  // The window may listen to the host, never stop listening. A sheet that closes could not take
+  // back a listener of its own, so they all share this one.
+  if (!listening)
+    void window.__TAURI__.event.listen("changed", () => window.dispatchEvent(new Event("changed")));
+  listening = true;
+  window.addEventListener("changed", look);
+  window.addEventListener("focus", look);
+  document.addEventListener("visibilitychange", look);
+  const timer = setInterval(look, 2000);
+  return () => {
+    clearInterval(timer);
+    document.removeEventListener("visibilitychange", look);
+    window.removeEventListener("focus", look);
+    window.removeEventListener("changed", look);
+  };
+}
+
 // A second press can focus a control before its click, even open a select.
 // Keep double clicks within a screen without retaining a discarded password form.
 export function guardScreenClicks(main: HTMLElement) {

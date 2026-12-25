@@ -7,7 +7,6 @@ import { isDeepStrictEqual } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, it, vi } from "vitest";
-import { operations } from "./admin.js";
 import { LEASE_MS, PROPOSAL_TTL_MS, RESULT_TTL_MS } from "./config.js";
 import { concerns, policy } from "./decision.js";
 import { jevId } from "./jev.js";
@@ -118,7 +117,9 @@ async function boot(dir: string, installationId: string) {
     let ownerLease: string | undefined;
     const send = async (input: object) => {
       peer.write(`${JSON.stringify({ input, owner: launch, ownerLease })}\n`);
-      const reply = JSON.parse((await replies.next()).value!);
+      let line = (await replies.next()).value!;
+      while (line === '{"changed":true}') line = (await replies.next()).value!;
+      const reply = JSON.parse(line);
       if (reply?.ownerLease) ownerLease = reply.ownerLease;
       return reply;
     };
@@ -436,7 +437,6 @@ class Run {
     const reply = await this.host({
       command: "attach",
       profiles: this.profiles(),
-      operations: operations(),
     });
     if (!reply?.ownerLease) broken(this.phase, "attach refused", reply);
     for (const q of this.reqs) {
@@ -469,12 +469,10 @@ class Run {
     this.ownerDeadline = this.now + LEASE_MS;
   }
 
-  private async wake() {
+  // One message renews the host and its cards. Without `keep` the host has lost its cards.
+  private async wake(keep: boolean) {
     if (this.now >= this.ownerDeadline) return this.attach(false);
-    same("model", "heartbeat", await this.host({ command: "heartbeat" }), {
-      deadline: this.now + LEASE_MS,
-    });
-    this.ownerDeadline = this.now + LEASE_MS;
+    await this.maintain(keep ? this.held() : []);
   }
 
   async stop() {
@@ -913,8 +911,7 @@ class Run {
     );
   }
 
-  private async maintain(reviews = false) {
-    const held = this.held();
+  private async maintain(held = this.held()) {
     const reply = await this.host({
       command: "maintain",
       leases: held.map((q) => ({
@@ -922,7 +919,6 @@ class Run {
         leaseId: q.lease!.id,
         attemptId: q.attempt?.bound.attemptId ?? null,
       })),
-      ...(reviews && { reviews: true }),
     });
     this.settle();
     const now = this.now;
@@ -939,12 +935,12 @@ class Run {
       lease.until = Math.max(lease.until, renewed);
       return lease.until;
     });
-    same("model", "lease renewal", reviews ? reply.deadlines : reply, expected);
-    if (reviews) {
-      const active = new Set(held.filter((_, i) => expected[i] !== null).map((q) => q.lease!.id));
-      for (const lease of [...this.checks.keys()])
-        if (!active.has(lease)) this.dropCheck(lease, "inactive");
-    }
+    same("model", "lease renewal", reply.deadlines, expected);
+    this.ownerDeadline = now + LEASE_MS;
+    same("model", "host renewal", reply.deadline, this.ownerDeadline);
+    const active = new Set(held.filter((_, i) => expected[i] !== null).map((q) => q.lease!.id));
+    for (const lease of [...this.checks.keys()])
+      if (!active.has(lease)) this.dropCheck(lease, "inactive");
     return reply;
   }
 
@@ -1071,7 +1067,7 @@ class Run {
   private async evaluation(lease: string, answer: string) {
     for (let i = 0; i < 100; i++) {
       await tick();
-      const { reviews } = await this.maintain(true);
+      const { reviews } = await this.maintain();
       const review = (reviews as { leaseId: string; concerns: unknown }[]).find(
         (r) => r.leaseId === lease,
       );
@@ -1426,8 +1422,7 @@ class Run {
       if (at === undefined || at + (cmd.offset as number) <= this.now) return false;
       vi.setSystemTime(at + (cmd.offset as number));
     } else vi.setSystemTime(this.now + (cmd.ms as number));
-    await this.wake();
-    if (cmd.op === "tick" && cmd.renew) await this.maintain();
+    await this.wake(cmd.op === "sweep" || !!cmd.renew);
     return true;
   }
 
@@ -1459,7 +1454,7 @@ class Run {
     if (open.length) {
       const until = Math.max(...open.map((q) => Math.max(q.expiresAt, q.lease?.until ?? 0))) + 1;
       vi.setSystemTime(Math.max(until, this.now));
-      await this.wake();
+      await this.wake(false);
       // Keep the host awake but withhold renewals until all resumed attempts expire.
       if (open.some((q) => q.state === "executing")) {
         await this.time({ op: "tick", ms: LEASE_MS - 1 });

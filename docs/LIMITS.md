@@ -21,6 +21,7 @@ These are cases few people meet, and Gatekeeper does not handle them yet. If you
 | You trust a signer, then change the **Before connecting** commands so that they lead to another server with the same address and name | The signer stays, like a CA file. The other server must hold a certificate from that signer for the same name. |
 | You go back to an older version, use it, then update again | A signer you trusted shows as a chosen file. |
 | Your login shell is neither zsh nor bash | A connection with **Before connecting** commands does not open. |
+| The database stops answering while nobody looks at Gatekeeper | For the first few seconds after you come back, the countdown beside the connection is too long. |
 
 ## What Auto mode does not see
 
@@ -59,7 +60,8 @@ These are cases few people meet, and Gatekeeper does not handle them yet. If you
 | Case | What happens today |
 | --- | --- |
 | Your login can read more than 64,000 tables and views | **Permissions** shows Unavailable instead of the list. |
-| Your login can read more than 5,000 tables and views, with **Schema access** on | The agent gets an incomplete list and is told so. |
+| Your login can read more than 5,000 tables and views, or their structure including enum labels exceeds 8 MiB | With **Schema access** on, the agent gets an incomplete list and is told so. |
+| An enum is wrapped more than once, as in an array of domains over an enum | `get_schema` returns the column type without its labels. |
 | You rename a marked table or column in the database | The mark [stays on the old name](APP-READS.md#permissions). Set it again in **Permissions**. |
 
 ## Approving and running
@@ -69,4 +71,6 @@ These are cases few people meet, and Gatekeeper does not handle them yet. If you
 | A command PostgreSQL refuses inside a transaction, such as `VACUUM` or `CREATE INDEX CONCURRENTLY` | It always fails and changes nothing. |
 | The connection drops during a long query, behind a tunnel or on PostgreSQL 13 or earlier | The query can [keep running on the server](APP-READS.md#what-enforces-it) for a while. |
 | An agent has 32 open requests in one session | Gatekeeper refuses the next one until another is settled. |
+| Another window covers Gatekeeper completely while you turn on Write or Destructive | The dialog can close. Open it again. |
 | Auto mode hands a read back to you, or the next read appears late, just as you click | **Approve** can be active at once, so that click approves the read. Changes are not affected. |
+| You change the decision model while the local one is still loading, with a request open | The app uses slightly more processor time until that request is settled. |

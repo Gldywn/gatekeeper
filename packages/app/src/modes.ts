@@ -366,10 +366,18 @@ function connectionStatus(
   pop.hidden = true;
   pop.setAttribute("aria-label", "Database");
   trigger.after(pop);
+  let facts = () => {};
+  let tick: ReturnType<typeof setInterval>;
   const close = popup(trigger, pop, () => {
     const rect = trigger.getBoundingClientRect();
     pop.style.left = `${rect.left}px`;
     pop.style.top = `${rect.bottom}px`;
+    // A countdown somebody reads moves every second, whatever the host has to say.
+    clearInterval(tick);
+    tick = setInterval(
+      () => (pop.hidden || !pop.isConnected ? clearInterval(tick) : facts()),
+      1000,
+    );
   });
   return (mode: ConnectionMode | undefined, ready: boolean, loss?: { seconds: number | null }) => {
     const state = connectionMark(mode, ready, loss?.seconds);
@@ -457,11 +465,12 @@ function connectionStatus(
         else void send(request);
       };
     }
-    const time = pop.querySelector("time");
-    if (time) {
-      const age = mode?.age;
-      setText(time, age == null ? "" : relAge(Date.now() - 1000 * age));
-      setText(pop.querySelector(".upcoming"), lost ? retry : nextCheck(age ?? 0));
-    }
+    const since = Date.now() - 1000 * (mode?.age ?? 0);
+    facts = () => {
+      const age = Math.floor((Date.now() - since) / 1000);
+      setText(pop.querySelector("time"), mode?.age == null ? "" : relAge(since));
+      setText(pop.querySelector(".upcoming"), lost ? retry : nextCheck(age));
+    };
+    facts();
   };
 }

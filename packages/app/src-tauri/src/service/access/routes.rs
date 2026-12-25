@@ -67,6 +67,16 @@ impl Route {
             )
     }
 
+    // An open or failed route stays as it is until someone acts, except that a listener can end
+    // under an open one.
+    pub(super) fn moving(&self) -> bool {
+        match self.admission {
+            Admission::Failed => false,
+            Admission::Open => !self.ready(),
+            _ => true,
+        }
+    }
+
     pub(super) fn ready(&self) -> bool {
         self.admission == Admission::Open && self.attempt.state.lock().unwrap().ready()
     }

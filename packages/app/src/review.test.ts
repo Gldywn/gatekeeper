@@ -167,6 +167,21 @@ it("delays only the visible check, once for a batch, and forgets quick or cancel
   }
 });
 
+it("shows a check on time however often the window reads", () => {
+  vi.useFakeTimers();
+  try {
+    const checks = autoChecks(vi.fn());
+    const read = row("a", { judging: checking });
+    for (let i = 0; i < 4; i++) {
+      checks.update([read]);
+      vi.advanceTimersByTime(50);
+    }
+    expect(checks.visible(read)).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it.each([
   ["model unavailable", { decision: { ...checking, concerns: null } }],
   ["Auto mode disabled", { judging: { ...checking, automatic: false } }],
@@ -386,6 +401,11 @@ it("keeps the active profile and revision separate", () => {
       a,
     ),
   ).toEqual([a]);
+});
+
+it("leaves out a request decided after the host was read", () => {
+  const a = row("a");
+  expect(localReviews([row("b"), a], a, undefined, (id) => id === "b")).toEqual([a]);
 });
 
 it("keeps the scroll check for every approvable class", async () => {
