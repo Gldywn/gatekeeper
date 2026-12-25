@@ -660,13 +660,13 @@
   "name-failed": [
     "profiles=0&view=test&trust=name-failed",
     "click .allow",
-    "see .listed",
+    "see #field-error:not(:has(.listed))",
     "active [name=serverName]"
   ],
   "name-pair-failed": [
     "profiles=0&view=test&trust=name-pair-failed",
     "click .allow",
-    "see .listed",
+    "see .listed + .listed",
     "active [name=serverName]"
   ],
   "name-wild": ["profiles=0&view=test&trust=name-wild", "see .listed", "active [name=serverName]"],

@@ -594,7 +594,10 @@ function shell(body: Body): unknown {
             connected: false,
             cause: "unproven",
             local: true,
-            certificate: { manual: [proposed], issuer: pair ? signers.root.name : null },
+            certificate: {
+              manual: pair ? [proposed] : [],
+              issuer: pair ? signers.root.name : null,
+            },
           };
         proven = pair ? { id: crypto.randomUUID(), signer: signers.root } : undefined;
         return { connected: true, serverName: proposed, trusted: proven };

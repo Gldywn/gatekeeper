@@ -250,7 +250,15 @@ fn only_an_empty_local_name_can_be_suggested_and_failure_only_gives_hints() {
     assert_eq!(refused["certificate"]["issuer"], "Example Cloud Root CA");
     assert!(refused.get("serverName").is_none());
     assert!(refused.get("trusted").is_none());
-    body["ca"] = json!({"name":"example.pem","pem":"file"});
+    for ca in [Value::Null, json!({"name":"example.pem","pem":"file"})] {
+        body["ca"] = ca;
+        let offer = name_offer(&mut store, &body, false);
+        let proof = trial(&mut store, &pick(&body, &offer, 0)).unwrap();
+        let refused = store.settle(proof, Err(Cause::Unproven.into()));
+        assert_eq!(refused["certificate"], json!({"manual":[], "issuer":null}));
+        assert!(refused.get("serverName").is_none());
+        assert!(refused.get("trusted").is_none());
+    }
     assert!(name_offer(&mut store, &body, true).is_null());
 }
 

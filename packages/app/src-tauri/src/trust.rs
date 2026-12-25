@@ -307,7 +307,13 @@ impl Trust {
         let mut reply = failed(refusal.cause, &trial.connection);
         if refusal.cause == Cause::Unproven && !trial.names.is_empty() {
             let issuer = trial.candidate.map(|c| c.signer.name);
-            reply["certificate"] = json!({"manual": trial.names, "issuer":issuer});
+            // With a known signer, copying a name here could send this server the password.
+            let names = if issuer.is_some() {
+                trial.names
+            } else {
+                Vec::new()
+            };
+            reply["certificate"] = json!({"manual":names, "issuer":issuer});
             return reply;
         }
         match refusal.certificate.map(|c| *c) {

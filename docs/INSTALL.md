@@ -39,7 +39,7 @@ address from your provider yourself.
 
 #### If the server certificate isn't trusted
 
-Amazon RDS and Aurora connect with nothing to choose, except in [a few regions](LIMITS.md#connecting). The app ships the certificate authorities (CA) Amazon publishes for them.
+Amazon RDS and Aurora need no CA file, except in [a few regions](LIMITS.md#connecting). The app ships the certificate authorities (CA) Amazon publishes for them.
 
 Some other providers sign their servers with their own CA. If the server sends its CA, **Test connection** can offer **Check and trust**. **Certificate details** shows the CA the server presented. The server must prove that it recognizes your password. Gatekeeper then trusts that signer for this connection only. Choose **Save** to keep it.
 
