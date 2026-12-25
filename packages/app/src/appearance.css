@@ -2042,6 +2042,10 @@ code.name strong {
   justify-content: flex-end;
   padding: 13px 16px;
 }
+.mac .engine-list .more-data {
+  margin: 0 auto 0 0;
+  border-radius: var(--s1);
+}
 .profile .formbody {
   padding: 0 var(--pad) var(--s4);
   gap: var(--form-gap);

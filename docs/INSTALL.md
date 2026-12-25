@@ -36,7 +36,7 @@ When the questions change, Gatekeeper keeps your key and shows the new default c
 
 #### Behind a tunnel
 
-Leave **Server name** empty and choose **Test connection**. If the certificate
+In `verify-full`, leave **Server name** empty and choose **Test connection**. If the certificate
 doesn’t match `localhost`, Gatekeeper can suggest a name. If it lists several,
 choose the address your tunnel leads to. A reader and a writer can share a
 certificate. Check the address with your provider. **Check and trust** fills
@@ -46,11 +46,10 @@ address from your provider yourself.
 
 #### If the server certificate isn't trusted
 
-Keep **TLS mode** on `verify-full` to check the server's identity. Most providers
-offer the CA file on the page for your database. If you can't get it, you can
-choose `require` yourself. It encrypts the connection but [leaves the server
-unchecked](../SECURITY.md#desktop-app). Pasting a URL with `sslmode=require`
-doesn't select it.
+A new connection starts in `verify-full`, including when the URL has no TLS option.
+A URL with `sslmode=require` alone
+starts in `require`. When the form can't follow an option as written,
+it lists it above the fields.
 
 At the same host and port, switching to `require` keeps your saved CA file
 or trusted signer and **Server name**. The app ignores them until you switch
@@ -61,6 +60,10 @@ Many servers need no CA file. A public certificate authority (CA) signs them, or
 Other providers sign with a CA of their own, often one for each project. If the server sends its CA, **Test connection** can offer **Check and trust**. **Certificate details** shows the CA the server presented. The server must prove that it recognizes your password. Gatekeeper then trusts that signer for this connection only. Choose **Save** to keep it.
 
 The CA file from your provider is the safest choice. Pick it under **CA certificate** at any time. If the signer is missing, choose the file first, then test again. You also need it when the app doesn't know the signer and a pooler such as PgBouncer stands in front of the server, and in [a few other cases](LIMITS.md#connecting). See [what the check proves](../SECURITY.md#desktop-app).
+
+On a new connection, **Use require instead** in a verification error retries immediately.
+`require` encrypts the connection but [leaves the server unchecked](../SECURITY.md#desktop-app).
+The server can receive your password. **Save** keeps the mode shown in **TLS mode**.
 
 #### If the agent cannot connect
 

@@ -52,12 +52,15 @@ export const fieldErrors = {
 };
 export type InvalidField = { invalid: keyof typeof fieldErrors };
 export type Reply = Route | SaveResult | TestResult | InvalidField | { error: true };
+// AppKit test buttons use 0 for the footer and a distinct tag for each TLS retry.
+export const retryModes = { 1: "disable", 2: "require" } as const;
+export type RetryMode = (typeof retryModes)[keyof typeof retryModes];
 type Editor = {
   form: HTMLElement;
   session: string;
   busy?: boolean;
   editId?: string;
-  read: (withoutTls?: boolean, proving?: boolean) => Promise<{ fields: object } | InvalidField>;
+  read: (retry?: RetryMode, proving?: boolean) => Promise<{ fields: object } | InvalidField>;
   rows: (value: Rows) => void;
   finish: (action: string, value: Reply) => void;
 };
@@ -159,15 +162,15 @@ export async function controls() {
         current.session !== session ||
         current.busy ||
         !current.form.querySelector(
-          `[data-control="${action}"]${index ? '[data-index="1"]' : ""}:enabled`,
+          `[data-control="${action}"]${index ? `[data-index="${index}"]` : ":not([data-index])"}:enabled`,
         )
       )
         return null;
       current.busy = true;
       current.form.inert = true;
-      const snapshot = await current
-        .read(action === "test" && index === 1, action === "trust")
-        .catch(() => null);
+      const retry =
+        action === "test" && (index === 1 || index === 2) ? retryModes[index] : undefined;
+      const snapshot = await current.read(retry, action === "trust").catch(() => null);
       if (current !== editor || !current.form.isConnected) return null;
       if (!snapshot || "invalid" in snapshot) {
         // AppKit sends no reply for a null draft.

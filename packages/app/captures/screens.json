@@ -657,9 +657,53 @@
   ],
   "add-engine": ["view=add", "see .engine-list"],
   "add-first": ["profiles=0", "see .engine-list"],
-  "add-form": ["view=add", "see .engine-list", "click main .btn", "see .sheet.profile"],
+  "request-first": [
+    "profiles=0",
+    "click .engine-list .more-data",
+    "see .issue-draft .btn:disabled",
+    "active .issue-draft [name=title]"
+  ],
+  "request-later": [
+    "view=add",
+    "click .engine-list .more-data",
+    "see .issue-draft .copy:disabled",
+    "active .issue-draft [name=title]"
+  ],
+  "request-close": [
+    "view=add&imports=one",
+    "click .engine-list .more-data",
+    "click .issue-draft .close",
+    "see .engine-list .import-offers",
+    "active .engine-list .more-data"
+  ],
+  "request-discard": [
+    "profiles=0",
+    "click .engine-list .more-data",
+    "click .issue-draft .discard",
+    "see .engine-list",
+    "active .engine-list .more-data"
+  ],
+  "add-form": ["view=add", "see .engine-list", "click main .btn", "see .profile [name=serverName]"],
+  "url-require": [
+    "profiles=0&view=url&url=require",
+    "see .profile .saved",
+    "see .profile #tls-note"
+  ],
+  "url-raised": [
+    "profiles=0&view=url&url=verify-full&ignored=sslmode,sslrootcert",
+    "see .profile .warning code",
+    "see .profile [name=serverName]"
+  ],
+  "url-off": ["profiles=0&view=url&url=disable", "see .profile .tls-off"],
+  "url-default": ["profiles=0&view=url", "see .profile .saved", "see .profile [name=serverName]"],
   "import": ["view=import", "see .imports"],
   "import-many": ["view=import&imports=partial", "see .imports .filter"],
+  "import-require": [
+    "view=import&imports=mixed",
+    "click .imports .bunch [data-row='0']",
+    "see .profile #tls-note",
+    "active .profile [name=password]"
+  ],
   "edit-form": ["", "click .cell .plain", "see .sheet.profile"],
   "edit-require": ["requireTls", "click .cell .plain", "see .profile #tls-note"],
   "require-trusted": ["requireTls&trusted", "click .cell .plain", "see .profile #tls-note"],
@@ -692,7 +736,11 @@
   "name-one": ["profiles=0&view=test&trust=name", "see .trust.offer", "active .more-facts"],
   "name-file": ["profiles=0&view=test&trust=name-file", "see .ca code", "see .trust.offer"],
   "name-pair": ["profiles=0&view=test&trust=name-pair", "see .trust.offer", "active .more-facts"],
-  "name-missing": ["profiles=0&view=test&trust=name-missing", "see .issue", "active .choose"],
+  "name-missing": [
+    "profiles=0&view=test&trust=name-missing",
+    "see .issue .retry",
+    "active .choose"
+  ],
   "name-list": ["profiles=0&view=test&trust=names", "see .allow:disabled", "active .names select"],
   "name-selected": [
     "profiles=0&view=test&trust=names-selected",
@@ -728,18 +776,26 @@
   "name-failed": [
     "profiles=0&view=test&trust=name-failed",
     "click .allow",
-    "see #field-error:not(:has(.listed))",
+    "see #field-error:not(:has(.listed)) .retry",
     "active [name=serverName]"
   ],
   "name-pair-failed": [
     "profiles=0&view=test&trust=name-pair-failed",
     "click .allow",
-    "see #field-error .listed:only-child",
+    "see #field-error:has(.listed:only-child) .retry",
     "active [name=serverName]"
   ],
-  "name-wild": ["profiles=0&view=test&trust=name-wild", "see .listed", "active [name=serverName]"],
+  "name-wild": [
+    "profiles=0&view=test&trust=name-wild",
+    "see #field-error:has(.listed) .retry",
+    "active [name=serverName]"
+  ],
   "name-ip": ["profiles=0&view=test&trust=name-ip", "see .listed", "active [name=serverName]"],
-  "trust-offer": ["profiles=0&view=test&trust=offer", "see .trust.offer", "active .more-facts"],
+  "trust-offer": [
+    "profiles=0&view=test&trust=offer",
+    "see .profile:not(:has(.retry)) .trust.offer",
+    "active .more-facts"
+  ],
   "trust-blank": [
     "profiles=0&view=test&trust=blank",
     "see .trust.offer",
@@ -767,20 +823,59 @@
   "trust-unproven": [
     "profiles=0&view=test&trust=unproven",
     "click .allow",
-    "see .issue",
+    "see .issue .retry",
     "active .choose"
   ],
-  "trust-missing": ["profiles=0&view=test&trust=missing", "see .issue", "active .choose"],
+  "trust-unproven-add": [
+    "profiles=1&view=test&add&trust=unproven",
+    "click .allow",
+    "see .issue .retry",
+    "active .choose"
+  ],
+  "trust-retry": [
+    "profiles=0&view=test&trust=unproven",
+    "click .allow",
+    "click .issue .retry",
+    "see .profile:not(:has(.issue)) #tls-note",
+    "see .testresult",
+    "active .transport select"
+  ],
+  "trust-retry-save": [
+    "profiles=1&view=test&add&trust=name-pair-failed",
+    "click .allow",
+    "click #field-error .retry",
+    "see .testresult",
+    "click .profile footer .btn",
+    "see .cell .select[aria-current]",
+    "click .cell:has(.select[aria-current]) .plain",
+    "see .profile #tls-note"
+  ],
+  "trust-retry-weak": [
+    "profiles=0&view=test&trust=missing&weak",
+    "click .confirm-change [value=yes]",
+    "click .issue .retry",
+    "see .confirm-change [value=yes]"
+  ],
+  "trust-missing": ["profiles=0&view=test&trust=missing", "see .issue .retry", "active .choose"],
+  "trust-missing-saved": [
+    "profiles=1&view=test&trust=missing",
+    "see .profile:not(:has(.retry)) .issue",
+    "active .choose"
+  ],
   "trust-self": ["profiles=0&view=test&trust=self", "see .trust.offer", "active .more-facts"],
   "trust-self-proven": ["profiles=0&view=test&trust=self", "click .allow", "see .proved"],
-  "trust-expired": ["profiles=0&view=test&remote&cause=expired", "see .issue", "active .choose"],
-  "trust-early": ["profiles=0&view=test&remote&cause=notYetValid", "see .issue"],
-  "trust-weak-signature": ["profiles=0&view=test&remote&cause=weakSignature", "see .issue"],
-  "trust-weak-key": ["profiles=0&view=test&remote&cause=weakKey", "see .issue"],
-  "trust-untrusted": ["profiles=0&view=test&remote&cause=untrusted", "see .issue"],
+  "trust-expired": [
+    "profiles=0&view=test&remote&cause=expired",
+    "see .issue .retry",
+    "active .choose"
+  ],
+  "trust-early": ["profiles=0&view=test&remote&cause=notYetValid", "see .issue .retry"],
+  "trust-weak-signature": ["profiles=0&view=test&remote&cause=weakSignature", "see .issue .retry"],
+  "trust-weak-key": ["profiles=0&view=test&remote&cause=weakKey", "see .issue .retry"],
+  "trust-untrusted": ["profiles=0&view=test&remote&cause=untrusted", "see .issue .retry"],
   "trust-wrong-name": [
     "profiles=0&view=test&remote&cause=verification",
-    "see #field-error",
+    "see #field-error .retry",
     "active [name=serverName]"
   ],
   "trust-file": ["profiles=0&view=test&trust=file", "see .ca code"],

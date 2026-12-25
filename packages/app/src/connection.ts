@@ -1,4 +1,4 @@
-import { checkIcon } from "../../ui/src/icons";
+import { arrowUpRight, checkIcon } from "../../ui/src/icons";
 import { heading } from "./appearance";
 import mysql from "./assets/mysql.svg?url";
 import postgresql from "./assets/postgresql.svg?url";
@@ -12,5 +12,6 @@ export const connection = `<section class="sheet flow engine-list" aria-labelled
   ${heading("Add connection")}
   <h2>Database type</h2>
   <div class="engines">${engine("PostgreSQL", postgresql, true)}${engine("MySQL", mysql)}${engine("SQLite", sqlite)}
-  <footer><button type="button" class="btn approve write">Continue</button></footer></div>
+  <footer><button type="button" class="more-data" aria-haspopup="dialog">Request another database${arrowUpRight}</button>
+    <button type="button" class="btn approve write">Continue</button></footer></div>
 </section>`;

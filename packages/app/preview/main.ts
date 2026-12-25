@@ -23,7 +23,18 @@ if (view) {
       button.click();
       if (embedded) document.body.inert = false;
     }
-    if (view === "add" || view === "import") {
+    async function choose(tls: string) {
+      const mode = await find<HTMLSelectElement>(".profile select");
+      if (mode.value === tls) return;
+      mode.value = tls;
+      mode.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    if (view === "url") {
+      await click("main .btn");
+      (await find<HTMLInputElement>(".profile [name=url]")).value =
+        "postgres://analyst@db.example.com/books";
+      await click(".profile .import");
+    } else if (view === "add" || view === "import") {
       if (scenario.profiles) await click(".add button");
       if (view === "import") await click(".import-offers button");
     } else if (view === "model") {
@@ -61,7 +72,8 @@ if (view) {
       fourth.scrollIntoView({ block: "start" });
     } else if (view === "test") {
       const { invalid, trust } = scenario;
-      const editing = (invalid || trust) && scenario.profiles;
+      const editing = (invalid || trust) && scenario.profiles && !scenario.add;
+      if (scenario.add && scenario.profiles) await click(".add button");
       await click(editing ? ".cell .plain" : "main .btn");
       const fields: Record<string, string> = editing
         ? {}
@@ -74,7 +86,9 @@ if (view) {
             user: "analyst",
             database: "books",
             password:
-              trust === "blank" || trust === "name-blank" ? "" : crypto.randomUUID().slice(0, 10),
+              trust === "blank" || trust === "name-blank"
+                ? ""
+                : crypto.randomUUID().slice(0, scenario.weak ? 6 : 10),
           };
       if (scenario.changeUser)
         Object.assign(fields, {
@@ -105,11 +119,7 @@ if (view) {
         files.items.add(new File([], "example.pem"));
         input.files = files.files;
         input.dispatchEvent(new Event("change"));
-        if (scenario.tlsOff) {
-          const mode = document.querySelector<HTMLSelectElement>(".profile select")!;
-          mode.value = "disable";
-          mode.dispatchEvent(new Event("input", { bubbles: true }));
-        }
+        if (scenario.tlsOff) await choose("disable");
       }
       for (const [name, value] of Object.entries(fields)) {
         const input = document.querySelector<HTMLInputElement>(`.profile [name="${name}"]`)!;

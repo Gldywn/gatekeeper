@@ -254,7 +254,12 @@ unsafe fn candidate(row: *mut c_void) -> Option<Candidate> {
         port: u16::try_from(number(6)).ok().filter(|port| *port > 0),
         database: text(3),
         user: text(4),
-        tls: if tls { Tls::VerifyFull } else { Tls::Disable },
+        // A CA file says that the connection was checking the server.
+        tls: match (tls, flag(10)) {
+            (false, _) => Tls::Disable,
+            (true, false) => Tls::Require,
+            (true, true) => Tls::VerifyFull,
+        },
         color: match text(5).as_str() {
             "orange" | "yellow" => Color::Honey,
             "red" | "pink" => Color::Rose,

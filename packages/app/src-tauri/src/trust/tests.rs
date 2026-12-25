@@ -271,6 +271,32 @@ fn only_an_empty_local_name_can_be_suggested_and_failure_only_gives_hints() {
 }
 
 #[test]
+fn retry_after_a_failed_proof_saves_only_the_selected_mode() {
+    let (mut store, ..) = store();
+    let mut body = tunnel();
+    let offer = name_offer(&mut store, &body, true);
+    let click = pick(&body, &offer, 1);
+    let proof = trial(&mut store, &click).unwrap();
+    let refused = store.settle(proof, Err(Cause::Unproven.into()));
+    assert_eq!(refused["cause"], "unproven");
+    assert!(trial(&mut store, &click).is_err());
+    body["fields"]["tls"] = json!("require");
+    let retry = trial(&mut store, &body).unwrap();
+    assert_eq!(retry.check, Check::Chosen);
+    assert!(retry.connection.fields.tls == Tls::Require);
+    assert!(retry.connection.fields.server_name.is_empty());
+    assert!(retry.connection.ca.is_none());
+    body["testId"] = store.settle(retry, Ok(Some("analyst".into())))["testId"].clone();
+    assert!(body["testId"].is_string());
+    body["action"] = json!("save");
+    let saved = done(&mut store, &body).unwrap();
+    let row = &saved["profiles"][0];
+    assert_eq!(row["tls"], "require");
+    assert!(row["trusted"].is_null() && row["caName"].is_null());
+    assert!(row["serverName"].as_str().unwrap_or_default().is_empty());
+}
+
+#[test]
 fn require_preserves_saved_verification_settings_at_the_same_address() {
     for trusted in [false, true] {
         let (mut store, dir, id) = store();

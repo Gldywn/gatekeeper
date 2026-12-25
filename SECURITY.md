@@ -11,8 +11,9 @@ MCP server 1.3.1 are described in the
 
 Gatekeeper treats agent input as untrusted. Agents propose SQL only through the relay
 over a private Unix socket. The service checks the relay credential on every message.
-Agents see results, never credentials. Auto mode delegates eligible reads on one
-connection. Everything else waits for the person. PostgreSQL enforces a
+Agents see results, never credentials. Unless the connection uses `verify-full`, a
+program that takes the place of the server can [receive the password](#desktop-app).
+Auto mode delegates eligible reads on one connection. Everything else waits for the person. PostgreSQL enforces a
 [read-only transaction](docs/APP-READS.md) for reads. Limit the login's privileges.
 Gatekeeper does not defend against a compromised
 app, a malicious approver, or another process running as the same OS user with access to the
@@ -28,9 +29,34 @@ older build cannot open a directory with setup, a separate TLS identity,
 `require` or an underscore in Host or Server name.
 Saved passwords cannot be reused to test a different endpoint. The database
 driver starts with explicit parameters and an empty environment apart from
-the OpenSSL configuration override. The default TLS mode, `verify-full`, checks the certificate against
-Server name when set and Host otherwise. Host and Port determine the route.
-Without a CA file, it trusts the public roots that ship with the app's service
+the OpenSSL configuration override. Host and Port determine the route.
+
+A new connection starts in `verify-full`. If the certificate or name check
+fails, the test stops before sending the user, database or password.
+The refusal means the app could not verify the server's identity.
+It never switches to `require` automatically.
+
+`require` encrypts the connection but does not check the server's certificate
+or its name. Someone between the
+app and the server can pose as the server, read and change queries and results,
+and receive your password. On a loopback Host whose tunnel is down, that can be
+any local program, an agent included. Disabling TLS exposes traffic to interception.
+
+A pasted URL sets the mode it asks for, or the closest one that is never
+weaker. `verify-ca` and unknown values become `verify-full`. `allow` and
+`prefer` become `require`. A URL that names a CA file with `sslrootcert` gets
+`verify-full`, unless it turns TLS off. A URL that says nothing about TLS takes
+`verify-full`. An explicit `sslmode=require` alone uses `require` from the first test.
+The app never
+changes the mode of a saved connection. Only you can.
+
+The form lists each URL option it did not follow as written. One of them is
+`channel_binding=require`. An ordinary login uses channel binding when the
+server offers it, but never insists on it. In `require`, someone in between
+can avoid it.
+
+`verify-full` checks the certificate against Server name when set and Host
+otherwise. Without a CA file, it trusts the public roots that ship with the app's service
 runtime. For a name under a provider's own domain, it also trusts the private
 roots [that provider publishes](docs/RELEASING.md#roots-a-provider-publishes),
 which ship in the app. Amazon RDS and Supabase are the only ones today. Nothing
@@ -39,17 +65,13 @@ pass for any database. That is why the app ignores these roots for every other
 name. A CA file, or a signer you trusted, replaces all of the roots.
 A server the app trusts can ask for the password itself, inside TLS.
 
-Only you can select `require`. It encrypts the connection but skips the
-certificate and name checks. Someone between the app and the server can
-read and change queries and results and can receive your password.
-Disabling TLS exposes traffic to interception. Use a least-privileged login.
-Read-only connection prevents arming Write or Destructive. It starts off for a new
+Use a least-privileged login. Read-only connection prevents arming Write or Destructive. It starts off for a new
 connection. An older profile without a stored value stays protected. The PostgreSQL
 adapter also checks for recovery on the server. A missing or lost check prevents
 a raise. The first three failed checks after a success are warnings. The fourth
 marks the connection lost and resets the mode to Read.
 
-A test in the connection form can read a refused certificate to find its
+In `verify-full`, a test in the connection form can read a refused certificate to find its
 signer. For a loopback Host with an empty Server name it can also suggest exact
 DNS names from the certificate. These connections may send a TLS server name
 but close before sending the user, database or password. An agent cannot
@@ -70,10 +92,12 @@ database name. It also gets an answer to test guesses against, offline and at a
 cost it chooses, so a short or common password can fall in seconds. If the name
 leads to several servers, more than one can get that answer.
 
-If the check fails, the form drops the server names but can still tell you
-which CA certificate to look for. Confirm the address with your provider
-before typing it yourself. The next test uses an ordinary login, which can
-send your password.
+If **Check and trust** fails, the server has not proved that it knows your
+password. The form drops the suggested names but can still tell you which CA
+certificate to look for. Confirm the address with your provider before typing
+it yourself. On a new connection, **Use require instead** in a verification
+error immediately retries with an ordinary login. After a failed check, this
+can send your password itself to an unverified server.
 
 A success proves that the server holds what PostgreSQL stores for this
 password. It does not prove who runs the signer, that the server is healthy or

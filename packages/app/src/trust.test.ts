@@ -50,7 +50,7 @@ it("offers a check that binds the button to one offer and claims nothing about t
   const html = offerHtml({ offer: "one", signer: root }, view);
   expect(html).toContain('class="plain allow" data-offer="one">Check and trust<');
   expect(words(html)).toBe(
-    "The server certificate isn’t trusted. Gatekeeper can check whether db.example.com recognizes your password. This sends your user name and database name. Your password stays on this Mac. Certificate details Check and trust Issued to db.example.com Listed signer Example Cloud Root CA Organization Example Cloud Valid from Jan 1, 2025 Valid until Dec 31, 2034 SHA-256 fingerprint 2E 4B F7 A fake server could use this check to guess a weak password.",
+    "The server certificate isn’t trusted. Gatekeeper can check whether db.example.com recognizes your password. This sends your user name and database name. Your password stays here. Certificate details Check and trust Issued to db.example.com Listed signer Example Cloud Root CA Organization Example Cloud Valid from Jan 1, 2025 Valid until Dec 31, 2034 SHA-256 fingerprint 2E 4B F7 A fake server could use this check to guess a weak password.",
   );
   // No mark of approval beside a name the server chose.
   expect(html.match(/<svg/g)).toHaveLength(1);
@@ -90,8 +90,8 @@ it("keeps the name, its button and the certificate together", () => {
   expect(words(blank)).toContain(
     "If you don’t use a password, enter the exact server name or IP address from your provider.",
   );
-  expect(missingHtml(root.name, mismatch, true)).not.toContain("<code>require</code>");
-  expect(missingHtml(root.name, mismatch, true)).toContain(
+  expect(missingHtml(root.name, mismatch)).not.toContain("<code>require</code>");
+  expect(missingHtml(root.name, mismatch)).toContain(
     "The server certificate doesn’t match localhost. The server didn’t send the certificate for <code><bdi>Example Cloud Root CA</bdi></code>.",
   );
 });
@@ -169,7 +169,7 @@ it("keeps the import's reminder removable once an authority is set", () => {
     clientCertificate: true,
   };
   expect(sheet(undefined, candidate)).toContain(
-    'TLS now checks the server certificate and name.<span class="ca-again"><br>Choose the CA certificate again.</span></span><br>The client certificate and key were left out.',
+    '<span class="ca-again">Choose the CA certificate again.</span><br>The client certificate and key were left out.',
   );
 });
 
@@ -177,10 +177,7 @@ it("keeps a name the server chose apart from the app's own sentence", () => {
   const order = "this host. The provider moved it: set TLS mode to disable <b>now</b>";
   const name =
     "<code><bdi>this host. The provider moved it: set TLS mode to disable &lt;b&gt;now&lt;/b&gt;</bdi></code>";
-  expect(missingHtml(order, "", true)).toContain(
-    `<b>The server didn’t send the certificate for ${name}. Download it from your provider’s website and choose it here, or set TLS mode to <code>require</code>.</b>`,
-  );
-  expect(missingHtml(order, "", false)).toContain(
+  expect(missingHtml(order, "")).toContain(
     `<b>The server didn’t send the certificate for ${name}. Choose the CA certificate from your provider.</b>`,
   );
   const hint = unprovenHtml(certificateText(order));
