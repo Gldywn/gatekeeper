@@ -110,8 +110,23 @@ not prove a side effect. For example, `pg_relation_size` also waits.
 A set-returning function such as `generate_series` or `jsonb_array_elements`
 requires review even when the result would fit in one row.
 
-The driver checks column types for custom I/O and casts added between
-built-in types. A missing routine, a possible user overload, unknown call
+A read can also run added code through a type. The driver checks the types created
+in the database that the read names, and those of the columns it uses. If it cannot
+tell which columns a read uses, it checks them all. It follows arrays, domains and
+composites. The read waits if one of these types has its own output function,
+operator class or `CHECK`, or a cast that uses a function or leads to another added
+type. A cast on the row type of a table counts too. A range type created in the
+database always waits. An enum alone does not make a read wait.
+The driver also checks for casts added between built-in types.
+
+An extension can add an operator under a built-in name, such as `=`. The driver
+rules it out when it takes an added base type that the read cannot
+supply. A read that uses such a type already waits. A bare string or `NULL` can
+supply it, and so can a built-in type with an implicit cast to it. For example, with
+`hstore` on the search path, `id = 1` runs and `'a' = 'b'` waits. An operator
+added for built-in types, enums, domains or arrays always counts.
+
+A missing routine, a possible user overload, unknown call
 syntax or a failed check requires manual review.
 An unrelated overload with the same number of arguments can cause a hold.
 For example, `age(now())` waits for review because `age(xid)` is not

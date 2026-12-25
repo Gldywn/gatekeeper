@@ -129,10 +129,36 @@ it.each(["BETWEEN", "NOT BETWEEN", "BETWEEN SYMMETRIC", "NOT BETWEEN SYMMETRIC"]
   (form) => {
     // A missing name would let a comparison added to the database run without review.
     expect(postgresRoutines(`SELECT x ${form} 1 AND 3`)).toEqual(
-      ["<", "<=", ">", ">="].map((name) => ({ kind: "operator", name })),
+      ["<", "<=", ">", ">="].map((name) => ({ kind: "operator", name, typed: [1] })),
     );
   },
 );
+
+it.each([
+  ["a = b", [1, 2]],
+  ["a = 1", [1, 2]],
+  ["a = 'x'::text", [1, 2]],
+  ["a = coalesce(NULL, 'x')", [1, 2]],
+  ["a IN (SELECT b FROM t)", [1, 2]],
+  ["a = 'x'", [1]],
+  ["a = NULL", [1]],
+  ["a IN ('x', 'y')", [1]],
+  ["a = ANY ('{x}')", [1]],
+  ["CASE a WHEN 'x' THEN 1 END", [1]],
+  ["'x' = a", [2]],
+  ["'x' COLLATE \"C\" = a", [2]],
+  ["'x'::unknown = a", [2]],
+  ["'x' IN (SELECT b FROM t)", [2]],
+  ["'x' = 'y'", []],
+  ["ROW('x') = ROW('y')", []],
+])("tells which sides of %s cannot be a bare literal", (expression, typed) => {
+  // A literal wrongly marked typed would let an operator on an added type run without review.
+  expect(postgresRoutines(`SELECT ${expression} FROM t`)).toContainEqual({
+    kind: "operator",
+    name: "=",
+    typed,
+  });
+});
 
 it("collects direct dependencies without interpreting values or guessing unknown syntax", () => {
   expect(postgresRoutines("SELECT 1")).toEqual([]);
@@ -144,7 +170,7 @@ it("collects direct dependencies without interpreting values or guessing unknown
   ).toEqual(
     expect.arrayContaining([
       { kind: "type", schema: "lab", name: "counter" },
-      { kind: "operator", schema: "lab", name: "+" },
+      { kind: "operator", schema: "lab", name: "+", typed: [1, 2] },
       { kind: "call", name: "sum", args: 1 },
       { kind: "relation", schema: "lab", name: "orders" },
     ]),

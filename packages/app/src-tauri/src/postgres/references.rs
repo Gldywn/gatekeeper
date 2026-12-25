@@ -247,6 +247,15 @@ pub(super) fn resolve(plan: &Value, resolved: &mut Value, marks: &Value) -> Resu
         resolved["targets"] = Value::Array(marked);
         return Ok(());
     };
+    // The routine check judges only the types of these columns.
+    let used: Vec<_> = uses
+        .iter()
+        .zip(&sources)
+        .map(|(columns, s)| {
+            let names: Vec<_> = columns.keys().collect();
+            serde_json::json!({"schema":s.nspname,"name":s.name,"columns":names})
+        })
+        .collect();
     let mut selected = vec![];
     for t in tables {
         // Merge repeated sources by real column, retaining direct uses even
@@ -275,5 +284,6 @@ pub(super) fn resolve(plan: &Value, resolved: &mut Value, marks: &Value) -> Resu
         }
     }
     resolved["targets"] = Value::Array(selected);
+    resolved["used"] = Value::Array(used);
     Ok(())
 }

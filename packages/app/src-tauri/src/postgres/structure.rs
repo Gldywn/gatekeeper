@@ -72,16 +72,19 @@ fn check(client: &mut Client, query: &str, input: Value) -> Result<Value, ()> {
     Ok(check)
 }
 
-pub(super) fn routine_check(client: &mut Client, refs: &Value) -> Result<Value, ()> {
+/// `used` lists the columns of each relation the read names. Null judges every column.
+pub(super) fn routine_check(client: &mut Client, refs: &Value, used: &Value) -> Result<Value, ()> {
     if !refs.is_array() {
         return Err(());
     }
-    check(client, include_str!("routines.sql"), json!({"refs":refs}))
+    let input = json!({"refs":refs,"used":used});
+    check(client, include_str!("routines.sql"), input)
 }
 
 /// Returns the permission check and the first relation that holds the read, because it is not data
-/// stored in this database (`false` without one).
-pub(super) fn permissions(client: &mut Client, input: &Value) -> Result<(Value, Value), ()> {
+/// stored in this database (`false` without one), then the columns the read uses in each relation
+/// (null if a name could not be bound).
+pub(super) fn permissions(client: &mut Client, input: &Value) -> Result<(Value, Value, Value), ()> {
     let plan = &input["plan"];
     if !plan["sources"].is_array() || !plan["fields"].is_array() {
         return Err(());
@@ -93,7 +96,7 @@ pub(super) fn permissions(client: &mut Client, input: &Value) -> Result<(Value, 
     )?;
     references::resolve(plan, &mut resolved, &input["marks"])?;
     let check = evaluate_permissions(&resolved, plan, &input["marks"])?;
-    Ok((check, resolved["outside"].clone()))
+    Ok((check, resolved["outside"].take(), resolved["used"].take()))
 }
 
 fn evaluate_permissions(resolved: &Value, plan: &Value, marks: &Value) -> Result<Value, ()> {

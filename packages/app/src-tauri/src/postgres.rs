@@ -66,7 +66,7 @@ pub fn probe() -> Result<(), ()> {
         serde_json::Value::Null => serde_json::Value::Bool(true),
         serde_json::Value::Object(_) => {
             let permissions = structure::permissions(&mut client, &structure)
-                .map(|(check, _)| check)
+                .map(|(check, ..)| check)
                 .unwrap_or(serde_json::json!({"unresolved":true,"hits":[]}));
             let facts = structure["relations"]
                 .as_array()

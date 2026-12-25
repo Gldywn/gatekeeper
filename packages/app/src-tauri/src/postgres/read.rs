@@ -122,11 +122,15 @@ fn run_child(change: bool, private: bool) -> Result<(), ()> {
                 let _ = client.command("ROLLBACK");
                 return Ok(());
             }
-            let mut outside = json!(false);
+            let (mut outside, mut used) = (json!(false), Value::Null);
             if let Some(input) = &job.request.permission_check {
-                let (check, relation) = structure::permissions(&mut client, input)
-                    .unwrap_or((json!({"unresolved":true,"hits":[]}), Value::Null));
-                outside = relation;
+                let (check, relation, columns) = structure::permissions(&mut client, input)
+                    .unwrap_or((
+                        json!({"unresolved":true,"hits":[]}),
+                        Value::Null,
+                        Value::Null,
+                    ));
+                (outside, used) = (relation, columns);
                 if check["unresolved"] != false || check["hits"] != json!([]) {
                     let mut held = failure("permissions", false, None);
                     held["permissions"] = check;
@@ -140,13 +144,19 @@ fn run_child(change: bool, private: bool) -> Result<(), ()> {
                 .request
                 .routine_check
                 .as_ref()
-                .map(|refs| structure::routine_check(&mut client, refs).unwrap_or(Value::Null))
+                .map(|refs| {
+                    structure::routine_check(&mut client, refs, &used).unwrap_or(Value::Null)
+                })
                 .filter(|check| check["safe"] != true);
             if routines.is_some() || outside != false {
                 let (kind, name, custom) = match &routines {
-                    Some(check) => match check["routine"].as_str() {
-                        Some(name) => ("routines", Some(name), true),
-                        None => ("routines", check["builtin"].as_str(), false),
+                    Some(check) => match (&check["routine"], &check["builtin"], &check["relation"])
+                    {
+                        (Value::String(name), ..) => ("routines", Some(name.as_str()), true),
+                        (_, Value::Null, Value::String(name)) => {
+                            ("relations", Some(name.as_str()), false)
+                        }
+                        (_, builtin, _) => ("routines", builtin.as_str(), false),
                     },
                     None => {
                         let kind = match outside["kind"].as_str() {

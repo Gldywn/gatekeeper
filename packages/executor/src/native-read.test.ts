@@ -248,7 +248,6 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
         "SELECT total(price) FROM items",
         "SELECT '1'::counter",
         "SELECT counter('1')",
-        "SELECT * FROM custom",
         "SELECT routine_ext.hstore('key','data')",
         "SELECT unknown_routine(1)",
         "SELECT 1 WHERE EXISTS (SELECT lower('x'))",
@@ -260,6 +259,11 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
         "SELECT a.v ->> 'ref' FROM items CROSS JOIN LATERAL jsonb_array_elements('[{}]'::jsonb) a(v)",
       ])
         expect(await auto(sql), sql).toMatchObject(held);
+      expect(await auto("SELECT * FROM custom")).toMatchObject({
+        ...held,
+        kind: "relations",
+        name: `${schema}.custom`,
+      });
       // A user overload that cannot take the call's argument count stays out of scope.
       expect(await auto("SELECT length('abc')")).toMatchObject({ ok: true, rows: [["3"]] });
       for (const sql of [
@@ -287,6 +291,243 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
       await observer.query("ALTER ROLE gatekeeper_test RESET search_path");
     }
   }, 20000);
+
+  describe("types, functions and operators added to the database", () => {
+    // In a read, each function below raises. Outside one it lets the test store its rows.
+    const code = (name: string, args: string, returns: string, value: string) =>
+      `CREATE FUNCTION ${name}(${args}) RETURNS ${returns} IMMUTABLE PARALLEL SAFE LANGUAGE plpgsql
+        AS $$ BEGIN
+          IF current_setting('transaction_read_only') = 'on' THEN RAISE 'added code ran'; END IF;
+          RETURN ${value}; END $$;`;
+    // shell_in and shell_out always raise. A base type takes no body written in SQL.
+    const base = `
+      CREATE TYPE mood AS ENUM ('good', 'bad');
+      CREATE TABLE plain (id int, t text, j json, b bytea);
+      INSERT INTO plain VALUES (1, 'x', '{"k": 1}', 'x');
+      CREATE TABLE moods (id int, m mood);
+      INSERT INTO moods VALUES (1, 'good'), (2, 'bad');
+      CREATE TYPE token;
+      CREATE FUNCTION token_in(cstring) RETURNS token IMMUTABLE STRICT LANGUAGE internal AS 'shell_in';
+      CREATE FUNCTION token_out(token) RETURNS cstring IMMUTABLE STRICT LANGUAGE internal AS 'shell_out';
+      CREATE TYPE token (INPUT = token_in, OUTPUT = token_out, LIKE = text);
+      CREATE CAST (text AS token) WITHOUT FUNCTION;
+      CREATE TABLE tokens (id int, v token);
+      INSERT INTO tokens VALUES (1, 'x'::text::token);
+      ${code("same", "token, token", "boolean", "true")}
+      CREATE OPERATOR = (FUNCTION = same, LEFTARG = token, RIGHTARG = token);
+      CREATE OPERATOR ## (FUNCTION = same, LEFTARG = token, RIGHTARG = token);
+      CREATE OPERATOR <=> (FUNCTION = same, LEFTARG = token, RIGHTARG = token);`;
+    let auto: (sql: string) => Promise<RunOutcome>;
+    // The names resolve in this schema, as in a public schema that holds everything.
+    const inSchema = async (added: string, check: (schema: string) => Promise<void>) => {
+      const name = `added_${randomUUID().replaceAll("-", "")}`;
+      await observer.query(`CREATE SCHEMA ${name}; SET search_path = ${name}, routine_ext`);
+      try {
+        await observer.query(base + added);
+        await observer.query(`ALTER ROLE gatekeeper_test SET search_path = ${name}, routine_ext`);
+        await check(name);
+      } finally {
+        await observer.query(`ALTER ROLE gatekeeper_test RESET search_path;
+          RESET search_path; DROP SCHEMA ${name} CASCADE`);
+      }
+    };
+    beforeAll(async () => {
+      const { loadPgParser } = await import("../../sql/src/pg/parse.ts");
+      const input = await import("../../service/src/postgres-input.ts");
+      expect(await loadPgParser()).toBe(true);
+      auto = (sql) => {
+        const routineCheck = input.postgresRoutines(sql);
+        expect(routineCheck, sql).not.toBeNull();
+        const permissionCheck = { plan: input.postgresPermissions(sql), marks: [] };
+        return executor.run({ ...request({ sql }), routineCheck, permissionCheck } as RunRequest);
+      };
+      await observer.query(`CREATE SCHEMA IF NOT EXISTS routine_ext;
+        CREATE EXTENSION IF NOT EXISTS hstore WITH SCHEMA routine_ext;
+        CREATE EXTENSION IF NOT EXISTS citext WITH SCHEMA routine_ext`);
+    });
+
+    it("runs ordinary reads", async () => {
+      await inSchema(
+        `CREATE DOMAIN label AS text;
+         CREATE TYPE place AS (street text, mood mood);
+         CREATE CAST (varchar AS mood) WITH INOUT AS IMPLICIT;
+         CREATE TABLE orders (id int, status mood, tags mood[], note label, place place);
+         INSERT INTO orders VALUES (1, 'good', '{good,bad}', 'x', '(a,bad)');`,
+        async () => {
+          for (const [sql, row] of [
+            ["SELECT count(*) FROM orders", ["1"]],
+            ["SELECT * FROM orders", ["1", "good", "{good,bad}", "x", "(a,bad)"]],
+            ["SELECT id FROM orders WHERE status = 'good' AND id = 1", ["1"]],
+            ["SELECT id FROM orders WHERE status IN ('good', 'bad')", ["1"]],
+            ["SELECT id FROM orders WHERE 'bad' = ANY (tags)", ["1"]],
+            ["SELECT status, count(*) FROM orders GROUP BY status ORDER BY status", ["good", "1"]],
+            ["SELECT DISTINCT status::text FROM orders", ["good"]],
+            ["SELECT to_json(tags), coalesce(note, '') FROM orders", ['["good","bad"]', "x"]],
+            ["SELECT lag(note, 1, 'y') OVER () FROM orders", ["y"]],
+            ["SELECT o.id FROM orders o JOIN moods m ON m.m = o.status", ["1"]],
+            ["SELECT id FROM orders JOIN plain USING (id)", ["1"]],
+            // A named type passes under the same conditions as a column of it.
+            ["SELECT id FROM orders WHERE status = 'good'::mood", ["1"]],
+            ["SELECT id FROM orders WHERE tags = '{good,bad}'::mood[]", ["1"]],
+            ["SELECT '(b,good)'::place, 'y'::label", ["(b,good)", "y"]],
+            // hstore, citext and token bring operators of these names for their
+            // own types.
+            ["SELECT id FROM plain WHERE id = 1 AND t = 'x' AND t LIKE 'x%'", ["1"]],
+            ["SELECT j -> 'k', t || 'y', id - 1 FROM plain WHERE id < 2", ["1", "xy", "0"]],
+            ["SELECT id FROM plain WHERE id IN (SELECT id FROM plain)", ["1"]],
+            ["SELECT CASE t WHEN 'x' THEN 1 END FROM plain", ["1"]],
+            // The read leaves the column that would hold it.
+            ["SELECT id FROM tokens WHERE id = 1", ["1"]],
+            ["SELECT count(*) FROM tokens", ["1"]],
+          ] as const)
+            expect(await auto(sql), sql).toMatchObject({ ok: true, rows: [row] });
+        },
+      );
+    }, 20_000);
+
+    it("holds a read of a whole row that has a column it cannot check", async () => {
+      await inSchema("", async (schema) => {
+        for (const sql of [
+          "SELECT v FROM tokens",
+          "SELECT * FROM tokens",
+          "SELECT t FROM tokens t",
+          "SELECT json_agg(t) FROM tokens t",
+          "SELECT id FROM (SELECT * FROM tokens) t",
+          "SELECT id FROM plain JOIN tokens USING (id) ORDER BY v",
+          "SELECT id FROM tokens a WHERE EXISTS (SELECT FROM tokens b WHERE b.v IS NULL)",
+          // The function could supply this name, so every column counts.
+          "SELECT id FROM tokens, lower('x') AS y",
+        ])
+          expect(await auto(sql), sql).toMatchObject({
+            ok: false,
+            dispatched: false,
+            kind: "relations",
+            name: `${schema}.tokens`,
+          });
+      });
+    }, 20_000);
+
+    // `table` is the one the card names. Without it a function or an operator holds the read.
+    it.each<[name: string, added: string, sql: string, table?: string]>([
+      ["an output function", "", "SELECT v FROM tokens", "tokens"],
+      [
+        "an output function in an array",
+        "CREATE TABLE t (v token[]); INSERT INTO t VALUES (ARRAY['x'::text::token])",
+        "SELECT v FROM t",
+        "t",
+      ],
+      [
+        "an output function in a domain",
+        "CREATE DOMAIN d AS token; CREATE TABLE t (v d); INSERT INTO t VALUES ('x'::text::token)",
+        "SELECT v FROM t",
+        "t",
+      ],
+      [
+        "an output function in a composite",
+        "CREATE TYPE c AS (v token); CREATE TABLE t (v c); INSERT INTO t VALUES (ROW('x'::text::token))",
+        "SELECT v FROM t",
+        "t",
+      ],
+      [
+        "the comparison of a range",
+        `${code("compare", "int, int", "int", "$1 - $2")}
+         CREATE OPERATOR CLASS own FOR TYPE int USING btree AS OPERATOR 1 <, OPERATOR 2 <=,
+           OPERATOR 3 =, OPERATOR 4 >=, OPERATOR 5 >, FUNCTION 1 compare(int, int);
+         CREATE TYPE span AS RANGE (SUBTYPE = int, SUBTYPE_OPCLASS = own);
+         CREATE TABLE t (v span); INSERT INTO t VALUES ('[1,5)')`,
+        "SELECT v @> 3 FROM t",
+        "t",
+      ],
+      [
+        "an operator class",
+        `${code("compare", "mood, mood", "int", "0")}
+         CREATE OPERATOR CLASS own DEFAULT FOR TYPE mood USING btree AS FUNCTION 1 compare(mood, mood)`,
+        "SELECT greatest(m, m) FROM moods",
+        "moods",
+      ],
+      [
+        "a cast to JSON",
+        `${code("convert", "mood", "json", "'1'")} CREATE CAST (mood AS json) WITH FUNCTION convert(mood)`,
+        "SELECT to_json(m) FROM moods",
+        "moods",
+      ],
+      [
+        "a cast of an array the read builds",
+        `${code("convert", "mood[]", "text", "''")} CREATE CAST (mood[] AS text) WITH FUNCTION convert(mood[])`,
+        "SELECT array_agg(m)::text FROM moods",
+        "moods",
+      ],
+      [
+        "a cast of a whole row",
+        `${code("convert", "plain", "text", "''")} CREATE CAST (plain AS text) WITH FUNCTION convert(plain)`,
+        "SELECT p::text FROM plain p",
+        "plain",
+      ],
+      [
+        "a domain check",
+        `${code("valid", "text", "boolean", "true")} CREATE DOMAIN d AS text CHECK (valid(VALUE));
+         CREATE TABLE t (v d[]); INSERT INTO t VALUES ('{x}')`,
+        "SELECT array_position(v, 'x') FROM t",
+        "t",
+      ],
+      [
+        "a domain check that holds its call in a text",
+        `${code("valid", "text", "boolean", "true")}
+         CREATE DOMAIN d AS text CHECK (query_to_xml('SELECT valid(NULL)', true, true, '') IS NOT NULL);
+         CREATE TABLE t (v d[]); INSERT INTO t VALUES ('{x}')`,
+        "SELECT array_position(v, 'x') FROM t",
+        "t",
+      ],
+      ["the input function of a type it names", "", "SELECT 'x'::token"],
+      [
+        "the check of a domain it names",
+        `${code("valid", "text", "boolean", "true")} CREATE DOMAIN d AS text CHECK (valid(VALUE))`,
+        "SELECT 'x'::d",
+      ],
+      [
+        "the check of a domain in a row it names",
+        `${code("valid", "text", "boolean", "true")} CREATE DOMAIN d AS text CHECK (valid(VALUE));
+         CREATE TABLE t (v d)`,
+        `SELECT json_populate_record(NULL::t, '{"v": "x"}')`,
+      ],
+      [
+        "a cast of a type it names",
+        `${code("convert", "mood", "json", "'1'")} CREATE CAST (mood AS json) WITH FUNCTION convert(mood)`,
+        "SELECT to_json('good'::mood)",
+      ],
+      ["an operator on two literals", "", "SELECT 'x' <=> 'y'"],
+      [
+        "an operator on a literal and a built-in type",
+        `${code("same", "json, token", "boolean", "true")}
+         CREATE OPERATOR = (FUNCTION = same, LEFTARG = json, RIGHTARG = token)`,
+        "SELECT CASE j WHEN 'x' THEN 1 END FROM plain",
+      ],
+      [
+        "an operator reached by an implicit cast from a built-in type",
+        "CREATE CAST (int AS token) WITH INOUT AS IMPLICIT",
+        "SELECT id ## id FROM plain",
+      ],
+      [
+        "an operator reached by an implicit cast from an added type",
+        "CREATE CAST (mood AS token) WITH INOUT AS IMPLICIT",
+        "SELECT m ## m FROM moods",
+        "moods",
+      ],
+    ])("holds a read that can run %s", async (_name, added, sql, table) => {
+      await inSchema(added, async (schema) => {
+        const held = await auto(sql);
+        expect(held).toMatchObject({
+          ok: false,
+          dispatched: false,
+          ...(table ? { kind: "relations", name: `${schema}.${table}` } : { kind: "routines" }),
+        });
+        // Once a person approves it, the added code does run: it raises, or a shell function does.
+        const approved = await read(sql);
+        expect(approved).toMatchObject({ ok: false, dispatched: true, kind: "database" });
+        expect(["P0001", "0A000"]).toContain((approved as { code?: string }).code);
+      });
+    });
+  });
 
   it("inspects unqualified names in the original search path", () => {
     expect(nativeFacts(config, "pg_class")).toMatchObject([

@@ -36,6 +36,12 @@ These are cases few people meet, and Gatekeeper does not handle them yet. If you
 - A name that is longer than 63 bytes, has invisible characters or uses Unicode escapes.
 - `AT TIME ZONE` on PostgreSQL 13 and 14.
 - Every read, if the database has an added cast between two built-in types.
+- A read that uses a column of a type an extension added, such as `citext` or `hstore`.
+- A read that uses a range type you created, or a domain with a `CHECK`.
+- A read that compares two rows or two texts, such as `(a, b) = (1, 2)` or `'a' = 'b'`, if an
+  extension adds that operator.
+- A read with an operator that an extension also adds, if the database turns ordinary
+  values into the type of that extension by itself.
 
 ## Large databases and renamed tables
 
