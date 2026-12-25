@@ -110,6 +110,10 @@ direct call must also resolve only to parallel-safe built-ins that are
 neither volatile nor set-returning. PostgreSQL 16 marks built-ins that
 interpret masked arguments as SQL or relation names as parallel restricted
 or unsafe. A test pins those markings.
+A type created in the database holds a read that names it or uses a column of it,
+if a value of that type can run added code through its output function, an operator
+class, a cast or a domain check. An enum alone does not. An added operator or
+function holds the read unless it takes an added base type the read cannot supply.
 Auto mode runs a read only if every relation it names is of a kind stored in
 the connected database: an ordinary or partitioned table, a materialized view
 or a sequence. Partitions and inheritance children count too. Any other kind
@@ -252,9 +256,12 @@ the installer. A stolen release key alone cannot ship code. Checks require a tea
 in the running app's signature, even in development. Proof builds and copies on read-only
 volumes never check.
 
-The driver checks its signed parent and uses a fresh connection. It applies the connection’s
-auto-stop setting and sends one statement through the extended query
-protocol. A read runs in a read-only transaction and rolls back. A
+The driver checks its signed parent and uses a fresh connection. It sends
+one statement through the extended query protocol. Auto-stop applies to
+reads and changes. Only the person's approval can waive it for one request.
+That choice requires its own click and the same confirmation as an ordinary
+approval. Auto mode always uses the connection setting. A shorter database
+limit still applies. A read runs in a read-only transaction and rolls back. A
 bound change uses a read-write transaction. The parent decides whether to
 commit before reporting success. Stop is unavailable during commit. Lost
 confirmation leaves the outcome unknown. Check the database before trying

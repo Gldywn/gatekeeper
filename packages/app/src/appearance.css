@@ -357,7 +357,13 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   border-color: #ffda92;
   color: #281b0a;
   font-weight: 625;
-  box-shadow: 0 0 14px #f7b34868;
+  position: relative;
+  isolation: isolate;
+  box-shadow:
+    inset 0 1px #fff8,
+    0 0 0 1px #402809,
+    0 0 0 2px #ffcf77b3,
+    0 0 16px #f7b34870;
 }
 .mac header .setup-link.invite:enabled:hover {
   background: linear-gradient(#ffe4ac, #ffc76f);
@@ -366,17 +372,39 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   outline-offset: 3px;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .mac header .setup-link.invite:enabled:not(:focus-visible) {
-    animation: setup-glow 4s ease-in-out infinite;
+  .mac header .setup-link.invite:enabled:not(:focus-visible)::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    pointer-events: none;
+    border-radius: inherit;
+    opacity: 0;
+    z-index: -1;
+    border: 2px solid #ffdc92;
+    box-shadow: 0 0 8px 2px #ffbd5394;
+    animation: invitation-wave 4.2s ease-out infinite;
   }
-  @keyframes setup-glow {
+  @keyframes invitation-wave {
     0%,
-    85%,
-    100% {
-      box-shadow: 0 0 7px #f7b34833;
+    20% {
+      transform: scale(1);
+      opacity: 0;
     }
-    43% {
-      box-shadow: 0 0 18px 1px #f7b3488f;
+    3%,
+    23% {
+      transform: scale(1.02, 1.1);
+      opacity: 1;
+    }
+    11%,
+    31% {
+      transform: scale(1.085, 1.32);
+      opacity: 0.92;
+    }
+    19.9%,
+    40%,
+    100% {
+      transform: scale(1.15, 1.48);
+      opacity: 0;
     }
   }
 }
@@ -1061,7 +1089,8 @@ code.name strong {
   color: #d9dae3;
   text-wrap: pretty;
 }
-.foreword p strong {
+.foreword p strong,
+.first-step .safe p strong {
   font-weight: 600;
   color: var(--ink);
 }
@@ -1722,7 +1751,7 @@ code.name strong {
 .mac #queue .dbar .btn {
   border-radius: 8px;
 }
-.mac #queue .dbar button.approve {
+.mac #queue .dbar button:is(.approve, .approve-more) {
   background: var(--golden);
   color: #281c0b;
   box-shadow: var(--button);

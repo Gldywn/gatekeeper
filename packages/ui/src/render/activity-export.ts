@@ -205,6 +205,7 @@ const CSV_HEADER = [
   "rows_changed",
   "reason",
   "error",
+  "approval",
   "sql",
 ];
 
@@ -245,6 +246,7 @@ function* activityCsv(entries: ActivityRef[], load: Load, flags: Flags) {
       e.affectedRows ?? null,
       e.reason?.trim() ?? "",
       e.error?.trim() ?? "",
+      e.approval ? approvalLabel(e.approval) : "",
       readableSql(e.sql),
     ]
       .map(csvField)

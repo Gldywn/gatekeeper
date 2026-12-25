@@ -24,7 +24,7 @@ import { gearIcon } from "../../ui/src/icons";
 import { about } from "./about";
 import { accesses, presence, type Roster, sessionNumbers } from "./access";
 import type { Back } from "./appearance";
-import { firstConnection, firstStep } from "./ask";
+import { firstConnection } from "./ask";
 import { connection } from "./connection";
 import { controls } from "./controls";
 import { feedback } from "./feedback";
@@ -41,6 +41,7 @@ import { canManageAgents, service, serviceStatus } from "./service";
 import { preferences } from "./settings";
 import { connectAgent, setup } from "./setup";
 import { allowSetup, screen, updater } from "./update";
+import { welcome } from "./welcome";
 
 declare global {
   interface Window {
@@ -78,7 +79,7 @@ function mount(version: string, profiles: Profile[]) {
   const title = document.querySelector("header")!;
   let selected = profiles[0]?.profileId;
   const { numbers, refresh: numberSessions } = sessionNumbers();
-  let roster: Roster = { agents: [], lost: [] };
+  let roster: Roster & Pick<Snapshot, "automatic"> = { agents: [], lost: [] };
   let active: ReturnType<typeof inbox> | undefined;
   let updateSettings: ReturnType<typeof preferences> | undefined;
   function load(panel: HTMLElement, profile?: Profile) {
@@ -189,10 +190,13 @@ function mount(version: string, profiles: Profile[]) {
     opener.onclick = async () => {
       if (!(await allowSetup())) return;
       const { state } = await serviceStatus();
-      if (opener.isConnected)
-        showSettings(
-          !canManageAgents(state) ? "settings" : roster.agents.length ? "agents" : "connect",
-        );
+      if (!opener.isConnected || menuBlocked() || main.querySelector(".sheet-host[open]")) return;
+      const profile = profiles.find((p) => p.profileId === selected);
+      if (!roster.agents.length && profile?.settings.setupStep && canManageAgents(state))
+        return startWelcome(profile, profile.settings.setupStep);
+      showSettings(
+        !canManageAgents(state) ? "settings" : roster.agents.length ? "agents" : "connect",
+      );
     };
     renderPresence();
     const add = main.querySelector<HTMLButtonElement>(".add button")!;
@@ -206,10 +210,21 @@ function mount(version: string, profiles: Profile[]) {
     const dialog = document.createElement("dialog");
     dialog.className = "sheet-host";
     dialog.setAttribute("aria-labelledby", "heading");
-    dialog.oncancel = (event) => {
+    const cancel = (event: Event) => {
       event.preventDefault();
       if (!dialog.inert && !dialog.querySelector("[inert]:not(.catalog.tables > .flowbody)"))
         dismiss(dialog);
+    };
+    dialog.oncancel = cancel;
+    // A second native cancel can be non-cancelable. Each Escape goes back just one page.
+    dialog.onkeydown = (event) => {
+      if (event.key !== "Escape" || !dialog.querySelector(".welcome") || event.defaultPrevented)
+        return;
+      const target = event.target;
+      if (target instanceof HTMLInputElement && target.type === "search" && target.value) return;
+      event.stopPropagation();
+      if (event.repeat) event.preventDefault();
+      else cancel(event);
     };
     guardScreenClicks(dialog);
     observePages(dialog);
@@ -218,7 +233,10 @@ function mount(version: string, profiles: Profile[]) {
     return dialog;
   }
   function dismiss(root: HTMLElement) {
-    root.querySelector<HTMLButtonElement>(".profile .cancel, .back, .close")?.click();
+    (
+      root.querySelector<HTMLButtonElement>(".welcome .draft .commit .plain") ??
+      root.querySelector<HTMLButtonElement>(".profile .cancel, .back, .close")
+    )?.click();
   }
   function closePage() {
     if (!profiles.length) return showConnection(true);
@@ -269,7 +287,7 @@ function mount(version: string, profiles: Profile[]) {
     );
     const decision = () => void models(main, settings, agents, back, permissions, returnTo);
     const permissions = () => showPermissions(false);
-    const showPermissions = (direct: boolean, origin = returnTo) =>
+    const showPermissions = (direct: boolean, origin = returnTo, next?: () => void) =>
       permissionSettings(
         main,
         profiles,
@@ -281,6 +299,7 @@ function mount(version: string, profiles: Profile[]) {
         current,
         origin,
         direct,
+        next,
       );
     return { connect, agents, settings, decision, permissions, askConnect, showPermissions };
   }
@@ -321,29 +340,20 @@ function mount(version: string, profiles: Profile[]) {
     selected = saved.profileId ?? selected;
     const created = profiles.find((p) => p.profileId === saved.profileId);
     showQueue(false);
-    if (created && firstConnection(before, editing, saved)) welcome(created);
+    if (created && firstConnection(before, editing, saved)) startWelcome(created, 1);
   }
-  function welcome(profile: Profile) {
-    const main = page();
-    const keep = closePage;
-    const { showPermissions, askConnect } = routes(main, profile, keep);
-    firstStep(main, profile, {
-      keep,
-      edit: () => {
-        const previous = main.firstElementChild!;
-        const body = previous.querySelector(".flowbody")!;
-        const top = body.scrollTop;
-        showPermissions(true, {
-          label: "Permissions",
-          go: () => {
-            main.replaceChildren(previous);
-            body.scrollTop = top;
-            main.querySelector<HTMLElement>(".manual")?.focus({ preventScroll: true });
-          },
-        });
-      },
-      connect: askConnect,
-    });
+  function startWelcome(profile: Profile, step: 1 | 2 | 3) {
+    const host = page();
+    const { showPermissions, settings } = routes(host, profile, closePage);
+    welcome(
+      host,
+      profile,
+      closePage,
+      (go, next) => showPermissions(true, { label: "Permissions", go }, next),
+      () => !!roster.automatic?.includes(profile.profileId),
+      settings,
+      step,
+    );
   }
   function showConnection(focus = false) {
     if (!profiles.length) {

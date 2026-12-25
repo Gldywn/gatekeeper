@@ -17,6 +17,7 @@ import {
   xIcon,
 } from "../icons";
 import type { HistItem } from "../types";
+import { approvalLabel } from "./auto";
 import { mention } from "./connection";
 import { flyoutMenu } from "./controls";
 import { recordedClass, sessionHtml } from "./inbox";
@@ -68,12 +69,7 @@ interface Outcome {
 }
 
 function outcome(item: HistItem): Outcome {
-  const approver =
-    item.approval?.source === "automatic"
-      ? "Approved automatically"
-      : item.approval?.source === "human"
-        ? "Approved by you"
-        : "Approver not recorded";
+  const approver = item.approval ? approvalLabel(item.approval) : "Approver not recorded";
   if (item.status === "approved") {
     return { cls: "ok", icon: checkIcon, label: "Completed", attr: approver };
   }

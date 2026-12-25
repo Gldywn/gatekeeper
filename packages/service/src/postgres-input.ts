@@ -55,7 +55,32 @@ type Reference = {
   name: string;
   schema?: string;
   args?: number;
+  // Positions of the arguments, or operands from the left, that have a type of their own.
+  typed?: number[];
 };
+
+// PostgreSQL can read a bare string or NULL as any type, one added to the database included.
+// It gives each of these forms a type of its own. Any other form counts as a bare literal, a
+// field of a row included: (ROW('x')).f1 still is one.
+const typedForms = new Set([
+  "ColumnRef",
+  "FuncCall",
+  "TypeCast",
+  "A_Expr",
+  "CaseExpr",
+  "CoalesceExpr",
+  "MinMaxExpr",
+  "SubLink",
+  "SQLValueFunction",
+]);
+function isTyped(value: unknown): boolean {
+  if (!node(value)) return false;
+  const constant = value.A_Const;
+  if (node(constant)) return ["ival", "fval", "boolval", "bsval"].some((k) => k in constant);
+  return typedForms.has(Object.keys(value)[0]);
+}
+
+const typedAt = (...values: unknown[]) => values.flatMap((v, i) => (isTyped(v) ? [i + 1] : []));
 
 // Raw grammar only. Even asking PostgreSQL to describe the proposed SQL can
 // run a type input function. New expression forms need a dependency rule.
@@ -64,15 +89,21 @@ function dependencies(sql: string) {
   const refs = new Map<string, Reference>();
   const columns: string[] = [];
   let scalar = false;
-  function add(kind: Reference["kind"], name: unknown, schema?: unknown, args?: number) {
+  function add(
+    kind: Reference["kind"],
+    name: unknown,
+    schema?: unknown,
+    args?: number,
+    typed?: number[],
+  ) {
     if (typeof name !== "string" || (schema !== undefined && typeof schema !== "string"))
       throw Error();
-    const ref = { kind, name, schema, args };
+    const ref = { kind, name, schema, args, typed };
     refs.set(JSON.stringify(ref), ref);
   }
-  function qualified(kind: Reference["kind"], parts: unknown, args?: number) {
+  function qualified(kind: Reference["kind"], parts: unknown, args?: number, typed?: number[]) {
     if (!Array.isArray(parts) || !parts.length || parts.length > 2) throw Error();
-    add(kind, parts.at(-1).String.sval, parts.at(-2)?.String.sval, args);
+    add(kind, parts.at(-1).String.sval, parts.at(-2)?.String.sval, args, typed);
   }
   function walk(value: unknown, key = ""): void {
     if (Array.isArray(value)) {
@@ -88,30 +119,31 @@ function dependencies(sql: string) {
     }
     if (key === "FuncCall") {
       // PostgreSQL resolves a call only among routines that accept its argument count.
-      // VARIADIC and WITHIN GROUP change that count, so they keep every candidate.
+      // VARIADIC and WITHIN GROUP change that count, so they leave it out.
       const args = value.args ?? [];
       if (!Array.isArray(args)) throw Error();
       const count = value.func_variadic || value.agg_within_group ? undefined : args.length;
-      qualified("call", value.funcname, count);
+      qualified("call", value.funcname, count, typedAt(...args));
     }
     if (key === "TypeName" || key === "typeName") qualified("type", value.names);
     if (key === "A_Expr") {
+      const typed = typedAt(value.lexpr, value.rexpr);
       // Each form of BETWEEN keeps its keyword as the operator name. PostgreSQL resolves it to
       // ordering comparisons. Any other name that is not an operator finds no candidate and waits.
       if (String(value.kind).includes("BETWEEN"))
-        for (const name of ["<", "<=", ">", ">="]) add("operator", name);
-      else qualified("operator", value.name);
+        for (const name of ["<", "<=", ">", ">="])
+          add("operator", name, undefined, undefined, typed);
+      else qualified("operator", value.name, undefined, typed);
     }
     if (value.useOp) qualified("operator", value.useOp);
-    if (value.operName) qualified("operator", value.operName);
-    // JOIN USING, simple CASE and IN (SELECT ...) imply equality.
-    if (
-      value.usingClause ||
-      value.isNatural ||
-      (key === "CaseExpr" && value.arg) ||
-      (key === "SubLink" && value.testexpr && !value.operName)
-    )
-      add("operator", "=");
+    // JOIN USING, simple CASE and IN (SELECT ...) imply equality. Joined columns, the value a
+    // CASE tests and the output of a subquery always have a type.
+    if (value.usingClause || value.isNatural) add("operator", "=", undefined, undefined, [1, 2]);
+    if (key === "CaseExpr" && value.arg) add("operator", "=", undefined, undefined, [1]);
+    const compared = isTyped(value.testexpr) ? [1, 2] : [2];
+    if (value.operName) qualified("operator", value.operName, undefined, compared);
+    else if (key === "SubLink" && value.testexpr)
+      add("operator", "=", undefined, undefined, compared);
     // PostgreSQL resolves a missing field as a routine taking the base value. A qualified
     // column's base is a row, unless a function in FROM yields a scalar one.
     if (key === "ColumnRef" && Array.isArray(value.fields) && value.fields.length > 1) {
@@ -122,7 +154,7 @@ function dependencies(sql: string) {
     // Any expression can be the base of an indirection.
     if (key === "A_Indirection" && Array.isArray(value.indirection)) {
       for (const part of value.indirection)
-        if (part.String) add("field", part.String.sval, undefined, 1);
+        if (part.String) add("field", part.String.sval, undefined, 1, typedAt(value.arg));
     }
     for (const [k, child] of Object.entries(value)) {
       if (k[0] >= "A" && k[0] <= "Z" && !grammar.has(k)) throw Error();
@@ -135,7 +167,7 @@ function dependencies(sql: string) {
     const statement = read.tree.stmts[0].stmt;
     if (!node(statement)) return null;
     walk(statement);
-    for (const name of columns) add("field", name, undefined, scalar ? 1 : undefined);
+    for (const name of columns) add("field", name, undefined, scalar ? 1 : undefined, [1]);
     return { statement, refs: [...refs.values()], unbound };
   } catch {
     return null;

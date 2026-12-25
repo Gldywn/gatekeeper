@@ -39,7 +39,7 @@ import {
 } from "./models";
 import { type ConnectionMode, confirmRun, protection as connectionProtection } from "./modes";
 import { canHighlight, signal, signalChoice, signalQueue, traceCheck } from "./motion";
-import { type PermissionFinding, permissionFinding } from "./permissions";
+import { flyout, type PermissionFinding, permissionFinding } from "./permissions";
 import type { Profile } from "./profile";
 import { tray, vignette } from "./queue";
 import { delay } from "./readiness";
@@ -102,6 +102,7 @@ export function reviewCard(
   card: Card,
   row?: Pick<Review, "verdict" | "mode">,
   protectedConnection: boolean | string = false,
+  autoStopMinutes = 0,
 ) {
   const mode = row?.mode ?? "read";
   const gate = row?.verdict
@@ -113,8 +114,61 @@ export function reviewCard(
     gate.approveEnabled = false;
     gate.note = SCROLL_NOTE;
   }
-  return renderCard(card, engine, gate);
+  return renderCard(card, engine, { ...gate, autoStopMinutes });
 }
+function approvalMenu(
+  approve: HTMLButtonElement,
+  minutes: number,
+  action: object,
+  decide: (exempt: boolean) => void,
+) {
+  const more = approve.parentElement!.querySelector<HTMLButtonElement>(".approve-more");
+  if (!more) return;
+  const label = approve.textContent;
+  const menu = flyout(
+    more,
+    more.ariaLabel!,
+    `<button>${label} <small>${minutes} min</small></button><button>${label} without auto-stop</button>`,
+  );
+  menu.classList.add("approval-menu");
+  const options = menu.querySelectorAll("button");
+  options.forEach((button, index) => {
+    const exempt = index === 1;
+    button.dataset.gesture = JSON.stringify({
+      ...action,
+      ...(exempt && { withoutAutoStop: true }),
+    });
+    button.onclick = (event) => {
+      if (event.detail > 1 || !menu.open || approve.disabled) return;
+      menu.close();
+      decide(exempt);
+    };
+  });
+  menu.onkeydown = (e) => {
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      options[document.activeElement === options[0] ? 1 : 0].focus();
+    }
+  };
+  more.onkeydown = (e) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      more.click();
+    }
+  };
+  return {
+    sync() {
+      more.disabled = approve.disabled;
+      more.toggleAttribute("data-owned", approve.hasAttribute("data-owned"));
+      const description = approve.getAttribute("aria-describedby");
+      if (description) more.setAttribute("aria-describedby", description);
+      else more.removeAttribute("aria-describedby");
+      if (more.disabled && menu.open) menu.close();
+    },
+    close: () => menu.close(),
+  };
+}
+
 export function nextWaiting(rows: Review[], current: Review, selected: string) {
   const i = rows.findIndex((r) => r.reference === current.reference);
   if (selected !== current.id || i < 0) return;
@@ -632,7 +686,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     const card = proposal(row);
     if (failed === row.reference) card.notRun = true;
     Object.assign(card, assessment(card.sql, row.facts));
-    queue.innerHTML = `<div class="pd-who">${sessionHtml(card.session, card.sessionId, "approval")}</div>${reviewCard(card, row, protection)}`;
+    const minutes = profile.settings.autoStopMinutes ?? 0;
+    queue.innerHTML = `<div class="pd-who">${sessionHtml(card.session, card.sessionId, "approval")}</div>${reviewCard(card, row, protection, minutes)}`;
     find("#queue .pd-who").append(close);
     const note = find(".cs-auto");
     const legend = find(".cs-legend");
@@ -658,7 +713,9 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         control.dataset.gesture = JSON.stringify({ action: "review", decision, reference });
       return control;
     };
-    const approve = button("[data-approve]", unread ? "confirm" : "approve");
+    const approval = { action: "review", decision: unread ? "confirm" : "approve", reference };
+    const approve = button("[data-approve]");
+    if (approve) approve.dataset.gesture = JSON.stringify(approval);
     const stop = button("[data-stop]", "stop");
     let confirmation: HTMLDialogElement | undefined;
     let busy = false;
@@ -668,7 +725,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       shown = "";
       paint();
     };
-    async function decide(decision: string, reason?: string) {
+    async function decide(decision: string, reason?: string, exempt = false) {
+      const choice = exempt ? { withoutAutoStop: true } : {};
       if (
         busy ||
         correcting?.busy() ||
@@ -699,12 +757,13 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
               : undefined;
         let token: unknown;
         if (decision === "approve" && unread) {
-          token = await invoke("review", { decision: "confirm", reference });
+          token = await invoke("review", { decision: "confirm", reference, ...choice });
           if (typeof token !== "string" || !live || opening !== generation || !queue.isConnected)
             return;
           const modal = confirmRun(profile, row.mode ?? "read", row.sql, {
             action: "review",
             decision: "run",
+            ...choice,
             reference,
             token,
           });
@@ -725,7 +784,14 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           }
           decision = "run";
         }
-        const reply = await invoke("review", { decision, reference, token, reason, flags });
+        const reply = await invoke("review", {
+          decision,
+          reference,
+          token,
+          reason,
+          flags,
+          ...choice,
+        });
         if (!live || !queue.isConnected || decision === "stop") return;
         if (reply === "waiting") {
           if (opening === generation) {
@@ -744,6 +810,12 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     if (stop) stop.onclick = () => void decide("stop");
     if (!approve) return;
     approve.disabled = true;
+    const menu = approvalMenu(
+      approve,
+      minutes,
+      approval,
+      (exempt) => void decide("approve", undefined, exempt),
+    );
     let current = row;
     const bar = find(".dbar");
     const cue = bar.querySelector<HTMLElement>(".nb-msg");
@@ -752,6 +824,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     const syncApproval = () => {
       const owned = setApproval(approve, current, !!hold || !card.endSeen || busy);
       if (indicator && cue) approvalCue(approve, sql, cue, owned, !!card.endSeen);
+      menu?.sync();
     };
     updateApproval = (latest) => {
       current = latest;
@@ -776,6 +849,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     release = () => {
       hold?.();
       correcting?.release();
+      menu?.close();
       confirmation?.close();
       releaseCue?.();
     };

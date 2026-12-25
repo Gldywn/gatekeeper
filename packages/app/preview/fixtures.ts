@@ -48,7 +48,7 @@ export const scenario = {
   running: num("running", 0),
   // The waiting requests come together, this many milliseconds after the window opens.
   arrive: num("arrive", 0),
-  autoStopMinutes: num("autoStopMinutes", 0),
+  autoStopMinutes: num("autoStopMinutes", invoices ? 5 : 0),
   // How long an approved read runs before its result comes back.
   delay: num("delay", automaticRead ? 3000 : 800),
   auto: num("auto", 0),
@@ -415,7 +415,9 @@ export function reviews(list: Profile[]): Review[] {
   const [first, second] = list;
   if (!first) return [];
   const rows: Review[] = Array.from({ length: scenario.queue }, (_, i) => {
-    const count = automaticRead && i === 0 && scenario.finding === "clear";
+    const count =
+      i === 0 &&
+      (params.get("story") === "count" || (automaticRead && scenario.finding === "clear"));
     const [key, intent] = count
       ? (["status", "Count invoices by status"] as const)
       : (automaticRead || invoices) && i === 0

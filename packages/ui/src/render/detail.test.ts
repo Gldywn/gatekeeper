@@ -521,6 +521,16 @@ describe("render/detail", () => {
     const unknown = detailHtml({ ...item, result: undefined }, "audit", pg);
     expect(text(fact(unknown) ?? "")).toBe("SELECT on audit.users completed.");
     expect(unknown).toContain("Approved by you");
+    expect(unknown).not.toContain("without auto-stop");
+    for (const status of ["approved", "failed"] as const) {
+      expect(
+        detailHtml(
+          { ...item, status, approval: { source: "human", withoutAutoStop: true } },
+          "audit",
+          pg,
+        ),
+      ).toContain("Approved by you without auto-stop");
+    }
     const noSource = detailHtml({ ...item, approval: undefined }, "audit", pg);
     expect(noSource).toContain("Approver not recorded");
   });

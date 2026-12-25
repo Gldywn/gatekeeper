@@ -71,6 +71,7 @@ export const review = z
         observation: observation.optional(),
         // The second click on a statement the classifier could not read.
         confirmed: z.literal(true).optional(),
+        withoutAutoStop: z.literal(true).optional(),
         // The mode the person approved a change, or confirmed an unknown statement, in.
         modeGeneration: z.string().uuid().optional(),
       }),
@@ -280,7 +281,11 @@ export function decideReview(
     const approval =
       action.kind === "auto"
         ? { source, decision: automatic() }
-        : { source, ...(verdict === "unknown" && { confirmed: true as const }) };
+        : {
+            source,
+            ...(verdict === "unknown" && { confirmed: true as const }),
+            ...(action.withoutAutoStop && { withoutAutoStop: true as const }),
+          };
     const flags = action.kind === "approve" ? action.flags : undefined;
     const bound = {
       requestId: id,

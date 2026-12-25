@@ -39,6 +39,10 @@ it("keeps the color picker in the connection forms and the saved color on the ra
   const [selected] = labeled([profile, { ...profile, name: "Broker" }]);
   expect(settingsHtml(selected)).toContain(`data-color="Sky"`);
   expect(settingsHtml(selected)).toContain('<option value="0" selected>Never</option>');
+  expect(settingsHtml(selected)).toContain("Gatekeeper sets no time limit.");
+  expect(
+    settingsHtml({ ...selected, settings: { ...selected.settings, autoStopMinutes: 5 } }),
+  ).toContain("Gatekeeper asks the database to stop queries that reach this limit.");
   for (const n of [1, 5, 15, 30]) {
     expect(
       settingsHtml({ ...selected, settings: { ...selected.settings, autoStopMinutes: n } }),

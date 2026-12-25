@@ -784,9 +784,11 @@ async function proveRead(mode: unknown) {
       await wait(".approve.write:disabled");
       await choose("write");
       await click("dialog[open] [value=yes][data-gesture]:enabled");
-      await click(".approve.write:enabled");
+      await click(".approve-more.write:enabled");
+      await click(".approval-menu[open] button:last-child[data-gesture]");
       check = "receipt";
       await wait(resultCell);
+      await checkText("#detail .dt-sub.parts span", "Approved by you without auto-stop");
       await invoke("captureSample", "receipt");
       check = "hold";
       await selectModel();
@@ -1028,7 +1030,9 @@ export async function prove() {
   await click(".switch");
   // The first connection opens the default permissions step once.
   await click(".profile footer .btn", ".first-step .keep");
-  await click(".first-step .keep", ".cell");
+  await click(".first-step .keep", ".auto-stop .keep");
+  await click(".auto-stop .keep", ".setup .keep");
+  await click(".setup .keep", ".cell");
   if (get(".cell").dataset.color !== "Sky" || get(".chip-name").textContent !== "Accounts")
     return fail("snapshot");
   const id = get(".cell").dataset.profile;

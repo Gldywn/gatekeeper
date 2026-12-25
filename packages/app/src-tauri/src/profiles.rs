@@ -121,6 +121,8 @@ struct Settings {
     recently_resolved: u8,
     #[serde(default)]
     auto_stop_minutes: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    setup_step: Option<u8>,
     #[serde(flatten)]
     extra: BTreeMap<String, Value>,
 }
@@ -134,6 +136,7 @@ impl Default for Settings {
             client_flagging: true,
             recently_resolved: 20,
             auto_stop_minutes: 0,
+            setup_step: None,
             extra: BTreeMap::new(),
         }
     }
@@ -597,6 +600,11 @@ impl Profiles {
                     .find(|p| p.id == id)
                     .ok_or(())?
                     .settings;
+                if settings.setup_step.is_some()
+                    && (prior.setup_step.is_none() || !matches!(settings.setup_step, Some(2 | 3)))
+                {
+                    return Err(());
+                }
                 settings.extra = std::mem::take(&mut prior.extra);
                 *prior = settings;
                 next.profiles.get_mut(&id).ok_or(())?.edit_id = Uuid::new_v4();
@@ -755,20 +763,25 @@ impl Profiles {
                 edit_id: Uuid::new_v4(),
             },
         );
+        // Settings::default also decodes old connections, which keep Never.
+        let fresh = Settings {
+            color,
+            auto_stop_minutes: 5,
+            // Closing the permissions screen counts as completing it.
+            setup_step: self.directory.profiles.is_empty().then_some(2),
+            ..Settings::default()
+        };
         if let Some(pref) = next.preferences.iter_mut().find(|p| p.id == id) {
             pref.read_only = read_only;
             if previous.is_none_or(|p| p.destination_revision != revision) {
-                pref.settings = Settings::default();
+                pref.settings = fresh;
             }
             pref.settings.color = color;
         } else {
             next.preferences.push(Preference {
                 id,
                 read_only,
-                settings: Settings {
-                    color,
-                    ..Settings::default()
-                },
+                settings: fresh,
                 extra: BTreeMap::new(),
             });
         }

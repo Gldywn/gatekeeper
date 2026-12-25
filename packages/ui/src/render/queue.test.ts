@@ -585,6 +585,7 @@ describe("render/queue running row", () => {
   });
 
   it("counts down to the auto-stop until a stop is requested", () => {
+    expect(runningActions("q", tagged)).toContain("Auto-stop off");
     const limited = runningActions("q", { ...tagged, limitMs: 300_000, startedAt: T - 192_000 });
     expect(limited).toContain('Auto-stop in<span class="clock autostop-clock">1:48</span>');
     const requested = runningActions("q", {
@@ -593,6 +594,7 @@ describe("render/queue running row", () => {
       stop: { state: "pending" },
     });
     expect(requested).not.toContain("Auto-stop in");
+    expect(requested).not.toContain("Auto-stop off");
     expect(requested).toContain(
       'disabled><span class="sq" aria-hidden="true"></span>Stopping&hellip;',
     );

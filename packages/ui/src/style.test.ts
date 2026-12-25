@@ -13,7 +13,7 @@ test("mixes colors in a space every engine reads the same way", () => {
 });
 
 test("keeps all keyframes opt-in and loops only progress and the setup invitation", () => {
-  const loops = new Set(["trace-shield", "setup-glow", "spin", "gather", "meet", "wait-dot"]);
+  const loops = new Set(["trace-shield", "invitation-wave", "spin", "gather", "meet", "wait-dot"]);
   for (const file of files) {
     const css = readFileSync(resolve(packages, file), "utf8");
     const scopes: string[] = [];

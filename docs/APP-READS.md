@@ -89,10 +89,11 @@ It records the effective search path and uses only pg_catalog for its own
 lookup, with JIT compilation off. A savepoint restores both before execution.
 
 For each function (including aggregates and window functions), operator
-and cast target, the driver checks every matching candidate in scope.
+and cast target, the driver checks every matching candidate in scope. The added
+types and candidates described below are the only exceptions.
 For a function call, it counts the arguments in the raw parse tree and
 skips candidates that cannot take that number, even with defaults or a
-variadic parameter. `VARIADIC` and `WITHIN GROUP` calls keep every candidate.
+variadic parameter. `VARIADIC` and `WITHIN GROUP` calls skip this count.
 Field notation such as `(expr).name` counts as a call with one argument.
 Qualified names use only their specified schema. It requires pg_catalog
 objects and implementations below PostgreSQL's first normal object ID
@@ -110,8 +111,23 @@ not prove a side effect. For example, `pg_relation_size` also waits.
 A set-returning function such as `generate_series` or `jsonb_array_elements`
 requires review even when the result would fit in one row.
 
-The driver checks column types for custom I/O and casts added between
-built-in types. A missing routine, a possible user overload, unknown call
+A read can also run added code through a type. The driver checks the types created
+in the database that the read names, and those of the columns it uses. If it cannot
+tell which columns a read uses, or if the table is partitioned, it checks them all.
+It follows arrays, domains and composites. The read waits if one of these types has
+its own output function, operator class or `CHECK`, or a cast that uses a function or
+leads to another added type. A cast on the row type of a table counts too. A range
+type created in the database always waits. An enum alone does not make a read wait.
+The driver also checks for casts added between built-in types.
+
+An extension can add an operator or a function under a built-in name, such as `=` or
+`max`. The driver rules it out when it takes an added base type that the read cannot
+supply. A read that uses such a type already waits. A bare string or `NULL` can
+supply it, and so can a built-in type with an implicit cast to it. For example, with
+`hstore` on the search path, `id = 1` runs and `'a' = 'b'` waits. An operator or a
+function added for built-in types, enums, domains or arrays always counts.
+
+A missing routine, a possible user overload, unknown call
 syntax or a failed check requires manual review.
 An unrelated overload with the same number of arguments can cause a hold.
 For example, `age(now())` waits for review because `age(xid)` is not
@@ -137,7 +153,8 @@ Tables line explains why the read needs review even when the model flags no
 concerns. The kind does not show an extension that keeps the rows of an
 ordinary table elsewhere. The checks do not cover row
 security policies, nor the expressions of indexes, constraints, extended
-statistics or partition keys, nor operator classes. A policy can also read a
+statistics or partition keys, nor the functions of an operator class. An operator
+class made for an added type still holds the read. A policy can also read a
 view or a foreign table. A function added to
 the database can run there without review, for example when planning
 evaluates an index predicate.
@@ -286,9 +303,15 @@ procedure or `DO` block. The explicit transaction also rules out `VACUUM` and
 `ALTER SYSTEM`.
 
 Auto-stop long queries in the connection's Settings applies to approved reads,
-changes and Auto mode. Never, the default, leaves PostgreSQL's `statement_timeout`
-untouched and sets no client deadline for the running statement. Choose 1, 5, 15 or
-30 minutes to limit new runs. A shorter database limit always applies.
+changes and Auto mode. New connections and new destinations start at five
+minutes. Existing connections keep their setting. Choose 1, 5, 15 or
+30 minutes to limit new runs. Never leaves PostgreSQL's `statement_timeout`
+untouched and sets no client deadline for the running statement.
+
+For one manual approval, open the arrow beside Approve and choose the
+option ending in **without auto-stop**. That run uses the same limits as
+Never. The Audit Trail records the exception. The connection setting stays
+the same. A shorter database limit always applies.
 Stop remains available until commit.
 The app waits up to three seconds for a statement to answer after Stop.
 COMMIT can run deferred checks and triggers. For confirmation, the app waits

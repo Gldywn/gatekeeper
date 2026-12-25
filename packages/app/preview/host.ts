@@ -1,4 +1,5 @@
 import { version } from "../../../package.json";
+import { type Change, key } from "../../service/src/marks";
 import { dayKey } from "../../ui/src/html";
 import type { Entry } from "../src/history";
 import { type Profile, savedName } from "../src/profile";
@@ -29,6 +30,9 @@ type Body = { action: string; [key: string]: unknown };
 type Handler = (event: { payload: string }) => void;
 
 let editorSession: unknown;
+const savedMarks = new Map(
+  (tableMarks as Change[]).map((mark) => [key(mark, mark.property), mark]),
+);
 let directory: Profile[] = profiles();
 const roster = agents(directory);
 let pending = reviews(directory);
@@ -134,6 +138,7 @@ function page(id: string, before?: { decidedAt: number; id: string }) {
   return { page: all.slice(start, start + PAGE), more: start + PAGE < all.length };
 }
 
+const withoutAutoStop = new Set<string>();
 function settle(body: Body) {
   const { reference, decision } = body;
   const reason = body.reason as string | undefined;
@@ -160,7 +165,12 @@ function settle(body: Body) {
       sql: row.sql,
       intent: row.intent ?? null,
       state,
-      approval: row.startedAt ? { source: row.automatic ? "automatic" : "human" } : undefined,
+      approval: row.startedAt
+        ? {
+            source: row.automatic ? "automatic" : "human",
+            ...(withoutAutoStop.delete(row.reference) && { withoutAutoStop: true }),
+          }
+        : undefined,
       reason: reason ?? null,
       error: state === "failed" ? "Stop requested" : null,
       rowCount: rows?.rowCount ?? null,
@@ -195,6 +205,10 @@ function settle(body: Body) {
   row.judging = undefined;
   row.limitMs =
     (directory.find((p) => p.profileId === row.profileId)?.settings.autoStopMinutes ?? 0) * MIN;
+  if (row.limitMs && body.withoutAutoStop === true && !row.automatic) {
+    row.limitMs = 0;
+    withoutAutoStop.add(row.reference);
+  }
   later(() => {
     if (pending.includes(row)) record("approved");
   }, scenario.delay);
@@ -441,12 +455,22 @@ function shell(body: Body): unknown {
       Object.assign(kev, { state: "download", received: undefined, failed: false });
       return structuredClone(models);
     case "permissions": {
-      const input = body.input as { kind: string };
+      const input = body.input as { kind: string; changes: Change[] };
+      if (input.kind === "save") {
+        for (const c of input.changes) savedMarks.set(key(c, c.property), c);
+      }
+      if (input.kind === "save" || input.kind === "rules")
+        return { revision: "r", marks: [...savedMarks.values()], hasMemory: false };
       if (input.kind === "get")
-        return { revision: null, marks: tableMarks, hasMemory: false, tables: TABLES };
+        return {
+          revision: null,
+          marks: [...savedMarks.values()],
+          hasMemory: false,
+          tables: TABLES,
+        };
       if (input.kind === "count") return TABLES.length;
       if (input.kind === "pending") return suggestions;
-      if (input.kind === "rules" || input.kind === "correct") return { revision: "r", marks: [] };
+      if (input.kind === "correct") return { revision: "r", marks: [] };
       throw Error(`no fixture for permissions ${input.kind}`);
     }
     case "updateOffer": {
@@ -512,9 +536,12 @@ function shell(body: Body): unknown {
         editId: profileId,
         destinationRevision: same ? current.destinationRevision : crypto.randomUUID(),
         settings: {
-          color: body.color as Profile["settings"]["color"],
           schemaAccess: false,
           recentlyResolved: 20,
+          autoStopMinutes: 5,
+          ...(!directory.length && { setupStep: 2 as const }),
+          ...(same && current.settings),
+          color: body.color as Profile["settings"]["color"],
         },
         hasPassword: !!body.password || !!current?.hasPassword,
         caName: null,

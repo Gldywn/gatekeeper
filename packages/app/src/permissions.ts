@@ -12,7 +12,15 @@ import {
 import { escapeName } from "../../ui/src/html";
 import { agentBadge, chevronDown, chevronRight, historyIcon, keyIcon } from "../../ui/src/icons";
 import { reviewName } from "../../ui/src/render/queue";
-import { addBack, type Back, failure, foreword, heading, lateSpinner } from "./appearance";
+import {
+  addBack,
+  type Back,
+  failure,
+  foreword,
+  heading,
+  lateSpinner,
+  setupStep,
+} from "./appearance";
 import { askButton, askRow, askWindow, type Connect, proposalHint } from "./ask";
 import { glyph, reviewIcon, rowIcons, tableGrid, tabs } from "./models";
 import type { Profile } from "./profile";
@@ -30,8 +38,9 @@ export const labels = {
   client_data: "Client data",
 };
 const meanings = ["Standard checks", ...properties.map((p) => labels[p])];
+export const standardChecks = "Auto mode can run eligible reads.";
 const descriptions = [
-  "Auto mode can run eligible reads.",
+  standardChecks,
   "Agents need your approval every time.",
   "Identifies a person.",
   "Contains information about a client.",
@@ -154,9 +163,11 @@ export function flyout(
   anchor.setAttribute("aria-expanded", "false");
   function position() {
     const box = anchor.getBoundingClientRect();
-    const reject = anchor.matches(".reject-more");
-    const below = reject ? innerHeight - box.bottom > 110 : box.top < 245;
-    const left = reject
+    const split = anchor.matches(".reject-more, .approve-more");
+    const below = split
+      ? (!anchor.matches(".approve-more") || innerWidth > 600) && innerHeight - box.bottom > 110
+      : box.top < 245;
+    const left = split
       ? anchor.previousElementSibling!.getBoundingClientRect().left
       : box.right - 282;
     panel.style.left = `${Math.max(8, Math.min(innerWidth - 296, left))}px`;
@@ -256,6 +267,7 @@ export function permissionSettings(
   current?: Profile,
   returnTo?: Back,
   direct = false,
+  next?: Action,
 ) {
   const find = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
     main.querySelector<T>(selector)!;
@@ -263,19 +275,22 @@ export function permissionSettings(
     main.innerHTML = `<section class="sheet flow catalog ${style}" aria-labelledby="heading">${title}<div class="flowbody">${content}</div></section>`;
     find(".close").onclick = close;
     if (back) find(".back").onclick = back;
+    if (next) setupStep(main, 1, next);
     find(back ? ".back" : ".close").focus();
   }
   function commit(cancel: Action, save: () => Promise<Action>) {
     find(".commit .plain").onclick = cancel;
     const button = find(".commit .btn");
-    button.onclick = async () => {
+    const run = async (after?: Action) => {
       try {
-        await revealTogether(main, save);
+        if (await revealTogether(main, save)) after?.();
       } catch {
         find("[role=alert]").hidden = false;
         button.focus();
       }
     };
+    button.onclick = () => void run();
+    return run;
   }
   const lookup = (p: Proposal) =>
     profiles.find(
@@ -544,11 +559,11 @@ export function permissionSettings(
           sheet(
             "tables",
             top,
-            `${askRow(proposalHint)}<div class="tools">${search("Search tables or columns")}${filter}</div><section class="table-list"><h2><span></span><label><input type="checkbox">With rules</label></h2><div class="bunch"></div></section>${legend}`,
+            `${next ? "" : askRow(proposalHint)}<div class="tools">${search("Search tables or columns")}${filter}</div><section class="table-list"><h2><span></span><label><input type="checkbox">With rules</label></h2><div class="bunch"></div></section>${legend}`,
             back,
           );
           const ask = find(".ask-row");
-          ask.onclick = () => askWindow(ask, { kind: "permissions", profile, connect });
+          if (ask) ask.onclick = () => askWindow(ask, { kind: "permissions", profile, connect });
           const input = find<HTMLInputElement>("input");
           const select = find<HTMLSelectElement>("select");
           const group = find<HTMLElement>(".table-list .bunch");
@@ -677,7 +692,7 @@ export function permissionSettings(
                 : summary(base);
             return `<button class="lined adjust" aria-expanded="${open}">${stack(column ? code(column) : "Table settings", description)}${chevronDown}</button>${open ? editor(target, read) : ""}`;
           };
-          function render(focus?: Target) {
+          function render(focus?: Target, draft?: boolean[]) {
             const visible = table.columns
               .filter((c) => c.toLowerCase().includes(input.value.toLowerCase()))
               .map((column) => ({ ...base, column }));
@@ -696,23 +711,36 @@ export function permissionSettings(
                 if (active) find(".draft").scrollIntoView({ block: "nearest" });
               };
             });
+            const forward = next && find("footer .keep");
+            if (forward) {
+              forward.textContent = "Continue";
+              forward.onclick = next;
+              delete forward.dataset.gesture;
+            }
             const target = active;
             if (!target) return;
+            if (draft)
+              main.querySelectorAll<HTMLInputElement>(".draft input").forEach((input, i) => {
+                input.checked = draft[i];
+              });
             const collapse = () => {
               active = undefined;
               render(target);
             };
-            commit(collapse, async () => {
-              const changes = Array.from(
-                main.querySelectorAll<HTMLInputElement>(".draft input"),
-                (input, i) => ({ ...target, property: properties[i], value: input.checked }),
-              ).filter((c) => read(c, c.property) !== c.value);
-              if (changes.length) {
+            const changes = () =>
+              Array.from(main.querySelectorAll<HTMLInputElement>(".draft input"), (input, i) => ({
+                ...target,
+                property: properties[i],
+                value: input.checked,
+              })).filter((c) => read(c, c.property) !== c.value);
+            const persist = commit(collapse, async () => {
+              const draft = changes();
+              if (draft.length) {
                 const rules = await invoke<Settings>({
                   kind: "save",
                   ...destination(profile),
                   revision: catalog!.revision,
-                  changes,
+                  changes: draft,
                 });
                 catalog!.revision = rules.revision;
                 catalog!.hasMemory = rules.hasMemory;
@@ -721,16 +749,23 @@ export function permissionSettings(
               }
               return collapse;
             });
+            if (forward) {
+              const sync = () => {
+                const dirty = changes().length > 0;
+                forward.dataset.gesture = dirty ? "save" : "continue";
+                forward.textContent = dirty ? "Save and continue" : "Continue";
+                forward.onclick = dirty ? () => void persist(next) : next;
+              };
+              find(".draft").onchange = sync;
+              sync();
+            }
           }
           input.oninput = () => {
             const draft = Array.from(
               main.querySelectorAll<HTMLInputElement>(".draft input"),
               (c) => c.checked,
             );
-            render();
-            main.querySelectorAll<HTMLInputElement>(".draft input").forEach((c, i) => {
-              c.checked = draft[i];
-            });
+            render(undefined, draft);
           };
           render();
         }

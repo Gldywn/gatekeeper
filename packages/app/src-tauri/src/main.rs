@@ -506,6 +506,30 @@ fn removing_protection_needs_a_click_for_this_edit() {
 }
 
 #[test]
+fn waiving_auto_stop_needs_its_own_click_on_the_same_request() {
+    for decision in ["approve", "confirm", "run"] {
+        let ordinary = serde_json::json!({"action":"review","reference":"one","decision":decision});
+        let mut exempt = ordinary.clone();
+        exempt["withoutAutoStop"] = Value::Bool(true);
+        assert!(needs_gesture(&exempt, false));
+        let mut other = exempt.clone();
+        other["reference"] = Value::String("two".into());
+        for (clicked, sent) in [
+            (&ordinary, &exempt),
+            (&exempt, &ordinary),
+            (&exempt, &other),
+        ] {
+            let mut gesture = Some((Instant::now(), clicked.clone()));
+            assert!(consume_gesture(sent, &mut gesture).is_err());
+            assert!(consume_gesture(clicked, &mut gesture).is_err());
+        }
+        let mut gesture = Some((Instant::now(), exempt.clone()));
+        assert!(consume_gesture(&exempt, &mut gesture).is_ok());
+        assert!(consume_gesture(&exempt, &mut gesture).is_err());
+    }
+}
+
+#[test]
 fn a_gesture_is_short_lived_and_single_use_for_exactly_one_action() {
     let action = serde_json::json!({"action":"review","reference":"one","decision":"approve"});
     let mut gesture = Some((Instant::now(), action.clone()));

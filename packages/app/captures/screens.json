@@ -259,6 +259,60 @@
   "main-write": ["view=pending&changes=1&mode=write", "see [data-approve]"],
   "held-view": ["story=review&queue=4", "click .ix-row.pend:nth-child(3)", "see .cs-auto.fn"],
   "held-table": ["story=review&queue=4", "click .ix-row.pend:nth-child(5)", "see .cs-auto.fn"],
+  "timed-approval": ["view=pending&queue=1&autoStopMinutes=5", "see .approve-more"],
+  "approval-menu": [
+    "view=pending&queue=1&autoStopMinutes=5&story=count",
+    "click .approve-more",
+    "see .approval-menu[open]"
+  ],
+  "approval-write": [
+    "view=pending&queue=1&autoStopMinutes=5&changes=1&mode=write",
+    "click .approve-more",
+    "see .approval-menu[open]"
+  ],
+  "approval-destructive": [
+    "view=pending&queue=1&autoStopMinutes=5&changes=delete&mode=destructive",
+    "click .approve-more",
+    "see .approval-menu[open]"
+  ],
+  "confirm-no-limit": [
+    "view=pending&queue=1&autoStopMinutes=5&changes=unknown&mode=write",
+    "click .approve-more",
+    "see .approval-menu[open]",
+    "click .approval-menu button:last-child",
+    "see .proposal-modal .privacy"
+  ],
+  "timed-run": [
+    "view=pending&queue=1&autoStopMinutes=5&story=count&delay=15000",
+    "click .approve-more",
+    "see .approval-menu[open]",
+    "click .approval-menu button:first-child",
+    "see .autostop-clock"
+  ],
+  "untimed-run": [
+    "view=pending&queue=1&autoStopMinutes=5&story=count&delay=15000",
+    "click .approve-more",
+    "see .approval-menu[open]",
+    "click .approval-menu button:last-child",
+    "see .running .autostop"
+  ],
+  "untimed-result": [
+    "view=pending&queue=1&autoStopMinutes=5&story=count&delay=200",
+    "click .approve-more",
+    "see .approval-menu[open]",
+    "click .approval-menu button:last-child",
+    "see .dt-sub"
+  ],
+  "untimed-connection": ["view=pending&running=12&autoStopMinutes=0", "see .running .autostop"],
+  "approval-blocked": [
+    "view=pending&queue=1&autoStopMinutes=5&changes=delete",
+    "see .approve-more:disabled"
+  ],
+  "timed-automatic": [
+    "auto=1&judging=1&wait=60000&queue=1&autoStopMinutes=5&finding=clear",
+    "see .approve-more[data-owned]:disabled"
+  ],
+  "conn-settings-limit": ["autoStopMinutes=5", "click .bar .gear", "see .settings-card"],
   "main-running": ["view=pending&running=12&autoStopMinutes=5", "see [data-stop]"],
   "main-result": ["view=recent", "see .res-zoom"],
   "result-export": [
@@ -615,10 +669,155 @@
   ],
   "test-failed": ["profiles=0&view=test&cause=password", "see .warning.failure"],
   "first-step": [
-    "profiles=0&view=test",
+    "profiles=0&view=test&agents=0",
     "see .testresult",
     "click .profile footer .btn",
-    "see .first-step"
+    "see .first-step",
+    "active .welcome footer .keep"
+  ],
+  "first-tables": [
+    "profiles=0&view=test&agents=0",
+    "see .testresult",
+    "click .profile footer .btn",
+    "see .first-step",
+    "click .manual",
+    "see .database-table"
+  ],
+  "first-draft": [
+    "profiles=0&view=test&agents=0",
+    "see .testresult",
+    "click .profile footer .btn",
+    "see .first-step",
+    "click .manual",
+    "see .database-table",
+    "click .database-table",
+    "see .columns",
+    "click .column-grid .adjust",
+    "see .draft",
+    "click .draft label:nth-child(2) input",
+    "see .welcome footer .keep"
+  ],
+  "first-saved": [
+    "profiles=0&view=test&agents=0",
+    "see .testresult",
+    "click .profile footer .btn",
+    "see .first-step",
+    "click .manual",
+    "see .database-table",
+    "click .database-table",
+    "see .columns",
+    "click .column-grid .adjust",
+    "see .draft",
+    "click .draft label:nth-child(2) input",
+    "click .welcome footer [data-gesture=save]",
+    "see .auto-stop",
+    "click .welcome .back",
+    "see .columns",
+    "click .welcome .back",
+    "see .tables",
+    "click .welcome .back",
+    "see .permissions-step"
+  ],
+  "first-time": [
+    "profiles=0&view=test&agents=0",
+    "see .testresult",
+    "click .profile footer .btn",
+    "see .first-step",
+    "click .welcome footer .keep",
+    "see .auto-stop"
+  ],
+  "first-never": [
+    "profiles=0&view=test&agents=0",
+    "see .testresult",
+    "click .profile footer .btn",
+    "see .first-step",
+    "click .welcome footer .keep",
+    "see .auto-stop",
+    "click input[value=\"0\"]",
+    "see input[value=\"0\"]:checked"
+  ],
+  "first-agent": [
+    "profiles=0&view=test&agents=0",
+    "see .testresult",
+    "click .profile footer .btn",
+    "see .first-step",
+    "click .welcome footer .keep",
+    "see .auto-stop",
+    "click .welcome footer .keep",
+    "see .setup.welcome"
+  ],
+  "first-done": [
+    "profiles=0&view=test&agents=0",
+    "see .testresult",
+    "click .profile footer .btn",
+    "see .first-step",
+    "click .welcome footer .keep",
+    "see .auto-stop",
+    "click .welcome footer .keep",
+    "see .setup.welcome",
+    "click .welcome footer .keep",
+    "click .setup-link",
+    "see .setup:not(.welcome)"
+  ],
+  "resume-permissions": [
+    "profiles=0&view=test&agents=0",
+    "see .testresult",
+    "click .profile footer .btn",
+    "see .first-step",
+    "click .welcome .close",
+    "click .setup-link",
+    "see input[value=\"5\"]:checked"
+  ],
+  "resume-tables": [
+    "profiles=0&view=test&agents=0",
+    "see .testresult",
+    "click .profile footer .btn",
+    "see .first-step",
+    "click .manual",
+    "see .database-table",
+    "click .welcome .close",
+    "click .setup-link",
+    "see input[value=\"5\"]:checked"
+  ],
+  "resume-column": [
+    "profiles=0&view=test&agents=0",
+    "see .testresult",
+    "click .profile footer .btn",
+    "see .first-step",
+    "click .manual",
+    "see .database-table",
+    "click .database-table",
+    "see .columns",
+    "click .column-grid .adjust",
+    "see .draft",
+    "click .welcome .close",
+    "click .setup-link",
+    "see input[value=\"5\"]:checked"
+  ],
+  "resume-duration": [
+    "profiles=0&view=test&agents=0",
+    "see .testresult",
+    "click .profile footer .btn",
+    "see .first-step",
+    "click .welcome footer .keep",
+    "see .auto-stop",
+    "click .presets input[value=\"0\"]",
+    "click .welcome .close",
+    "click .setup-link",
+    "see input[value=\"5\"]:checked"
+  ],
+  "resume-agent": [
+    "profiles=0&view=test&agents=0",
+    "see .testresult",
+    "click .profile footer .btn",
+    "see .first-step",
+    "click .welcome footer .keep",
+    "see .auto-stop",
+    "click .welcome footer .keep",
+    "see .setup.welcome",
+    "click .welcome .close",
+    "click .setup-link",
+    "see .setup.welcome"
   ],
   "audit": ["view=audit", "see [aria-controls=listAudit][aria-selected=true]"],
   "audit-empty": ["view=audit&history=0", "see [aria-controls=listAudit][aria-selected=true]"],

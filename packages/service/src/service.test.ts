@@ -1217,6 +1217,13 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       };
     };
     const first = await check();
+    for (const action of [
+      first,
+      { ...first, source: "human", kind: "evaluate" },
+      { ...first, source: "human", kind: "reject" },
+    ]) {
+      expect(await act({ ...action, withoutAutoStop: true })).toBeNull();
+    }
     expect(bodies).toHaveLength(1);
     expect(JSON.parse(bodies[0]).state).toEqual({
       sql: "SELECT status FROM lab . orders WHERE id = $1",
@@ -1354,10 +1361,14 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         ...automatic,
         source: "human",
         kind: "approve",
+        withoutAutoStop: true,
         observation: { revision: saved.revision, heldRevision, columns: [column, column, always] },
       };
       const human = await act(approval);
       expect(human.bound.source).toBe("human");
+      expect(get(app.ctx, approval.requestId)?.policy).toMatchObject({
+        approval: { source: "human", withoutAutoStop: true },
+      });
       expect(await act(approval)).toBeNull();
       if (scenario !== "first" && scenario !== "second")
         expect(await permission({ kind: "memory" })).toEqual([]);
@@ -2241,7 +2252,11 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       for (const [sql, verdict, expected] of cases) {
         const approve = await card(sql);
         const access = expected[mode];
-        const decision = { ...approve, modeGeneration };
+        const decision = { ...approve, modeGeneration, withoutAutoStop: true };
+        for (const value of [false, null, "true"])
+          expect(await act({ ...decision, withoutAutoStop: value })).toBeNull();
+        expect(await act({ ...decision, sql: `${sql} ` })).toBeNull();
+        expect(await act({ ...decision, destinationRevision: "2" })).toBeNull();
         if (verdict === "unknown") {
           // The first click only opens the confirmation.
           expect(await act(decision)).toBeNull();
@@ -2275,12 +2290,17 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
           expect(await act({ ...bound, verdict: other, ...step })).toBeNull();
           expect(await act({ ...unclassed, ...step })).toBeNull();
         }
+        expect(get(ctx, approve.requestId)?.policy).toHaveProperty(
+          "approval.withoutAutoStop",
+          true,
+        );
         expect(facts(approve.requestId)).toEqual({ verdict, access, armed_mode: mode });
         if (access !== "read")
           expect(await act({ ...bound, access: "read", kind: "withdraw" })).toBeNull();
         expect(await act({ ...bound, kind: "withdraw" })).toEqual({});
         // A withdrawn attempt ran nothing, so history keeps no binding for it.
         expect(get(ctx, approve.requestId)?.policy).not.toHaveProperty("approval.confirmed");
+        expect(get(ctx, approve.requestId)?.policy).not.toHaveProperty("approval.withoutAutoStop");
         expect(facts(approve.requestId)).toEqual({ verdict, access: null, armed_mode: null });
         expect(await act({ ...approve, kind: "reject" })).toEqual({});
       }
@@ -2487,7 +2507,12 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const { generation: reread } = await arm("read");
     expect(reread).not.toBe(modeGeneration);
     expect(await act({ ...approve, confirmed: true, modeGeneration })).toBeNull();
-    const again = await act({ ...approve, confirmed: true, modeGeneration: reread });
+    const again = await act({
+      ...approve,
+      confirmed: true,
+      withoutAutoStop: true,
+      modeGeneration: reread,
+    });
     expect(again.bound).toMatchObject({ access: "read", modeGeneration: reread });
     expect(await act({ ...again.bound, kind: "dispatch" })).toBeTruthy();
     // A protected connection has a Read generation too, and protection changes rotate it.
@@ -2513,7 +2538,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await act({ ...again.bound, kind: "resolve", outcome: receipt })).toEqual({});
     const recorded = again.bound.requestId;
     expect(get(ctx, recorded)?.policy).toMatchObject({
-      approval: { source: "human", confirmed: true },
+      approval: { source: "human", confirmed: true, withoutAutoStop: true },
     });
     await app.close();
     const next = await start(dir, [open, warehouse]);
@@ -2525,7 +2550,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       verdict: "destructive",
       access: "read",
       armedMode: "read",
-      approval: { source: "human", confirmed: true },
+      approval: { source: "human", confirmed: true, withoutAutoStop: true },
     });
   });
 
@@ -2857,7 +2882,16 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       1,
       JSON.stringify({ sensitivity: { pii: false, value: true, client: false } }),
     );
-    insert.run("tie", "three", sql, at(26), "a", "1", 1, policy);
+    insert.run(
+      "tie",
+      "three",
+      sql,
+      at(26),
+      "a",
+      "1",
+      1,
+      JSON.stringify({ approval: { source: "human", withoutAutoStop: true } }),
+    );
     insert.run("other", "four", sql, at(26), "b", "1", 1, policy);
     insert.run("waiting", "five", sql, at(26), "a", "1", 0, policy);
     insert.run("pending", "six", sql, null, "a", "1", 1, policy);
@@ -2894,9 +2928,11 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         expect(rows[0]).toMatchObject({ sql, approval: { source: "automatic" }, rows_returned: 1 });
         expect(rows[0].flags).toEqual(["PII"]);
         expect(rows[1].flags).toEqual(["sensitive value"]);
+        expect(rows[2].approval).toEqual({ source: "human", withoutAutoStop: true });
       } else {
         expect(data).toContain("-- note\r\n WHERE active[U+200B]");
         expect(data).toContain("sensitive value");
+        expect(data).toContain("Approved by you without auto-stop");
         if (format === "csv") expect(data).toContain(",'=A2,");
         else {
           expect(data).toContain("- Sessions: 2");
