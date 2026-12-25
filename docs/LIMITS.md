@@ -9,7 +9,7 @@ These are cases few people meet, and Gatekeeper does not handle them yet. If you
 | --- | --- |
 | A connection pooler refuses the startup options the app sends | The connection fails. [Use a direct connection](APP-READS.md#what-enforces-it). |
 | A connection pooler drops those options, as Supabase's shared pooler does | After a lost connection, a transaction can [stay open on the server](EXECUTOR.md#stop-and-timeouts). Auto-stop still works. |
-| A pooler signs in under another user, as Supabase's shared pooler does for `postgres.abcdefgh` | Keep the full login in **User**. Choose **Test connection**, check the name beside **Connected** (for example, `postgres`) and choose **Save**. Repeat after changing the password, destination or setup commands. |
+| A pooler signs in under another user, as Supabase's shared pooler does for `postgres.abcdefgh` | Keep the full login in **User**. Choose **Test connection**, check the name beside **Connected** (for example, `postgres`) and choose **Save**. Repeat after changing the password, destination or setup commands. If **Save** fails and the name disappears, test again before retrying. |
 | PostgreSQL reports different session and current users at login, or a pooler alternates between users | Gatekeeper refuses each change unless both names match the one saved for changes. Use a connection with one consistent user. |
 | The database reports a different name that cannot be shown in full | Gatekeeper cannot save it for changes. This includes names longer than 63 bytes, names with leading or trailing spaces and names with invisible characters or combining marks. |
 | The server listens only on a Unix socket | The app cannot connect. |

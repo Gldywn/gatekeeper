@@ -90,6 +90,33 @@ pub fn child(change: bool) -> Result<(), ()> {
     run_child(change, false)
 }
 
+fn user_refusal(actual: Option<&str>, expected: &str, private: bool) -> Value {
+    let mut refused = failure("connection", false, None);
+    if private
+        && let Some(user) = actual
+        && crate::connection::visible_user(user)
+        && crate::connection::visible_user(expected)
+    {
+        refused["userMismatch"] = json!(format!(
+            "The database user “{user}” didn’t match “{expected}”."
+        ));
+    }
+    refused
+}
+
+#[test]
+fn only_the_private_receipt_names_two_visible_users() {
+    let generic = failure("connection", false, None);
+    assert_eq!(
+        user_refusal(Some("nova"), "lino", true)["userMismatch"],
+        "The database user “nova” didn’t match “lino”."
+    );
+    assert_eq!(user_refusal(Some("nova"), "lino", false), generic);
+    assert_eq!(user_refusal(None, "lino", true), generic);
+    assert_eq!(user_refusal(Some("no\u{200b}va"), "lino", true), generic);
+    assert_eq!(user_refusal(Some("nova"), "li\u{200b}no", true), generic);
+}
+
 fn run_child(change: bool, private: bool) -> Result<(), ()> {
     use std::io::BufRead;
     let mut line = String::new();
@@ -122,16 +149,7 @@ fn run_child(change: bool, private: bool) -> Result<(), ()> {
                 .unwrap_or(&job.connection.fields.user);
             let actual = change.then(|| client.change_user()).flatten();
             if change && actual.as_deref() != Some(expected) {
-                let mut refused = failure("connection", false, None);
-                if private
-                    && let Some(user) = actual
-                    && crate::connection::visible_user(&user)
-                    && crate::connection::visible_user(expected)
-                {
-                    refused["userMismatch"] = json!(format!(
-                        "The database user “{user}” didn’t match “{expected}”."
-                    ));
-                }
+                let refused = user_refusal(actual.as_deref(), expected, private);
                 serde_json::to_writer(io::stdout().lock(), &refused).map_err(|_| ())?;
                 io::stdout().write_all(b"\n").map_err(|_| ())?;
                 let _ = client.command("ROLLBACK");
