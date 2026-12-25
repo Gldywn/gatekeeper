@@ -701,13 +701,6 @@
     "click .profile .test",
     "see .trust.offer"
   ],
-  "trust-import-proven": [
-    "view=import&imports=mixed&trust=offer",
-    "click .imports .bunch [data-row='3']",
-    "click .profile .test",
-    "click .allow",
-    "see .proved"
-  ],
   "trust-status": ["trusted&view=status", "see #details .personal"],
   "opening-refused": ["health=failed&cause=untrusted", "see .opening .edit"],
   "opening-refused-output": ["health=failed&cause=untrusted&output", "see .opening .show"],

@@ -355,7 +355,7 @@ export function authority({
         proven = true;
       }
       paint();
-      // With commands, AppKit owns the footer and the page'''s own button does nothing.
+      // With commands, AppKit owns the footer and the page's own button does nothing.
       if (trusted && !native()) find("footer .btn").focus({ preventScroll: true });
     },
     failed({ cause, certificate }: ConnectionFailure) {
