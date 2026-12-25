@@ -105,6 +105,7 @@ async function boot(dir: string, installationId: string) {
       stateDir: dir,
       socketDir: dir,
       key: privateKey,
+      askKey: randomBytes(32),
       version: "1.0.0",
       control,
       launch,

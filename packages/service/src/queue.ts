@@ -502,19 +502,24 @@ export function grantAsk(
     conversationId,
     profileId,
     destinationRevision,
+    share,
   }: Destination & {
     registrationId: string;
     conversationId: string;
+    share?: boolean;
   },
   agent: string,
 ) {
-  db.prepare(`INSERT INTO conversations (id,agent,profile_id,destination_revision)
-    VALUES (?,?,?,?) ON CONFLICT(id) DO NOTHING`).run(
-    conversationId,
-    agent,
-    profileId,
-    destinationRevision,
-  );
+  // Only the first Send starts a conversation, and it says whether results are shared.
+  if (share !== undefined)
+    db.prepare(`INSERT INTO conversations (id,agent,profile_id,destination_revision,share_results)
+      VALUES (?,?,?,?,?) ON CONFLICT(id) DO NOTHING`).run(
+      conversationId,
+      agent,
+      profileId,
+      destinationRevision,
+      Number(share),
+    );
   const grant = db
     .prepare(`INSERT INTO grants
     (installation_id,registration_id,profile_id,destination_revision,generation,allowed)
@@ -624,13 +629,14 @@ export function submitTargeted(
     };
     const stamped = ctx.db
       .prepare(`UPDATE requests SET profile_id = ?, destination_revision = ?, released = ?,
-        alert_stage = ?, verdict = ? WHERE id = ?`)
+        alert_stage = ?, verdict = ?, told = ? WHERE id = ?`)
       .run(
         destination.profileId,
         destination.destinationRevision,
         Number(destination.released),
         destination.released ? 0 : 2,
         verdict,
+        typeof input.target === "string" ? null : 0,
         request.id,
       );
     const bound = ctx.db

@@ -3,7 +3,7 @@
 The app starts `gatekeeper-service` beside its own executable with a private
 duplex socket on descriptor 3. Its fixed entry point is `child.ts`.
 The first frame supplies the launch identity, private directories, app
-version and Ed25519 seed. The host checks the
+version, Ed25519 seed and the key that seals conversations. The host checks the
 child PID, protocol, owner and pinned public key before attaching. The child
 checks the version against the one embedded at build time. It has no
 profile passwords. Its working directory is the private app root.
@@ -365,7 +365,8 @@ before reporting success.
 | --- | --- | --- |
 | `register` | Optional `agent` with its `harness` and `project` names | `registrationId`, `secret` |
 | `registerAsk` | `agent` | `registrationId` |
-| `grantAsk` | `registrationId`, `conversationId` and destination | `generation` or `null` |
+| `grantAsk` | `registrationId`, `conversationId`, destination and, to start a conversation, `share` | `generation` or `null` |
+| `ask` | `input` with an `action` | See [Ask](#ask) |
 | `list` | None | `accesses` with each `registrationId` and `channel` |
 | `renew` | `registrationId` | `secret` |
 | `revoke` | `registrationId` | `{}` even if already absent |
@@ -376,3 +377,31 @@ Ask has no secret and can hold a grant only from the host. Registrations
 saved for channels other than `relay` and `ask` remain visible to `list` and can be
 revoked. They cannot authenticate or renew. Attaching the host drops their
 grants and rejects unsent requests.
+
+### Ask
+
+`agents` comes from the host alone, never from the window. The host checks the person's click
+before `send`, and before `share` turns sharing on.
+
+| `input.input.action` | Other fields | Reply |
+| --- | --- | --- |
+| `agents` | `paths` by agent (null when not found), `env`, `guard` (the command that runs an agent) | `{}` |
+| `list` | `profileId`, optional `before` (`at` and `id` of the last one) | `agents` with their state, 100 `conversations`, newest first, and `more` |
+| `open` | `conversationId`, optional `from` or `before` message ID | `conversation`, `messages` oldest first, and `more` when older ones are left |
+| `requests` | `conversationId`, up to 64 `ids` | `requests` as in `history`, open ones included. Ask again for those that did not fit |
+| `send` | `conversationId`, `registrationId`, `generation`, `text` | `{}`, or `busy` when a reply runs or four agents reply |
+| `stop` | `conversationId` | `{}`. The reply ends as `stopped` |
+| `rename` | `conversationId`, `title` | `{}` |
+| `share` | `conversationId`, `share` | `{}`. It applies to every query not yet sent |
+| `delete` | `conversationId` | `{}`, or `null` with an open request |
+
+A conversation has `agent`, `title` (or `question`, its first words, until it has one), `share`, `at`,
+`waiting` (open requests), `replying` and `current` (false once the connection leads elsewhere).
+A message has `author`, `at`, `parts` and `end`. A part is a `text` or a `request` ID, in the order they
+came. `parts` is null when the text no longer opens. `end` is null on a question and on a running
+reply, whose `tool` names what the agent uses now. Otherwise it is `done`, `stopped`, `failed`, `limit`
+(the agent's own usage limit), `tooLong`, `signedOut`, `unsupported` or `notClosed`.
+
+When a conversation has more to read, the service writes `{"changed":"ask"}` on its own line, ten
+times a second at most. The rules of `{"changed":true}` apply. The host passes it to the window
+and reads nothing itself.

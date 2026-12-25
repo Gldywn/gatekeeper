@@ -91,3 +91,14 @@ New connections start in `verify-full` by default. The certificate checks below 
 | Another window covers Gatekeeper completely while you turn on Write or Destructive | The dialog can close. Open it again. |
 | Auto mode hands a read back to you, or the next read appears late, just as you click | **Approve** can be active at once, so that click approves the read. Changes are not affected. |
 | You change the decision model while the local one is still loading, with a request open | The app uses slightly more processor time until that request is settled. |
+
+## Asking an agent
+
+| Case | What happens today |
+| --- | --- |
+| Your login shell is neither zsh nor bash, or its startup files take more than ten seconds | Ask finds no agent. |
+| Your `codex` is only inside another app, not in the `PATH` of your terminal | Ask finds no agent. |
+| You install an agent, or change what your terminal gives it, while Gatekeeper is open | Restart Gatekeeper. |
+| Your organization adds its own hooks to Codex, or you turned on its tracing or telemetry | They run in Ask as in your terminal, and can see what you write and what the agent answers. |
+| You restore the history without the matching Keychain | Earlier questions and replies no longer open. Their requests stay in the Audit Trail. |
+| You remove a connection | Its conversations are no longer reachable. Their text stays sealed on this Mac. |

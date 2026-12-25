@@ -1,0 +1,498 @@
+import { EventEmitter, once } from "node:events";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { toUSVString } from "node:util";
+import { z } from "zod";
+import {
+  ASK_IDLE_MS,
+  ASK_MAX_AGENTS,
+  ASK_MAX_QUERIES,
+  ASK_MAX_REPLY,
+  ASK_MAX_TEXT,
+} from "../config.js";
+import { MAX_INPUT } from "../protocol.js";
+import { askTarget } from "../queue.js";
+import type { ServiceSessions } from "../sessions.js";
+import { listRequests } from "../store/audit.js";
+import { queueTransaction, type StoreContext } from "../store/db.js";
+import { type AskAgent, AskFailure, type AskSession } from "./agent.js";
+import { codex } from "./codex.js";
+import { decided, earlier, question, rules } from "./rules.js";
+import { type Conversation, Conversations, type End, type Part } from "./store.js";
+import { openTools } from "./tools.js";
+
+const exact = (text: string) => !text.includes("\0") && toUSVString(text) === text;
+const conversationId = z.string().uuid();
+const messageId = z.number().int().positive();
+export const askCommand = z
+  .object({
+    command: z.literal("ask"),
+    input: z.discriminatedUnion("action", [
+      // The person's own environment. It can hold a sign-in, so it stays in memory.
+      z
+        .object({
+          action: z.literal("agents"),
+          paths: z.record(z.string().nullable()),
+          env: z.record(z.string()),
+          guard: z.array(z.string()),
+        })
+        .strict(),
+      z
+        .object({
+          action: z.literal("list"),
+          profileId: z.string(),
+          before: z.object({ at: z.number().int(), id: conversationId }).strict().optional(),
+        })
+        .strict(),
+      z
+        .object({
+          action: z.literal("open"),
+          conversationId,
+          from: messageId.optional(),
+          before: messageId.optional(),
+        })
+        .strict(),
+      z
+        .object({
+          action: z.literal("requests"),
+          conversationId,
+          ids: z.array(z.string().max(200)).max(64),
+        })
+        .strict(),
+      z
+        .object({
+          action: z.literal("send"),
+          conversationId,
+          registrationId: z.string().uuid(),
+          generation: z.string().uuid(),
+          text: z
+            .string()
+            .max(ASK_MAX_TEXT)
+            .refine((text) => !!text.trim() && exact(text)),
+        })
+        .strict(),
+      z.object({ action: z.literal("stop"), conversationId }).strict(),
+      z
+        .object({
+          action: z.literal("rename"),
+          conversationId,
+          title: z.string().trim().min(1).max(200).refine(exact),
+        })
+        .strict(),
+      z.object({ action: z.literal("share"), conversationId, share: z.boolean() }).strict(),
+      z.object({ action: z.literal("delete"), conversationId }).strict(),
+    ]),
+  })
+  .strict();
+type Input = z.infer<typeof askCommand>["input"];
+type Agents = Omit<Extract<Input, { action: "agents" }>, "action">;
+
+const adapters: Record<string, AskAgent> = { [codex.id]: codex };
+
+interface Reply {
+  id: number;
+  parts: Part[];
+  size: number;
+  /** The decisions this reply is about. */
+  telling: string[];
+  /** The tool the agent uses now, for the window. */
+  tool: string | null;
+  saved: number;
+}
+
+interface Access {
+  registrationId: string;
+  generation: string;
+}
+
+/** A conversation with an agent process, or about to have one. */
+interface Live extends Access {
+  id: string;
+  agent: string;
+  start: AbortController;
+  session?: AskSession;
+  tools?: Awaited<ReturnType<typeof openTools>>;
+  /** Present while a reply runs. */
+  reply?: Reply;
+  run?: Promise<void>;
+  /** Why we ended the reply ourselves. */
+  halted?: End;
+  sent: number;
+  idle: number;
+}
+
+export class Ask {
+  /** Tells the host that a conversation changed. */
+  ring?: () => void;
+  private readonly live = new Map<string, Live>();
+  /** The last process of a conversation, until it has gone. The next one takes its session. */
+  private readonly leaving = new Map<string, Promise<unknown>>();
+  private readonly conversations: Conversations;
+  private readonly cwd: string;
+  private readonly states: Record<string, "found" | "notFound" | "signedOut" | "unsupported"> = {};
+  // The host looks for them on the first look at Ask, so a question can come before the answer.
+  private agents?: Agents;
+  private readonly found = new EventEmitter();
+  private looking = false;
+  private telling?: NodeJS.Timeout;
+  private closed = false;
+
+  constructor(
+    private readonly ctx: StoreContext,
+    private readonly ready: () => boolean,
+    private readonly sessions: ServiceSessions,
+    key: Buffer,
+    stateDir: string,
+  ) {
+    this.conversations = new Conversations(ctx, key);
+    // Empty and private, so that no file of the person's is near an agent.
+    this.cwd = join(stateDir, "ask");
+    mkdirSync(this.cwd, { recursive: true, mode: 0o700 });
+    ctx.decided = this.wake;
+  }
+
+  command(input: Input): object | null {
+    if (input.action === "agents") return this.find(input);
+    if (input.action === "list") return this.list(input);
+    const conversation = this.conversations.get(input.conversationId);
+    if (!conversation) return null;
+    const { id } = conversation;
+    switch (input.action) {
+      case "open":
+        return this.open(id, input);
+      case "requests":
+        return { requests: listRequests(this.ctx, conversation, id, input.ids) };
+      case "send":
+        return this.send(conversation, input);
+      case "stop":
+        this.conversations.hush(id);
+        void this.halt(this.live.get(id), "stopped");
+        return {};
+      case "rename":
+        this.set(id, "title", input.title);
+        return {};
+      case "share":
+        this.set(id, "share_results", Number(input.share));
+        return {};
+      case "delete": {
+        if (this.conversations.open(id)) return null;
+        // Its tools stop answering with the row, before the process ends.
+        this.ctx.db.prepare("DELETE FROM conversations WHERE id=?").run(id);
+        const live = this.live.get(id);
+        if (live) void this.release(live);
+        return {};
+      }
+    }
+  }
+
+  private set(id: string, column: "title" | "share_results", value: string | number) {
+    this.ctx.db.prepare(`UPDATE conversations SET ${column}=? WHERE id=?`).run(value, id);
+  }
+
+  private find({ paths, env, guard }: Agents) {
+    this.agents = { paths, env, guard };
+    this.found.emit("agents");
+    for (const [id, path] of Object.entries(paths)) {
+      if (!path) this.states[id] = "notFound";
+      else if (this.states[id] === "notFound" || !this.states[id]) this.states[id] = "found";
+    }
+    this.wake();
+    return {};
+  }
+
+  private list({ profileId, before }: Extract<Input, { action: "list" }>) {
+    const page = this.conversations.list({ profileId, before });
+    return {
+      agents: this.states,
+      conversations: page.slice(0, 100).map((row) => this.summary(row)),
+      more: page.length > 100,
+    };
+  }
+
+  private summary(row: ReturnType<Conversations["list"]>[number]) {
+    return {
+      ...row,
+      // Until the agent gives a title. It is not stored as one: titles are not sealed.
+      ...(!row.title && { question: this.conversations.question(row.id) }),
+      share: !!row.share,
+      current: !!row.current,
+      replying: !!this.live.get(row.id)?.reply,
+    };
+  }
+
+  private open(id: string, { from = 0, before }: { from?: number; before?: number }) {
+    const [row] = this.conversations.list({ id });
+    if (!row) return null;
+    const reply = this.live.get(id)?.reply;
+    const messages = [];
+    let room = MAX_INPUT - 4096;
+    let more = false;
+    for (const message of this.conversations.messages(id, before)) {
+      if (message.id < from) break;
+      const shown =
+        message.id === reply?.id ? { ...message, parts: reply.parts, tool: reply.tool } : message;
+      room -= Buffer.byteLength(JSON.stringify(shown)) + 1;
+      more = room < 0;
+      if (more) break;
+      messages.unshift(shown);
+    }
+    return { conversation: this.summary(row), messages, more };
+  }
+
+  private send(
+    conversation: Conversation,
+    { registrationId, generation, text }: Extract<Input, { action: "send" }>,
+  ) {
+    const { id, agent } = conversation;
+    if (!askTarget(this.ctx, registrationId, { conversationId: id, generation }, agent))
+      return null;
+    if (this.live.get(id)?.reply || !this.room(id)) return { busy: true };
+    this.begin(conversation, { registrationId, generation }, question(text), { text });
+    return {};
+  }
+
+  // Four agents at most. One that waits for nobody leaves its place: it can start again later.
+  private room(id: string) {
+    if (this.live.has(id) || this.live.size < ASK_MAX_AGENTS) return true;
+    const [oldest] = [...this.live.values()]
+      .filter(({ reply }) => !reply)
+      .sort((a, b) => a.idle - b.idle);
+    if (oldest) void this.release(oldest);
+    return !!oldest;
+  }
+
+  // Our own rows are no news for the host's queue.
+  private write<T>(action: () => T) {
+    const { ctx } = this;
+    const count = ctx.db.prepare("SELECT total_changes()").pluck();
+    const before = count.get() as number;
+    const result = queueTransaction(ctx, action);
+    ctx.written += (count.get() as number) - before;
+    return result;
+  }
+
+  private begin(
+    { id, agent }: Conversation,
+    access: Access,
+    prompt: string,
+    { text, telling = [] }: { text?: string; telling?: string[] },
+  ) {
+    let live = this.live.get(id);
+    if (live && (live.generation !== access.generation || !live.session?.alive())) {
+      void this.release(live);
+      live = undefined;
+    }
+    const [asked, reply] = this.write(() => [
+      text === undefined ? undefined : this.conversations.add(id, "person", [{ text }]),
+      this.conversations.add(id, "agent", []),
+    ]);
+    live ??= { id, agent, ...access, start: new AbortController(), sent: 0, idle: 0 };
+    live.sent = this.conversations.sent(id);
+    live.halted = undefined;
+    live.reply = { id: reply, parts: [], size: 0, telling, tool: null, saved: this.ctx.now() };
+    this.live.set(id, live);
+    live.run = this.run(live, live.reply, prompt, asked ?? reply);
+    this.tell();
+  }
+
+  private async run(live: Live, reply: Reply, prompt: string, before: number) {
+    let end: End = "failed";
+    try {
+      if (!live.session) {
+        live.session = await this.connect(live);
+        const text = this.conversations.earlier(live.id, before);
+        if (text) prompt = earlier(text, prompt);
+      }
+      if (live.halted) throw Error();
+      for await (const event of live.session.prompt(prompt)) {
+        if ("end" in event) end = event.end;
+        else if ("tool" in event) reply.tool = event.tool;
+        else this.append(live, reply, event.text);
+        this.tell();
+      }
+    } catch (error) {
+      if (error instanceof AskFailure) end = error.kind;
+    }
+    if (live.halted && end !== "notClosed") end = live.halted;
+    live.reply = undefined;
+    live.idle = this.ctx.now();
+    this.write(() => {
+      this.conversations.save(live.id, reply.id, reply.parts, end);
+      // Told once, whatever the agent did with it. Only a service that leaves in the middle keeps
+      // a decision nobody has read, for the next one to tell.
+      if (!this.closed) this.conversations.told(reply.telling);
+    });
+    if (!live.session?.alive()) await this.release(live);
+    this.tell();
+    this.wake();
+  }
+
+  private async connect(live: Live) {
+    const { id, agent, registrationId, generation } = live;
+    const adapter = adapters[agent];
+    const { signal } = live.start;
+    if (!this.agents) await once(this.found, "agents", { signal });
+    const path = this.agents?.paths[agent];
+    if (!adapter || !path) throw new AskFailure("unsupported");
+    await this.leaving.get(id);
+    const tools = await openTools(this.sessions, registrationId, {
+      conversationId: id,
+      generation,
+    });
+    if (!tools) throw Error();
+    live.tools = tools;
+    // The session of an earlier process, or of an earlier launch, had the same label.
+    const title = this.conversations.get(id)?.title;
+    if (title) await tools.call("set_session_label", { label: title }, signal);
+    try {
+      const session = await adapter.start({
+        path,
+        env: this.agents!.env,
+        guard: this.agents!.guard,
+        cwd: this.cwd,
+        rules,
+        signal,
+        tools: {
+          list: tools.list,
+          call: (name, input, stop) => this.call(live, name, input, stop),
+        },
+      });
+      this.states[agent] = "found";
+      return session;
+    } catch (error) {
+      if (error instanceof AskFailure && error.kind !== "notClosed")
+        this.states[agent] = error.kind;
+      throw error;
+    }
+  }
+
+  private async call(live: Live, name: string, input: unknown, signal: AbortSignal) {
+    const { reply, tools } = live;
+    const unavailable = { ok: false, text: "Session unavailable." };
+    if (!reply || !tools || live.halted) return unavailable;
+    if (name === "submit_query" && ++live.sent > ASK_MAX_QUERIES) {
+      void this.halt(live, "tooLong");
+      return unavailable;
+    }
+    const answer = await tools.call(name, input, signal);
+    if (!answer.ok) return answer;
+    const data = JSON.parse(answer.text);
+    this.write(() => {
+      const { requestId, terminal } = data;
+      const shown = reply.parts.some((part) => "request" in part && part.request === requestId);
+      if (name === "submit_query" && !shown) {
+        reply.parts.push({ request: requestId });
+        this.save(live, reply);
+      }
+      // A retry of a request that is over answers like a read.
+      if (terminal) this.conversations.told([requestId]);
+      if (name === "set_session_label")
+        this.ctx.db
+          .prepare(`UPDATE conversations SET title=(SELECT session_label FROM sessions
+            WHERE session_id=?) WHERE id=? AND title IS NULL`)
+          .run(tools.sessionId, live.id);
+    });
+    this.tell();
+    return answer;
+  }
+
+  private append(live: Live, reply: Reply, text: string) {
+    if (live.halted) return;
+    // As the window receives it, escapes included.
+    reply.size += Buffer.byteLength(JSON.stringify(text));
+    if (reply.size > ASK_MAX_REPLY) {
+      void this.halt(live, "tooLong");
+      return;
+    }
+    reply.tool = null;
+    const last = reply.parts.at(-1);
+    if (last && "text" in last) last.text += text;
+    else reply.parts.push({ text });
+    if (this.ctx.now() - reply.saved >= 1000) this.write(() => this.save(live, reply));
+  }
+
+  private save(live: Live, reply: Reply) {
+    this.conversations.save(live.id, reply.id, reply.parts, null);
+    reply.saved = this.ctx.now();
+  }
+
+  private async halt(live: Live | undefined, end: End) {
+    if (!live?.reply || live.halted) return;
+    live.halted = end;
+    this.write(() => this.conversations.hush(live.id));
+    live.start.abort();
+    await live.session?.interrupt();
+  }
+
+  private async release(live: Live) {
+    const { id } = live;
+    if (this.live.get(id) === live) this.live.delete(id);
+    if (live.reply) live.halted ??= "stopped";
+    live.start.abort();
+    const left = Promise.allSettled([
+      this.leaving.get(id),
+      live.session?.close(),
+      live.tools?.close(),
+    ]);
+    this.leaving.set(id, left);
+    await left;
+    if (this.leaving.get(id) === left) this.leaving.delete(id);
+    // A decision may wait for the place.
+    this.wake();
+  }
+
+  // After every decision, change of access and reply. It never runs inside the transaction that
+  // woke it.
+  private readonly wake = () => {
+    if (this.looking || this.closed) return;
+    this.looking = true;
+    setImmediate(() => {
+      this.looking = false;
+      try {
+        this.look();
+      } catch {
+        console.error("[gatekeeper] Ask look failed");
+      }
+    });
+  };
+
+  /** Also on the service's own clock, for idle agents and a host that comes back from sleep. */
+  look() {
+    if (this.closed || !this.ready()) return;
+    const now = this.ctx.now();
+    for (const live of this.live.values()) {
+      const { id, agent, registrationId, generation, reply } = live;
+      const lost = !askTarget(this.ctx, registrationId, { conversationId: id, generation }, agent);
+      // An agent that waits for a decision stays as long as the request.
+      if (lost || (!reply && now - live.idle >= ASK_IDLE_MS && !this.conversations.open(id)))
+        void this.release(live);
+    }
+    if (!this.agents) return;
+    const due = new Map<string, ReturnType<Conversations["due"]>>();
+    for (const row of this.write(() => this.conversations.due())) {
+      const rows = due.get(row.conversation);
+      if (rows) rows.push(row);
+      else due.set(row.conversation, [row]);
+    }
+    for (const [id, rows] of due) {
+      const conversation = this.conversations.get(id);
+      if (!conversation || this.live.get(id)?.reply || !this.room(id)) continue;
+      const telling = rows.map((row) => row.request);
+      this.begin(conversation, rows[0], decided(telling), { telling });
+    }
+  }
+
+  private tell() {
+    this.telling ??= setTimeout(() => {
+      this.telling = undefined;
+      this.ring?.();
+    }, 100).unref();
+  }
+
+  async close() {
+    this.closed = true;
+    clearTimeout(this.telling);
+    const all = [...this.live.values()];
+    await Promise.all(all.flatMap((live) => [this.release(live), live.run]));
+  }
+}

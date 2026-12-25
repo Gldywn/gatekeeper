@@ -370,6 +370,26 @@ also read PostgreSQL's primary error message. It can quote a value from a row.
 The detail and the Stop note stay private. If the host cannot seal a result or
 confirm the sharing choice, it withholds the result from Ask.
 
+Ask starts an agent installed on this Mac, with the sign-in and the environment the person's own
+terminal gives it. Whatever reaches that agent, from the person or from the database, it can only
+call Gatekeeper's six tools. Nothing it calls approves, sends or shares anything: a change always
+needs the person, and only a click or Enter checked by native code can send a question or start
+sharing results. At each start the service requires Codex to confirm an isolated session, with no
+environment, no web search and no personal instruction file. It refuses every permission. If the
+agent names a tool that is not ours, even once, its process ends with everything it started. This
+check is the lock, not a version number. It cannot prove what a program under the same account
+does outside that protocol.
+
+A value in a result can still influence what the agent says or proposes. With Auto mode on, that
+includes reads Auto mode accepts, 20 at most for one question.
+
+The questions and replies are sealed with AES-256-GCM before they reach the local store, each bound
+to its conversation and its place. The key is random, separate from the one that seals results, and
+kept in the app's Keychain item. The host gives it to the service, which can therefore read the
+conversations but no saved result. Titles, SQL and the goal of a request stay readable in the
+store, as for every agent. The agent's words, the prompts, its error output and the person's
+environment never go to a log.
+
 The decision records data mark categories and the model's name, ID, policy
 and alert IDs. An unavailable check records a reason only if the statement
 was too long. Audit Trail exports

@@ -4,6 +4,7 @@ import type { Duplex } from "node:stream";
 import { toUSVString } from "node:util";
 import { z } from "zod";
 import type { AccessRegistry } from "./access.js";
+import { type Ask, askCommand } from "./ask/ask.js";
 import { auditExport, auditInput } from "./audit-export.js";
 import { LEASE_MS } from "./config.js";
 import { collect, collected, complete } from "./metadata.js";
@@ -27,7 +28,7 @@ import {
 } from "./queue.js";
 import { decideReview, maintain, maintainLeases, review } from "./review.js";
 import type { ServiceSessions } from "./sessions.js";
-import { listActivity, readArchive } from "./store/audit.js";
+import { historyItem, listActivity, readArchive } from "./store/audit.js";
 import { announce, digest, queueTransaction, type StoreContext } from "./store/db.js";
 import { feedback, feedbackCommand } from "./store/feedback.js";
 import { settleQueue } from "./store/requests.js";
@@ -137,8 +138,15 @@ const command = z.discriminatedUnion("command", [
   z.object({ command: z.literal("list") }).strict(),
   z.object({ command: z.literal("registerAsk"), agent }).strict(),
   z
-    .object({ command: z.literal("grantAsk"), registrationId, conversationId: id, ...destination })
+    .object({
+      command: z.literal("grantAsk"),
+      registrationId,
+      conversationId: id,
+      share: z.boolean().optional(),
+      ...destination,
+    })
     .strict(),
+  askCommand,
   z.object({ command: z.literal("roster") }).strict(),
   z.object({ command: z.literal("dismissSchema"), ...destination }).strict(),
   feedbackCommand,
@@ -261,16 +269,19 @@ export async function serveAdmin(
   control: Duplex,
   sessions: ServiceSessions,
   accesses: AccessRegistry,
+  ask: Ask,
 ) {
-  // One notice stands for every change until the host asks again, so a stalled host never
-  // finds a queue of them.
-  let told = false;
-  const ring = () => {
-    if (told || !control.writable) return;
-    told = true;
-    control.write('{"changed":true}\n');
+  // One notice of each kind stands for every change until the host asks again, so a stalled
+  // host never finds a queue of them.
+  const told = new Set<string>();
+  const notice = (line: string) => () => {
+    if (told.has(line) || !control.writable) return;
+    told.add(line);
+    control.write(line);
   };
+  const ring = notice('{"changed":true}\n');
   host.ctx.ring = ring;
+  ask.ring = notice('{"changed":"ask"}\n');
   const models = new ModelReviews(ring);
   const audit = auditExport(host.ctx);
   async function run(input: z.infer<typeof command>) {
@@ -400,27 +411,7 @@ export async function serveAdmin(
         let remaining = MAX_INPUT - 256;
         const page = [];
         for (const entry of entries.slice(0, 20)) {
-          const meta = ctx.db
-            .prepare(`SELECT json_extract(policy_json,'$.sentCount') AS sentCount,
-            withheld IS NOT NULL AND result_json IS NULL AS unshared,
-            json_extract(policy_json,'$.truncated') AS truncated, destination_revision != ? AS previous
-            FROM requests WHERE id=? AND released=1 AND profile_id=?`)
-            .get(input.destinationRevision, entry.id, input.profileId) as
-            | {
-                sentCount: number | null;
-                truncated: number | null;
-                previous: number;
-                unshared: number;
-              }
-            | undefined;
-          if (!meta) throw Error();
-          const item = {
-            ...entry,
-            sentCount: meta.sentCount,
-            ...(meta.unshared && { shared: false }),
-            truncated: meta.truncated === 1,
-            ...(meta.previous && { previousDestination: true }),
-          };
+          const item = historyItem(ctx, input, entry);
           remaining -= Buffer.byteLength(JSON.stringify(item)) + 1;
           if (remaining < 0) break;
           page.push(item);
@@ -459,6 +450,8 @@ export async function serveAdmin(
         const agent = host.agents.get(input.registrationId);
         return agent ? host.update(() => grantAsk(ctx, input, agent.harness)) : null;
       }
+      case "ask":
+        return ask.command(input.input);
       case "registerAsk":
       case "register": {
         const access =
@@ -510,7 +503,7 @@ export async function serveAdmin(
   try {
     for await (const line of lines(control, 21 * 1024 * 1024)) {
       if (!control.writable) break;
-      told = false;
+      told.clear();
       let reply: unknown;
       try {
         reply = await run(host.parse(line));
