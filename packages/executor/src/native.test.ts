@@ -176,12 +176,14 @@ async function ask(
     ca,
     password = "",
     host = "db.example.com",
+    tls = "verify-full",
     provider,
     wrote,
   }: {
     ca?: string;
     password?: string;
     host?: string;
+    tls?: "verify-full" | "require";
     provider?: string;
     wrote?: (roots: string) => void;
   },
@@ -212,13 +214,14 @@ async function ask(
           port,
           user: "analyst",
           database: "books",
-          tls: "verify-full",
+          tls,
         },
         ca: ca && { name: "signer.pem", pem: ca },
         password,
       }),
     );
     const [code] = await done;
+    if (tls === "require") expect(await readdir(cwd)).toEqual([]);
     for (const hidden of ["127.0.0.1", "analyst", ...(password ? [password] : [])])
       expect(output.includes(hidden)).toBe(false);
     wrote?.(await readFile(join(cwd, "roots.pem"), "utf8"));
@@ -228,6 +231,38 @@ async function ask(
   }
 }
 const native = process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "darwin";
+
+it.runIf(native)(
+  "requires encryption without using the saved authority or server name",
+  async () => {
+    const { servers, root } = await makeChains("db.example.com");
+    const password = randomUUID();
+    for (const [credentials, refusal] of [
+      [servers.self, "untrusted"],
+      [servers.wrong, "verification"],
+      [undefined, "noTls"],
+    ] as const) {
+      const server = await startFake({ tls: () => credentials });
+      try {
+        const options = { ca: root, password };
+        expect(await ask(server.port, null, options)).toBe(refusal);
+        expect(server.connections[0].startup).toBeUndefined();
+        expect(await ask(server.port, null, { ...options, tls: "require" })).toBe(
+          credentials ? true : "noTls",
+        );
+        const seen = server.connections[1];
+        expect(seen.sslRequested).toBe(true);
+        expect(seen.tls).toBe(!!credentials);
+        expect(seen.servername).toBeFalsy();
+        expect(seen.password === password).toBe(!!credentials);
+        if (!credentials) expect(seen.startup).toBeUndefined();
+      } finally {
+        await server.close();
+      }
+    }
+  },
+  30000,
+);
 
 it.runIf(native)(
   "reads who signed a refused certificate without sending any login",

@@ -22,6 +22,7 @@ pub enum Cause {
 #[serde(rename_all = "kebab-case")]
 pub enum Tls {
     VerifyFull,
+    Require,
     Disable,
 }
 
@@ -150,7 +151,7 @@ impl Fields {
             return Some("user");
         }
         if !self.server_name.is_empty()
-            && (self.tls != Tls::VerifyFull || !tcp_host(&self.server_name))
+            && (self.tls == Tls::Disable || !tcp_host(&self.server_name))
         {
             return Some("serverName");
         }

@@ -228,12 +228,12 @@ fn import_hides_password_and_ignored_values_and_does_not_save() {
     let secret = Uuid::new_v4().to_string();
     let result = store
         .use_url(format!(
-            "postgres://%20a%40b%09:{secret}@db.example.com/%09ledger%20eu%20?options={secret}&sslcert={secret}"
+            "postgres://%20a%40b%09:{secret}@db.example.com/%09ledger%20eu%20?options={secret}&sslcert={secret}&sslmode=require"
         ))
         .unwrap();
     assert_eq!(result["user"], "a@b");
     assert_eq!(result["database"], "ledger eu");
-    assert_eq!(result["ignored"], json!(["options", "sslcert"]));
+    assert_eq!(result["ignored"], json!(["options", "sslcert", "sslmode"]));
     assert_eq!(result["tls"], "verify-full");
     assert!(!result.to_string().contains(&secret));
     let mut request = draft();
