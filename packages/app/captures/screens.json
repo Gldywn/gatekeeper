@@ -816,6 +816,24 @@
   ],
   "test-tls": ["profiles=0&view=test&cause=noTls", "see .failure .retry"],
   "test-ok": ["profiles=0&view=test", "see .testresult"],
+  "test-user": [
+    "profiles=0&view=test&changeUser=lino",
+    "click .profile .test",
+    "see .testresult bdi"
+  ],
+  "test-user-require": [
+    "requireTls&changeUser=lino&lock=profile",
+    "click .cell .plain",
+    "click .profile .test",
+    "see .profile #tls-note",
+    "see .testresult bdi"
+  ],
+  "test-user-long": [
+    "profiles=0&view=test&changeUser=atelier_ventes_traitement_commandes_en_attente_de_confirmation",
+    "click .profile .test",
+    "see .testresult bdi"
+  ],
+  "change-user-refused": ["view=recent&changes=user&history=1", "see .dt-msg.err"],
   "field-host-command": [
     "profiles=0&view=test&invalid=host&commands=1",
     "see .formrow:has([name=host][aria-invalid=true][aria-describedby~=field-error]) + #field-error.failure"

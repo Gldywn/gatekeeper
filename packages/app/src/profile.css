@@ -204,6 +204,30 @@
   font-size: 13px;
   font-weight: 600;
 }
+.profile .change-user:not(:empty) {
+  margin: 0 var(--pad) var(--s4);
+  padding-top: var(--form-gap);
+}
+.mac .profile:has(.change-user:not(:empty)) .formbody {
+  padding-bottom: 0;
+}
+.profile .change-user .testresult {
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s3);
+}
+.testresult > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: 400 12.5px / 1.4 var(--font-ui);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.testresult code {
+  color: inherit;
+  letter-spacing: 0;
+  font-weight: 520;
+  white-space: break-spaces;
+}
 .formbody:has(.testresult, .warning) {
   gap: 9px;
   padding-block: 12px;

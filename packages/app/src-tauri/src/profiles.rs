@@ -261,6 +261,7 @@ struct Draft {
     ca: Option<Certificate>,
     // An authority proven in this form. The window never sends its certificate.
     trusted: Option<Uuid>,
+    test_id: Option<Uuid>,
     #[serde(default)]
     forget_ca: bool,
     offer: Option<Uuid>,
@@ -332,7 +333,7 @@ impl Connection {
         self.same_login(other) && self.fields.tls == other.fields.tls
     }
 
-    fn same_destination(&self, other: &Self) -> bool {
+    pub(crate) fn same_destination(&self, other: &Self) -> bool {
         self.same_endpoint(other) && self.fields.database == other.fields.database
     }
 }
@@ -471,6 +472,7 @@ impl Profiles {
                 Uuid::new_v4(),
                 Connection {
                     pinned: false,
+                    change_user: None,
                     fields: fields.clone(),
                     password,
                     ca: None,
@@ -665,6 +667,7 @@ impl Profiles {
                 } else {
                     let p = next.profiles.get_mut(&id).ok_or(())?;
                     p.connection.password.clear();
+                    p.connection.change_user = None;
                     p.edit_id = Uuid::new_v4();
                 }
                 self.commit(next, None)
@@ -676,7 +679,11 @@ impl Profiles {
         .map(Response::Done)
     }
 
-    pub(crate) fn settle(&mut self, trial: Trial, outcome: Result<(), Refusal>) -> Value {
+    pub(crate) fn settle(
+        &mut self,
+        trial: Trial,
+        outcome: Result<Option<String>, Refusal>,
+    ) -> Value {
         self.trust.settle(trial, outcome)
     }
 
@@ -714,6 +721,7 @@ impl Profiles {
             password,
             ca,
             trusted,
+            test_id,
             forget_ca,
             offer,
             proposed,
@@ -778,6 +786,7 @@ impl Profiles {
         )?;
         let mut conn = Connection {
             pinned: false,
+            change_user: None,
             fields,
             password: String::new(),
             ca,
@@ -829,8 +838,17 @@ impl Profiles {
         {
             return Err(());
         }
-        let revision = previous
-            .filter(|p| p.connection.same_destination(&conn) && p.setup == setup)
+        let unchanged =
+            previous.filter(|p| p.connection.same_destination(&conn) && p.setup == setup);
+        conn.change_user = match test_id {
+            Some(test) => self
+                .trust
+                .change_user(test, edit_id.map(|_| id), &conn, &setup)?,
+            None => unchanged
+                .filter(|p| p.connection.password == conn.password)
+                .and_then(|p| p.connection.change_user.clone()),
+        };
+        let revision = unchanged
             .map(|p| p.destination_revision)
             .unwrap_or_else(Uuid::new_v4);
         if previous.is_some_and(|p| p.destination_revision != revision) && running(id) {

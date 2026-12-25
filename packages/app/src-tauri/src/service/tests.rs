@@ -2328,7 +2328,7 @@ fn trust_behind_commands(discover: bool) {
     let mut body = json!({"action":"test","fields":conn.fields,"password":conn.password,
         "readOnly":true,"confirmed":false});
     // The commands and the wait for the address run. Only the server's answer is played.
-    let play = |host: &mut Host, answer: Result<(), Refusal>| {
+    let play = |host: &mut Host, answer: Result<Option<String>, Refusal>| {
         let trial = host.access.trial.as_ref().unwrap();
         let (asked, wanted) = (trial.check, trial.connection.clone());
         let attempt = Attempt::ask(
@@ -2408,7 +2408,8 @@ fn trust_behind_commands(discover: bool) {
     let trial = host.access.trial.as_ref().unwrap();
     assert_eq!(trial.check, Check::Proof);
     assert_eq!(trial.connection.ca.as_ref().unwrap().pem, "presented");
-    let proven = play(&mut host, Ok(()));
+    let proven = play(&mut host, Ok(Some("lino".into())));
+    assert_eq!(proven["changeUser"], "lino");
     // The same click cannot be used again.
     assert!(host.local_edit(session, &body, &rows, None).is_err());
 
@@ -2421,6 +2422,7 @@ fn trust_behind_commands(discover: bool) {
         save["fields"]["serverName"] = proven["serverName"].clone();
     }
     save["trusted"] = proven["trusted"]["id"].clone();
+    save["testId"] = proven["testId"].clone();
     let saved = host
         .local_edit(session, &save, &rows, None)
         .unwrap()
@@ -2428,6 +2430,16 @@ fn trust_behind_commands(discover: bool) {
     assert_eq!(
         saved["profiles"][0]["trusted"]["name"],
         "Example Cloud Root CA"
+    );
+    let id = serde_json::from_value(saved["profileId"].clone()).unwrap();
+    let rev = host.profiles.revision(id).unwrap();
+    assert_eq!(
+        host.profiles
+            .current(id, rev)
+            .unwrap()
+            .change_user
+            .as_deref(),
+        Some("lino")
     );
     drop(server);
     shutdown(host);

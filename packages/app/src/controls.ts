@@ -24,6 +24,8 @@ export type ConnectionFailure = {
 };
 export type TestResult = {
   connected: boolean;
+  testId?: string;
+  changeUser?: string;
   trusted?: Trusted;
   serverName?: string;
 } & ConnectionFailure;

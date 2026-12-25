@@ -743,8 +743,12 @@ async function proveRead(mode: unknown) {
       await wait(".approve.destructive:disabled");
       if (document.querySelector(".bar [data-choose]")) throw Error();
       await click(".cell .plain");
+      await click(".profile .test:enabled");
+      await wait(".profile .testresult");
+      const name = await wait('.profile [name="name"]');
+      name.dispatchEvent(new Event("input", { bubbles: true }));
       await click('[data-setting="readOnly"]:checked');
-      await click(".profile footer .btn[data-gesture]:enabled");
+      await click('.profile footer .btn[data-gesture*="testId"]:enabled');
       await wait(".bar .quick:has(.mode-sheet) [data-mode-trigger]:enabled");
       check = "settings";
       settings();

@@ -80,6 +80,7 @@ export const scenario = {
   health: params.get("health"),
   // With profiles=0 and view=test, exercise a failed connection test.
   cause: params.get("cause"),
+  changeUser: params.get("changeUser"),
   invalid: params.get("invalid"),
   tlsOff: params.has("tlsOff"),
   requireTls: params.has("requireTls"),
@@ -456,6 +457,12 @@ const receipts: [{ sql: string; intent: string }, number | null, number | null, 
     "execution_unknown",
   ],
 ];
+const mismatch: (typeof receipts)[number] = [
+  { intent: "Update the order status", sql: "UPDATE orders SET status = 'paid' WHERE id = 81;" },
+  null,
+  null,
+  "The connection check failed or approval authority changed before execution.",
+];
 const paid: (typeof receipts)[number] = [
   {
     sql: "UPDATE invoices SET status = 'paid' WHERE id IN (304, 316, 323)",
@@ -663,13 +670,15 @@ export function history(list: Profile[]): Entry[] {
           : SQL[key];
     const rows = state === "approved" ? result(sql) : null;
     const receipt =
-      invoices && i === 0
-        ? paid
-        : scenario.changes &&
-          receipts[
-            (i + (scenario.changes === "uncertain" ? 7 : scenario.changes === "error" ? 5 : 0)) %
-              receipts.length
-          ];
+      scenario.changes === "user" && i === 0
+        ? mismatch
+        : invoices && i === 0
+          ? paid
+          : scenario.changes &&
+            receipts[
+              (i + (scenario.changes === "uncertain" ? 7 : scenario.changes === "error" ? 5 : 0)) %
+                receipts.length
+            ];
     return {
       id: `req_${(0xa3c1e0f2e917 + i * 15485863).toString(16)}`,
       createdAt: decidedAt - 40_000,
@@ -713,7 +722,9 @@ export function history(list: Profile[]): Entry[] {
             affectedRows: receipt[1],
             rowCount: receipt[2],
             kept:
-              receipt[3] === "The query failed at execution." || (!!receipt[2] && receipt[2] !== 3),
+              receipt === mismatch ||
+              receipt[3] === "The query failed at execution." ||
+              (!!receipt[2] && receipt[2] !== 3),
             truncated: receipt[2] === 12500,
             sentCount: Math.min(10000, receipt[2] ?? 0),
           }

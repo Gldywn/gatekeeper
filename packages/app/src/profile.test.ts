@@ -1,7 +1,15 @@
 import { expect, it, vi } from "vitest";
-import { identifier, type Profile, readCertificate, sheet } from "./profile";
+import { connected, identifier, type Profile, readCertificate, sheet } from "./profile";
 import { cells, labeled } from "./rail";
 import { settingsHtml } from "./settings";
+
+it("keeps the normal status and announces a different user as isolated text", () => {
+  expect(sheet()).toContain('class="change-user" role="status"');
+  expect(connected()).toMatch(/Connected<\/div><\/section>$/);
+  expect(connected("a  <b>")).toContain(
+    "Changes will run as <code><bdi>a  &lt;b&gt;</bdi></code>.",
+  );
+});
 
 it("trims pasted identifiers but keeps unchanged saved destinations intact", () => {
   expect(identifier(" \tbooks eu\t ")).toBe("books eu");

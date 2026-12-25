@@ -26,8 +26,11 @@ current mode. In Write or Destructive it can change or delete data. A change
 and an unparsed statement never go to the model. If the grammar cannot load,
 every statement needs both clicks, even a read. Auto mode approves nothing.
 
-A writable attempt runs once under the saved User in a fresh READ WRITE
-transaction. The driver prepares the capped result before asking the parent
+A writable attempt runs once in a fresh READ WRITE transaction. Before sending
+the statement, Gatekeeper checks both the session and current user against
+the name shown by **Test connection** and saved for changes. Without one,
+both must match **User**. Reads skip this check.
+The driver prepares the capped result before asking the parent
 to commit. Stop can race with completion and becomes unavailable at commit.
 Success requires a confirmed COMMIT. If the outcome is unknown, check the
 database before trying again. An archive failure cannot undo a commit.
@@ -367,5 +370,6 @@ records even when each lookup returns just one row.
 
 Use a login with only the table and routine privileges needed. Check inherited
 rights, `PUBLIC` grants and access to privileged functions and extensions.
-The statement runs as that login. SQL can switch to roles available to it.
+If a pooler signs in under another user, check that user's rights too.
+SQL can switch to roles available to the session user.
 Gatekeeper creates no role and chooses none for you.

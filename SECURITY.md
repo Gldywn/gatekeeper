@@ -320,8 +320,12 @@ limit still applies. A read runs in a read-only transaction and rolls back. A
 bound change uses a read-write transaction. The parent decides whether to
 commit before reporting success. Stop is unavailable during commit. Lost
 confirmation leaves the outcome unknown. Check the database before trying
-again. The statement starts with the saved login's privileges. SQL can change the active role within the
-login's rights. Limit the login itself, including
+again. Before a change, both `session_user` and `current_user` must match **User**
+or, if saved, the single name shown by **Test connection** instead. The host
+binds that name to the tested destination, commands and password. A mismatch
+can name both users in the sealed receipt only. This check cannot detect a
+change in privileges under the same name. SQL can change the active role
+within the session user's rights. Limit that user, including
 its memberships and access to privileged routines. Server-side `COPY` can
 still write a file or run a program with sufficient privileges. An
 unconfirmed execution is never dispatched again automatically.

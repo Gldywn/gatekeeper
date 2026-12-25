@@ -76,6 +76,14 @@ if (view) {
             password:
               trust === "blank" || trust === "name-blank" ? "" : crypto.randomUUID().slice(0, 10),
           };
+      if (scenario.changeUser)
+        Object.assign(fields, {
+          name: "Atelier",
+          host: "db.example.com",
+          port: "6543",
+          database: "atelier",
+          user: "lino.atelier",
+        });
       if (trust === "name-default") {
         fields.serverName = "";
         fields.password = crypto.randomUUID().slice(0, 10);

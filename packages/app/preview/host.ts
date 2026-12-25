@@ -404,6 +404,8 @@ function shell(body: Body): unknown {
       const entry = decided.get(String(body.id))?.find((e) => e.id === body.requestId);
       if (!entry?.kept) throw Error("no rows");
       if (stopNotes.has(entry.id)) return { note: stopNotes.get(entry.id) };
+      if (scenario.changes === "user" && entry.state === "failed")
+        return { note: "The database user “nova” didn’t match “lino”." };
       if (entry.state === "failed")
         return {
           note: '23514  new row for relation "items" violates check constraint "minimum_price"\nFailing row contains (184, 9.00).',
@@ -600,7 +602,7 @@ function shell(body: Body): unknown {
       }
       return cause && !(cause === "noTls" && tls === "disable")
         ? { connected: false, cause, local: host === "localhost" }
-        : { connected: true };
+        : { connected: true, testId: crypto.randomUUID(), changeUser: scenario.changeUser };
     }
     case "trust": {
       const proposed = names.get(String(body.offer));

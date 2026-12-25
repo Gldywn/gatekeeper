@@ -145,10 +145,11 @@ impl Host {
             .ok_or(())?;
         let state = attempt.state.lock().unwrap();
         if attempt.finished() && state.stage == Stage::Ready && state.ready() {
+            let user = attempt.change_user.lock().unwrap().take();
             drop(state);
             self.access.draft.take();
             let trial = self.access.trial.take().ok_or(())?;
-            return Ok(self.profiles.settle(trial, Ok(())));
+            return Ok(self.profiles.settle(trial, Ok(user)));
         }
         let failure = match state.stage {
             Stage::Failed(failure) => Some(failure),

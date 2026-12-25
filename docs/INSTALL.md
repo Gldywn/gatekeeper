@@ -19,6 +19,11 @@ The app includes its MCP service. If your client needs the skills separately, ru
 
 #### Control access
 
+If a pooler signs in under another user, choose **Test connection**. Check
+the name beside **Connected** before you choose **Save**. Repeat the test
+after changing the destination, setup commands or password. Without a saved
+test result, changes require the name you entered in **User**.
+
 Select a connection name to check its status. Each starts in **Read**. Arm **Write** for an `INSERT` or `UPDATE`, or **Destructive** for other changes, including `DELETE`. The mode stays armed after approval. Each change still needs your approval.
 
 Turn on **Schema access** to let an authorized agent inspect tables, columns, enum values and keys without proposing SQL. In **Permissions**, mark a table or column as **Personal data** or **Company data**, or turn on **Always ask**. Review suggestions from your agent in **Pending changes**.

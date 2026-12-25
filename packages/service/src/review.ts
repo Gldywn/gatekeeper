@@ -406,7 +406,7 @@ export function decideReview(
   const archive = action.archive === undefined ? undefined : Buffer.from(action.archive, "base64");
   if (
     archive &&
-    (!handedOff ||
+    ((!handedOff && (outcome.status !== "failed" || action.access === "read")) ||
       archive.length < 28 ||
       archive.length > 9 * 1024 * 1024 ||
       archive.toString("base64") !== action.archive)

@@ -28,13 +28,7 @@ import {
 import { revealTogether } from "./readiness";
 import type { Settings } from "./settings";
 import { showConfirmation } from "./sheet";
-import {
-  authority,
-  certificateText,
-  concernsCertificate,
-  type Signer,
-  type Trusted,
-} from "./trust";
+import { authority, certificateText, concernsCertificate, type Signer } from "./trust";
 
 type Fields = {
   name: string;
@@ -143,13 +137,19 @@ export function sheet(profile?: Profile, imported?: Imported, back?: string) {
       <div class="toolrow"><div><b>Read-only connection</b><div class="set-desc">Prevents you from enabling Write or Destructive mode.</div></div>${switchInput("readOnly", "Read-only connection", original ? original.readOnly !== false : false)}</div>
       <div class="result" role="status"></div>
     </div>
+    <div class="change-user" role="status"></div>
     <footer><button type="button" class="plain test">Test connection</button>
       ${profile ? `<button type="button" class="plain danger remove" aria-label="Remove">${trashIcon}</button>` : ""}
       <button type="button" class="plain cancel">Cancel</button><button type="button" class="btn approve write" disabled>Save</button></footer>
   </section>`;
 }
 
-const connected = `<section class="testresult"><div>${checkIcon}Connected</div></section>`;
+export function connected(user?: string) {
+  const detail = user
+    ? `<span>Changes will run as <code><bdi>${escapeHtml(user)}</bdi></code>.</span>`
+    : "";
+  return `<section class="testresult"><div>${checkIcon}Connected</div>${detail}</section>`;
+}
 
 export type Message = string | { html: string };
 export const runningHeading = (name: string, color?: Color): Message =>
@@ -250,6 +250,7 @@ export function editProfile(
   const conflict = failure("This name is already in use.");
   conflict.id = "name-conflict";
   const result = find<HTMLElement>(".result");
+  const identity = find<HTMLElement>(".change-user");
   const password = find<HTMLElement>(".credentials");
   const file = find<HTMLInputElement>('[type="file"]');
   const save = find(".btn");
@@ -259,6 +260,7 @@ export function editProfile(
   let native = false,
     complete = false;
   let testing: string | undefined;
+  let testId: string | undefined;
   let failedAttempt: string | undefined;
   const trust = authority({
     form,
@@ -305,7 +307,11 @@ export function editProfile(
     if (form.isConnected) reset();
   }
 
-  function update() {
+  function update(keepTest = false) {
+    if (!keepTest) {
+      testId = undefined;
+      identity.replaceChildren();
+    }
     if (mode.value === "require") mode.setAttribute("aria-describedby", "tls-note");
     else mode.removeAttribute("aria-describedby");
     result.replaceChildren();
@@ -351,16 +357,21 @@ export function editProfile(
     }
     test.disabled = !valid || !complete || !!testing;
     save.disabled = test.disabled || !name.value.trim() || duplicate;
-    if (profile && profile.readOnly !== false && !find<HTMLInputElement>(".switch").checked) {
-      save.dataset.gesture = JSON.stringify({
-        action: "save",
-        editId: profile.editId,
-        readOnly: false,
-      });
-    } else delete save.dataset.gesture;
+    gesture();
     trust.edited(!test.disabled);
     // Even without commands, hiding the import note moves AppKit's Add command button.
     void layout();
+  }
+  function gesture() {
+    const readOnly = find<HTMLInputElement>(".switch").checked;
+    if (testId || (profile && profile.readOnly !== false && !readOnly)) {
+      save.dataset.gesture = JSON.stringify({
+        action: "save",
+        editId: profile?.editId ?? null,
+        readOnly,
+        testId,
+      });
+    } else delete save.dataset.gesture;
   }
 
   function replace() {
@@ -467,6 +478,9 @@ export function editProfile(
   }
   function run(prepare: () => Promise<() => void>, saving = false) {
     void revealTogether(form, prepare).catch(() => {
+      testId = undefined;
+      identity.replaceChildren();
+      gesture();
       trust.withdraw();
       result.innerHTML = `<div role="alert" class="warning failure">${xCircleIcon}<b>${saving ? "Changes couldn’t be saved. Try again." : "Try again"}</b></div>`;
       result.scrollIntoView({ block: "nearest" });
@@ -558,6 +572,7 @@ export function editProfile(
     if (ca === null) return { invalid: "ca" } as const;
     return {
       editId: profile?.editId,
+      testId,
       token,
       fields: {
         name: field("name").value.trim(),
@@ -608,17 +623,23 @@ export function editProfile(
         };
       if ("profiles" in reply) return () => close(reply);
       if (!reply.connected) return () => failed(reply);
-      const { trusted, serverName } = reply;
       return () => {
         update();
-        celebrate(trusted, serverName);
+        celebrate(reply);
       };
     }, action === "save");
   }
-  function celebrate(trusted?: Trusted, serverName?: string) {
+  function celebrate({ trusted, serverName, changeUser, testId: id }: TestResult) {
     trust.connected(trusted, serverName);
-    result.innerHTML = connected;
-    trust.reveal(result);
+    // Keep a different user beside Save even while the person scrolls back to edit Name.
+    (changeUser ? identity : result).innerHTML = connected(changeUser);
+    testId = id;
+    gesture();
+    if (changeUser) {
+      requestAnimationFrame(() => {
+        if (testId === id) body.scrollTop = body.scrollHeight;
+      });
+    } else trust.reveal(result);
   }
   async function finish(action: string, reply: Reply) {
     if (!form.isConnected) return;
@@ -638,7 +659,7 @@ export function editProfile(
     if ("connected" in reply) {
       reset();
       if (!reply.connected) return failed(reply);
-      celebrate(reply.trusted, reply.serverName);
+      celebrate(reply);
       return;
     }
     if (reply.phase.cause) {
@@ -706,7 +727,7 @@ export function editProfile(
   void startEditor(session);
   save.onclick = () => submit("save");
   test.onclick = () => submit("test");
-  form.oninput = update;
+  form.oninput = ({ target }) => update(target === name || target === find(".switch"));
   update();
   if (candidate) {
     const missing = ["name", "host", "port", "database", "user"]

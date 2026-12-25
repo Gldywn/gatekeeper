@@ -12,7 +12,7 @@ impl Profiles {
             Response::Done(value) => value,
             Response::Probe(trial) => {
                 let outcome = test(trial.connection.clone());
-                self.settle(*trial, outcome.map_err(Refusal::from))
+                self.settle(*trial, outcome.map(|()| None).map_err(Refusal::from))
             }
         })
     }
@@ -71,6 +71,171 @@ fn draft() -> Value {
 
 fn no_test(_: Connection) -> Result<(), Cause> {
     panic!("unexpected connection")
+}
+
+fn checked(store: &mut Profiles, draft: &Value, user: &str) -> Value {
+    let mut test = draft.clone();
+    test["action"] = json!("test");
+    let Response::Probe(trial) = store.prepare(&test, |_| false).unwrap() else {
+        panic!()
+    };
+    store.settle(*trial, Ok(Some(user.into())))
+}
+
+#[test]
+fn only_the_user_shown_for_this_test_can_be_saved() {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let installation = Uuid::new_v4();
+    let mut store = Profiles::open(&dir, installation).unwrap();
+    let mut save = draft();
+    let mut invented = save.clone();
+    invented["changeUser"] = json!("other");
+    assert!(store.prepare(&invented, |_| false).is_err());
+    let first = checked(&mut store, &save, "lino");
+    assert_eq!(first["changeUser"], "lino");
+    assert!(!store.has_connections());
+    save["testId"] = first["testId"].clone();
+    let latest = checked(&mut store, &save, "nova");
+    assert!(store.handle(&save, no_test).is_err());
+    save["testId"] = latest["testId"].clone();
+    save["fields"]["name"] = json!("Orders");
+    let saved = store.handle(&save, no_test).unwrap();
+    assert!(!saved.to_string().contains("nova"));
+    let id = serde_json::from_value(saved["profileId"].clone()).unwrap();
+    let rev = store.revision(id).unwrap();
+    let reopened = Profiles::open(&dir, installation).unwrap();
+    assert_eq!(
+        reopened.current(id, rev).unwrap().change_user.as_deref(),
+        Some("nova")
+    );
+    save["editId"] = saved["profiles"][0]["editId"].clone();
+    save["testId"] = Value::Null;
+    save["readOnly"] = json!(false);
+    save["color"] = json!("Rose");
+    let saved = store.handle(&save, no_test).unwrap();
+    assert_eq!(
+        store.current(id, rev).unwrap().change_user.as_deref(),
+        Some("nova")
+    );
+    save["editId"] = saved["profiles"][0]["editId"].clone();
+    let again = checked(&mut store, &save, "analyst");
+    assert!(again.get("changeUser").is_none());
+    save["testId"] = again["testId"].clone();
+    store.handle(&save, no_test).unwrap();
+    assert_eq!(store.current(id, rev).unwrap().change_user, None);
+}
+
+#[test]
+fn changing_the_destination_commands_or_password_loses_the_test_and_the_saved_user() {
+    for (field, value) in [
+        ("host", json!("other.example.com")),
+        ("port", json!(6543)),
+        ("serverName", json!("other.example.com")),
+        ("database", json!("orders")),
+        ("user", json!("other")),
+        ("tls", json!("disable")),
+        ("ca", json!({"name":"file","pem":"example"})),
+        ("password", json!(Uuid::new_v4())),
+        ("commands", Value::Null),
+        ("forget", Value::Null),
+    ] {
+        let mut store = store();
+        let mut save = draft();
+        save["testId"] = checked(&mut store, &save, "lino")["testId"].clone();
+        let saved = store.handle(&save, no_test).unwrap();
+        let id = serde_json::from_value(saved["profileId"].clone()).unwrap();
+        assert_eq!(
+            store.directory.profiles[&id]
+                .connection
+                .change_user
+                .as_deref(),
+            Some("lino")
+        );
+        save["editId"] = saved["profiles"][0]["editId"].clone();
+        if field == "forget" {
+            store
+                .handle(&json!({"action":"forget","editId":save["editId"]}), no_test)
+                .unwrap();
+        } else {
+            save["testId"] = checked(&mut store, &save, "nova")["testId"].clone();
+            let mut setup = None;
+            match field {
+                "commands" => {
+                    setup = Some(Setup {
+                        steps: vec![Step {
+                            line: "sample".into(),
+                            keep: false,
+                        }],
+                    })
+                }
+                "ca" | "password" => save[field] = value,
+                _ => save["fields"][field] = value,
+            }
+            assert!(
+                store
+                    .prepare_editor(&save, setup.clone(), |_| false)
+                    .is_err(),
+                "{field}"
+            );
+            save["testId"] = Value::Null;
+            store
+                .prepare_editor(&save, setup, |_| false)
+                .unwrap()
+                .finish(|_| panic!());
+        }
+        assert_eq!(
+            store.directory.profiles[&id].connection.change_user, None,
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn never_suggest_a_partial_or_invisible_change_user() {
+    let mut store = store();
+    let save = draft();
+    for name in ["", " ", " lino", "lino ", &"ü".repeat(32)] {
+        assert_eq!(checked(&mut store, &save, name), json!({"connected":true}));
+    }
+    for c in [
+        '\0',
+        '\r',
+        '\n',
+        '\t',
+        '\u{7f}',
+        '\u{85}',
+        '\u{a0}',
+        '\u{ad}',
+        '\u{34f}',
+        '\u{61c}',
+        '\u{115f}',
+        '\u{1160}',
+        '\u{200b}',
+        '\u{202e}',
+        '\u{2067}',
+        '\u{2800}',
+        '\u{3164}',
+        '\u{fe0f}',
+        '\u{feff}',
+        '\u{ffa0}',
+        '\u{fff9}',
+        '\u{fffc}',
+        '\u{13430}',
+        '\u{13442}',
+        '\u{16fe4}',
+        '\u{1d159}',
+        '\u{e0001}',
+    ] {
+        assert_eq!(
+            checked(&mut store, &save, &format!("li{c}no")),
+            json!({"connected":true}),
+            "{c:?}"
+        );
+    }
+    for name in ["Été  <&>", &"a".repeat(63)] {
+        assert_eq!(checked(&mut store, &save, name)["changeUser"], name);
+    }
 }
 
 #[test]
