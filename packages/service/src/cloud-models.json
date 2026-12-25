@@ -1,4 +1,5 @@
 {
+  "policy": "sql-v7",
   "jev": {
     "id": "jev-1.16.0",
     "previous": "jev-1.13.0",

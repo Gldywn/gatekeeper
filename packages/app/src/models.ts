@@ -183,7 +183,8 @@ const privacy = (title: string, text: string) =>
   `<p class="privacy">${info}<span><b>${title}</b>${text}</span></p>`;
 const mark = (icon: string, kind: string) =>
   `<span class="model-mark ${kind}" aria-hidden="true">${icon}</span>`;
-const description = (id: string) => Object.values(clouds).find((item) => item.id === id);
+const { policy: _policy, ...providers } = clouds;
+const description = (id: string) => Object.values(providers).find((item) => item.id === id);
 const marks: Record<string, string> = { typesafe: jev, gem };
 function artwork(id: string) {
   const kind = description(id === clouds.jev.previous ? clouds.jev.id : id)?.mark ?? "";

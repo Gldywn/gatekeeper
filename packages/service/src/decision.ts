@@ -1,7 +1,8 @@
+import clouds from "./cloud-models.json" with { type: "json" };
 import text from "./data-v3.json" with { type: "json" };
 import { fits, type InputBudget, type ModelSql, plainInput } from "./decision-input.js";
 
-export const policy = "sql-v7";
+export const policy = clouds.policy;
 const { guidance, version: _version, ...questions } = text;
 
 export { guidance, questions };

@@ -52,7 +52,6 @@ impl Download {
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Selection {
     pub revision: Uuid,
-    #[serde(deserialize_with = "saved_model_id")]
     pub model: String,
     policy: String,
     thresholds: Option<BTreeMap<String, f64>>,
@@ -61,18 +60,6 @@ pub(crate) struct Selection {
     no_credential: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     generation: Option<Uuid>,
-}
-
-// Keep the provider key, but leave the previous policy in place so consent expires.
-fn saved_model_id<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
-    let id = String::deserialize(input)?;
-    let clouds: Value =
-        serde_json::from_str(include_str!("../../../../service/src/cloud-models.json"))
-            .expect("bundled model catalog");
-    if clouds["jev"]["previous"] == id {
-        return Ok(clouds["jev"]["id"].as_str().expect("Jev id").to_owned());
-    }
-    Ok(id)
 }
 
 #[derive(Deserialize)]
@@ -160,6 +147,26 @@ fn credential(
 }
 
 impl Registry {
+    // Keep saved keys, but retire old consent before even an offline launch can count it.
+    pub(crate) fn refresh_models(&mut self) {
+        let clouds: Value =
+            serde_json::from_str(include_str!("../../../../service/src/cloud-models.json"))
+                .expect("bundled model catalog");
+        for saved in self
+            .selection
+            .iter_mut()
+            .chain(&mut self.saved_model)
+            .chain(&mut self.saved_models)
+        {
+            if clouds["jev"]["previous"] == saved.model {
+                saved.model = clouds["jev"]["id"].as_str().expect("Jev id").to_owned();
+            }
+        }
+        if let Some(previous) = self.selection.take_if(|s| clouds["policy"] != s.policy) {
+            self.save_model(previous, false);
+        }
+    }
+
     fn check_file_revision(&self, model: &str, revision: Option<Uuid>) -> Result<(), ()> {
         let current = self.models().find(|s| s.model == model);
         if model != KEV.id || revision != current.map(|s| s.revision) {
@@ -213,6 +220,14 @@ impl Registry {
 
 #[test]
 fn previous_policy_keeps_the_key_but_requires_consent_at_the_new_cutoffs() {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let reopen = |registry| {
+        let id = Uuid::new_v4();
+        let mut profiles = Profiles::open(&dir, id).unwrap();
+        profiles.save_registry(registry).unwrap();
+        Profiles::open(&dir, id).unwrap().registry().clone()
+    };
     for (before, after) in [
         ("jev-1.13.0", "jev-1.16.0"),
         ("gemini-decision-2", "gemini-decision-2"),
@@ -225,20 +240,18 @@ fn previous_policy_keeps_the_key_but_requires_consent_at_the_new_cutoffs() {
                 "thresholds":thresholds, "key":key
             }))
             .unwrap();
-            assert_eq!(
-                credential(Some(&selection), Some(revision), None).unwrap(),
-                key
-            );
-            let registry = Registry {
+            let mut registry = reopen(Registry {
                 selection: Some(selection),
                 ..Registry::default()
-            };
-            let catalog = settings(
-                json!({"policy":"sql-v7","available":[{
-                    "id":after, "state":"available", "credential":"apiKey", "defaults":{"identity":0.3}
-                }]}),
-                &registry,
-            );
+            });
+            assert!(registry.selection.is_none());
+            let mut saved = registry.saved_models[0].clone();
+            assert_eq!(credential(Some(&saved), Some(revision), None).unwrap(), key);
+            let models = json!({"policy":"sql-v7","available":[{
+                "id":after, "state":"available", "credential":"apiKey", "defaults":{"identity":0.3}
+            }]});
+            let catalog = settings(models.clone(), &registry);
+            assert_eq!(catalog["hasSelection"], false);
             assert_eq!(
                 catalog["selected"],
                 json!({
@@ -246,8 +259,16 @@ fn previous_policy_keeps_the_key_but_requires_consent_at_the_new_cutoffs() {
                     "thresholds":null, "needsUpdate":true, "inUse":false
                 })
             );
+            saved.policy = "sql-v7".into();
+            saved.thresholds = None;
+            registry.save_model(saved, true);
+            assert_eq!(
+                settings(models, &reopen(registry))["selected"]["inUse"],
+                true
+            );
         }
     }
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

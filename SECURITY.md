@@ -231,6 +231,8 @@ If an identifier uses Unicode escape syntax, exceeds 63 bytes or contains
 control or invisible characters, the app sends nothing to the model.
 The read requires human approval. A change of question policy keeps saved
 keys but requires the person to select the model again with new cutoffs.
+The model can miss sensitive data. It excludes health and private life.
+Mark those columns in Permissions to require approval.
 
 Gemini Decision uses Google's Decisions endpoint at
 `generativelanguage.googleapis.com`. It authenticates with a request header

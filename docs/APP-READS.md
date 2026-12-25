@@ -70,7 +70,8 @@ Gatekeeper uses the higher score for each question.
 If either masked statement exceeds 52,000 characters, Gatekeeper skips the model
 and asks for approval. The selected model's own input limit can require
 approval sooner. Gatekeeper never truncates the statement to make it fit.
-See the [long read measurements](../packages/service/evals/LONG-READS.md).
+The [long read measurements](../packages/service/evals/LONG-READS.md)
+used the previous questions.
 
 Gatekeeper sends no rows, agent intent or catalog metadata. If the rewrite
 cannot preserve the statement structure, the request stays manual. For example,
@@ -88,7 +89,8 @@ checks in place.
 
 New questions require a fresh selection. The app keeps saved keys and
 shows the new defaults. Earlier decisions keep their original findings.
-Raising a cutoff can let a risky read through.
+The model can miss sensitive data even at the default cutoffs.
+Raising a cutoff can let more risky reads through.
 See [the data terms](../SECURITY.md) before selecting a cloud model.
 
 Gatekeeper Mini is coming soon. No local decision model is available yet.

@@ -400,12 +400,13 @@ impl Profiles {
             Vault(root.join(format!("synthetic-{installation}"))),
             Vault(root.join(format!("synthetic-{installation}-archive"))),
         );
-        let directory = match vault.read()? {
+        let mut directory = match vault.read()? {
             Some(data) => {
                 serde_json::from_slice::<Directory>(&data).map_err(|_| OpenError::Other)?
             }
             None => Directory::default(),
         };
+        directory.relay.refresh_models();
         directory.summaries().map_err(|()| OpenError::Other)?;
         Ok(Self {
             vault,

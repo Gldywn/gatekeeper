@@ -705,7 +705,7 @@ export function history(list: Profile[]): Entry[] {
                     "insufficient_context",
                   ],
                 }
-              : { ...payCheck, policy: "sql-v7" },
+              : { ...payCheck, policy: clouds.policy },
           },
         }),
       ...(flags && i === 1 && { sensitivity: { pii: true, client: true, value: true } }),
@@ -942,7 +942,7 @@ const kevId = "kev-4b-139fdd94-1001bb4d-mlx-bf16-r1";
 
 export function catalog(): Catalog {
   return {
-    policy: "sql-v7",
+    policy: clouds.policy,
     selected:
       scenario.stage === "saved"
         ? {
