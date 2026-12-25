@@ -169,7 +169,7 @@ it("keeps the import's reminder removable once an authority is set", () => {
     clientCertificate: true,
   };
   expect(sheet(undefined, candidate)).toContain(
-    'TLS now checks the server certificate and name.<span class="ca-again"><br>Choose the CA certificate again.</span></span><br>The client certificate and key were left out.',
+    '<span class="ca-again">Choose the CA certificate again.</span><br>The client certificate and key were left out.',
   );
 });
 

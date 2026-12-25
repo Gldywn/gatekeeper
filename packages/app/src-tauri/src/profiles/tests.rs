@@ -393,7 +393,7 @@ fn import_hides_password_and_ignored_values_and_does_not_save() {
     let secret = Uuid::new_v4().to_string();
     let result = store
         .use_url(format!(
-            "postgres://%20a%40b%09:{secret}@db.example.com/%09ledger%20eu%20?options={secret}&sslcert={secret}&sslmode=require"
+            "postgres://%20a%40b%09:{secret}@db.example.com/%09ledger%20eu%20?options={secret}&sslcert={secret}&sslmode={secret}"
         ))
         .unwrap();
     assert_eq!(result["user"], "a@b");
@@ -442,6 +442,106 @@ fn import_hides_password_and_ignored_values_and_does_not_save() {
         .unwrap();
     assert!(store.handle(&request, no_test).is_err());
     assert!(store.vault.read().unwrap().is_none());
+}
+
+#[test]
+fn a_pasted_url_sets_the_closest_mode_that_is_never_weaker() {
+    let mut store = store();
+    let both = json!(["sslrootcert", "sslmode"]);
+    for (options, tls, ignored) in [
+        ("", "", json!([])),
+        ("sslmode=disable", "disable", json!([])),
+        ("sslmode=allow", "require", json!(["sslmode"])),
+        ("sslmode=prefer", "require", json!(["sslmode"])),
+        ("sslmode=require", "require", json!([])),
+        ("sslmode=verify-ca", "verify-full", json!(["sslmode"])),
+        ("sslmode=verify-full", "verify-full", json!([])),
+        ("ssl=true", "require", json!([])),
+        ("ssl=1", "require", json!([])),
+        ("ssl=false", "disable", json!([])),
+        ("ssl=0", "disable", json!([])),
+        // Nobody can judge these, so they never weaken the check.
+        ("sslmode=foo", "verify-full", json!(["sslmode"])),
+        ("sslmode=", "verify-full", json!(["sslmode"])),
+        ("ssl=foo", "verify-full", json!(["ssl"])),
+        // The strictest of two options wins, in any order.
+        ("ssl=true&sslmode=verify-full", "verify-full", json!([])),
+        ("sslmode=verify-full&ssl=true", "verify-full", json!([])),
+        ("ssl=0&sslmode=disable", "disable", json!([])),
+        // A CA file asks for a check, except without TLS.
+        ("sslrootcert=ca", "verify-full", json!(["sslrootcert"])),
+        ("sslrootcert=ca&sslmode=prefer", "verify-full", both),
+        (
+            "sslmode=disable&sslrootcert=ca",
+            "disable",
+            json!(["sslrootcert"]),
+        ),
+        (
+            "sslmode=require&channel_binding=require",
+            "require",
+            json!(["channel_binding"]),
+        ),
+    ] {
+        let url = format!("postgres://analyst@db.example.com/ledger?{options}");
+        let view = store.use_url(url).unwrap();
+        // The form decides when the URL says nothing.
+        assert_eq!(view["tls"].as_str().unwrap_or_default(), tls, "{options}");
+        assert_eq!(view["ignored"], ignored, "{options}");
+    }
+}
+
+#[test]
+fn a_local_server_without_tls_keeps_the_password_of_the_url_for_the_retry() {
+    let mut store = store();
+    let secret = Uuid::new_v4().to_string();
+    let view = store
+        .use_url(format!("postgres://analyst:{secret}@localhost/ledger"))
+        .unwrap();
+    let mut request = draft();
+    request["action"] = json!("test");
+    request["password"] = Value::Null;
+    request["token"] = view["token"].clone();
+    request["fields"]["host"] = view["host"].clone();
+    assert!(view["tls"].is_null());
+    request["fields"]["tls"] = json!("require");
+    let refused = store.handle(&request, |conn| {
+        assert!(conn.fields.tls == Tls::Require);
+        Err(Cause::NoTls)
+    });
+    assert_eq!(
+        refused.unwrap(),
+        json!({"connected":false,"cause":"noTls","local":true})
+    );
+    request["fields"]["tls"] = json!("disable");
+    let reply = store.handle(&request, |conn| {
+        assert!(conn.password == secret && conn.fields.tls == Tls::Disable);
+        Ok(())
+    });
+    assert_eq!(reply.unwrap(), json!({"connected":true}));
+}
+
+#[test]
+fn a_saved_connection_keeps_its_mode_and_revision_across_a_restart_and_a_rename() {
+    for tls in ["verify-full", "require", "disable"] {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let installation = Uuid::new_v4();
+        let mut store = Profiles::open(&dir, installation).unwrap();
+        let mut save = draft();
+        save["fields"]["tls"] = json!(tls);
+        let first = store.handle(&save, no_test).unwrap()["profiles"][0].clone();
+        assert_eq!(first["tls"], tls);
+        let stored = store.vault.read().unwrap();
+        let mut reopened = Profiles::open(&dir, installation).unwrap();
+        assert!(reopened.vault.read().unwrap() == stored);
+        assert_eq!(reopened.directory.summaries().unwrap()[0], first);
+        save["editId"] = first["editId"].clone();
+        save["password"] = Value::Null;
+        save["fields"]["name"] = json!("Orders");
+        let renamed = reopened.handle(&save, no_test).unwrap()["profiles"][0].clone();
+        assert_eq!(renamed["tls"], tls);
+        assert_eq!(renamed["destinationRevision"], first["destinationRevision"]);
+    }
 }
 
 #[test]

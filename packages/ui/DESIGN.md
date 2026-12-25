@@ -201,7 +201,7 @@ pending. Only then show the green arrow, which opens General.
   color and read-only protection. Focus the first detail to fix, otherwise the
   password. After Save, mark the row Added and focus the next one.
 - New manual connections start with Read-only connection off. Protect older
-  profiles with a missing setting. Default TLS to verify-full. Place a failed
+  profiles with a missing setting. Default TLS to require. Place a failed
   test by the fields that can fix it. Only a refused login replaces Password
   with the alert. Keep User editable. Offer an explicit retry without TLS only
   for a local host with no TLS support. Never downgrade automatically.
@@ -211,8 +211,11 @@ pending. Only then show the green arrow, which opens General.
   Save is the only confirmation. When the names match, add nothing.
   On a refused change, compare the two names only in the private Message
   when both can be shown in full.
-- List TLS modes in order, verify-full, require, disable. Only a person can
-  select require. Keep the lock and use a set-note for the missing identity
+- List TLS modes in order, require, verify-full, disable. A pasted URL sets the
+  mode it asks for, or the closest one that is never weaker. The note of left
+  out options then names the option, never its value. An import with TLS takes
+  require, or verify-full when it had a CA file. Add no warning, step or question
+  because of the default. Keep the lock and use a set-note for the missing identity
   check. Show CA certificate, Server name and Check and trust only in verify-full.
   Mention require in a missing CA message only with Default roots and a matching
   name. Leave the choice in TLS mode.

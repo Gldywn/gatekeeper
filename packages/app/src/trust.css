@@ -211,6 +211,6 @@
     margin-left: auto;
   }
 }
-.profile:has(.transport option:not(:first-child):checked) :is(.trust, .issue) {
+.profile:has(.transport option:not([value="verify-full"]):checked) :is(.trust, .issue) {
   display: none;
 }

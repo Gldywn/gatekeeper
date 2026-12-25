@@ -2,6 +2,8 @@
 import { desktop, invalidCommandReply } from "./host";
 import "../src/main";
 import clouds from "../../service/src/cloud-models.json";
+import type { ConnectionFailure } from "../src/controls";
+import { concernsCertificate } from "../src/trust";
 import { scenario } from "./fixtures";
 
 const { view } = scenario;
@@ -23,7 +25,19 @@ if (view) {
       button.click();
       if (embedded) document.body.inert = false;
     }
-    if (view === "add" || view === "import") {
+    async function choose(tls: string) {
+      const mode = await find<HTMLSelectElement>(".profile select");
+      if (mode.value === tls) return;
+      mode.value = tls;
+      mode.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    if (view === "url") {
+      await click("main .btn");
+      if (scenario.kept) await choose("verify-full");
+      (await find<HTMLInputElement>(".profile [name=url]")).value =
+        "postgres://analyst@db.example.com/books";
+      await click(".profile .import");
+    } else if (view === "add" || view === "import") {
       if (scenario.profiles) await click(".add button");
       if (view === "import") await click(".import-offers button");
     } else if (view === "model") {
@@ -63,6 +77,16 @@ if (view) {
       const { invalid, trust } = scenario;
       const editing = (invalid || trust) && scenario.profiles;
       await click(editing ? ".cell .plain" : "main .btn");
+      const cause = (scenario.cause ?? undefined) as ConnectionFailure["cause"];
+      // Only verify-full looks at a certificate, and a person has to choose it.
+      if (
+        trust ||
+        invalid === "ca" ||
+        invalid === "serverName" ||
+        cause === "verification" ||
+        concernsCertificate(cause)
+      )
+        await choose("verify-full");
       const fields: Record<string, string> = editing
         ? {}
         : {
@@ -105,11 +129,7 @@ if (view) {
         files.items.add(new File([], "example.pem"));
         input.files = files.files;
         input.dispatchEvent(new Event("change"));
-        if (scenario.tlsOff) {
-          const mode = document.querySelector<HTMLSelectElement>(".profile select")!;
-          mode.value = "disable";
-          mode.dispatchEvent(new Event("input", { bubbles: true }));
-        }
+        if (scenario.tlsOff) await choose("disable");
       }
       for (const [name, value] of Object.entries(fields)) {
         const input = document.querySelector<HTMLInputElement>(`.profile [name="${name}"]`)!;

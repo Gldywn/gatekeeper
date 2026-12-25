@@ -318,6 +318,19 @@ fn decode(value: &str) -> Result<String, ()> {
         .map_err(|_| ())
 }
 
+/// The closest mode that is never weaker than what the URL asks, and whether it is the same one.
+fn url_tls(key: &str, value: &str) -> (Tls, bool) {
+    match (key, value) {
+        ("sslmode", "disable") | ("ssl", "false" | "0") => (Tls::Disable, true),
+        // libpq reads ssl=true as sslmode=require.
+        ("sslmode", "require") | ("ssl", "true" | "1") => (Tls::Require, true),
+        ("sslmode", "allow" | "prefer") => (Tls::Require, false),
+        ("sslmode", "verify-full") => (Tls::VerifyFull, true),
+        // verify-ca, and any value nobody can judge.
+        _ => (Tls::VerifyFull, false),
+    }
+}
+
 impl Connection {
     fn same_login(&self, other: &Self) -> bool {
         let a = &self.fields;
@@ -440,29 +453,40 @@ impl Profiles {
             server_name: String::new(),
             port: url.port().unwrap_or(5432),
             user: decode(url.username())?.trim_matches([' ', '\t']).to_owned(),
-            tls: Tls::VerifyFull,
+            tls: Tls::Require,
         };
         let mut ignored = Vec::new();
-        let mut tls_seen = false;
+        let mut asked = None;
+        let mut names_ca = false;
         for (key, value) in url.query_pairs() {
-            if key == "sslmode" && matches!(value.as_ref(), "disable" | "verify-full") {
-                if tls_seen {
-                    return Err(());
+            if matches!(key.as_ref(), "ssl" | "sslmode") {
+                let (tls, exact) = url_tls(&key, &value);
+                asked = Some(match asked {
+                    // One option turns TLS on and another turns it off.
+                    Some(seen) if (seen == Tls::Disable) != (tls == Tls::Disable) => {
+                        return Err(());
+                    }
+                    Some(Tls::VerifyFull) => Tls::VerifyFull,
+                    _ => tls,
+                });
+                if exact {
+                    continue;
                 }
-                tls_seen = true;
-                if value == "disable" {
-                    fields.tls = Tls::Disable;
-                }
-            } else {
-                if key.is_empty()
-                    || key.len() > 64
-                    || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                {
-                    return Err(());
-                }
-                ignored.push(key.into_owned());
             }
+            names_ca |= key == "sslrootcert";
+            if key.is_empty()
+                || key.len() > 64
+                || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            {
+                return Err(());
+            }
+            ignored.push(key.into_owned());
         }
+        // With a CA file, libpq checks the server even in require.
+        if names_ca && asked != Some(Tls::Disable) {
+            asked = Some(Tls::VerifyFull);
+        }
+        fields.tls = asked.unwrap_or(fields.tls);
         let password = url.password().map(decode).transpose()?.unwrap_or_default();
         if !fields.valid() || password.contains('\0') {
             return Err(());
@@ -480,6 +504,8 @@ impl Profiles {
             )
         });
         let mut view = json!(fields);
+        // Null when the URL says nothing, so the form can keep a check the person chose.
+        view["tls"] = json!(asked);
         view["token"] = json!(self.imported.as_ref().map(|(id, _)| id));
         view["ignored"] = json!(ignored);
         Ok(view)

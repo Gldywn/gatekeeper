@@ -84,6 +84,11 @@ export const scenario = {
   invalid: params.get("invalid"),
   tlsOff: params.has("tlsOff"),
   requireTls: params.has("requireTls"),
+  // With view=url, the mode the pasted URL asks for, if any, and the options the host leaves out.
+  // kept starts from verify-full.
+  url: params.get("url"),
+  kept: params.has("kept"),
+  ignored: params.get("ignored")?.split(",") ?? [],
   // What a refused server shows to a test in the form: offer, blank (no password typed), long, self, missing, unproven or
   // change. With profiles, the test runs on the first saved connection.
   trust: params.get("trust"),
@@ -137,7 +142,7 @@ function candidates(view: string): Candidate[] {
       port: 5432,
       database,
       user: "analyst",
-      tls: "verify-full",
+      tls: "require",
       readOnly: true,
       caCertificate: false,
       clientCertificate: false,
@@ -164,7 +169,11 @@ function candidates(view: string): Candidate[] {
       first,
       row("Orders", "Mint", { database: "", readOnly: false }),
       row("Billing", "Honey", { host: "billing.db.example.com", user: "gatekeeper_test" }),
-      row("Archive", "Iris", { caCertificate: true, clientCertificate: true }),
+      row("Archive", "Iris", {
+        tls: "verify-full",
+        caCertificate: true,
+        clientCertificate: true,
+      }),
       row("Local", "Graphite", { host: "localhost", tls: "disable" }),
     ];
   if (view === "empty" || view === "blank") return [];

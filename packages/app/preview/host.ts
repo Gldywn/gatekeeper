@@ -557,6 +557,19 @@ function shell(body: Body): unknown {
         for (const handler of listeners.get("controls") ?? []) handler({ payload });
       }
       return true;
+    case "useUrl":
+      return {
+        name: "books",
+        host: "db.example.com",
+        port: 5432,
+        database: "books",
+        user: "analyst",
+        tls: scenario.url,
+        token: crypto.randomUUID(),
+        ignored: scenario.ignored,
+      };
+    case "discard":
+      return true;
     case "test": {
       const { host, tls } = body.fields as Profile;
       const { cause } = scenario;

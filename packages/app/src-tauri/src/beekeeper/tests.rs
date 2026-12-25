@@ -130,7 +130,7 @@ fn a_normal_list_keeps_what_the_form_needs_and_no_secret() {
         "user":"analyst","tls":"disable","color":"Graphite","readOnly":false,
         "caCertificate":false,"clientCertificate":false});
     let mut key = row.clone();
-    key["tls"] = json!("verify-full");
+    key["tls"] = json!("require");
     key["clientCertificate"] = json!(true);
     assert_eq!(
         reply,
@@ -322,7 +322,7 @@ fn an_absurd_value_empties_its_field_and_nothing_else() {
         ("port", "9223372036854775807", "port", Value::Null),
         ("port", "'5432abc'", "port", Value::Null),
         ("readOnlyMode", "'maybe'", "readOnly", json!(true)),
-        ("ssl", "'maybe'", "tls", json!("verify-full")),
+        ("ssl", "'maybe'", "tls", json!("require")),
         ("password", "zeroblob(5000000)", "name", json!("Billing")),
     ] {
         let path = database(&format!(
