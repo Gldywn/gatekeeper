@@ -23,7 +23,7 @@ These are cases few people meet, and Gatekeeper does not handle them yet. If you
 | An extension keeps the rows of an ordinary table on another server | Auto mode can run the read as if the rows were local. |
 | A row security policy, an operator class, or the expression of an index, a constraint, extended statistics or a partition key calls a function you added | Auto mode does not check that function or the marks on the data it reads. |
 | A read gives the name of a type you added as text | Auto mode does not check the code of that type. |
-| A read asks for a server setting or details of a file, for example with `current_setting` | Only the decision model checks that part. |
+| A read asks about the server through `current_setting` or `pg_tablespace_location` | Only the decision model checks that part. |
 | Your login can read PostgreSQL's own table of column statistics, as a superuser can | A mark on a column does not cover the values copied there. The decision model still checks the read. |
 
 ## Reads Auto mode always leaves to you
@@ -41,8 +41,8 @@ These are cases few people meet, and Gatekeeper does not handle them yet. If you
 
 | Case | What happens today |
 | --- | --- |
-| The database has more than 64,000 tables and views | **Permissions** shows Unavailable instead of the list. |
-| The database has more than 5,000 tables and views, with **Schema access** on | The agent gets an incomplete list and is told so. |
+| Your login can read more than 64,000 tables and views | **Permissions** shows Unavailable instead of the list. |
+| Your login can read more than 5,000 tables and views, with **Schema access** on | The agent gets an incomplete list and is told so. |
 | You rename a marked table or column in the database | The mark [stays on the old name](APP-READS.md#permissions). Set it again in **Permissions**. |
 
 ## Approving and running

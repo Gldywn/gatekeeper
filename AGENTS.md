@@ -171,12 +171,13 @@ every new query shape. Do not build one, and do not extend one to answer a findi
   never from a name.
 - Where that rule cannot decide, frame the limit instead of enumerating: fall back to the safe
   default (manual review in Auto mode, the untraced line on the reviewer's flags), document the
-  limit where it lives, and pin it with a test.
+  limit where it lives, and pin it with a test. A rare case, as defined above, only gets its
+  line in `docs/LIMITS.md`.
 - Answer a review finding of the form "case X is not handled" with the estimate above first. A
-  rare X becomes a line in `docs/LIMITS.md`, even where Auto mode runs the read, unless it
-  breaks the exception above. For any other X, check that it lands on the safe default. If it
-  does, X is the documented limit, not a bug. If it does not (a silent all-clear, an automatic
-  run), fix the default path, never X alone.
+  rare X gets that line, even where Auto mode runs the read, unless it breaks the exception
+  above. For any other X, check that it lands on the safe default. If it does, X is the
+  documented limit, not a bug. If it does not (a silent all-clear, an automatic run), fix the
+  default path, never X alone.
 - Not exception lists: the grammar's own finite facts (operators, statement kinds), decoding
   the AST a parser actually produces, and a short fail-closed allow-list at a security gate
   (`classify.ts`). That allow-list grows only by an operator decision, never as a review fix.
