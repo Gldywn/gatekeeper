@@ -311,8 +311,8 @@ The request keeps its verdict, bound access and armed mode for history, and the
 approval of an unknown statement records its confirmation. A withdrawal clears
 the confirmation, bound access and armed mode. Keep the returned binding intact through
 dispatch and resolution. A withdrawal is possible only before dispatch.
-The optional approval flags record the sensitivity and load indicators shown
-at the time of approval. They do not determine the verdict or authorize SQL.
+On approval or rejection, the optional `marks`, `check` and `heavy` fields
+record the findings. They do not determine the verdict or authorize SQL.
 During setup the host renews the lease to settle a known refusal even if the
 proposal expires. The original expiry still prevents dispatch.
 An interrupted dispatched attempt expires as `execution_unknown`. Never replay it.

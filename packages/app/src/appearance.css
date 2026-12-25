@@ -833,6 +833,18 @@ dialog.confirm-change form[method] button.danger {
   grid-template-columns: minmax(0, 1fr);
   gap: 5px;
 }
+.m0 {
+  color: #bfc0cb;
+}
+.m1 {
+  color: var(--honey);
+}
+.m2 {
+  color: #ff998e;
+}
+.m3 {
+  color: #c9afff;
+}
 .review-icons,
 .review-icon {
   display: inline-flex;
@@ -871,7 +883,12 @@ dialog.confirm-change form[method] button.danger {
   pointer-events: none;
   text-align: left;
 }
+.review-icon.below:hover::after {
+  bottom: auto;
+  top: calc(100% + 6px);
+}
 .concerns > span:not(:first-child) .review-icon:hover::after {
+  top: auto;
   left: auto;
   right: calc(100% + 6px);
   bottom: 50%;

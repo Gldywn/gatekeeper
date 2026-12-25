@@ -311,6 +311,17 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
   const queueTab = find<HTMLButtonElement>('[aria-controls="listQueue"]');
   const auditTab = find<HTMLButtonElement>('[aria-controls="listAudit"]');
   const frame = find("#inbox");
+  frame.onpointerover = (event) => {
+    if (!(event.target instanceof Element)) return;
+    const icon = event.target.closest(".review-icon");
+    const body = icon?.closest(".pane-body");
+    // The two-line source label must fit inside the scrolling pane.
+    if (icon && body)
+      icon.classList.toggle(
+        "below",
+        icon.getBoundingClientRect().top - body.getBoundingClientRect().top < 55,
+      );
+  };
   const pane = find("#detailBody");
   const queue = find("#queue");
   let modelHtml = "";

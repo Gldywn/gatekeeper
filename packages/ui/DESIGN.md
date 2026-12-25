@@ -143,7 +143,7 @@ gray, a hue in `oklch` can turn an accent blue in WebKit.
   SQL keywords, Write and attention. Keep a reason supplied by the person distinct
   from an automatic explanation.
 - Use `--ok` for Read and success, `--danger` for Destructive, failure and
-  possible PII, `--client` for client data, `--exec` for execution and `--auto`
+  possible personal data, `--client` for company data, `--exec` for execution and `--auto`
   only for Auto mode. A state always has a word or mark as well as color.
 - Geist (`--font-ui`) carries headings, labels, intent and prose. Geist Mono
   (`--font-mono`) carries SQL, identifiers, times and counts. Keep headings upright.

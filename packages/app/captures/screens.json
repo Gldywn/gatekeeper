@@ -266,6 +266,12 @@
     "see .receipt"
   ],
   "resolved-icons": ["story=flags&queue=0", "hover .done .act-flags .m3"],
+  "resolved-scrolled": [
+    "story=flags&history=20",
+    "scroll #listQueue .ix-group:not(:first-child)",
+    "hover #listQueue .done .act-flags .m3",
+    "see #listQueue .done .act-flags .m3.below"
+  ],
   "audit-icons": ["story=flags&view=audit", "hover .done .act-flags .m3"],
   "audit-five": ["story=flags&view=audit&all", "see .done .act-flags :nth-child(5)"],
   "audit-decision": ["story=flags&view=audit", "click .done", "see #detail .review-lines"],

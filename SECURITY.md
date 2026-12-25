@@ -318,7 +318,8 @@ archive. Copy and export send plaintext to the clipboard or the file chosen
 in the system save panel.
 
 The decision records data mark categories and the model's name, ID, policy
-and alert IDs, or the reason a check was unavailable. Audit Trail exports
+and alert IDs. An unavailable check records a reason only if the statement
+was too long. Audit Trail exports
 label each recorded mark and alert with its source when known. They include
 statements, intent, session information, outcomes and counts from the selected
 days, including earlier destinations of the same saved connection. They
