@@ -201,8 +201,8 @@ pending. Only then show the green arrow, which opens General.
   color and read-only protection. Focus the first detail to fix, otherwise the
   password. After Save, mark the row Added and focus the next one.
 - New manual connections start with Read-only connection off. Protect older
-  profiles with a missing setting. Default TLS to require. Place a failed
-  test by the fields that can fix it. Only a refused login replaces Password
+  profiles with a missing setting. Place a failed test by the fields that
+  can fix it. Only a refused login replaces Password
   with the alert. Keep User editable. Offer an explicit retry without TLS only
   for a local host with no TLS support. Never downgrade automatically.
 - When a test finds a different user for changes, show “Changes will run as
