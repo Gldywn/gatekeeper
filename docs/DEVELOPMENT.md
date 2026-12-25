@@ -126,6 +126,11 @@ Add a rule there and every screen is checked against it. `known.json` lists the 
 fix, each with its reason and the size it may have, in pixels. A full run also fails when an
 entry matches nothing any more. Look at the images too: the rules do not judge the design.
 
+Run `pnpm --filter @gatekeeper/app measure start queue trail` on a quiet Mac before and after
+changing launch or list rendering. WebKit times the first frame and navigation. The list
+checks fail if selecting a row replaces any row in either tab, even with 1,000 entries.
+The measurements are in `.scratch/measure/timings.json`.
+
 ### Native read proof
 
 Run `pnpm run native-pass` without arguments from the workspace root on macOS.
