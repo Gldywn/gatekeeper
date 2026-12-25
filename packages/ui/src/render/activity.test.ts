@@ -10,7 +10,7 @@ import { activityFile, activityFlagLabels } from "./activity-export";
 function render(
   format: "md" | "csv" | "json",
   entries: ActivityEntry[],
-  connection: string,
+  connection: Parameters<typeof activityFile>[2],
   flags?: Map<string, string[]>,
 ) {
   const byId = new Map(entries.map((e) => [e.id, e]));
@@ -521,4 +521,13 @@ describe("audit flags without the database", () => {
     expect(html).not.toContain('data-row="q_old"');
     expect(html).toContain('<div class="act-day-body"></div>');
   });
+});
+
+it("keeps the name, tag and protection separate in the Markdown header", () => {
+  const profile = { name: "Billing", tag: "Prod", readOnly: 1 };
+  expect(render("md", [approved], profile)).toContain(
+    "- Connection: Billing\n- Tag: Prod\n- Read-only connection: Yes",
+  );
+  for (const format of ["json", "csv"] as const)
+    expect(render(format, [approved], profile)).toBe(render(format, [approved], ""));
 });

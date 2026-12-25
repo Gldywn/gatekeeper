@@ -86,12 +86,33 @@ impl Serialize for Profile {
 #[derive(Clone, Deserialize, Serialize)]
 struct Preference {
     id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tag_id: Option<Uuid>,
     #[serde(default = "protected")]
     read_only: bool,
     #[serde(default)]
     settings: Settings,
     #[serde(flatten)]
     extra: BTreeMap<String, Value>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub(crate) struct Tag {
+    id: Uuid,
+    pub(crate) name: String,
+    pub(crate) color: Color,
+}
+
+fn capitalized(text: &str) -> Result<String, ()> {
+    let mut chars = text.trim().chars();
+    let first = chars.next().ok_or(())?;
+    Ok(format!("{}{}", first.to_uppercase(), chars.as_str()))
+}
+
+fn valid_tag(name: &str) -> bool {
+    !name.is_empty() && name.trim() == name && name.chars().count() <= 16
+        && !name.contains(['(', ')', ','])
+        && !name.contains(|c: char| c.is_control() || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
 }
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
@@ -121,8 +142,6 @@ impl Color {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Settings {
-    #[serde(default)]
-    color: Color,
     schema_access: bool,
     // Older builds still require these fields when opening a saved directory.
     pii_flagging: bool,
@@ -139,7 +158,6 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            color: Color::default(),
             schema_access: false,
             pii_flagging: true,
             client_flagging: true,
@@ -154,6 +172,8 @@ impl Default for Settings {
 // Keep the ordered preferences out of the destination. One Keychain update commits both.
 #[derive(Clone, Default, Deserialize, Serialize)]
 struct Directory {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<Tag>,
     #[serde(default)]
     archive_created: bool,
     profiles: BTreeMap<Uuid, Profile>,
@@ -253,8 +273,7 @@ impl Vault {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Draft {
     fields: Fields,
-    #[serde(default)]
-    color: Color,
+    tag_id: Option<Uuid>,
     edit_id: Option<Uuid>,
     token: Option<Uuid>,
     password: Option<String>,
@@ -279,14 +298,34 @@ struct Draft {
 )]
 enum Command {
     Profiles {},
-    Settings { edit_id: Uuid, settings: Settings },
-    UseUrl { url: String },
-    Discard { token: Uuid },
+    Tags {},
+    SaveTag {
+        id: Option<Uuid>,
+        name: String,
+        color: Color,
+    },
+    DeleteTag {
+        id: Uuid,
+    },
+    Settings {
+        edit_id: Uuid,
+        settings: Settings,
+    },
+    UseUrl {
+        url: String,
+    },
+    Discard {
+        token: Uuid,
+    },
     Test(Draft),
     Trust(Draft),
     Save(Draft),
-    Remove { edit_id: Uuid },
-    Forget { edit_id: Uuid },
+    Remove {
+        edit_id: Uuid,
+    },
+    Forget {
+        edit_id: Uuid,
+    },
 }
 
 impl Command {
@@ -356,8 +395,58 @@ fn protected() -> bool {
 }
 
 impl Directory {
+    fn tag(&self, pref: &Preference) -> Option<&Tag> {
+        let id = pref.tag_id?;
+        self.tags.iter().find(|t| t.id == id)
+    }
+
+    fn label(&self, pref: &Preference) -> String {
+        let name = &self.profiles[&pref.id].connection.fields.name;
+        match (self.tag(pref), pref.read_only) {
+            (None, false) => name.clone(),
+            (None, true) => format!("{name} (read-only)"),
+            (Some(tag), false) => format!("{name} ({})", tag.name),
+            (Some(tag), true) => format!("{name} ({}, read-only)", tag.name),
+        }
+    }
+
+    // A literal name in an existing directory can already look like a protected label.
+    // Let the person fix one collision at a time without blocking unrelated edits.
+    fn conflict(&self, before: &Directory) -> Option<String> {
+        self.preferences.iter().find_map(|p| {
+            let label = self.label(p);
+            let name = &self.profiles[&p.id].connection.fields.name;
+            if before
+                .preferences
+                .iter()
+                .any(|old| old.id == p.id && before.label(old) == label)
+            {
+                return None;
+            }
+            self.preferences
+                .iter()
+                .any(|other| {
+                    let literal = &self.profiles[&other.id].connection.fields.name;
+                    let target = self.label(other);
+                    other.id != p.id
+                        && (target == label
+                            || (literal != name && (*literal == label || *name == target)))
+                })
+                .then_some(label)
+        })
+    }
+
     fn summaries(&self) -> Result<Vec<Value>, ()> {
         if self.profiles.len() != self.preferences.len() {
+            return Err(());
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        let mut names = std::collections::BTreeSet::new();
+        if self
+            .tags
+            .iter()
+            .any(|t| !ids.insert(t.id) || !names.insert(&t.name) || !valid_tag(&t.name))
+        {
             return Err(());
         }
         let mut seen = std::collections::BTreeSet::new();
@@ -367,6 +456,7 @@ impl Directory {
                 let item = self.profiles.get(&pref.id).ok_or(())?;
                 let c = &item.connection;
                 if !seen.insert(pref.id)
+                    || pref.tag_id.is_some_and(|id| !ids.contains(&id))
                     || !c.fields.valid()
                     || item.setup.as_ref().is_some_and(|setup| !setup.valid())
                 {
@@ -377,6 +467,7 @@ impl Directory {
                 view["destinationRevision"] = json!(item.destination_revision);
                 view["editId"] = json!(item.edit_id);
                 view["readOnly"] = json!(pref.read_only);
+                view["tag"] = json!(self.tag(pref));
                 view["settings"] = json!(Settings {
                     extra: BTreeMap::new(),
                     ..pref.settings.clone()
@@ -413,12 +504,16 @@ impl Profiles {
             Vault(root.join(format!("synthetic-{installation}"))),
             Vault(root.join(format!("synthetic-{installation}-archive"))),
         );
-        let directory = match vault.read()? {
+        let mut directory = match vault.read()? {
             Some(data) => {
                 serde_json::from_slice::<Directory>(&data).map_err(|_| OpenError::Other)?
             }
             None => Directory::default(),
         };
+        // Flatten preserves unknown settings. A former connection color must not survive as one.
+        for pref in &mut directory.preferences {
+            pref.settings.extra.remove("color");
+        }
         directory.summaries().map_err(|()| OpenError::Other)?;
         Ok(Self {
             vault,
@@ -547,12 +642,21 @@ impl Profiles {
             .map(|p| p.destination_revision)
     }
 
-    pub(crate) fn color(&self, id: Uuid) -> Option<Color> {
+    pub(crate) fn color(&self, id: Uuid) -> Color {
+        self.tag(id).map(|t| t.color).unwrap_or_default()
+    }
+
+    pub(crate) fn tag(&self, id: Uuid) -> Option<&Tag> {
+        self.directory
+            .tag(self.directory.preferences.iter().find(|p| p.id == id)?)
+    }
+
+    pub(crate) fn label(&self, id: Uuid) -> Option<String> {
         self.directory
             .preferences
             .iter()
             .find(|p| p.id == id)
-            .map(|p| p.settings.color)
+            .map(|p| self.directory.label(p))
     }
 
     pub(crate) fn read_only(&self, id: Uuid) -> bool {
@@ -579,9 +683,19 @@ impl Profiles {
     }
 
     pub(crate) fn targets(&self) -> Value {
-        Value::Array(self.directory.profiles.iter().map(|(id,p)| json!({
-            "profileId":id, "destinationRevision":p.destination_revision, "name":p.connection.fields.name,"schemaAccess":self.shares_schema(*id),"readOnly":self.read_only(*id)
-        })).collect())
+        Value::Array(
+            self.directory
+                .preferences
+                .iter()
+                .map(|pref| {
+                    let p = &self.directory.profiles[&pref.id];
+                    json!({"profileId":pref.id, "destinationRevision":p.destination_revision,
+                "name":p.connection.fields.name,
+                "tag":self.directory.tag(pref).map(|t| &t.name),
+                "schemaAccess":pref.settings.schema_access,"readOnly":pref.read_only})
+                })
+                .collect(),
+        )
     }
 
     pub(crate) fn registry(&self) -> &crate::service::Registry {
@@ -625,13 +739,27 @@ impl Profiles {
     }
 
     fn commit(&mut self, next: Directory, selected: Option<Uuid>) -> Result<Value, ()> {
+        let profiles = self.persist(next)?;
+        self.imported = None;
+        self.trust = Trust::default();
+        Ok(json!({"profiles":profiles,"profileId":selected}))
+    }
+
+    // A shared tag can change while the editor still owns a URL token or a successful test.
+    fn persist(&mut self, next: Directory) -> Result<Vec<Value>, ()> {
         let profiles = next.summaries()?;
         self.vault
             .write(&serde_json::to_vec(&next).map_err(|_| ())?)?;
         self.directory = next;
-        self.imported = None;
-        self.trust = Trust::default();
-        Ok(json!({"profiles":profiles,"profileId":selected}))
+        Ok(profiles)
+    }
+
+    fn save_tags(&mut self, next: Directory, id: Uuid) -> Result<Value, ()> {
+        if let Some(conflict) = next.conflict(&self.directory) {
+            return Ok(json!({"conflict":conflict}));
+        }
+        let profiles = self.persist(next)?;
+        Ok(json!({"profiles":profiles,"profileId":null,"tags":self.directory.tags,"id":id}))
     }
 
     pub(crate) fn prepare(
@@ -642,6 +770,32 @@ impl Profiles {
         let command = Command::parse(body)?;
         match command {
             Command::Profiles {} => Ok(json!(self.directory.summaries()?)),
+            Command::Tags {} => Ok(json!(self.directory.tags)),
+            Command::SaveTag { id, name, color } => {
+                let mut next = self.directory.clone();
+                let name = capitalized(&name)?;
+                let id = if let Some(id) = id {
+                    let tag = next.tags.iter_mut().find(|t| t.id == id).ok_or(())?;
+                    *tag = Tag { id, name, color };
+                    id
+                } else {
+                    let id = Uuid::new_v4();
+                    next.tags.push(Tag { id, name, color });
+                    id
+                };
+                self.save_tags(next, id)
+            }
+            Command::DeleteTag { id } => {
+                let mut next = self.directory.clone();
+                let index = next.tags.iter().position(|t| t.id == id).ok_or(())?;
+                next.tags.remove(index);
+                for pref in &mut next.preferences {
+                    if pref.tag_id == Some(id) {
+                        pref.tag_id = None;
+                    }
+                }
+                self.save_tags(next, id)
+            }
             Command::Settings {
                 edit_id,
                 mut settings,
@@ -739,7 +893,7 @@ impl Profiles {
     ) -> Result<Response, ()> {
         let Draft {
             mut fields,
-            color,
+            tag_id,
             edit_id,
             token,
             password,
@@ -753,9 +907,7 @@ impl Profiles {
             confirmed,
         } = draft;
         if !test {
-            let mut chars = fields.name.trim().chars();
-            let first = chars.next().ok_or(())?;
-            fields.name = format!("{}{}", first.to_uppercase(), chars.as_str());
+            fields.name = capitalized(&fields.name)?;
         }
         if let Some(field) = fields.invalid_field() {
             return Ok(Response::Done(json!({"invalid":field})));
@@ -854,14 +1006,6 @@ impl Profiles {
             };
             return Ok(Response::Probe(Box::new(trial)));
         }
-        if self
-            .directory
-            .profiles
-            .iter()
-            .any(|(key, p)| *key != id && p.connection.fields.name == conn.fields.name)
-        {
-            return Err(());
-        }
         let unchanged =
             previous.filter(|p| p.connection.same_destination(&conn) && p.setup == setup);
         conn.change_user = match test_id {
@@ -891,25 +1035,28 @@ impl Profiles {
         );
         // Settings::default also decodes old connections, which keep Never.
         let fresh = Settings {
-            color,
             auto_stop_minutes: 5,
             // Closing the permissions screen counts as completing it.
             setup_step: self.directory.profiles.is_empty().then_some(2),
             ..Settings::default()
         };
         if let Some(pref) = next.preferences.iter_mut().find(|p| p.id == id) {
+            pref.tag_id = tag_id;
             pref.read_only = read_only;
             if previous.is_none_or(|p| p.destination_revision != revision) {
                 pref.settings = fresh;
             }
-            pref.settings.color = color;
         } else {
             next.preferences.push(Preference {
                 id,
+                tag_id,
                 read_only,
                 settings: fresh,
                 extra: BTreeMap::new(),
             });
+        }
+        if next.conflict(&self.directory).is_some() {
+            return Err(());
         }
         self.commit(next, Some(id)).map(Response::Done)
     }

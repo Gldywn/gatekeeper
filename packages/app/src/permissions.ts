@@ -11,6 +11,7 @@ import {
 } from "../../service/src/marks";
 import { escapeName } from "../../ui/src/html";
 import { agentBadge, chevronDown, chevronRight, historyIcon, keyIcon } from "../../ui/src/icons";
+import { description } from "../../ui/src/render/connection";
 import { dataMarks, reviewIcon } from "../../ui/src/render/findings";
 import { reviewName } from "../../ui/src/render/queue";
 import {
@@ -494,7 +495,7 @@ export function permissionSettings(
         sheet(
           "memories",
           heading("Remember mode", {
-            back: escapeName(profile.name),
+            back: escapeName(description(profile)),
             mark: mark(historyIcon),
             context: connectionContext(profile),
           }),
@@ -667,7 +668,7 @@ export function permissionSettings(
           sheet(
             "columns",
             heading(qualified(table), {
-              back: escapeName(profile.name),
+              back: escapeName(description(profile)),
               mark: mark(tableGrid),
               context: connectionContext(profile),
             }),

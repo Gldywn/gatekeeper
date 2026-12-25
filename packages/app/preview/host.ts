@@ -1,6 +1,7 @@
 import { version } from "../../../package.json";
 import { type Change, key } from "../../service/src/marks";
 import { dayKey } from "../../ui/src/html";
+import type { Color } from "../src/appearance";
 import type { ConnectionFailure } from "../src/controls";
 import type { Entry } from "../src/history";
 import { type Profile, savedName } from "../src/profile";
@@ -22,6 +23,7 @@ import {
   signers,
   TABLES,
   tableMarks,
+  tagBank,
   voidDuplicates,
 } from "./fixtures";
 
@@ -40,6 +42,7 @@ let offered: { id: string; signer: Signer } | undefined;
 const names = new Map<string, string>();
 let proven: { id: string; signer: Signer } | undefined;
 let directory: Profile[] = profiles();
+let tags = tagBank();
 const roster = agents(directory);
 let pending = reviews(directory);
 if (scenario.arrive) {
@@ -288,6 +291,24 @@ function shell(body: Body): unknown {
       }
       drafts = drafts.filter((d) => d.id !== body.id);
       return true;
+    case "tags":
+      return tags;
+    case "saveTag":
+    case "deleteTag": {
+      const id = (body.id as string | undefined) ?? crypto.randomUUID();
+      const tag =
+        body.action === "saveTag"
+          ? {
+              id,
+              name: savedName(String(body.name)),
+              color: body.color as Color,
+            }
+          : null;
+      tags = tags.filter((t) => t.id !== id);
+      if (tag) tags.push(tag);
+      directory = directory.map((p) => (p.tag?.id === id ? { ...p, tag } : p));
+      return { id, tags, profiles: directory, profileId: null };
+    }
     case "profiles":
       return directory;
     case "importOffer":
@@ -363,7 +384,7 @@ function shell(body: Body): unknown {
     case "serviceAction": {
       const row = pending.find((r) => r.startedAt);
       const profile = directory.find((p) => p.profileId === row?.profileId);
-      if (profile) return { running: profile.name, color: profile.settings.color };
+      if (profile) return { running: profile.name, tag: profile.tag, readOnly: profile.readOnly };
       if (body.operation !== "permission")
         scenario.service = body.operation === "disable" ? "stopped" : "running";
       return { state: scenario.service };
@@ -677,6 +698,7 @@ function shell(body: Body): unknown {
       const profile: Profile = {
         ...fields,
         name: savedName(fields.name),
+        tag: tags.find((t) => t.id === body.tagId),
         profileId,
         editId: profileId,
         destinationRevision: same ? current.destinationRevision : crypto.randomUUID(),
@@ -686,7 +708,6 @@ function shell(body: Body): unknown {
           autoStopMinutes: 5,
           ...(!directory.length && { setupStep: 2 as const }),
           ...(same && current.settings),
-          color: body.color as Profile["settings"]["color"],
         },
         hasPassword: !!body.password || !!current?.hasPassword,
         ...authority(body, current),

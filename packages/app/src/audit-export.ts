@@ -42,16 +42,28 @@ export function rangesFor(days: Day[]) {
   return ranges;
 }
 
-export function exportStem(connection: string, days: Day[]) {
+export function exportStem(
+  connection: string,
+  days: Day[],
+  profile?: Pick<Profile, "tag" | "readOnly">,
+) {
   const slug =
     connection
       .toLowerCase()
       .replace(/[^a-z0-9_]+/g, "-")
       .replace(/^-+|-+$/g, "")
       .slice(0, 60) || "connection";
+  const tag = profile?.tag?.name
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  const suffix = (tag ? `-${tag}` : "") + (profile?.readOnly ? "-read-only" : "");
   const first = dayKey(days.at(-1)!.ts),
     last = dayKey(days[0].ts);
-  return `gatekeeper-audit-trail-${slug}-${first === last ? first : `${first}_${last}`}`;
+  const prefix = "gatekeeper-audit-trail-";
+  const end = `${suffix}-${first === last ? first : `${first}_${last}`}`;
+  // The host accepts a stem of at most 120 ASCII bytes.
+  return prefix + slug.slice(0, 120 - prefix.length - end.length) + end;
 }
 
 const shortDate = (ts: number) =>
@@ -279,7 +291,7 @@ export function openExport(trigger: HTMLButtonElement, profile: Profile) {
               format,
               locale,
               timeZone,
-              stem: exportStem(name, selected),
+              stem: exportStem(name, selected, profile),
             })
           )
             dialog.close();

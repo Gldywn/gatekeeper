@@ -42,6 +42,12 @@ describe("Audit Trail export", () => {
     expect(exportStem("Billing Staging", [day(22), day(16)])).toBe(
       "gatekeeper-audit-trail-billing-staging-2026-10-16_2026-10-22",
     );
+    const stem = exportStem("a".repeat(200), [day(22), day(16)], {
+      tag: { id: "t", name: "ProductionEurope", color: "Rose" },
+      readOnly: true,
+    });
+    expect(stem.length).toBeLessThanOrEqual(120);
+    expect(stem).toMatch(/-productioneurope-read-only-2026-10-16_2026-10-22$/);
     expect(exportStem("../", [day(22)])).toBe("gatekeeper-audit-trail-connection-2026-10-22");
   });
 

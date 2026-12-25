@@ -41,7 +41,7 @@ import { type ConnectionMode, confirmRun, protection as connectionProtection } f
 import { canHighlight, signal, signalChoice, signalQueue, traceCheck } from "./motion";
 import { flyout, type PermissionFinding, permissionFinding } from "./permissions";
 import type { Profile } from "./profile";
-import { tray, vignette } from "./queue";
+import { reviewSteps, tray, vignette } from "./queue";
 import { delay } from "./readiness";
 import { positional, type Result } from "./result-row";
 import { invitation } from "./usage";
@@ -331,8 +331,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
   let updateApproval: ((current: Review) => void) | undefined;
   const detail = find("#detail");
   const empty = find(".pane-empty-host");
-  const initial = empty.innerHTML;
-  let placeholder = initial;
+  let placeholder = empty.innerHTML;
   const back = find("button.pane-back");
   const close = find("button.pane-close");
   let selected = "",
@@ -567,7 +566,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
             })
           : agents
             ? `<div class="waiting em-waiting">${vignette(terminalIcon)}<span>Waiting for a query proposal</span></div>`
-            : initial;
+            : reviewSteps(profile);
       if (placeholder !== waiting) {
         placeholder = waiting;
         empty.innerHTML = waiting;

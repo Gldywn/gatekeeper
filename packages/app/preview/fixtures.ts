@@ -9,6 +9,7 @@ import type { Candidate, Profile } from "../src/profile";
 import type { Result } from "../src/result-row";
 import type { Review } from "../src/review";
 import { clients } from "../src/setup";
+import type { Tag } from "../src/tags";
 import type { Signer } from "../src/trust";
 
 // The homepage runs story=invoices, so changes to its fixtures affect the public demo.
@@ -53,7 +54,8 @@ export const scenario = {
   imports: params.get("imports") ?? (params.get("view") === "import" ? "standard" : null),
   invoices,
   // 0 opens on the first connection screen.
-  profiles: Math.min(num("profiles", 2), 3),
+  bank: params.get("bank"),
+  profiles: params.has("bank") ? 4 : Math.min(num("profiles", 2), 3),
   agents: num("agents", 2),
   sessions: num("sessions", 1),
   tables: num("tables", 4),
@@ -129,15 +131,10 @@ export function importList(view: string): ImportList {
 }
 
 function candidates(view: string): Candidate[] {
-  const row = (
-    name: string,
-    color: Candidate["color"],
-    changes?: Partial<Candidate>,
-  ): Candidate => {
+  const row = (name: string, changes?: Partial<Candidate>): Candidate => {
     const database = name.toLowerCase().replaceAll(" ", "_");
     return {
       name,
-      color,
       host: `${database.replaceAll("_", "-")}.example.com`,
       port: 5432,
       database,
@@ -149,36 +146,32 @@ function candidates(view: string): Candidate[] {
       ...changes,
     };
   };
-  const first = row("Atlas", "Sky");
+  const first = row("Atlas");
   if (view === "one") return [first];
   if (view === "many" || view === "limited" || view === "partial") {
-    const colors = ["Sky", "Mint", "Honey", "Iris", "Rose", "Graphite"] as const;
     if (view !== "many")
       return Array.from({ length: view === "limited" ? 500 : 493 }, (_, i) =>
-        row(`Store ${i + 1}`, colors[i % colors.length]),
+        row(`Store ${i + 1}`),
       );
     return ["Atlas", "Books", "Catalog", "Events", "Ledger", "Orders", "Search", "Store"].flatMap(
-      (name, i) =>
-        ["", "Dev", "QA", "Stage", "Test"].map((env, j) =>
-          row(`${name} ${env}`.trim(), colors[(i + j) % colors.length]),
-        ),
+      (name) => ["", "Dev", "QA", "Stage", "Test"].map((env) => row(`${name} ${env}`.trim())),
     );
   }
   if (view === "mixed")
     return [
       first,
-      row("Orders", "Mint", { database: "", readOnly: false }),
-      row("Billing", "Honey", { host: "billing.db.example.com", user: "gatekeeper_test" }),
-      row("Archive", "Iris", {
+      row("Orders", { database: "", readOnly: false }),
+      row("Billing", { host: "billing.db.example.com", user: "gatekeeper_test" }),
+      row("Archive", {
         tls: "verify-full",
         caCertificate: true,
         clientCertificate: true,
       }),
-      row("Local", "Graphite", { host: "localhost", tls: "disable" }),
+      row("Local", { host: "localhost", tls: "disable" }),
     ];
   if (view === "empty" || view === "blank") return [];
-  if (view === "incomplete") return [row("Atlas", "Sky", { port: null }), row("Atlas", "Iris")];
-  return [first, row("Orders", "Mint", { readOnly: false }), row("Ledger", "Honey")];
+  if (view === "incomplete") return [row("Atlas", { port: null }), row("Atlas")];
+  return [first, row("Orders", { readOnly: false }), row("Ledger")];
 }
 
 export function feedbackDrafts(): FeedbackDraft[] {
@@ -228,9 +221,9 @@ export const MIN = 60_000;
 const DAY = 86_400_000;
 
 const CONNECTIONS = [
-  { name: "Billing", database: "billing", color: "Honey" },
-  { name: "Analytics", database: "analytics", color: "Sky" },
-  { name: "Warehouse", database: "warehouse", color: "Mint" },
+  { name: "Billing", database: "billing" },
+  { name: "Analytics", database: "analytics" },
+  { name: "Warehouse", database: "warehouse" },
 ] as const;
 
 const signer = (name: string, digest: string, selfSigned = false): Signer => ({
@@ -256,16 +249,72 @@ export const signers = {
   self: signer("", first, true),
 };
 
+export function tagBank(): Tag[] {
+  const names = [
+    "Prod",
+    "Dev",
+    "Recette",
+    "Archives",
+    "Formation",
+    "Interne",
+    "Europe",
+    "Tests",
+    "Aperçu",
+    "Nord",
+    "Sud",
+    "Ouest",
+    "Est",
+    "Factures",
+    "Rapports",
+    "Comptabilité",
+    "Migration",
+    "Support",
+    "Équipe A",
+    "Équipe B",
+  ];
+  const colors = ["Rose", "Mint", "Honey", "Iris", "Sky", "Graphite"] as const;
+  const count =
+    scenario.bank === "twenty"
+      ? 20
+      : scenario.bank === "one"
+        ? 1
+        : scenario.bank === "first" || !scenario.bank
+          ? 0
+          : 4;
+  return names.slice(0, count).map((name, i) => ({
+    name: scenario.longNames && i < 2 ? `Europe Ouest 00${i + 1}` : name,
+    color: colors[i % 6],
+    id: `tag-${i}`,
+  }));
+}
+
 export function profiles(): Profile[] {
-  return CONNECTIONS.slice(0, scenario.profiles).map((c, i) => ({
-    name: (scenario.longNames && !i) || (scenario.peers && i === 1) ? "Billing Operations" : c.name,
+  const tags = tagBank();
+  const connections = scenario.bank
+    ? [0, 1, 2, 3].map((i) => ({
+        name:
+          i >= 2
+            ? "Atlas"
+            : i === 1 && !tags.length
+              ? "Billing (Dev)"
+              : scenario.longNames
+                ? "Billing International Europe"
+                : "Billing",
+        database: i >= 2 ? "atlas" : "billing",
+      }))
+    : CONNECTIONS.slice(0, scenario.profiles);
+  return connections.map((c, i) => ({
+    tag: i < 2 ? tags[i] : i === 2 && scenario.bank === "shared" ? tags[0] : undefined,
+    name:
+      (!scenario.bank && scenario.longNames && !i) || (scenario.peers && i === 1)
+        ? "Billing Operations"
+        : c.name,
     host: `${c.database}.db.example.com`,
     port: 5432,
     database: c.database,
     user: "gatekeeper_test",
     tls: scenario.requireTls ? "require" : "verify-full",
     settings: {
-      color: scenario.peers ? "Honey" : c.color,
       schemaAccess: i === 0 && !!scenario.sharing,
       recentlyResolved: 20,
       autoStopMinutes: scenario.autoStopMinutes,
@@ -273,7 +322,7 @@ export function profiles(): Profile[] {
     profileId: `profile-${i + 1}`,
     destinationRevision: `rev-${i + 1}`,
     editId: `edit-${i + 1}-0`,
-    readOnly: scenario.lock === "profile",
+    readOnly: scenario.lock === "profile" || i === 3,
     hasPassword: !scenario.requireTls,
     ...(!i && scenario.trust === "name-default"
       ? { host: "localhost", serverName: "db.example.com" }

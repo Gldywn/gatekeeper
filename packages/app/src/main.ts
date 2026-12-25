@@ -16,6 +16,7 @@ import "./audit-export.css";
 import "./imports.css";
 import "./trust.css";
 import "./sheet.css";
+import "./tags.css";
 import "./motion.css";
 import { registerEngines } from "../../sql/src/engine";
 import { pgEngine } from "../../sql/src/pg/engine";
@@ -35,7 +36,7 @@ import { observePages, signal, trackVisibility } from "./motion";
 import { permissionSettings } from "./permissions";
 import { confirmChange, type Directory, editProfile, type Profile } from "./profile";
 import { queue, sidebar } from "./queue";
-import { cells, labeled } from "./rail";
+import { cells, connectionHints, labeled } from "./rail";
 import { follow, guardPresses, guardScreenClicks, latest, revealTogether } from "./readiness";
 import { inbox, localReviews, type Snapshot } from "./review";
 import { canManageAgents, service, serviceStatus } from "./service";
@@ -56,6 +57,7 @@ declare global {
 }
 
 function mount(version: string, profiles: Profile[]) {
+  connectionHints();
   document.body.replaceChildren(document.querySelector("template")!.content);
   const main = document.querySelector("main")!;
   guardPresses(window);
@@ -80,7 +82,7 @@ function mount(version: string, profiles: Profile[]) {
   const title = document.querySelector("header")!;
   let selected = profiles[0]?.profileId;
   const { numbers, refresh: numberSessions } = sessionNumbers();
-  let roster: Roster & Pick<Snapshot, "automatic"> = { agents: [], lost: [] };
+  let roster: Roster & Snapshot = { agents: [], lost: [], ready: [], reviews: [] };
   let active: ReturnType<typeof inbox> | undefined;
   let updateSettings: ReturnType<typeof preferences> | undefined;
   function load(panel: HTMLElement, profile?: Profile) {
@@ -143,6 +145,10 @@ function mount(version: string, profiles: Profile[]) {
       }
       await active?.update(state, numbers);
     }
+  });
+  main.addEventListener("tagschanged", () => {
+    updateSettings?.(roster);
+    void refresh();
   });
   follow(() => void refresh());
   function showQueue(focus = true) {
@@ -333,7 +339,7 @@ function mount(version: string, profiles: Profile[]) {
   }
   function edit(profile?: Profile, retest = false) {
     const close = (saved?: Directory) => finishEdit(saved, !!profile);
-    editProfile(page(), profile, close, profiles, undefined, undefined, undefined, retest);
+    editProfile(page(), profile, close, profiles, undefined, undefined, retest);
   }
   function finishEdit(saved?: Directory, editing = false) {
     if (!saved) return closePage();
@@ -372,7 +378,7 @@ function mount(version: string, profiles: Profile[]) {
     request.onclick = () => drafts.requestDatabase(request);
     const chooser = main.firstElementChild!;
     next.onclick = () =>
-      editProfile(main, undefined, finishEdit, profiles, undefined, undefined, {
+      editProfile(main, undefined, finishEdit, profiles, undefined, {
         label: "Database type",
         go: () => {
           main.replaceChildren(chooser);

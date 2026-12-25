@@ -1,4 +1,50 @@
 {
+  "tags-first": ["bank=first", "click .cell .plain", "click .ct-trigger", "see .ct-pick"],
+  "tags-one": ["bank=one", "click .cell .plain", "click .ct-trigger", "see .ct-pencil"],
+  "tags-twenty": [
+    "bank=twenty",
+    "click .cell .plain",
+    "click .ct-trigger",
+    "see .ct-option:nth-child(21)",
+    "hover .ct-option:nth-child(3)"
+  ],
+  "tags-add": ["bank=first&view=create-tag", "see .ct-config .ct-tag"],
+  "tags-edit": [
+    "bank=shared",
+    "click .cell .plain",
+    "click .ct-trigger",
+    "click .ct-pencil",
+    "see .ct-delete"
+  ],
+  "tags-delete": [
+    "bank=shared",
+    "click .cell .plain",
+    "click .ct-trigger",
+    "click .ct-pencil",
+    "click .ct-delete",
+    "see dialog.confirm-change[open]"
+  ],
+  "tags-conflict": [
+    "bank=demo",
+    "click .cell .plain",
+    "click .ct-trigger",
+    "click .ct-option:nth-child(3) .ct-pick",
+    "see #name-conflict"
+  ],
+  "tags-bar": ["bank=demo&agents=1&queue=1&view=pending&mode=write&changes=1", "see .bar .ct-tag"],
+  "tags-long": ["bank=demo&longNames&view=pending&mode=write&changes=1", "see .bar .ct-tag"],
+  "tags-rail": ["bank=demo&mode=write", "hover aside"],
+  "tags-lock-tag": ["bank=demo&lock=profile", "see .bar .ct-mini-lock", "see .bar .ct-tag"],
+  "tags-lock": ["bank=demo", "click .cell:last-child .select", "see .bar .ct-mini-lock"],
+  "tags-audit": ["bank=demo&view=audit", "see [aria-controls=listAudit][aria-selected=true]"],
+  "tags-remove-conflict": [
+    "bank=one",
+    "click .cell .plain",
+    "click .ct-trigger",
+    "click .ct-pencil",
+    "click .ct-delete",
+    "see .ct-error:not(:empty)"
+  ],
   "session-queue": [
     "agents=1&sessions=3&history=3",
     "see .pend .ix-who[title='Quarterly revenue']",
@@ -699,13 +745,6 @@
     "click .cell .plain",
     "click .profile .remove",
     "see dialog.confirm-change[open]"
-  ],
-  "edit-color": [
-    "",
-    "click .cell .plain",
-    "click .tone-selector",
-    "see #palette[open]",
-    "focus #palette button"
   ],
   "edit-commands": [
     "commands=1",
