@@ -3,25 +3,28 @@ packages:
   - landing
   - usage
 
+# Pin every install to the exact resolved version (no ^/~ range drift).
+saveExact: true
+
 # Supply chain: refuse any dependency version published less than 7 days ago.
 minimumReleaseAge: 10080
 
-# Pin transitive deps whose latest release is inside the window to their newest
-# >=7-day-old version, so the whole tree satisfies the quarantine.
 overrides:
-  fast-uri: 3.1.3
-  hono: 4.12.30
   # Vercel disables require(esm), so @vercel/oidc needs the CommonJS build in jose 5.
   jose@^6: 6.2.3
-  postcss: 8.5.19
+  # The service speaks MCP over its own socket. The SDK needs these packages only for its HTTP
+  # server and for starting a server as a child process, which nothing here imports.
+  "@modelcontextprotocol/sdk>@hono/node-server": "-"
+  "@modelcontextprotocol/sdk>cross-spawn": "-"
+  "@modelcontextprotocol/sdk>express": "-"
+  "@modelcontextprotocol/sdk>express-rate-limit": "-"
+  "@modelcontextprotocol/sdk>hono": "-"
+  # astro loads sharp only in its default image service. The landing sets the passthrough one.
+  # Remove this line only if the landing ever enables build-time image optimization.
+  "astro>sharp": "-"
 
 # Post-install/build scripts are blocked by default; only these audited native
 # builds are allowed to run.
 allowBuilds:
   esbuild: true
   better-sqlite3: true
-  # sharp ships with the landing's Astro dep but is never invoked: the landing sets
-  # its image service to passthrough, so no native libvips build is needed. Refused
-  # deliberately (not merely un-listed) to record the decision and stop the re-prompt.
-  # Flip to true only if the landing ever enables build-time image optimization.
-  sharp: false

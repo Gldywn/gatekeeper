@@ -61,7 +61,9 @@ would move fixed controls in the narrow demo. Apply `--veil-focus` only to `.gk`
 and their detail. Keep the connections and title bar sharp. The expanded result
 viewer keeps its own dimensions over the same veil. A window on top of a sheet
 applies `--veil-covered` to the entire covered sheet, including Close.
-The front window stays sharp. First setup and hanging panels add no veil.
+The front window stays sharp. Hanging panels add no veil.
+During first setup, dim Database type only when Request another database
+to the left of Continue opens Issue draft.
 
 Filter the content itself. A backdrop filter can disappear in a WebKit capture.
 Use classes and stylesheet rules. The policy blocks inline style attributes.

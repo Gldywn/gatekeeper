@@ -22,9 +22,10 @@ export function menuExit(main: HTMLElement) {
   };
 }
 
-export function showSheet(dialog: HTMLDialogElement) {
+export function showSheet(dialog: HTMLDialogElement, anchor?: Element | null) {
   finishSignals();
-  const below = [...document.querySelectorAll<HTMLDialogElement>("dialog.app-sheet[open]")];
+  const below = [...document.querySelectorAll("dialog.app-sheet[open]")];
+  if (!below.length && anchor) below.push(anchor);
   const parent = below.at(-1);
   // Returning from another screen reuses the dialog and its dismissal handlers.
   if (dialog.classList.contains("app-sheet")) dialog.showModal();

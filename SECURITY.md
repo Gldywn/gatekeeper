@@ -397,7 +397,7 @@ for users, devices or sessions.
 
 - **pnpm quarantine window.** No dependency version published less than 7 days ago is installed
   (`minimumReleaseAge`), so a freshly published malicious version cannot land immediately.
-  Transitive deps caught inside the window are pinned to their newest >= 7-day-old release.
+  pnpm picks the newest release that is old enough, for transitive dependencies too.
 - **pnpm install scripts.** Post-install and build scripts are blocked by default. Only
   a short, audited allowlist of native builds (`esbuild`, `better-sqlite3`) may run.
 - **Pinned package manager.** `pnpm` is version-pinned via `packageManager`, and the lockfile is
