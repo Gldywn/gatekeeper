@@ -567,6 +567,7 @@ export async function makeChains(host: string, kind: "DNS" | "IP" = "DNS") {
       self: await read("self.pem"),
       servers: {
         good: await serve("good", "root"),
+        bare: await serve("good"),
         deep: await serve("deep", "middle", "root"),
         rootless: await serve("deep", "middle"),
         alone: await serve("deep"),

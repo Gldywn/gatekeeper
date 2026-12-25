@@ -12,6 +12,7 @@ These are cases few people meet, and Gatekeeper does not handle them yet. If you
 | The server listens only on a Unix socket | The app cannot connect. |
 | The server requires Kerberos or a client certificate | The app cannot connect. |
 | The server's certificate comes from a CA you added to macOS Keychain | The app does not look there. Choose the CA file in the connection form. |
+| Your Amazon RDS or Aurora server is in GovCloud, in China or in a region Amazon opened after this version of the app | The app does not ship its CA. Choose [the CA file from Amazon](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html). |
 | Your provider signs with its own CA, and a pooler without channel binding stands in front of the database, such as PgBouncer or Supabase's shared pooler | **Check and trust** cannot confirm the server. Choose the CA file. |
 | Your provider signs with its own CA, and PostgreSQL still stores your password as MD5 | **Check and trust** cannot confirm the server. Choose the CA file, or set the password again with SCRAM. |
 | You mistype the database name before **Check and trust** | The app only says that it couldn't verify the server. Check that name too. |

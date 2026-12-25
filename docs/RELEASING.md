@@ -153,6 +153,42 @@ Node, compare the certificates added and removed before changing that digest.
 Run the [native TLS test](DEVELOPMENT.md#mac-app) after rebuilding. A custom CA
 replaces the embedded roots for that connection.
 
+### Roots a provider publishes
+
+Some providers sign their servers with private roots and publish them. The app ships these files:
+
+| File | Source | Taken on | SHA-256 |
+| --- | --- | --- | --- |
+| `rds.amazonaws.com.pem` | The [global bundle](https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem) that [Amazon documents](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html) for RDS and Aurora | 2026-12-25 | `90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b` |
+
+They live in `packages/app/src-tauri/roots`, unchanged. Nothing in such a root limits the names it
+can sign, so the file name does. It is the only domain the file counts for, and the app adds the file to
+the Node roots for a name under that domain alone. `roots.mjs` holds the same SHA-256. The build
+stops if a file is changed, missing or not listed there.
+
+Compare the Amazon file with the published one before each minor release. It changes when Amazon opens a
+region, or replaces or withdraws a root. If nobody does it, a server signed by a newer root is refused
+until the person chooses its CA file, and a withdrawn root stays trusted for names under the domain.
+Nothing else changes. The roots in the file expire from 2061 on.
+
+Download the new file from the address above to `new.pem`, then list what was added or removed:
+
+```bash
+fingerprints() (
+  file=$(realpath "$1") && dir=$(mktemp -d) && cd "$dir" || exit
+  split -p 'BEGIN CERTIFICATE' "$file"
+  for cert in x*; do openssl x509 -in "$cert" -noout -subject -fingerprint -sha256 | paste - -; done | sort
+)
+diff <(fingerprints packages/app/src-tauri/roots/rds.amazonaws.com.pem) <(fingerprints new.pem)
+```
+
+Every added root must be a self-signed CA of that provider. Ask why a root disappeared before
+removing it, because servers can still use it. Then replace the file, its digest in both places and the date, and
+run the Rust suite and the native TLS test. They check that each root loads, is a CA and has a strong enough key.
+
+A new provider takes one file named after its domain and its digest. Check first that nobody but the
+provider gives out names under that domain.
+
 ## Kev helper
 
 `packages/app/scripts/sign.sh` signs the Kev helper, `GatekeeperKev.app`, built separately (see

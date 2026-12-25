@@ -29,9 +29,11 @@ To delegate eligible reads, select a model under **Settings > Decision model**, 
 
 #### If the server certificate isn't trusted
 
-Some providers sign their servers with their own certificate authority (CA). Amazon RDS does. **Test connection** then offers **Check and trust**. **Certificate details** shows the CA the server presented. The server must prove that it recognizes your password. Gatekeeper then trusts that signer for this connection only. Choose **Save** to keep it.
+Amazon RDS and Aurora connect with nothing to choose, except in [a few regions](LIMITS.md#connecting). The app ships the certificate authorities (CA) Amazon publishes for them. Behind a tunnel, enter the name Amazon gave your database in **Server name**.
 
-The CA file from your provider is the safest choice. Pick it under **CA certificate** at any time. You need it when the server doesn't send its CA certificate, and with [some poolers and older passwords](LIMITS.md#connecting). See [what the check proves](../SECURITY.md#desktop-app).
+Some other providers sign their servers with their own CA. **Test connection** then offers **Check and trust**. **Certificate details** shows the CA the server presented. The server must prove that it recognizes your password. Gatekeeper then trusts that signer for this connection only. Choose **Save** to keep it.
+
+The CA file from your provider is the safest choice. Pick it under **CA certificate** at any time. You need it when the app doesn't know the signer and the server doesn't send its CA certificate, and in [a few other cases](LIMITS.md#connecting). See [what the check proves](../SECURITY.md#desktop-app).
 
 #### If the agent cannot connect
 

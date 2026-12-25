@@ -1,4 +1,4 @@
-use crate::connection::{Cause, Connection, Tls};
+use crate::connection::{Cause, Connection, Fields, Tls};
 use openssl_sys as ssl;
 use pq_sys::{self as pq, ExecStatusType::*};
 use std::ffi::{CStr, CString};
@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 pub mod read;
 mod references;
 mod structure;
+#[cfg(test)]
+mod tests;
 mod trust;
 
 pub(crate) const MAX_PERMISSION_HITS: usize = 64;
@@ -202,6 +204,28 @@ fn sqlstate(code: &str) -> Option<String> {
     .then(|| code.to_string())
 }
 
+/// Private roots a provider publishes, each set with the only domain it may vouch for. Nothing in
+/// such a root limits the names it can sign.
+const PUBLISHED: &[[&str; 2]] = include!(concat!(env!("OUT_DIR"), "/published.rs"));
+
+/// Whom a connection trusts when the person chose no file.
+fn roots(fields: &Fields) -> String {
+    let name = fields.verified_name();
+    let name = name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase();
+    let mut roots = include_str!(concat!(env!("OUT_DIR"), "/roots.pem")).to_owned();
+    for [domain, pem] in PUBLISHED {
+        if name
+            .strip_suffix(domain)
+            .is_some_and(|rest| rest.ends_with('.'))
+        {
+            // The first file ends without a line break.
+            roots.push('\n');
+            roots.push_str(pem);
+        }
+    }
+    roots
+}
+
 // What a negotiation is for. Only Login and Proof ever send a user name.
 #[derive(Clone, Copy, PartialEq)]
 enum Step {
@@ -266,11 +290,10 @@ impl Client {
             (true, _) => ("verify-full", "roots.pem"),
         };
         if tls == "verify-full" {
-            let roots = config
-                .ca
-                .as_ref()
-                .map(|cert| cert.pem.as_str())
-                .unwrap_or(include_str!(concat!(env!("OUT_DIR"), "/roots.pem")));
+            let roots = match &config.ca {
+                Some(cert) => cert.pem.clone(),
+                None => roots(fields),
+            };
             std::fs::File::options()
                 .write(true)
                 .create_new(true)
