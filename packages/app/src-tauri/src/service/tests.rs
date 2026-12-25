@@ -262,16 +262,10 @@ fn kev_installs_only_on_request_and_judges_nothing_without_cutoffs() {
         }
         let catalog = wait_for_kev(&mut host);
         assert!(host.download.is_none());
-        let all: BTreeMap<_, _> = [
-            "personal_disclosure",
-            "organization_disclosure",
-            "action_danger",
-            "secret_disclosure",
-            "insufficient_context",
-        ]
-        .into_iter()
-        .map(|id| (id, 1.0))
-        .collect();
+        let all: BTreeMap<_, _> = ["identity", "company", "money", "secret", "unknown"]
+            .into_iter()
+            .map(|id| (id, 1.0))
+            .collect();
         for thresholds in [Value::Null, json!(all)] {
             assert!(
                 host.model_command(&json!({"action":"saveModel","activate":true,"model":KEV.id,

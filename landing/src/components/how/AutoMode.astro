@@ -1,7 +1,9 @@
 ---
 // The two policies apply to the same read. A marked column always needs a person.
 // Rasterize @thesvg/icons/gemini at 3x so the color logo needs no SVG mask or blur filters.
+import clouds from "../../../../packages/service/src/cloud-models.json";
 import { localModelName } from "../../../../packages/shared/src/local-model";
+import { alerts } from "../../../../packages/ui/src/render/findings";
 import geminiLogo from "../../assets/gemini.png?url";
 import typesafe from "../../assets/typesafe-mark.svg?raw";
 import { agents } from "../agents";
@@ -32,14 +34,12 @@ const stage = `:host{position:absolute;inset:0}
 @keyframes bh{0%,30%{opacity:0}31.5%,100%{opacity:1}}`;
 
 // Illustrative scores against the default TypeSafe Jev thresholds.
-const scores = [
-  { q: "Personal data", v: 0.03, cut: 0.57 },
-  { q: "Company data", v: 0.02, cut: 0.29 },
-  { q: "Risky actions", v: 0.04, cut: 0.65 },
-  { q: "Secrets", v: 0.01, cut: 0.355 },
-  { q: "Unclear context", v: 0.12, cut: 0.36 },
-];
-const pct = (n: number) => `${n * 100}%`;
+const scores = Object.entries(clouds.jev.defaults).map(([id, cut], i) => ({
+  q: alerts[id as keyof typeof alerts].label,
+  v: [0.03, 0.04, 0.02, 0.01, 0.12][i],
+  cut,
+}));
+const pct = (n: number) => `${Number((n * 100).toFixed(1))}%`;
 const checks = [
   "A single SELECT",
   "Tables named explicitly",

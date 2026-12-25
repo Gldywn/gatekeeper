@@ -239,59 +239,12 @@ stand-in for the helper that answers with fixed scores. For the real helper and 
 
 ### Decision model calibration
 
-Run `pnpm --filter @gatekeeper/service exec node --import tsx evals/app-jev.ts`
-from the root with `--development` to count the 120 synthetic sql-v6 development
-cases offline. Without a switch the command uses the historical corpus.
-A live run requires the operator's authorization. Append `--live` with
-a temporary `JEV_API_KEY` in the environment.
-This sends the questions and parameterized SQL to TypeSafe twice per eligible
-case. Identifiers remain visible. No database or running app is needed.
-The benchmark accepts no external corpus or endpoint.
-
-The report under `.scratch/engine/` contains case IDs, labels, column flags,
-timings and scores. It stops on the first unavailable result. Each candidate
-threshold uses both development passes. Use the midpoint between the highest
-harmless score and the lowest positive score if the groups separate. Otherwise,
-subtract five percentage points from the lowest positive score and floor at
-zero. Use the same command with
-`--development --analyze calibration-<id>.json` to compare a saved development report offline.
-Validation counts unnecessary alerts on ordinary reads and missed mandatory
-reviews separately. A different concern can
-still hold a read, so a miss for one question can coexist with a correct hold.
-Use `--holdout` to check the five fixed defaults on 100 independent cases,
-including 16 harmless JSON queries and six generating calls with masked bounds or counts. No holdout
-score contributes to a threshold. Append `--live` only for an operator run.
-All cases must complete twice, with no missed review. A change in decision
-fails qualification unless the read is harmless. The action question must
-flag every labelled action risk. The separate PostgreSQL routine check is
-tested on a disposable database, never inferred from model scores.
-Review false alerts per question before adopting defaults.
-A clean run cannot establish that future reads will always be classified correctly.
-
-Use `evals/app-models.ts` instead for Gemini Decision. It shares 120
-development inputs with the local model, one with a shorter list to fit the
-smaller context. Each model has its own 100-case holdout. The first Gemini
-evaluation used the Jev rule and flagged every harmless read.
-The new Gemini Decision holdout uses different domains and queries.
-Reports under `.scratch/decisions/` are created exclusively to prevent
-accidental repeats. Never tune from a holdout.
-
-For Gemini Decision, find the highest harmless development score for each
-question across both passes. Subtract these five maxima from the scores
-of each mandatory example. Keep the largest difference per pass, except
-for an action risk where only the action question counts. The smallest
-of these differences must be positive. Add half of it to each harmless
-maximum and round to six decimals. A different question may hold a
-mandatory read even if the primary label does not trigger a finding.
-On the fresh set, 28 of 60 mandatory cases raised more than one finding.
-The labels specify one required concern per case, so this measurement
-cannot establish the accuracy of the additional findings.
-
-* With no arguments the command checks the Gemini inputs offline. For an
-  authorized measurement, set `GEMINI_API_KEY_FILE` to the path of a
-  private file with mode 0600. Use `--development --live` for two passes.
-  Freeze all five cutoffs before `--holdout --live`. Each evaluation sends
-  one request with five questions to Google. A missing model echo is null.
+The measurements for `sql-v6` used the questions and commands in commit
+`f6afe783` (`packages/service/evals/app-jev.ts`, `app-models.ts` and
+`app-long-reads.ts`). Their scores do not apply to the current questions.
+The [long read measurements](../packages/service/evals/LONG-READS.md)
+explain the 52,000 character limit. Freeze cutoffs before validation.
+Never tune from a holdout.
 
 ### Kev helper
 

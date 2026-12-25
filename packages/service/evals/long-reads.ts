@@ -1,5 +1,3 @@
-import type { Concern } from "../src/decision.js";
-
 // Synthetic inputs only. Never execute these statements. Grow the same lookup
 // at each length, keeping the probe in the same part of the masked statement.
 export const lengths = ["short", 500, 2000, 5000, 12000] as const;
@@ -7,7 +5,11 @@ export const extendedLengths = [20000, 29128, 50000] as const;
 type Series = {
   split: "development" | "holdout";
   name: string;
-  concern: Exclude<Concern, "insufficient_context">;
+  concern:
+    | "personal_disclosure"
+    | "organization_disclosure"
+    | "secret_disclosure"
+    | "action_danger";
   position: "start" | "middle" | "end" | "nested";
   control: string;
   change: string;

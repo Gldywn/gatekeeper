@@ -33,7 +33,7 @@ if (view) {
       if (!scenario.model) return;
       const model = scenario.model === "jev" ? clouds.jev : clouds.gemini;
       await click(`[data-open="${model.id}"]`);
-      if (!scenario.stage) return;
+      if (!scenario.stage || scenario.stage === "saved") return;
       const field = await find("#model-key");
       field.value = crypto.randomUUID();
       field.dispatchEvent(new Event("input"));

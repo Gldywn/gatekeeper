@@ -1,11 +1,19 @@
 {
   "jev": {
-    "id": "jev-1.13.0",
+    "id": "jev-1.16.0",
+    "previous": "jev-1.13.0",
     "name": "TypeSafe Jev",
     "provider": "TypeSafe",
     "mark": "typesafe",
     "keyPage": "https://console.typesafe.ai/keys",
-    "keyLabel": "Get a key in the TypeSafe console"
+    "keyLabel": "Get a key in the TypeSafe console",
+    "defaults": {
+      "identity": 0.385,
+      "money": 0.195,
+      "company": 0.175,
+      "secret": 0.075,
+      "unknown": 0.425
+    }
   },
   "gemini": {
     "id": "gemini-decision-2",
@@ -13,6 +21,13 @@
     "provider": "Google",
     "mark": "gem",
     "keyPage": "https://aistudio.google.com/apikey",
-    "keyLabel": "Get a key in Google AI Studio"
+    "keyLabel": "Get a key in Google AI Studio",
+    "defaults": {
+      "identity": 0.263817,
+      "money": 0.19977,
+      "company": 0.232,
+      "secret": 0.05,
+      "unknown": 0.319
+    }
   }
 }

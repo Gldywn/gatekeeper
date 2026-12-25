@@ -15,15 +15,15 @@ const kev: Model = {
   state: "available",
   downloadBytes: 123,
   defaults: {
-    personal_disclosure: 0.1,
-    organization_disclosure: 0.2,
-    secret_disclosure: 0.3,
-    action_danger: 0.4,
-    insufficient_context: 0.5,
+    identity: 0.1,
+    company: 0.2,
+    secret: 0.3,
+    money: 0.4,
+    unknown: 0.5,
   },
 };
 const list = (patch: Partial<Model> = {}, revision?: string): Catalog => ({
-  policy: "sql-v6",
+  policy: "sql-v7",
   available: [{ ...kev, ...patch }],
   ...(revision && {
     selected: {
@@ -333,7 +333,7 @@ it("marks a download being cancelled until it is gone or the cancel failed", asy
   expect(size()).toBe("");
 });
 
-const providers = ["gemini-decision-2", "jev-1.13.0"];
+const providers = ["gemini-decision-2", "jev-1.16.0"];
 const cloud: Catalog = {
   policy: "test",
   available: providers.map((id) => ({

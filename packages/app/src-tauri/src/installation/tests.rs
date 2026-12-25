@@ -61,7 +61,7 @@ fn one_process_answers_until_it_is_idle_or_lost() {
     assert!(ask(&kev, 1, "SELECT 1").is_null());
     assert!(kev.status(&snapshot).is_none() && kev.pid().is_none());
     load(&kev);
-    assert_eq!(ask(&kev, 1, "SELECT 1")["personal_disclosure"], 0.25);
+    assert_eq!(ask(&kev, 1, "SELECT 1")["identity"], 0.25);
     let first = kev.pid().unwrap();
     load(&kev);
     assert!(!ask(&kev, 2, "SELECT 2").is_null());

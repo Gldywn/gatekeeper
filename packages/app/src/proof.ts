@@ -95,7 +95,7 @@ async function proveRead(mode: unknown) {
     await click(`#listQueue .ix-row.pend[data-row="${request}"]:enabled`);
     await wait(`#queue [data-card="${request}"]`);
   };
-  const entry = '.library [data-open="jev-1.13.0"]';
+  const entry = '.library [data-open="jev-1.16.0"]';
   const selectModel = async () => {
     await click(".bar .gear");
     await click(".preferences [data-model]");

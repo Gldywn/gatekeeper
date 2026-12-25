@@ -238,6 +238,18 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
       ).rows[0].added,
     ).toBe(true);
     const held = { ok: false, dispatched: false, kind: "routines" };
+    for (const sql of [
+      "SELECT current_setting('TimeZone') AS tz",
+      "SELECT lower(current_setting('TimeZone'::text))",
+      "SELECT pg_tablespace_location(24576)",
+    ])
+      expect(await auto(sql), sql).toMatchObject(held);
+    for (const sql of [
+      "SELECT count(1), sum(1), count(*)",
+      "SELECT make_interval(days => 1), to_char(now(), 'YYYY'), now()",
+      "SELECT 1 WHERE to_date('2024', 'YYYY') IS NOT NULL",
+    ])
+      expect(await auto(sql), sql).toMatchObject({ ok: true });
     expect(await auto("SELECT lower('ABC'), 2+3")).toMatchObject({ rows: [["abc", "5"]] });
     await observer.query(`ALTER ROLE gatekeeper_test SET search_path = ${schema}, pg_catalog`);
     try {
@@ -276,7 +288,7 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
       for (const sql of [
         "SELECT pg_catalog.lower('ABC')",
         "SELECT 2 OPERATOR(pg_catalog.+) 3",
-        "SELECT current_setting('transaction_read_only')",
+        "SELECT 1 WHERE current_setting('transaction_read_only') IS NOT NULL",
         "SELECT count(*), row_number() OVER () FROM items",
         "WITH wanted(id) AS (VALUES (1),(2)) SELECT * FROM wanted WHERE id IN (1,2)",
         "SELECT json_build_object('rows',COALESCE(json_agg(json_build_object('id',id)),'[]'::json)) FROM items",

@@ -52,6 +52,7 @@ impl Download {
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Selection {
     pub revision: Uuid,
+    #[serde(deserialize_with = "saved_model_id")]
     pub model: String,
     policy: String,
     thresholds: Option<BTreeMap<String, f64>>,
@@ -60,6 +61,18 @@ pub(crate) struct Selection {
     no_credential: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     generation: Option<Uuid>,
+}
+
+// Keep the provider key, but leave the previous policy in place so consent expires.
+fn saved_model_id<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
+    let id = String::deserialize(input)?;
+    let clouds: Value =
+        serde_json::from_str(include_str!("../../../../service/src/cloud-models.json"))
+            .expect("bundled model catalog");
+    if clouds["jev"]["previous"] == id {
+        return Ok(clouds["jev"]["id"].as_str().expect("Jev id").to_owned());
+    }
+    Ok(id)
 }
 
 #[derive(Deserialize)]
@@ -194,6 +207,45 @@ impl Registry {
             self.selection = Some(next);
         } else {
             self.saved_models.insert(0, next);
+        }
+    }
+}
+
+#[test]
+fn previous_policy_keeps_the_key_but_requires_consent_at_the_new_cutoffs() {
+    for (before, after) in [
+        ("jev-1.13.0", "jev-1.16.0"),
+        ("gemini-decision-2", "gemini-decision-2"),
+    ] {
+        let revision = Uuid::new_v4();
+        let key = Uuid::new_v4().to_string();
+        for thresholds in [Value::Null, json!({"personal_disclosure":0.25})] {
+            let selection: Selection = serde_json::from_value(json!({
+                "model":before, "revision":revision, "policy":"sql-v6",
+                "thresholds":thresholds, "key":key
+            }))
+            .unwrap();
+            assert_eq!(
+                credential(Some(&selection), Some(revision), None).unwrap(),
+                key
+            );
+            let registry = Registry {
+                selection: Some(selection),
+                ..Registry::default()
+            };
+            let catalog = settings(
+                json!({"policy":"sql-v7","available":[{
+                    "id":after, "state":"available", "credential":"apiKey", "defaults":{"identity":0.3}
+                }]}),
+                &registry,
+            );
+            assert_eq!(
+                catalog["selected"],
+                json!({
+                    "model":after, "revision":revision, "hasKey":true,
+                    "thresholds":null, "needsUpdate":true, "inUse":false
+                })
+            );
         }
     }
 }

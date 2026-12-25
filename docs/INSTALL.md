@@ -32,6 +32,8 @@ New connections start with a five-minute limit for reads and changes. Set **Auto
 
 To delegate eligible reads, select a model under **Settings > Decision model**, then turn on **Auto mode** for the connection. The selected model checks reads across connections even when Auto mode is off. Review [what the model sees](APP-READS.md#auto-mode) before choosing one.
 
+When the questions change, Gatekeeper keeps your key and shows the new default cutoffs. Select the model again, then turn on **Auto mode** for each connection you want it to cover.
+
 #### Behind a tunnel
 
 Leave **Server name** empty and choose **Test connection**. If the certificate

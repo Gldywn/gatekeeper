@@ -91,11 +91,7 @@ if (scenario.judging) {
       row.decision = {
         ...source,
         concerns:
-          scenario.finding === "clear"
-            ? []
-            : scenario.finding === "error"
-              ? null
-              : ["personal_disclosure"],
+          scenario.finding === "clear" ? [] : scenario.finding === "error" ? null : ["identity"],
       };
       if (delegated && row.decision.concerns?.length === 0) {
         row.automatic = true;

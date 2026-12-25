@@ -105,7 +105,7 @@ it("drops a lease with a score outstanding and keeps the next lease apart", asyn
       automatic: { activation: randomUUID(), revision },
     });
     const config = { model: kevId, policy, key: "", thresholds: null, revision };
-    for (const wrong of [{ policy: "old" }, { model: "old" }, { thresholds: { action_danger: 1 } }])
+    for (const wrong of [{ policy: "old" }, { model: "old" }, { thresholds: { money: 1 } }])
       expect(reviews.plan(row("bad", email), { ...config, ...wrong })).toBeUndefined();
     expect(reviews.plan(row("old", plain), config)).toEqual({ model: kevId, name: "Kev-4B" });
     reviews.inspect("old");
@@ -130,7 +130,7 @@ it("counts a cloud model's thirty seconds from the claim, whenever its review st
   vi.useFakeTimers({ toFake: ["Date", "performance"] });
   const reviews = new ModelReviews();
   try {
-    for (const model of ["jev-1.13.0", "gemini-decision-2"]) {
+    for (const model of ["jev-1.16.0", "gemini-decision-2"]) {
       const revision = randomUUID();
       const row = {
         profileId: randomUUID(),

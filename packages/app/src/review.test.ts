@@ -119,9 +119,9 @@ it("waits for a confirmed takeover and ignores an older automatic snapshot", asy
     expect(judging(snapshot)).toEqual({ ...checking, automatic: false });
     expect(judging(second)?.automatic).toBe(true);
   }
-  const verdict = row("a", { decision: { ...checking, concerns: ["personal_disclosure"] } });
+  const verdict = row("a", { decision: { ...checking, concerns: ["identity"] } });
   requests.apply([verdict]);
-  expect(verdict.decision?.concerns).toEqual(["personal_disclosure"]);
+  expect(verdict.decision?.concerns).toEqual(["identity"]);
 });
 
 it("tells a run that won from a takeover that failed, and withdraws nothing for either", async () => {
