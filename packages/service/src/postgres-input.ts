@@ -119,7 +119,7 @@ function dependencies(sql: string) {
     }
     if (key === "FuncCall") {
       // PostgreSQL resolves a call only among routines that accept its argument count.
-      // VARIADIC and WITHIN GROUP change that count, so they keep every candidate.
+      // VARIADIC and WITHIN GROUP change that count, so they leave it out.
       const args = value.args ?? [];
       if (!Array.isArray(args)) throw Error();
       const count = value.func_variadic || value.agg_within_group ? undefined : args.length;

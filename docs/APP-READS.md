@@ -93,7 +93,7 @@ and cast target, the driver checks every matching candidate in scope. The added
 types and candidates described below are the only exceptions.
 For a function call, it counts the arguments in the raw parse tree and
 skips candidates that cannot take that number, even with defaults or a
-variadic parameter. `VARIADIC` and `WITHIN GROUP` calls keep every candidate.
+variadic parameter. `VARIADIC` and `WITHIN GROUP` calls skip this count.
 Field notation such as `(expr).name` counts as a call with one argument.
 Qualified names use only their specified schema. It requires pg_catalog
 objects and implementations below PostgreSQL's first normal object ID
@@ -153,7 +153,8 @@ Tables line explains why the read needs review even when the model flags no
 concerns. The kind does not show an extension that keeps the rows of an
 ordinary table elsewhere. The checks do not cover row
 security policies, nor the expressions of indexes, constraints, extended
-statistics or partition keys, nor operator classes. A policy can also read a
+statistics or partition keys, nor the functions of an operator class. An operator
+class made for an added type still holds the read. A policy can also read a
 view or a foreign table. A function added to
 the database can run there without review, for example when planning
 evaluates an index predicate.
