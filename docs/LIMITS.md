@@ -5,7 +5,7 @@ These are cases few people meet, and Gatekeeper does not handle them yet. If you
 
 ## Connecting
 
-The certificate checks below apply to `verify-full`. A new connection starts in `require`, which skips them.
+New connections start in `verify-full` by default. The certificate checks below do not apply in `require`.
 
 | Case | What happens today |
 | --- | --- |

@@ -211,14 +211,17 @@ pending. Only then show the green arrow, which opens General.
   Save is the only confirmation. When the names match, add nothing.
   On a refused change, compare the two names only in the private Message
   when both can be shown in full.
-- List TLS modes in order, require, verify-full, disable. A pasted URL sets the
+- List TLS modes in order, verify-full, require, disable. Start a new connection
+  and a URL without TLS options in verify-full. A pasted URL sets the
   mode it asks for, or the closest one that is never weaker. The note of left
   out options then names the option, never its value. An import with TLS takes
   require, or verify-full when it had a CA file. Add no warning, step or question
   because of the default. Keep the lock and use a set-note for the missing identity
   check. Show CA certificate, Server name and Check and trust only in verify-full.
-  Mention require in a missing CA message only with Default roots and a matching
-  name. Leave the choice in TLS mode.
+  On new connections only, place Use require instead inside the red server
+  verification error, including after a failed Check and trust. Keep it out of
+  the offer. One press sets require, retries once and returns focus to TLS mode.
+  Saved connections change mode only by hand in Edit connection.
 - Show a rejected connection field’s error directly below its row. Focus the
   field and link the message with `aria-describedby`. Keep both in view.
   Never repeat a password, certificate or connection URL in an error.

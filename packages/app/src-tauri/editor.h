@@ -67,7 +67,7 @@
     if (!self.enabled) return;
     BOOL save = [self.identifier isEqual:@"save"];
     BOOL test = [self.identifier isEqual:@"test"];
-    BOOL tlsRetry = test && self.tag == 1;
+    BOOL tlsRetry = test && (self.tag == 1 || self.tag == 2);
     BOOL retry = [self.identifier isEqual:@"retry"];
     BOOL trust = [self.identifier isEqual:@"trust"];
     BOOL footer = save || (test && !tlsRetry);
@@ -392,7 +392,9 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
             NSDictionary *labels = @{@"save":@"Save",@"test":@"Test connection",@"trust":@"Check and trust",@"retry":@"Try again",
                 @"output":@"Show output",@"disconnect":@"Disconnect",@"choice":@"Command behavior",
                 @"add":@"Add command",@"menu":@"Command actions",@"up":@"Move up",@"down":@"Move down",@"remove":@"Remove"};
-            btn.accessibilityLabel = [kind isEqual:@"test"] && i == 1 ? @"Turn off TLS and retry" : labels[kind];
+            btn.accessibilityLabel = labels[kind];
+            if ([kind isEqual:@"test"] && i == 1) btn.accessibilityLabel = @"Turn off TLS and retry";
+            if ([kind isEqual:@"test"] && i == 2) btn.accessibilityLabel = @"Use require instead";
             if ([kind isEqual:@"output"]) btn.toolTip=@"Output may contain secrets.";
             if ([kind isEqual:@"disconnect"]) btn.toolTip=@"Disconnect";
             self.buttons[key] = btn;

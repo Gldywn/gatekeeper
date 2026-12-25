@@ -85,13 +85,9 @@ const WEAK = "<p>A fake server could use this check to guess a weak password.</p
 const issue = (text: string) =>
   `<div id="ca-error" role="alert" class="warning failure issue">${xCircleIcon}<b>${text}</b></div>`;
 
-export function missingHtml(signer: string, mismatch: string, defaultRoots: boolean) {
-  const hint =
-    defaultRoots && !mismatch
-      ? "Download it from your provider’s website and choose it here, or set TLS mode to <code>require</code>."
-      : "Choose the CA certificate from your provider.";
+export function missingHtml(signer: string, mismatch: string) {
   return issue(
-    `${mismatch ? `${escapeHtml(mismatch)} ` : ""}The server didn’t send the certificate for ${quoted(certificateText(signer))}. ${hint}`,
+    `${mismatch ? `${escapeHtml(mismatch)} ` : ""}The server didn’t send the certificate for ${quoted(certificateText(signer))}. Choose the CA certificate from your provider.`,
   );
 }
 // `signer` is ready to show: a name from the certificate, or the server's own address.
@@ -135,7 +131,7 @@ function question({ offer, signer, names }: Offer, { server, editing, asks }: Vi
     : `<button type="button" class="plain allow" ${offer ? `data-offer="${escapeHtml(offer)}"` : "disabled"}>Check and trust</button>`;
   const who = server ? quoted(escapeHtml(server)) : "the server";
   return `<p>Gatekeeper can check whether ${who} recognizes your password.${names ? " If it does, Gatekeeper fills in Server name." : ""}</p>
-    <p>This sends your user name and database name. Your password stays on this Mac.</p>
+    <p>This sends your user name and database name. Your password stays here.</p>
     ${signer.selfSigned ? "<p>This connection will stop working when the certificate changes.</p>" : ""}${impact(editing, !!names)}
     ${names && asks === "Enter your password" ? "<p>If you don’t use a password, enter the exact server name or IP address from your provider.</p>" : ""}
     <div class="trust-actions">${details}${press}</div>${facts(extra)}`;
@@ -431,15 +427,7 @@ export function authority({
         const previous = !!signer();
         show({ kind: "offer", offer: certificate, login: login() }, previous ? choose : null);
       } else if (certificate && "missing" in certificate) {
-        show(
-          text(
-            missingHtml(
-              certificate.missing,
-              certificate.mismatch ? mismatch : "",
-              effective().kind === "none",
-            ),
-          ),
-        );
+        show(text(missingHtml(certificate.missing, certificate.mismatch ? mismatch : "")));
         if (certificate.mismatch)
           find('[name="serverName"]').setAttribute("aria-describedby", "ca-error");
       } else if (cause === "unproven") {

@@ -1,10 +1,11 @@
 import { version } from "../../../package.json";
 import { type Change, key } from "../../service/src/marks";
 import { dayKey } from "../../ui/src/html";
+import type { ConnectionFailure } from "../src/controls";
 import type { Entry } from "../src/history";
 import { type Profile, savedName } from "../src/profile";
 import type { Review } from "../src/review";
-import type { Signer } from "../src/trust";
+import { concernsCertificate, type Signer } from "../src/trust";
 import {
   agents,
   catalog,
@@ -248,6 +249,14 @@ function authority(body: Body, current?: Profile) {
 }
 
 function shell(body: Body): unknown {
+  if (
+    ["test", "trust", "save"].includes(body.action) &&
+    !body.confirmed &&
+    typeof body.password === "string" &&
+    body.password &&
+    [...body.password].length < 8
+  )
+    return { weak: true };
   if (
     scenario.invalid &&
     (scenario.invalid !== "ca" || body.ca) &&
@@ -564,25 +573,35 @@ function shell(body: Body): unknown {
         port: 5432,
         database: "books",
         user: "analyst",
-        tls: scenario.url,
+        tls: scenario.url ?? "verify-full",
         token: crypto.randomUUID(),
         ignored: scenario.ignored,
       };
     case "discard":
       return true;
     case "test": {
-      const { host, tls } = body.fields as Profile;
-      const { cause } = scenario;
+      const { host, tls, serverName } = body.fields as Profile;
+      if (
+        tls === "require" &&
+        (serverName || body.ca || body.trusted || body.proposed || body.offer)
+      )
+        throw Error("Unexpected verification settings");
+      const cause = (scenario.cause ?? undefined) as ConnectionFailure["cause"];
       const trust = tls === "verify-full" ? scenario.trust : null;
       offered = undefined;
       names.clear();
-      if (trust?.startsWith("name") && !(body.fields as Profile).serverName) {
+      if (trust?.startsWith("name") && !serverName) {
         const refused = { connected: false, cause: "verification", local: true };
         if (trust === "name-missing" && !body.ca)
-          return { ...refused, certificate: { missing: signers.root.name, mismatch: true } };
+          return {
+            ...refused,
+            cause: "untrusted",
+            certificate: { missing: signers.root.name, mismatch: true },
+          };
         if (trust === "name-wild")
-          return { ...refused, certificate: { manual: ["*.example.com"] } };
-        if (trust === "name-ip") return { ...refused, certificate: { manual: ["192.0.2.18"] } };
+          return { ...refused, certificate: { manual: ["*.example.com"], issuer: null } };
+        if (trust === "name-ip")
+          return { ...refused, certificate: { manual: ["192.0.2.18"], issuer: null } };
         const listed =
           trust === "names" || trust === "names-selected"
             ? ["instance-02", "cluster", "cluster-ro"].map(
@@ -613,7 +632,10 @@ function shell(body: Body): unknown {
         offered = { id: crypto.randomUUID(), signer };
         return { ...refused, certificate: { offer: offered.id, signer } };
       }
-      return cause && !(cause === "noTls" && tls === "disable")
+      const verification = cause === "verification" || concernsCertificate(cause);
+      return cause &&
+        (!verification || tls === "verify-full") &&
+        !(cause === "noTls" && tls === "disable")
         ? { connected: false, cause, local: host === "localhost" }
         : { connected: true, testId: crypto.randomUUID(), changeUser: scenario.changeUser };
     }
