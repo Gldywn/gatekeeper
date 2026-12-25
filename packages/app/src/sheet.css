@@ -9,7 +9,6 @@
   --veil: brightness(0.82);
   --veil-focus: blur(4px);
   --veil-covered: blur(2px) brightness(0.69);
-  --veil-duration: 200ms;
   --confirm-width: 432px;
   --confirm-inset: var(--s4);
 }
@@ -55,20 +54,6 @@ dialog:is(.app-sheet, .results-overlay)::backdrop {
   background: transparent;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  :is(.mac > header, .mac > main > .gk, .app-sheet) {
-    transition: filter var(--veil-duration) ease-out;
-  }
-  .app-sheet[open] {
-    animation: sheet-in var(--dur-short) var(--ease-out);
-  }
-}
-@keyframes sheet-in {
-  from {
-    opacity: 0;
-  }
-}
-
 /* WebKit can skip backdrop filters. Modal dialogs stay sharp in the top layer. */
 .mac:has(main > .gk):has(:is(.app-sheet, .results-overlay)[open]) {
   & > header,
@@ -77,13 +62,6 @@ dialog:is(.app-sheet, .results-overlay)::backdrop {
   }
   & > main > .gk {
     filter: var(--veil-focus) var(--veil);
-  }
-  & :is(header, aside, .gk) :not(dialog[open], dialog[open] *) {
-    &,
-    &::before,
-    &::after {
-      animation-play-state: paused;
-    }
   }
 }
 /* A second dialog covers its parent without filtering the dashboard a second time. */

@@ -1,3 +1,5 @@
+import { finishSignals, liftShade, signal } from "./motion";
+
 let nextPlacement = 0;
 
 // A temporarily inactive control in the request detail does not block the rest of the app.
@@ -21,6 +23,7 @@ export function menuExit(main: HTMLElement) {
 }
 
 export function showSheet(dialog: HTMLDialogElement) {
+  finishSignals();
   const below = [...document.querySelectorAll<HTMLDialogElement>("dialog.app-sheet[open]")];
   const parent = below.at(-1);
   // Returning from another screen reuses the dialog and its dismissal handlers.
@@ -29,7 +32,11 @@ export function showSheet(dialog: HTMLDialogElement) {
     dialog.classList.add("app-sheet");
     showDialog(dialog);
   }
-  if (!parent) return;
+  signal(dialog, "edge");
+  if (!parent) {
+    dialog.addEventListener("close", liftShade, { once: true });
+    return;
+  }
 
   // A modal lives in the top layer. Its containing block is the viewport, even over a sheet.
   const placement = new CSSStyleSheet();

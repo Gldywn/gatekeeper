@@ -38,12 +38,12 @@ import {
   holdFinding,
 } from "./models";
 import { type ConnectionMode, confirmRun, protection as connectionProtection } from "./modes";
+import { canHighlight, signal, signalChoice, signalQueue, traceCheck } from "./motion";
 import { type PermissionFinding, permissionFinding } from "./permissions";
 import type { Profile } from "./profile";
 import { tray, vignette } from "./queue";
 import { delay } from "./readiness";
 import { positional, type Result } from "./result-row";
-import { swarm } from "./swarm";
 import { invitation } from "./usage";
 
 const engine = "postgresql";
@@ -282,6 +282,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
   let protection: string | false = false;
   let failed: string | undefined;
   let live = true;
+  let received = false;
   const invoke = (action: string, args: object) =>
     window.__TAURI__.core.invoke("shell", { action, ...args });
   function clear() {
@@ -507,14 +508,13 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     const finding = row ? concernText(row.decision, check, beat) : "";
     const keep = next !== shown ? pendingRefresh(queue, pane, row) : undefined;
     const redraw = next !== shown && keep !== "defer";
-    const returning =
-      !!row?.decision &&
-      !running &&
-      queue.querySelector<HTMLElement>('[data-beat="judging"]')?.dataset.card === row.id;
+    const approved =
+      running && queue.querySelector<HTMLElement>('[data-beat="judging"]')?.dataset.card === row.id;
     if (redraw) {
       // Refresh late findings without taking focus or losing a change request.
       const draft = keep?.draft ?? null;
       const focused = draft === document.activeElement;
+      const completed = item && queue.querySelector<HTMLElement>(".card")?.dataset.card === item.id;
       shown = next;
       clear();
       close.hidden = !next;
@@ -522,7 +522,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       detail.hidden = !item;
       queue.hidden = !row;
       if (row) showCard(row, draft, focused, finding);
-      else if (item && entry) void showResult(item, entry);
+      else if (item && entry) void showResult(item, entry, !!completed);
       keep?.restore();
     }
     // The accessible name of the mark depends on the adjacent text. Keep the
@@ -546,9 +546,9 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       const card = find("#queue .card");
       const note = find('.cs-auto[role="status"]');
       if (!redraw) note.innerHTML = finding;
-      if (beat || returning) card.dataset.beat = beat ?? "review";
+      if (beat) card.dataset.beat = beat;
       else delete card.dataset.beat;
-      if (returning) note.insertAdjacentHTML("beforeend", swarm);
+      if (approved) signal(note.querySelector(".auto-signal"), "settle");
       if (evaluating && !card.querySelector(".sql-trace"))
         card
           .querySelector(".sql")!
@@ -579,9 +579,12 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     if (!(event.target instanceof Element)) return;
     const id = event.target.closest<HTMLElement>("[data-row]")?.dataset.row;
     if (!id || rows.some((r) => r.id === id && r.waiting)) return;
+    const chosen = selected !== id && audit.hidden;
     selected = id;
     arrived = false;
     paint();
+    if (chosen && rows.some((r) => r.id === id && canHighlight(r, failed)))
+      signalChoice(list, event);
     if (back.offsetWidth) back.focus();
     else
       (audit.hidden ? list : audit)
@@ -634,18 +637,17 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     legend.before(note);
     note.insertAdjacentHTML("beforebegin", permissionFinding(row.permissions));
     if (row.hold) note.insertAdjacentHTML("beforebegin", holdFinding(row.hold));
-    const button = (s: string) => queue.querySelector<HTMLButtonElement>(s);
-    const approve = button("[data-approve]");
-    const stop = button("[data-stop]");
     const reference = row.reference;
     const unread = row.verdict === "unknown";
+    const button = (s: string, decision?: string) => {
+      const control = queue.querySelector<HTMLButtonElement>(s);
+      if (control && decision)
+        control.dataset.gesture = JSON.stringify({ action: "review", decision, reference });
+      return control;
+    };
+    const approve = button("[data-approve]", unread ? "confirm" : "approve");
+    const stop = button("[data-stop]", "stop");
     let confirmation: HTMLDialogElement | undefined;
-    if (approve)
-      approve.dataset.gesture = JSON.stringify({
-        action: "review",
-        decision: unread ? "confirm" : "approve",
-        reference,
-      });
     let busy = false;
     const fail = () => {
       if (selected !== row.id || !queue.isConnected) return;
@@ -767,14 +769,14 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     approve.onclick = (e) => {
       if (e.detail <= 1) void decide("approve");
     };
-    button("[data-reject]")!.onclick = (e) => {
+    button("[data-reject]", "reject")!.onclick = (e) => {
       if (e.detail <= 1) void decide("reject");
     };
-    const revise = button("[data-deny-open]")!;
+    const revise = button("[data-deny-open]", row.verdict === "read" ? "takeOver" : undefined)!;
     const edit = (previous?: HTMLInputElement) => {
       revise.outerHTML = denyField(card.id, previous?.value);
       const input = find<HTMLInputElement>("[data-deny-input]");
-      const send = button("[data-deny]")!;
+      const send = button("[data-deny]", "reject")!;
       send.onclick = (e) => {
         if (e.detail <= 1 && input.value.trim()) void decide("reject", input.value.trim());
       };
@@ -822,7 +824,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     };
     if (draft) edit(draft);
   }
-  async function showResult(item: HistItem, entry: Entry) {
+  async function showResult(item: HistItem, entry: Entry, completed: boolean) {
     const opening = generation;
     const kept = entry.kept
       ? ((await invoke("rows", { id: profile.profileId, requestId: item.id }).catch(() => null)) as
@@ -857,6 +859,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       !grid || !table?.rows.length,
       entry.sentCount,
     );
+    if (completed && item.status === "approved" && entry.approval?.source === "human")
+      signal(detail.querySelector(".dt-status.ok .dt-st"), "cap");
     const title = document.createElement("h2");
     title.className = "request-title";
     const intent = find(".rq-intent");
@@ -881,6 +885,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
     try {
       await invoke("copy", { data: JSON.parse(button.dataset.copySql!) });
       button.innerHTML = checkIcon;
+      traceCheck(button);
     } catch {
       button.innerHTML = xCircleIcon;
     }
@@ -901,6 +906,8 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
           profile,
           snapshot.modes?.find((mode) => mode.profileId === profile.profileId),
         )?.text ?? false;
+      const before = received ? rows : undefined;
+      received = true;
       // The host captured the label when it claimed this request. A later rename
       // must not change who appears to be asking while the person reads the SQL.
       rows = localReviews(snapshot.reviews, profile, numbers);
@@ -917,6 +924,13 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       }));
       if (advance(afterDecision(rows, current, trail.find(selected)?.state), true)) return;
       paint();
+      if (
+        before &&
+        audit.hidden &&
+        !trail.unavailable() &&
+        snapshot.ready.includes(profile.profileId)
+      )
+        signalQueue(list, before, rows, current, trail.empty() ? undefined : trail.find);
     },
     escape() {
       if (prompt) {

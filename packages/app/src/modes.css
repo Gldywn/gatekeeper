@@ -646,12 +646,6 @@
   display: flex;
   align-items: center;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .rocker .slider::after,
-  .rocker .slider .spark {
-    transition: transform 0.16s ease-out;
-  }
-}
 .mac .mode-help {
   white-space: normal;
   --tone: var(--auto);
@@ -932,15 +926,15 @@
   .mac [data-mark="start"] circle:nth-child(3) {
     animation-delay: 0.3s;
   }
-}
-@keyframes wait-dot {
-  0%,
-  55%,
-  100% {
-    opacity: 1;
-  }
-  28% {
-    opacity: 0.27;
+  @keyframes wait-dot {
+    0%,
+    55%,
+    100% {
+      opacity: 1;
+    }
+    28% {
+      opacity: 0.27;
+    }
   }
 }
 
@@ -1161,16 +1155,6 @@
   .mac .disclosure {
     transition: transform 0.15s ease-out;
   }
-  .mac #details {
-    transform-origin: 20px 0;
-    animation: open-card 0.14s ease-out;
-  }
-}
-@keyframes open-card {
-  from {
-    opacity: 0;
-    transform: translateY(-3px) scale(0.98);
-  }
 }
 
 .mac .bar .inspect,
@@ -1191,14 +1175,6 @@
   fill: none;
   stroke: currentColor;
   stroke-width: 0;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .mac .bar .inspect .emblem .gem {
-    transition: transform 0.2s;
-  }
-  .inspect.checking .gem {
-    transform: translateY(-2px);
-  }
 }
 .quick.inline:has([data-choose]) {
   --slot: 78px;
@@ -1242,13 +1218,6 @@
 .quick.inline [data-choose]:enabled:hover {
   color: var(--accent);
   background: none;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .quick.inline::before {
-    transition:
-      transform var(--dur) var(--ease),
-      width var(--dur) var(--ease);
-  }
 }
 .mac .execution .set-control {
   max-width: 100%;

@@ -49,13 +49,13 @@ body:has(> template) {
   .updating .thread {
     animation: trace-shield 3.2s ease-in-out infinite alternate;
   }
-}
-@keyframes trace-shield {
-  from {
-    stroke-dashoffset: 28;
-  }
-  to {
-    stroke-dashoffset: -120;
+  @keyframes trace-shield {
+    from {
+      stroke-dashoffset: 28;
+    }
+    to {
+      stroke-dashoffset: -120;
+    }
   }
 }
 :not(body) > .loading-cover {
@@ -213,17 +213,12 @@ aside:is(:hover, :focus-within) {
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  aside {
-    transition:
-      width var(--dur) var(--ease),
-      box-shadow var(--dur) var(--ease),
-      filter var(--veil-duration) ease-out;
+  /* Only an already mounted label can transition. Refreshing the list stays still. */
+  .mac aside:not(:hover, :focus-within) .select b {
+    opacity: 0.42;
   }
-  aside :is(.add span, b, .modes span) {
-    transition: opacity var(--dur) var(--ease);
-  }
-  .cell button {
-    transition: opacity var(--dur-micro) var(--ease) 70ms;
+  aside:is(:hover, :focus-within) .select b {
+    transition: opacity var(--dur-short) var(--ease);
   }
 }
 .add {

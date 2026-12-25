@@ -1,0 +1,402 @@
+body.mac {
+  --lamp: #ffd99a;
+  --beat: calc(2 * var(--dur-long));
+}
+
+/* The point of origin is the bright cell in appearance.ts. */
+.app-sheet {
+  --lit: 153px;
+}
+.app-sheet:has(.panel-context) {
+  --lit: 229px;
+}
+.results-card {
+  position: relative;
+  --lit: 195px;
+}
+@media (max-width: 600px) {
+  .app-sheet {
+    --lit: 86px;
+  }
+  .app-sheet:has(.panel-context) {
+    --lit: 158px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :where([data-lit="seam"]) {
+    position: relative;
+  }
+  :is(.act-day-head, .act-month-head)[data-lit="seam"]::before {
+    content: "";
+    position: absolute;
+    inset: 0 var(--s3) auto;
+    height: 1px;
+    pointer-events: none;
+    background: linear-gradient(90deg, var(--lamp), transparent);
+    opacity: 0;
+    animation: seam calc(2 * var(--beat)) ease-in-out;
+  }
+  .check-track {
+    opacity: 0.42;
+  }
+  .check-track + path {
+    stroke-dasharray: 23;
+    animation: ink-check var(--dur-micro) ease-out;
+  }
+  @keyframes seam {
+    25% {
+      opacity: 0.55;
+    }
+  }
+  @keyframes ink-check {
+    from {
+      stroke-dashoffset: -23;
+    }
+  }
+}
+
+/* The row keeps its status even when a running timer is already visible. */
+.mac #listQueue .pend:has(.spin) ~ .pend .spin,
+.mac .gk:has(#queue .spin, #queue .auto-hive, [data-mark="start"]) #listQueue .spin {
+  animation: none;
+}
+:where(.ix-row[data-lit]) {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+}
+:where(.ix-group .n[data-lit]) {
+  position: relative;
+  display: inline-block;
+}
+:where(.ix-row[data-lit]) .ix-dot,
+.dt-status.ok .dt-st[data-lit] {
+  position: relative;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ix-row[data-lit="pool"]::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: -50% auto -50% -110px;
+    width: 220px;
+    pointer-events: none;
+    background: radial-gradient(
+      closest-side,
+      color-mix(in srgb, var(--pool, var(--lamp)) 20%, transparent),
+      transparent
+    );
+    opacity: 0;
+    animation: pool var(--dur-long) var(--ease);
+  }
+  .ix-row[data-lit="pool"]:has(.eval)::before {
+    --pool: var(--auto);
+  }
+
+  .ix-row[data-lit="ring"] .ix-dot:not(.eval)::after,
+  .ix-group .n[data-lit="ring"]::after {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    border: 1px solid var(--honey);
+    border-radius: 14px;
+    pointer-events: none;
+    opacity: 0;
+    animation: ring var(--beat) var(--ease);
+  }
+  .ix-group .n[data-lit="ring"]::after {
+    --spread: 1.5;
+    width: 18px;
+    height: 18px;
+    inset: 50% auto auto 50%;
+    margin: -10px 0 0 -10px;
+  }
+  .pend[data-lit="settle-tint"]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: #ffca7622;
+    opacity: 0;
+    pointer-events: none;
+    border-radius: inherit;
+    animation: settle-tint var(--dur-long) var(--ease);
+  }
+  .dt-status.ok .dt-st[data-lit="cap"]::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 7px;
+    width: 18px;
+    height: 20.5px;
+    margin: -10.25px 0 0 -9px;
+    pointer-events: none;
+    background: currentColor;
+    clip-path: polygon(
+      50% 0,
+      100% 25%,
+      100% 75%,
+      50% 100%,
+      0 75%,
+      0 25%,
+      50% 0,
+      50% 6%,
+      5.5% 28%,
+      5.5% 72%,
+      50% 94%,
+      94.5% 72%,
+      94.5% 28%,
+      50% 6%
+    );
+    opacity: 0;
+    animation: cap var(--beat) var(--ease);
+  }
+  .em-hive-wrap[data-lit="rest"] .vignette svg:first-child {
+    animation: rest var(--beat) var(--ease);
+  }
+  @keyframes settle-tint {
+    from {
+      opacity: 1;
+    }
+  }
+  @keyframes pool {
+    from {
+      opacity: 1;
+      transform: translateX(var(--x, 18px));
+    }
+    to {
+      opacity: 0;
+      transform: translateX(18px);
+    }
+  }
+  @keyframes ring {
+    from {
+      opacity: 0.6;
+      transform: scale(1);
+    }
+    to {
+      opacity: 0;
+      transform: scale(var(--spread, 2.3));
+    }
+  }
+  @keyframes cap {
+    from {
+      opacity: 0;
+      transform: scale(1.25);
+    }
+    45% {
+      opacity: 0.6;
+      transform: scale(0.96);
+    }
+    to {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+  }
+  @keyframes rest {
+    from {
+      opacity: 0;
+      transform: scale(1.12);
+    }
+  }
+}
+.app-sheet.confirm-change {
+  --lit: 50%;
+}
+.app-sheet::after,
+.results-card::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 10%,
+    var(--lamp) calc(100% - var(--lit)),
+    transparent 97%
+  );
+  opacity: 0.5;
+}
+.app-sheet:has(button.danger[value="yes"])::after {
+  background: linear-gradient(90deg, transparent, #fff6 50%, transparent);
+}
+main[data-welcome]::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 58% 46% at 50% 14%, #f7b3481c, transparent 72%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-sheet[open][data-lit="edge"]::after,
+  .results-overlay[open] .results-card[data-lit="edge"]::after {
+    transform-origin: calc(100% - var(--lit)) 50%;
+    animation: edge var(--beat) var(--ease);
+  }
+  .app-sheet::after {
+    transition: opacity var(--dur-long) ease-in-out;
+  }
+  .mac[data-lit="shade"]:not(:has(dialog[open]))::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 20;
+    background: #050609;
+    opacity: 0;
+    animation: shade var(--dur-short) ease-out;
+  }
+  main[data-welcome][data-lit="dawn"]::before {
+    animation: dawn calc(2 * var(--beat)) var(--ease);
+  }
+  .flow:is([data-step="tab-right"], [data-step="tab-left"])
+    .tabs
+    button[aria-pressed="true"]::after {
+    transform-origin: left;
+    animation: lean var(--dur-long) var(--ease);
+  }
+  .flow[data-step="tab-left"] .tabs button[aria-pressed="true"]::after {
+    transform-origin: right;
+  }
+  .flow:is([data-step="deeper"], [data-step="back"]) > .panel-head .relief {
+    --from: 12px;
+    animation: comb var(--dur-long) var(--ease);
+  }
+  .flow[data-step="back"] > .panel-head .relief {
+    --from: -12px;
+  }
+  @keyframes edge {
+    from {
+      opacity: 0;
+      transform: scaleX(0.05);
+    }
+    40% {
+      opacity: 0.95;
+    }
+  }
+  @keyframes shade {
+    from {
+      opacity: 0.17;
+    }
+  }
+  @keyframes dawn {
+    from {
+      opacity: 0;
+      transform: translateY(-7%);
+    }
+  }
+  @keyframes lean {
+    from {
+      transform: scaleX(0.12);
+    }
+  }
+  @keyframes comb {
+    from {
+      transform: translateX(var(--from));
+    }
+  }
+}
+.mac:has(> .app-sheet[open]) .sheet-host[open]::after,
+.mac > .app-sheet[open]:has(~ .app-sheet[open])::after {
+  opacity: 0;
+  animation: none;
+}
+
+.mac .app-sheet:has(h2.failed, [role="alert"]:not([hidden], :empty))::after {
+  transition: none;
+  opacity: 0;
+  /* End the opening light now so clearing the alert cannot start it later. */
+  animation-duration: 0s;
+}
+.mac :is(.settings-card, .quick-settings):has([role="alert"]:not([hidden])) .switch::before {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mac,
+  .mac *,
+  .mac *::before,
+  .mac *::after {
+    /* biome-ignore lint/complexity/noImportantStyles: Include transitions on third-party controls. */
+    transition: none !important;
+  }
+}
+
+/* The results dialog lives inside .gk and stays in the foreground. */
+.mac[data-hidden],
+.mac[data-hidden] *,
+.mac :has(> .loading-cover) > :not(.loading-cover) *,
+.mac:has(:is(.app-sheet, .results-overlay)[open]) > header *,
+.mac:has(:is(.app-sheet, .results-overlay)[open]) > main[data-welcome],
+.mac:has(:is(.app-sheet, .results-overlay)[open]) > main > .gk :not(dialog, dialog *),
+.mac:has(> .app-sheet[open]) .sheet-host[open],
+.mac:has(> .app-sheet[open]) .sheet-host[open] *,
+.mac > .app-sheet[open]:has(~ .app-sheet[open]),
+.mac > .app-sheet[open]:has(~ .app-sheet[open]) * {
+  &,
+  &::before,
+  &::after {
+    /* biome-ignore lint/complexity/noImportantStyles: A covered view must pause even high-specificity progress styles. */
+    animation-play-state: paused !important;
+  }
+}
+
+.hive-wrap::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 75% -70%, #2fd3e65c, transparent 70%);
+  opacity: 0;
+}
+.bar:has(#instant[aria-checked="true"]) .hive-wrap::before {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Without data-sky, changing connection would replay the change of light. */
+  .bar[data-sky] .hive-wrap::before {
+    transition: opacity var(--beat) ease-in-out;
+  }
+  .emblem[data-lit="ring"]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: 1px solid #74d6a4;
+    border-radius: 50%;
+    pointer-events: none;
+    opacity: 0;
+    --spread: 1.8;
+    animation: ring var(--beat) var(--ease);
+  }
+  .agent-chip[data-lit="facets"] .signal .facet {
+    animation: facets var(--beat) ease-in-out;
+  }
+  .bar .mini-cell[data-lit="destination-light"]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: -1;
+    clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+    background: linear-gradient(145deg, currentColor, transparent 58%);
+    opacity: 0;
+    animation: destination-light var(--beat) ease-in-out;
+  }
+  @keyframes facets {
+    0% {
+      opacity: 0.38;
+    }
+    65% {
+      opacity: 1;
+    }
+  }
+  @keyframes destination-light {
+    0%,
+    100% {
+      opacity: 0;
+    }
+    32% {
+      opacity: 0.35;
+    }
+  }
+}

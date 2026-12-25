@@ -7,6 +7,7 @@ import type { SessionMeta } from "../../ui/src/types";
 import { addBack, type Back, heading } from "./appearance";
 import { opening, type Route } from "./controls";
 import { tabs } from "./models";
+import { signal as light } from "./motion";
 import { confirmChange, type Profile } from "./profile";
 import { identity } from "./rail";
 import { revealTogether } from "./readiness";
@@ -282,6 +283,22 @@ export function sessionEntries(
   });
 }
 
+// A renamed, reordered or additional session must not look like the agent waking up.
+const idle = new WeakMap<Element, Set<string>>();
+function signalActivity(group: HTMLElement, agents: Agent[], profile?: Profile) {
+  const before = idle.get(group);
+  const resting = new Set<string>();
+  let index = 0;
+  for (const agent of agents) {
+    const sessions = activeSessions(agent, profile);
+    const awake = sessions.findIndex((s) => !minutes(s.active));
+    if (sessions.length && awake < 0) resting.add(agent.id);
+    if (awake >= 0 && before?.has(agent.id)) light(group.children[index + awake], "facets");
+    index += sessions.length;
+  }
+  idle.set(group, resting);
+}
+
 export function presence(
   main: HTMLElement,
   roster: Roster,
@@ -313,6 +330,7 @@ export function presence(
     if (group.dataset.html !== html) {
       group.dataset.html = html;
       group.innerHTML = html;
+      signalActivity(group, roster.agents, profile);
     }
   } else {
     strip.querySelector(".agent-group")?.remove();

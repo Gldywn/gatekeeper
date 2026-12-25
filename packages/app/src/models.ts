@@ -28,6 +28,7 @@ import {
   refreshIcon,
   spinner,
 } from "./appearance";
+import { traceCheck } from "./motion";
 import { confirmChange } from "./profile";
 import { approved, evaluating } from "./swarm";
 
@@ -439,6 +440,7 @@ export async function models(
         if (!error.isConnected) return;
         catalog = next;
         detail(undefined, !!key);
+        if (activate && !inUse) traceCheck(find(".using"));
       } catch {
         main.inert = false;
         if (!error.isConnected) return;
@@ -676,6 +678,7 @@ export async function models(
       const result = (ok: boolean) => {
         status.className = ok ? "passed" : "danger";
         status.innerHTML = ok ? `${checkIcon}Connected` : `${rowIcons[2]}Connection failed`;
+        if (ok) traceCheck(status);
       };
       if (connected) result(true);
       find(".replace").onclick = () => detail("key");

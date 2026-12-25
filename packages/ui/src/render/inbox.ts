@@ -81,7 +81,7 @@ export function sessionHtml(
   );
 }
 
-// A pending proposal: the held dot, the pulsing one while Auto mode evaluates it, or the spinner
+// A pending proposal: the held dot, the cyan one while Auto mode evaluates it, or the spinner
 // once it runs, then the intent, who asked, and the clock that matters for its state.
 export function queueRowHtml(
   card: Card,
@@ -90,8 +90,7 @@ export function queueRowHtml(
   now = Date.now(),
 ): string {
   const { run } = card;
-  // While Auto mode evaluates, the held dot turns cyan and pulses; the sentence says it to a
-  // screen reader, and to anyone the colour alone does not reach once the detail opens.
+  // The text conveys the cyan dot's meaning to screen readers and in the open detail.
   const mark = run
     ? '<span class="spin" aria-hidden="true"></span>'
     : card.autoStatus === AUTO_EVALUATING

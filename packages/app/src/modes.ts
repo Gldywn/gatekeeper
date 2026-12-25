@@ -14,6 +14,7 @@ import { autoIcon } from "../../ui/src/render/auto";
 import { sqlBody, UNREAD_SENTENCE } from "../../ui/src/render/queue";
 import { setText } from "./appearance";
 import { type ConnectionFailure, connectionError } from "./controls";
+import { signal } from "./motion";
 import { confirmChange, type Profile } from "./profile";
 import { identity } from "./rail";
 import type { Snapshot } from "./review";
@@ -350,6 +351,7 @@ function connectionStatus(
   const trigger = panel.querySelector<HTMLButtonElement>(".bar .inspect")!;
   trigger.setAttribute("aria-controls", "details");
   let lastFace = "";
+  let recovering = false;
   const emblem = document.createElement("i");
   emblem.className = "emblem";
   trigger.querySelector(".mini-cell")!.append(emblem);
@@ -372,7 +374,6 @@ function connectionStatus(
     const retry = seconds ? `Retrying in ${seconds} s` : "";
     const cause =
       mode?.cause && (lost || (live && state !== "ok")) ? connectionError(mode.cause, p) : "";
-    trigger.classList.toggle("checking", live && !!mode?.checking);
     trigger.setAttribute(
       "aria-label",
       p.name +
@@ -388,6 +389,9 @@ function connectionStatus(
     if (lastFace !== face) {
       emblem.innerHTML = face;
       lastFace = face;
+      if (state !== "ok") emblem.removeAttribute("data-lit");
+      if (recovering && state === "ok") signal(emblem, "ring");
+      recovering = lost || (recovering && state === "start");
     }
     const attempt = mode?.opening ?? "";
     if (
