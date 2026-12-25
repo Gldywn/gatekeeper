@@ -51,7 +51,8 @@ These are cases few people meet, and Gatekeeper does not handle them yet. If you
 | Case | What happens today |
 | --- | --- |
 | Your login can read more than 64,000 tables and views | **Permissions** shows Unavailable instead of the list. |
-| Your login can read more than 5,000 tables and views, with **Schema access** on | The agent gets an incomplete list and is told so. |
+| Your login can read more than 5,000 tables and views, or their structure including enum labels exceeds 8 MiB | With **Schema access** on, the agent gets an incomplete list and is told so. |
+| An enum is wrapped more than once, as in an array of domains over an enum | `get_schema` returns the column type without its labels. |
 | You rename a marked table or column in the database | The mark [stays on the old name](APP-READS.md#permissions). Set it again in **Permissions**. |
 
 ## Approving and running

@@ -61,16 +61,37 @@ export function schemaPayload(schema: Schema, conn: ConnectionInfo, filter: Sche
       `${missing} requested table name(s) match no table${wanted === undefined ? "" : " in the requested schema"}${asOf} Names are exact and unqualified, so pass the schema separately.`,
     );
   }
-  const detail = withinBudget(head, matched);
+  const { kept: detail, room } = withinBudget(head, matched);
   if (names || detail.length === matched.length) {
     if (detail.length < matched.length) {
       hints.push(
         `${matched.length - detail.length} matched table(s) did not fit in one response. Request them in smaller groups, or narrow with schema when one name matches in several schemas. A table that does not fit alone is too large for get_schema; read its columns with an introspection query.`,
       );
     }
-    return response(head, "detail", detail, hints);
+    let remaining = room;
+    let omitted = 0;
+    const tables = detail.map((table) => ({
+      ...table,
+      columns: table.columns.map((column) => {
+        if (!column.enum) return column;
+        const size = ',"enum":'.length + JSON.stringify(column.enum).length;
+        if (size <= remaining) {
+          remaining -= size;
+          return column;
+        }
+        omitted++;
+        const { enum: _, ...bare } = column;
+        return bare;
+      }),
+    }));
+    if (omitted) {
+      hints.push(
+        `${omitted} enum list(s) did not fit. Request fewer tables or look up the type in the catalog.`,
+      );
+    }
+    return response(head, "detail", tables, hints);
   }
-  const index = withinBudget(
+  const { kept: index } = withinBudget(
     head,
     matched.map((t) => ({
       schema: t.schema,
@@ -92,17 +113,19 @@ export function schemaPayload(schema: Schema, conn: ConnectionInfo, filter: Sche
 
 // Keep whole entries that fit the budget once the envelope and its hints are counted, so
 // the answer stays valid JSON and never ends mid-table.
-function withinBudget<T>(head: object, entries: T[]): T[] {
+function withinBudget<T>(head: object, entries: T[]) {
   let room = SCHEMA_BUDGET_CHARS - HINT_RESERVE - JSON.stringify({ ...head, tables: [] }).length;
   const kept: T[] = [];
   for (const entry of entries) {
-    const size = JSON.stringify(entry).length + 1;
+    // Enum lists can use only the room left after choosing the tables.
+    const size =
+      JSON.stringify(entry, (key, value) => (key === "enum" ? undefined : value)).length + 1;
     if (size <= room) {
       kept.push(entry);
       room -= size;
     }
   }
-  return kept;
+  return { kept, room };
 }
 
 function response(head: object, mode: "detail" | "index", tables: unknown[], hints: string[]) {

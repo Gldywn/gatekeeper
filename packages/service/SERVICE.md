@@ -125,6 +125,11 @@ For inserts, a `required` column needs a value. An `automatic` column has a
 default, an identity or a generated value. Both flags are omitted when false.
 Default expressions stay in the database.
 
+An enum column lists its type's labels in `enum.values`, in declaration order.
+This includes arrays of enums and domains over enums. A list longer than 100
+labels has `enum.incomplete` set to true. The response omits lists that
+would displace tables and says how many in `hint`.
+
 `propose_permissions` needs an existing grant to the exact saved
 name. It accepts a reason and up to 50 proposed changes to table or column
 settings. It never grants access or applies a change. Removing a grant drops
