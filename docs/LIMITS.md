@@ -37,7 +37,7 @@ New connections start in `verify-full` by default. The certificate checks below 
 | You go back to an older version, use it, then update again | A signer you trusted shows as a chosen file. |
 | Your login shell is neither zsh nor bash | A connection with **Before connecting** commands does not open. |
 | The database stops answering while nobody looks at Gatekeeper | For the first few seconds after you come back, the countdown beside the connection is too long. |
-| You restore Keychain without the matching Gatekeeper history | A saved Ask agent can no longer get access. Choose **Revoke** for that agent before asking again. |
+| You restore Keychain without the matching Gatekeeper history | A saved Ask agent can no longer get access. Choose **Revoke access…** for that agent before asking again. |
 
 ## What Auto mode does not see
 
@@ -87,7 +87,7 @@ New connections start in `verify-full` by default. The certificate checks below 
 | A command PostgreSQL refuses inside a transaction, such as `VACUUM` or `CREATE INDEX CONCURRENTLY` | It always fails and changes nothing. |
 | The connection drops during a long query, behind a tunnel or on PostgreSQL 13 or earlier | The query can [keep running on the server](APP-READS.md#what-enforces-it) for a while. |
 | An agent has 32 open requests in one session | Gatekeeper refuses the next one until another is settled. |
-| Ask has sharing off and the connection fails between the final check and sending SQL | The agent can learn only that the request settled, even if the statement never reached PostgreSQL. |
+| Ask has sharing off and the connection fails between the final check and sending SQL | The agent learns only that the request settled. The Audit Trail can say “query failed” even if the statement never reached PostgreSQL. |
 | Another window covers Gatekeeper completely while you turn on Write or Destructive | The dialog can close. Open it again. |
 | Auto mode hands a read back to you, or the next read appears late, just as you click | **Approve** can be active at once, so that click approves the read. Changes are not affected. |
 | You change the decision model while the local one is still loading, with a request open | The app uses slightly more processor time until that request is settled. |
