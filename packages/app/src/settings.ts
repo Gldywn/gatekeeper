@@ -14,6 +14,7 @@ export type Settings = {
   schemaAccess: boolean;
   recentlyResolved: number;
   autoStopMinutes?: number;
+  setupStep?: 2 | 3;
 };
 
 // Each save rotates the edit id, so every view keeps the saved copy in the shared profile.
@@ -29,6 +30,14 @@ export async function saveSettings(profile: Profile, change: Partial<Settings>) 
   return saved;
 }
 
+export const durations = [0, 1, 5, 15, 30];
+export const durationLabel = (n: number) => (n ? `${n} min` : "Never");
+export const limitDescription = (minutes = 0, settings = false) =>
+  minutes
+    ? "Gatekeeper asks the database to stop queries that reach this limit." +
+      (settings ? " You can approve a single query without auto-stop." : "")
+    : "Gatekeeper sets no time limit. The database may still stop a query.";
+
 export function settingsHtml(profile: Profile) {
   const s = profile.settings;
   const section = (name: string) =>
@@ -39,7 +48,7 @@ export function settingsHtml(profile: Profile) {
  ${heading("Settings", { context: connectionContext(profile), id: "settingsTitle", close: "Close settings" })}
  <div class="settings-body"><section class="set-group">${section(`${keyIcon}Permissions`)}
  ${row("Execution mode", modeDescription, '<span class="quick inline"></span>', "execution")}
- ${row("Auto-stop long queries", "Ask the database to cancel an approved query once it has run this long on this connection.", `<select class="set-select" data-setting="autoStopMinutes" aria-label="Auto-stop long queries after">${[0, 1, 5, 15, 30].map((n) => `<option value="${n}"${n === (s.autoStopMinutes ?? 0) ? " selected" : ""}>${n ? `${n} min` : "Never"}</option>`).join("")}</select>`)}
+ ${row("Auto-stop long queries", limitDescription(s.autoStopMinutes, true), `<select class="set-select" data-setting="autoStopMinutes" aria-label="Auto-stop long queries after">${durations.map((n) => `<option value="${n}"${n === (s.autoStopMinutes ?? 0) ? " selected" : ""}>${durationLabel(n)}</option>`).join("")}</select>`)}
  <button type="button" class="set-row model-link" data-permissions><span class="set-name">Tables and columns</span><span class="set-control">Edit permissions${chevronRight}</span></button>
  <button type="button" class="set-row model-link" data-model><span class="set-name">Decision model</span><span class="model-name" data-recipient></span><span class="set-control">Configure${chevronRight}</span></button>
  ${row(`Auto mode${helpAuto}`, "Run eligible reads without your approval and return their results to your agents.", switchInput("automatic", "Auto mode", false))}
@@ -214,6 +223,11 @@ export function preferences(
       view.inert = true;
       try {
         await saveSettings(profile, { [flag]: value });
+        if (flag === "autoStopMinutes")
+          setText(
+            control.closest(".set-row")!.querySelector(".set-desc"),
+            limitDescription(profile.settings.autoStopMinutes, true),
+          );
         if (profile.settings.schemaAccess) closed = true;
         refresh();
       } catch {

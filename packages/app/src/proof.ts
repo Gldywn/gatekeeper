@@ -1028,7 +1028,9 @@ export async function prove() {
   await click(".switch");
   // The first connection opens the default permissions step once.
   await click(".profile footer .btn", ".first-step .keep");
-  await click(".first-step .keep", ".cell");
+  await click(".first-step .keep", ".auto-stop .keep");
+  await click(".auto-stop .keep", ".setup .keep");
+  await click(".setup .keep", ".cell");
   if (get(".cell").dataset.color !== "Sky" || get(".chip-name").textContent !== "Accounts")
     return fail("snapshot");
   const id = get(".cell").dataset.profile;

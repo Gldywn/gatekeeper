@@ -383,6 +383,41 @@ fn import_and_editor_start_at_five_minutes_but_old_settings_keep_never() {
 }
 
 #[test]
+fn only_the_first_profile_keeps_its_step_across_restarts() {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let installation = Uuid::new_v4();
+    let reopen = || Profiles::open(&dir, installation).unwrap();
+    let mut store = reopen();
+    let mut request = draft();
+    let first = store.handle(&request, no_test).unwrap();
+    assert_eq!(first["profiles"][0]["settings"]["setupStep"], 2);
+    request["fields"]["name"] = json!("Second");
+    let other = store.handle(&request, no_test).unwrap();
+    assert!(other["profiles"][1]["settings"].get("setupStep").is_none());
+    let mut profile = other["profiles"][0].clone();
+    for (step, minutes) in [(3, 15), (2, 15), (3, 0), (0, 0)] {
+        let mut settings = profile["settings"].clone();
+        if step == 0 {
+            settings.as_object_mut().unwrap().remove("setupStep");
+        } else {
+            settings["setupStep"] = json!(step);
+        }
+        settings["autoStopMinutes"] = json!(minutes);
+        let save = json!({"action":"settings","editId":profile["editId"],"settings":settings});
+        let path = store.vault.0.clone();
+        store.vault.0 = path.join("missing");
+        assert!(store.handle(&save, no_test).is_err());
+        assert_eq!(store.directory.summaries().unwrap()[0], profile);
+        store.vault.0 = path;
+        store.handle(&save, no_test).unwrap();
+        store = reopen();
+        profile = store.directory.summaries().unwrap().remove(0);
+        assert_eq!(profile["settings"], settings);
+    }
+}
+
+#[test]
 fn settings_follow_renames_but_never_a_new_destination() {
     let mut store = store();
     let mut request = draft();
@@ -412,10 +447,9 @@ fn settings_follow_renames_but_never_a_new_destination() {
     request["editId"] = renamed["profiles"][0]["editId"].clone();
     request["fields"]["database"] = json!("books");
     let replaced = store.handle(&request, no_test).unwrap();
-    assert_eq!(
-        replaced["profiles"][0]["settings"],
-        first["profiles"][0]["settings"]
-    );
+    let mut defaults = first["profiles"][0]["settings"].clone();
+    defaults.as_object_mut().unwrap().remove("setupStep");
+    assert_eq!(replaced["profiles"][0]["settings"], defaults);
 }
 
 #[test]

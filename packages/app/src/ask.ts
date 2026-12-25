@@ -7,7 +7,6 @@ import {
   chevronDown,
   chevronRight,
   copyIcon,
-  keyIcon,
   schemaIcon,
 } from "../../ui/src/icons";
 import { connectionName, mention } from "../../ui/src/render/connection";
@@ -15,9 +14,8 @@ import { switchInput } from "../../ui/src/render/controls";
 import type { ConnectionName } from "../../ui/src/types";
 import type { Agent } from "./access";
 import { failure, heading } from "./appearance";
-import { tableGrid } from "./models";
 import type { Directory, Profile } from "./profile";
-import { connectionContext, identity } from "./rail";
+import { identity } from "./rail";
 import { saveSettings } from "./settings";
 import { showSheet } from "./sheet";
 
@@ -346,35 +344,4 @@ export function askWindow(
   showSheet(popup);
   lifetime.observe(document.body, { childList: true, subtree: true });
   void check();
-}
-
-const seal = `<svg class="seal" viewBox="-150 -52 300 104" aria-hidden="true"><defs><linearGradient id="seal-top" x2="0.25" y2="1"><stop stop-color="#fff3c6"/><stop offset="1" stop-color="#dc8f2f"/></linearGradient><linearGradient id="seal-face" x2="0.65" y2="1"><stop stop-color="#ffdc8c"/><stop offset="1" stop-color="#bd7423"/></linearGradient><path id="seal-crest" d="M0 -34 29 -21 V-2 Q28 20 0 35 Q-28 20 -29 -2 V-21Z"/></defs>${[
-  -1, 1,
-]
-  .map(
-    (side) =>
-      `<g transform="scale(${side} 1)"><use href="#cell" x="48" color="#ffca70" fill-opacity=".08" stroke-opacity=".28"/><g color="#ddddf2" fill-opacity=".04" stroke-opacity=".12"><use href="#cell" x="79"/><use href="#cell" x="63.5" y="27"/><use href="#cell" x="63.5" y="-27"/><use href="#cell" x="110" opacity=".45"/><use href="#cell" x="94.5" y="-27" opacity=".48"/><use href="#cell" x="94.5" y="27" opacity=".48"/></g></g>`,
-  )
-  .join(
-    "",
-  )}<use href="#seal-crest" fill="url(#seal-face)" stroke="url(#seal-top)" stroke-width="2"/><path d="M0 -33 28 -21 0 -7 -28 -21Z" fill="#fff1b5" opacity=".55"/><path d="M0 34V-7L28 -21V-2Q27 19 0 34" fill="#9e5708" opacity=".25"/><use href="#seal-crest" transform="scale(.81)" fill="#28190a" opacity=".84" stroke="#ffe697"/><path d="m-11 0 8 8 15-17" stroke="url(#seal-top)" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`;
-
-export function firstStep(
-  main: HTMLElement,
-  profile: Profile,
-  { keep, edit, connect }: { keep: () => void; edit: () => void; connect: Connect },
-) {
-  main.innerHTML = `<section class="sheet flow catalog first-step" aria-labelledby="heading">${heading("Permissions", { mark: `<span class="toolmark">${keyIcon}</span>`, context: connectionContext(profile) })}
-  <div class="flowbody"><div class="safe">${seal}<h1>Default permissions</h1><p>Agents need your approval for every read.</p><button type="button" class="btn keep">Keep defaults</button></div>
-  <section><div class="bunch"><button type="button" class="lined manual"><span class="toolmark">${tableGrid}</span><span class="stack"><b>Edit permissions</b><small>Choose settings for individual tables and columns.</small></span>${chevronRight}</button></div>${askRow(proposalHint)}</section></div></section>`;
-  const find = (selector: string) => main.querySelector<HTMLButtonElement>(selector)!;
-  find(".close").onclick = keep;
-  find(".keep").onclick = keep;
-  find(".manual").onclick = edit;
-  const ask = find(".ask-row");
-  ask.onclick = () =>
-    askWindow(ask, { kind: "permissions", profile, connect }, (copied) => {
-      if (copied) keep();
-    });
-  find(".keep").focus();
 }

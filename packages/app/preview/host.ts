@@ -1,4 +1,5 @@
 import { version } from "../../../package.json";
+import { type Change, key } from "../../service/src/marks";
 import { dayKey } from "../../ui/src/html";
 import type { Entry } from "../src/history";
 import { type Profile, savedName } from "../src/profile";
@@ -29,6 +30,9 @@ type Body = { action: string; [key: string]: unknown };
 type Handler = (event: { payload: string }) => void;
 
 let editorSession: unknown;
+const savedMarks = new Map(
+  (tableMarks as Change[]).map((mark) => [key(mark, mark.property), mark]),
+);
 let directory: Profile[] = profiles();
 const roster = agents(directory);
 let pending = reviews(directory);
@@ -427,12 +431,22 @@ function shell(body: Body): unknown {
       Object.assign(kev, { state: "download", received: undefined, failed: false });
       return structuredClone(models);
     case "permissions": {
-      const input = body.input as { kind: string };
+      const input = body.input as { kind: string; changes: Change[] };
+      if (input.kind === "save") {
+        for (const c of input.changes) savedMarks.set(key(c, c.property), c);
+      }
+      if (input.kind === "save" || input.kind === "rules")
+        return { revision: "r", marks: [...savedMarks.values()], hasMemory: false };
       if (input.kind === "get")
-        return { revision: null, marks: tableMarks, hasMemory: false, tables: TABLES };
+        return {
+          revision: null,
+          marks: [...savedMarks.values()],
+          hasMemory: false,
+          tables: TABLES,
+        };
       if (input.kind === "count") return TABLES.length;
       if (input.kind === "pending") return suggestions;
-      if (input.kind === "rules" || input.kind === "correct") return { revision: "r", marks: [] };
+      if (input.kind === "correct") return { revision: "r", marks: [] };
       throw Error(`no fixture for permissions ${input.kind}`);
     }
     case "updateOffer": {
@@ -501,6 +515,7 @@ function shell(body: Body): unknown {
           schemaAccess: false,
           recentlyResolved: 20,
           autoStopMinutes: 5,
+          ...(!directory.length && { setupStep: 2 as const }),
           ...(same && current.settings),
           color: body.color as Profile["settings"]["color"],
         },

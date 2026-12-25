@@ -1,7 +1,7 @@
 import { escapeHiddenJson } from "../../sql/src/sanitize";
 import { agentBadge, botIcon, checkIcon, copyIcon, xCircleIcon } from "../../ui/src/icons";
 import type { ConnectionName } from "../../ui/src/types";
-import { heading } from "./appearance";
+import { heading, setupStep } from "./appearance";
 import { askRow, askWindow, type Connect, instruction, setupHint, snippet } from "./ask";
 import type { Profile } from "./profile";
 import { identity } from "./rail";
@@ -100,6 +100,7 @@ export async function setup(
   close: () => void,
   back?: () => void,
   label = "Agents",
+  done?: () => void,
 ) {
   // Before anything changes, so Cancel leaves the previous page as it was.
   if (!(await allowSetup())) return false;
@@ -134,6 +135,7 @@ export async function setup(
         </div></section>`;
       return () => {
         main.innerHTML = html;
+        if (done) setupStep(main, 3, done);
         main.querySelector<HTMLButtonElement>(".close")!.onclick = close;
         if (back) main.querySelector<HTMLButtonElement>(".back")!.onclick = back;
         for (const tab of main.querySelectorAll<HTMLButtonElement>("[data-client]")) {
@@ -158,7 +160,9 @@ export async function setup(
             }, 1200);
           };
         });
-        main.querySelector<HTMLElement>(first ? ".close" : '[aria-pressed="true"]')?.focus();
+        main
+          .querySelector<HTMLElement>(first && !done ? ".close" : '[aria-pressed="true"]')
+          ?.focus();
       };
     });
   }
