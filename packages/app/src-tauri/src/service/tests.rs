@@ -1120,6 +1120,33 @@ fn the_host_never_wakes_itself_through_what_it_writes() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_change_waits_for_a_new_check_after_a_pause() {
+    let (root, mut host, [id, _]) = two_connections("gatekeeper-service", [0, 0]);
+    let revision = host.profiles.revision(id).unwrap();
+    received(&mut host, |_| true);
+    assert!(host.can_write(id, revision));
+    // The window is gone, and nothing on this connection can run alone.
+    host.access.unwatch();
+    host.refresh().unwrap();
+    assert!(!host.can_write(id, revision));
+    host.bell.clear();
+    let state = json!({"action":"accesses"});
+    let shown = host.handle(&state).unwrap().finish(|_| panic!());
+    let modes = shown["modes"].as_array().unwrap();
+    let mode = modes.iter().find(|m| m["profileId"] == json!(id)).unwrap();
+    assert!(mode["checking"] == true && mode["databaseReadOnly"].is_null());
+    // Someone looks again, so the host checks at once. A failure proves nothing.
+    assert!(host.bell.clear());
+    host.finish_probe(id, Err(()));
+    assert!(!host.can_write(id, revision));
+    host.finish_probe(id, Ok(json!({"readOnly":false})));
+    assert!(host.can_write(id, revision));
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
 // Everything after the claim, the load of the model apart, comes from a ring.
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]

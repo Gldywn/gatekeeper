@@ -398,6 +398,10 @@ impl Reviews {
         }
     }
 
+    pub(super) fn holds(&self, profile: Uuid) -> bool {
+        self.cards.values().any(|c| c.profile == profile)
+    }
+
     pub(super) fn running(&self) -> Option<Uuid> {
         self.cards
             .values()
@@ -1255,6 +1259,9 @@ impl Host {
             .collect();
         let service = self.service.as_mut().ok_or(())?;
         let (renewal, lapsed) = service.maintain(&self.profiles, &leases)?;
+        if lapsed {
+            self.access.distrust();
+        }
         let mut changed = lapsed;
         let updates = renewal["reviews"].as_array().ok_or(())?;
         let deadlines = renewal["deadlines"]

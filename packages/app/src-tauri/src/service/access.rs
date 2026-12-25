@@ -72,6 +72,8 @@ pub(super) struct Access {
     prompt: Option<Prompt>,
     watches: BTreeMap<Uuid, health::Watch>,
     manual: BTreeSet<(Uuid, Uuid)>,
+    // When the window last read the state. It does so only while someone can see it.
+    watched: Option<Instant>,
     openings: BTreeMap<(Uuid, Uuid), Opening>,
     pending: BTreeSet<(Uuid, Uuid)>,
     collections: Vec<Collection>,
@@ -162,6 +164,16 @@ impl Access {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn unwatch(&mut self) {
+        self.watched = None;
+    }
+
+    fn watched(&self) -> bool {
+        self.watched
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(5))
+    }
+
     /// Whether a thread this asked for has ended.
     pub(super) fn settled(&self) -> bool {
         self.openings
@@ -179,7 +191,7 @@ impl Access {
                 Opening::Lost(..) => self.pending.contains(key),
                 Opening::Ready | Opening::Rejected => false,
             })
-            || self.watches.values().any(health::Watch::moving)
+            || (self.watches.values()).any(|watch| watch.moving(self.watched()))
     }
 
     pub(super) fn unsettled(&self) -> bool {
@@ -583,6 +595,11 @@ impl Host {
 
     pub(super) fn access_command(&mut self, body: &Value) -> Option<Result<Value, ()>> {
         if body == &json!({"action":"accesses"}) {
+            if !self.access.watched() {
+                // Checks of the connections wait for someone to look.
+                self.bell.ring();
+            }
+            self.access.watched = Some(Instant::now());
             return Some(self.snapshot());
         }
         let action = body["action"].as_str()?;
