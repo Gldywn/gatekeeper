@@ -102,3 +102,4 @@ New connections start in `verify-full` by default. The certificate checks below 
 | Your organization adds its own hooks to Codex, or you turned on its tracing or telemetry | They run in Ask as in your terminal, and can see what you write and what the agent answers. |
 | You restore the history without the matching Keychain | Earlier questions and replies no longer open. Their requests stay in the Audit Trail. |
 | You remove a connection | Its conversations are no longer reachable. Their text stays sealed on this Mac. |
+| Your agent stops, or reaches its usage limit, while it replies about a decision | The reply says so. The result stays in its card. Ask again to have it explained. |

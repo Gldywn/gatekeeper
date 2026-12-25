@@ -120,7 +120,6 @@ interface Live extends Access {
   tools?: Awaited<ReturnType<typeof openTools>>;
   /** Present while a reply runs. */
   reply?: Reply;
-  run?: Promise<void>;
   /** Why we ended the reply ourselves. */
   halted?: End;
   sent: number;
@@ -133,6 +132,8 @@ export class Ask {
   private readonly live = new Map<string, Live>();
   /** The last process of a conversation, until it has gone. The next one takes its session. */
   private readonly leaving = new Map<string, Promise<unknown>>();
+  /** Replies until their last write, even in a conversation that is already gone. */
+  private readonly runs = new Set<Promise<void>>();
   private readonly conversations: Conversations;
   private readonly cwd: string;
   private readonly states: Record<string, "found" | "notFound" | "signedOut" | "unsupported"> = {};
@@ -202,6 +203,7 @@ export class Ask {
       if (!path) this.states[id] = "notFound";
       else if (this.states[id] === "notFound" || !this.states[id]) this.states[id] = "found";
     }
+    this.tell();
     this.wake();
     return {};
   }
@@ -305,8 +307,9 @@ export class Ask {
       end: null,
     };
     this.live.set(id, live);
-    live.run = this.run(live, live.reply, prompt, asked ?? reply);
-    detached(live.run);
+    const run = this.run(live, live.reply, prompt, asked ?? reply);
+    this.runs.add(run);
+    detached(run.finally(() => this.runs.delete(run)));
     this.tell();
   }
 
@@ -462,9 +465,9 @@ export class Ask {
     this.wake();
   }
 
-  // After every decision, change of access and reply. It never runs inside the transaction that
-  // woke it.
-  private readonly wake = () => {
+  // After every decision, change of access and reply, and on the service's own clock, for idle
+  // agents and a host that comes back from sleep. Never inside the transaction that woke it.
+  readonly wake = () => {
     if (this.looking || this.closed) return;
     this.looking = true;
     setImmediate(() => {
@@ -477,8 +480,7 @@ export class Ask {
     });
   };
 
-  /** Also on the service's own clock, for idle agents and a host that comes back from sleep. */
-  look() {
+  private look() {
     if (this.closed || !this.ready()) return;
     const now = this.ctx.now();
     for (const live of this.live.values()) {
@@ -513,7 +515,8 @@ export class Ask {
   async close() {
     this.closed = true;
     clearTimeout(this.telling);
-    const all = [...this.live.values()];
-    await Promise.all(all.flatMap((live) => [this.release(live), live.run]));
+    for (const live of this.live.values()) detached(this.release(live));
+    // The store closes after this.
+    await Promise.allSettled([...this.runs, ...this.leaving.values()]);
   }
 }

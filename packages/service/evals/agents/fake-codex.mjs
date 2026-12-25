@@ -75,6 +75,24 @@ async function reply(text) {
       status: "failed",
       error: { message: "private", codexErrorInfo: "usageLimitExceeded" },
     };
+  if (fake === "one burst") {
+    const part = (method, params) =>
+      `${JSON.stringify({ method, params: { threadId: "thread", turnId: running, ...params } })}\n`;
+    // One more piece each time: which one ends the text decides who waits for whom.
+    const words = Array.from({ length: turn }, (_, i) => `${i} `);
+    process.stdout.write(
+      [
+        ...words.map((delta) => part("item/agentMessage/delta", { delta })),
+        part("turn/completed", { turn: { id: running, status: "completed" } }),
+      ].join(""),
+    );
+    return;
+  }
+  if (fake === "late from before" && turn === 2) {
+    await call("submit_query", { sql: "select 1" }, { turnId: "turn-1" });
+    notify("item/agentMessage/delta", { turnId: "turn-1", delta: "ghost" });
+    notify("turn/completed", { turn: { id: "turn-1", status: "failed" } });
+  }
   if (fake === "reads nothing" && text.startsWith("Gatekeeper: ")) await new Promise(() => {});
   const decided = text.match(/^Gatekeeper: th(?:is|ese) requests? (?:is|are) decided: ([^.]+)\./m);
   if (decided) {
@@ -140,7 +158,7 @@ createInterface({ input: process.stdin })
       const mine = running;
       write({ id, result: { turn: { id: mine } } });
       const end = await reply(params.input[0].text);
-      if (running === mine) notify("turn/completed", { turn: { id: mine, ...end } });
+      if (end && running === mine) notify("turn/completed", { turn: { id: mine, ...end } });
     }
     if (method === "turn/interrupt") {
       if (fake === "deaf") return;

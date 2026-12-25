@@ -513,7 +513,9 @@ export function grantAsk(
   // Only the first Send starts a conversation, and it says whether results are shared.
   if (share !== undefined)
     db.prepare(`INSERT INTO conversations (id,agent,profile_id,destination_revision,share_results)
-      VALUES (?,?,?,?,?) ON CONFLICT(id) DO NOTHING`).run(
+      VALUES (?,?,?,?,?)
+      -- A Send that was refused left no question, so the next one still chooses.
+      ON CONFLICT(id) DO UPDATE SET share_results=excluded.share_results WHERE active_at=0`).run(
       conversationId,
       agent,
       profileId,

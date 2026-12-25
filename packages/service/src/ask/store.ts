@@ -98,7 +98,7 @@ export class Conversations {
       .prepare("SELECT id,payload FROM messages WHERE conversation_id=? ORDER BY id LIMIT 1")
       .get(conversation) as { id: number; payload: Buffer };
     const [part] = this.unseal(conversation, row.id, row.payload) ?? [];
-    return part && "text" in part ? part.text.trim().slice(0, 80) : null;
+    return part && "text" in part ? part.text.trim().slice(0, 80).toWellFormed() : null;
   }
 
   *messages(conversation: string, before = Number.MAX_SAFE_INTEGER): Generator<Message> {
@@ -143,7 +143,7 @@ export class Conversations {
           : `${author === "person" ? "Person" : "You"}: ${part.text}`,
       );
       text = `${[...lines, text].filter(Boolean).join("\n")}`;
-      if (text.length >= ASK_MAX_TEXT) return text.slice(-ASK_MAX_TEXT);
+      if (text.length >= ASK_MAX_TEXT) return text.slice(-ASK_MAX_TEXT).toWellFormed();
     }
     return text;
   }

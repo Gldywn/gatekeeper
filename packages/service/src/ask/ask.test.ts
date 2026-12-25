@@ -291,6 +291,62 @@ describe("the life of a reply", () => {
     expect(await ends()).toEqual(["stopped", "done"]);
   });
 
+  it("reads a whole reply that comes at once, and nothing late from an earlier one", async () => {
+    const app = await boot(folder());
+    const burst = await talk(app, "one burst");
+    for (let i = 1; i <= 12; i++) {
+      const reply = await burst.say("say hello");
+      const text = Array.from({ length: i }, (_, n) => `${n} `).join("");
+      expect([words(reply), reply.end]).toEqual([text, "done"]);
+    }
+    const late = await talk(app, "late from before", true, burst);
+    await late.say("say hello");
+    expect(words(await late.say("say again"))).toBe("again");
+    expect(await late.cards()).toEqual([]);
+  });
+
+  it("tells the window when the agents are found, even with nothing else to say", async () => {
+    const app = await boot(folder());
+    await talk(app);
+    await until(async () => {
+      await app.ask({ action: "list", profileId: "a" });
+      return app.told.length;
+    }, "the notice");
+    expect(new Set(app.told)).toEqual(new Set(['{"changed":"ask"}']));
+  });
+
+  it("ends every reply before the store closes, and survives a look the store refuses", async () => {
+    const app = await boot(folder());
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const chat = await talk(app, "deaf");
+    await chat.send("wait here");
+    await until(() => chat.prompts().length);
+    const { db } = app.ctx;
+    const prepare = db.prepare.bind(db);
+    const refused = vi.spyOn(db, "prepare").mockImplementation((sql: string) => {
+      if (sql.includes("SET told=1 WHERE told!=1")) throw new Error("private");
+      return prepare(sql);
+    });
+    process.emit("SIGCONT");
+    await until(() => log.mock.calls.length, "the report");
+    refused.mockRestore();
+    expect(new Set(log.mock.calls.flat())).toEqual(new Set(["[gatekeeper] Ask look failed"]));
+    log.mockClear();
+    const { conversationId } = chat;
+    expect(await app.ask({ action: "delete", conversationId })).toEqual({});
+    await app.close();
+    expect(gone(chat.pid())).toBe(true);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("never cuts a character in half", async () => {
+    const chat = await talk(await boot(folder()), "signed out");
+    await chat.say(`${"x".repeat(79)}🙂 and more`);
+    const { question } = (await chat.open()).conversation;
+    expect(question).toHaveLength(80);
+    expect(question.isWellFormed()).toBe(true);
+  });
+
   it("tells nothing again when the agent read the decision itself", async () => {
     const app = await boot(folder());
     const chat = await talk(app);
@@ -583,7 +639,15 @@ describe("the limits", () => {
     expect(await chats[0].send("say hello")).toEqual({ busy: true });
     await app.ask({ action: "stop", conversationId: chats[0].conversationId });
     await chats[0].replied();
-    expect((await chats[4].say("say hello")).end).toBe("done");
+    // The refused Send left no question, so the person can still change the choice to share.
+    expect(await app.send({ ...chats[4].grant, share: false })).toBeTruthy();
+    const { generation } = await app.send(chats[4].grant);
+    const { conversationId, registrationId } = chats[4];
+    const send = { action: "send", conversationId, registrationId, generation, text: "say hello" };
+    expect(await app.ask(send)).toEqual({});
+    expect((await chats[4].replied()).end).toBe("done");
+    await app.send({ ...chats[4].grant, share: true });
+    expect((await chats[4].open()).conversation.share).toBe(false);
     await until(() => gone(chats[0].pid()), "the oldest to leave");
   });
 
@@ -603,6 +667,10 @@ describe("the limits", () => {
     process.emit("SIGCONT");
     await quiet();
     expect(gone(pid)).toBe(false);
+    const [open] = await chat.cards();
+    requests.cancel(app.ctx, open, requests.get(app.ctx, open)!.sessionId);
+    process.emit("SIGCONT");
+    await until(() => gone(pid), "the idle agent to leave");
     clock.mockRestore();
   });
 

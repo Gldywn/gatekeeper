@@ -285,7 +285,7 @@ export async function startAppService(options: {
     void admin.catch(disconnected);
     tick = () => {
       resume();
-      turns.look();
+      turns.wake();
     };
     process.on("SIGCONT", tick);
     timer = setInterval(tick, config.SWEEP_INTERVAL_MS).unref();

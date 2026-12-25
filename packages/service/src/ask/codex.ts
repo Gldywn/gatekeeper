@@ -117,7 +117,7 @@ class Codex implements AskSession {
       else this.write({ id, error: { code: -32601, message: "Not available" } });
       return;
     }
-    const { reply } = this;
+    const reply = this.current(params.turnId ?? (params.turn as Json | undefined)?.id);
     switch (method) {
       case "item/started":
       case "item/completed": {
@@ -130,15 +130,11 @@ class Codex implements AskSession {
         break;
       }
       case "item/agentMessage/delta":
-        reply?.events.push({ text: String(params.delta) });
+        // Half a character would make the whole message unreadable for the host.
+        reply?.events.push({ text: String(params.delta).toWellFormed() });
         break;
       case "turn/completed": {
-        const turn = params.turn as {
-          id?: string;
-          status?: string;
-          error?: { codexErrorInfo?: unknown };
-        };
-        if (reply?.id && turn.id !== reply.id) return;
+        const turn = params.turn as { status?: string; error?: { codexErrorInfo?: unknown } };
         const end =
           turn.status === "completed"
             ? "done"
@@ -153,13 +149,19 @@ class Codex implements AskSession {
     reply?.wake();
   }
 
+  // What is late from an earlier turn belongs to no reply.
+  private current(turn: unknown) {
+    const { reply } = this;
+    return reply?.id && turn !== undefined && turn !== reply.id ? undefined : reply;
+  }
+
   private check({ type, tool, namespace }: Item) {
     if (type === "dynamicToolCall" ? this.names.has(tool!) && !namespace : QUIET.has(type!)) return;
     throw new AskFailure("notClosed");
   }
 
   private async answer(id: number | string, params: Json) {
-    const { reply } = this;
+    const reply = this.current(params.turnId);
     const { tool, namespace, threadId } = params as Item & { threadId?: string };
     let answer = { ok: false, text: "Request unavailable." };
     if (!this.names.has(tool!) || namespace || threadId !== this.thread.id)
@@ -185,9 +187,10 @@ class Codex implements AskSession {
       const { turn } = await this.request("turn/start", { threadId: this.thread.id, input });
       Object.assign(reply, { id: (turn as { id: string }).id });
       for (;;) {
-        // It used something else: whatever it said meanwhile does not end the reply as usual.
-        if (this.ended instanceof AskFailure) throw this.ended;
-        for (const event of reply.events.splice(0)) {
+        // Events also come while one is handed over, so the queue is read until it is empty.
+        for (let event = reply.events.shift(); event; event = reply.events.shift()) {
+          // It used something else: whatever it said meanwhile does not end the reply as usual.
+          if (this.ended instanceof AskFailure) throw this.ended;
           if (!("text" in event)) yield event;
           else if (!event.text) apart = said;
           else {
