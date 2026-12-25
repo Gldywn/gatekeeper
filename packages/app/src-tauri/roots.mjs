@@ -28,7 +28,9 @@ const files = readdirSync(folder).map((file) => [
 ]);
 const found = Object.fromEntries(files.map(([file, pem]) => [file, sha256(pem)]));
 if (!isDeepStrictEqual(found, reviewed))
-  throw Error("Unexpected provider roots. Review the certificate changes.");
+  throw Error(
+    `Unexpected provider roots in ${Object.keys(found)}. Review the certificate changes.`,
+  );
 // These strings read the same in Rust, so the build embeds exactly what was checked.
 const published = files.map(([file, pem]) => [file.replace(/\.pem$/, ""), pem]);
 writeFileSync(join(out, "published.rs"), `&${JSON.stringify(published)}`);

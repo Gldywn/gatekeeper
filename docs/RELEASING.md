@@ -337,7 +337,8 @@ These need a human with account access. None of them are in the repo.
    approval: approve it. Review the version and the CHANGELOG, and wait for `ci` to pass.
    It must change only `package.json`, `CHANGELOG.md`, `.release-please-manifest.json` and
    the app's `Cargo.toml` and `Cargo.lock`, with the same version in all of them.
-3. Run the macOS workflow on `main` (Actions -> macOS -> Run workflow) and wait until it passes.
+3. For a minor release, compare the [roots a provider publishes](#roots-a-provider-publishes) first.
+   Run the macOS workflow on `main` (Actions -> macOS -> Run workflow) and wait until it passes.
    It never starts by itself. If another commit lands on `main`, run it again.
 4. Merge the Release PR. release-please creates the draft release and its tag.
 5. From that tag on the owner's Mac, run the release script with `--upload`.

@@ -19,6 +19,7 @@ These are cases few people meet, and Gatekeeper does not handle them yet. If you
 | Google Cloud SQL with its default CA and no Private Service Connect | [Its certificate holds no host name](https://docs.cloud.google.com/sql/docs/postgres/authorize-ssl). The connection fails, even with the CA file. |
 | The CA signs with Ed25519 | The app cannot log in with a SCRAM password. |
 | You reach a server by IP address, its certificate gives that address only as its common name, and it does not send its CA certificate | The app reports a wrong name. Choosing the CA file still works. |
+| **Server name**, or **Host** when that is empty, ends with a dot, such as `db.example.com.` | The app reports a wrong name. Remove the dot. |
 | You trust a signer, then change the **Before connecting** commands so that they lead to another server with the same address and name | The signer stays, like a CA file. The other server must hold a certificate from that signer for the same name. |
 | You go back to an older version, use it, then update again | A signer you trusted shows as a chosen file. |
 | Your login shell is neither zsh nor bash | A connection with **Before connecting** commands does not open. |
