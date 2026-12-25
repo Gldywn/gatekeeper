@@ -75,4 +75,5 @@ export interface ApprovalAttribution {
   source: "human" | "automatic";
   // The person confirmed a statement the classifier could not read.
   confirmed?: true;
+  withoutAutoStop?: true;
 }

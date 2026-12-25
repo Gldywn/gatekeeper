@@ -70,7 +70,7 @@ pub(super) struct Reviews {
     pub host: Weak<Mutex<Host>>,
     pub(super) executor: Executor,
     cards: BTreeMap<Uuid, Card>,
-    confirmation: Option<(Uuid, Uuid)>,
+    confirmation: Option<(Uuid, Uuid, bool)>,
     checks: Vec<(Uuid, std::thread::JoinHandle<Result<Value, ()>>)>,
     next: Option<Instant>,
 }
@@ -470,7 +470,7 @@ impl Reviews {
             })
             .collect();
         for old in stale {
-            if self.confirmation.is_some_and(|(id, _)| id == old) {
+            if self.confirmation.is_some_and(|(id, _, _)| id == old) {
                 self.confirmation = None;
             }
             let mut card = self.cards.remove(&old).unwrap();
@@ -843,16 +843,24 @@ impl Host {
         let reference: Uuid = serde_json::from_value(body["reference"].clone()).map_err(|_| ())?;
         let decision = body["decision"].as_str().ok_or(())?;
         let mut expected = json!({"action":"review","reference":reference,"decision":decision});
+        let exempt = body["withoutAutoStop"] == true;
+        if exempt && matches!(decision, "approve" | "confirm" | "run") {
+            expected["withoutAutoStop"] = json!(true);
+        }
         if decision == "run" || decision == "dismiss" {
             let token: Uuid = serde_json::from_value(body["token"].clone()).map_err(|_| ())?;
-            if self.reviews.confirmation != Some((reference, token)) {
+            let (prior, issued, choice) = self.reviews.confirmation.ok_or(())?;
+            if (prior, issued) != (reference, token) {
                 return Err(());
             }
             self.reviews.confirmation = None;
-            if decision == "dismiss" {
-                return Ok(Value::Null);
-            }
             expected["token"] = json!(token);
+            if decision == "dismiss" {
+                return (*body == expected).then_some(Value::Null).ok_or(());
+            }
+            if choice != exempt {
+                return Err(());
+            }
         }
         if matches!(decision, "approve" | "run" | "reject")
             && let Some(flags) = body.get("flags")
@@ -910,7 +918,10 @@ impl Host {
         }
         if decision == "confirm" && card.result.is_none() && card.view["verdict"] == "unknown" {
             let token = Uuid::new_v4();
-            self.reviews.confirmation = Some((reference, token));
+            if exempt && self.profiles.auto_stop_ms(card.profile).ok_or(())? == 0 {
+                return Err(());
+            }
+            self.reviews.confirmation = Some((reference, token, exempt));
             return Ok(json!(token));
         }
         if !matches!(decision, "reject" | "approve" | "run") || card.result.is_some() {
@@ -934,15 +945,11 @@ impl Host {
         if (decision == "run") != (card.view["verdict"] == "unknown") {
             return Err(());
         }
-        self.approve_card(reference, body.get("flags"), false)
+        self.approve_card(reference, Some(body))
     }
 
-    fn approve_card(
-        &mut self,
-        reference: Uuid,
-        flags: Option<&Value>,
-        automatic: bool,
-    ) -> Result<Value, ()> {
+    fn approve_card(&mut self, reference: Uuid, human: Option<&Value>) -> Result<Value, ()> {
+        let automatic = human.is_none();
         let card = self.reviews.cards.get(&reference).ok_or(())?;
         if card.result.is_some() || (automatic && !self.delegated(card)) {
             return Err(());
@@ -963,7 +970,7 @@ impl Host {
         if !crate::executor::isolated_database(&conn) {
             return Err(());
         }
-        let limit = self.profiles.auto_stop_ms(card.profile).ok_or(())?;
+        let mut limit = self.profiles.auto_stop_ms(card.profile).ok_or(())?;
         let mut approval = card.bound.clone();
         let access = match card.view["verdict"].as_str() {
             Some("read") => "read",
@@ -989,13 +996,20 @@ impl Host {
         if card.view["verdict"] != "read" {
             approval["modeGeneration"] = card.view["modeGeneration"].clone();
         }
-        if automatic {
-            approval["source"] = json!("automatic");
-        } else {
+        if let Some(action) = human {
             card.observe(&mut approval, true);
-            if let Some(flags) = flags {
+            if let Some(flags) = action.get("flags") {
                 approval["flags"] = flags.clone();
             }
+            if action["withoutAutoStop"] == true {
+                if limit == 0 {
+                    return Err(());
+                }
+                limit = 0;
+                approval["withoutAutoStop"] = json!(true);
+            }
+        } else {
+            approval["source"] = json!("automatic");
         }
         // Reservation spends the request. The host holds the executor until start.
         if !self.reviews.executor.has_capacity() {
@@ -1044,7 +1058,6 @@ impl Host {
                     state.dispatch(reference, &bound).map_err(|_| refused)?;
                     if let Some(card) = state.reviews.cards.get_mut(&reference) {
                         card.view["startedAt"] = json!(now());
-                        card.view["limitMs"] = json!(limit);
                     }
                     let result = send();
                     #[cfg(feature = "proof")]
@@ -1062,6 +1075,7 @@ impl Host {
         let (tx, rx) = mpsc::channel();
         card.result = Some(rx);
         card.view["startedAt"] = json!(now());
+        card.view["limitMs"] = json!(limit);
         self.reviews.cards.insert(reference, card);
         let reply = move |value| {
             let _ = tx.send(value);
@@ -1239,7 +1253,7 @@ impl Host {
             .collect::<Vec<_>>();
         let mut manual = vec![];
         for reference in candidates {
-            if self.approve_card(reference, None, true).is_err()
+            if self.approve_card(reference, None).is_err()
                 && let Some(card) = self.reviews.cards.get_mut(&reference)
             {
                 card.activation = None;
@@ -1445,7 +1459,7 @@ fn a_mode_change_invalidates_only_that_profiles_waiting_changes_and_confirmation
     };
     let first = reference(&reviews, a);
     let second = reference(&reviews, b);
-    reviews.confirmation = Some((first, Uuid::new_v4()));
+    reviews.confirmation = Some((first, Uuid::new_v4(), true));
     reviews.refresh_mode(b, &json!("write"), &json!("new"));
     assert_ne!(reference(&reviews, b), second);
     assert_eq!(reference(&reviews, a), first);

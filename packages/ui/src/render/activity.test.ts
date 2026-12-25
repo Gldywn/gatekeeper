@@ -139,17 +139,29 @@ describe("render/activity", () => {
   it("renders a session-day CSV export: BOM, session_id first, the SQL as written", () => {
     const flags = new Map([["q_ab12", ["PII"]]]);
     expect(activityCsv([approved, rejected], flags)).toBe(
-      "﻿session_id,timestamp,status,latency_ms,intent,flags,heavy,request_id,rows_returned,rows_changed,reason,error,sql\r\n" +
-        "s1,2026-01-01T09:29:30.000Z,declined,,remove a user,,,q_cd34,,,read-only only,,DELETE FROM audit.users WHERE id = 1\r\n" +
-        "s1,2026-01-01T09:30:00.000Z,approved,5000,list account contacts,PII,,q_ab12,3,,,,SELECT email FROM audit.users\r\n",
+      "﻿session_id,timestamp,status,latency_ms,intent,flags,heavy,request_id,rows_returned,rows_changed,reason,error,approval,sql\r\n" +
+        "s1,2026-01-01T09:29:30.000Z,declined,,remove a user,,,q_cd34,,,read-only only,,,DELETE FROM audit.users WHERE id = 1\r\n" +
+        "s1,2026-01-01T09:30:00.000Z,approved,5000,list account contacts,PII,,q_ab12,3,,,,,SELECT email FROM audit.users\r\n",
     );
+  });
+
+  it("records a one-time exception in all three exports", () => {
+    const entry: ActivityEntry = {
+      ...approved,
+      approval: { source: "human", withoutAutoStop: true },
+    };
+    expect(activityCsv([entry])).toContain("Approved by you without auto-stop");
+    expect(activityMarkdownDays([entry], "", new Map())).toContain(
+      "Approved by you without auto-stop",
+    );
+    expect(JSON.parse(activityJson([entry]))[0].approval).toEqual(entry.approval);
   });
 
   it("carries the load check's flag into every export, and never writes it as false", () => {
     const heavy: ActivityEntry = { ...approved, heavy: true };
     expect(activityCsv([heavy, rejected]).split("\r\n").slice(1, 3)).toEqual([
-      "s1,2026-01-01T09:29:30.000Z,declined,,remove a user,,,q_cd34,,,read-only only,,DELETE FROM audit.users WHERE id = 1",
-      "s1,2026-01-01T09:30:00.000Z,approved,5000,list account contacts,,true,q_ab12,3,,,,SELECT email FROM audit.users",
+      "s1,2026-01-01T09:29:30.000Z,declined,,remove a user,,,q_cd34,,,read-only only,,,DELETE FROM audit.users WHERE id = 1",
+      "s1,2026-01-01T09:30:00.000Z,approved,5000,list account contacts,,true,q_ab12,3,,,,,SELECT email FROM audit.users",
     ]);
     const [older, newer] = JSON.parse(activityJson([heavy, rejected]));
     expect(newer.heavy).toBe(true);

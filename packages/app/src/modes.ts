@@ -153,11 +153,16 @@ function arm(p: Profile, m: AccessMode, auto: boolean, modeRequest: object) {
   return { dialog, answer, request };
 }
 
-export function confirmRun(p: Profile, mode: AccessMode, sql: string, request: object) {
+export function confirmRun(
+  p: Profile,
+  mode: AccessMode,
+  sql: string,
+  request: Record<string, unknown>,
+) {
   const editing = mode !== "read";
   const body = `<div class="run-facts arm-context">${identity(p)}</div>
   <div class="unread-alert" role="alert">${alertTriangleIcon}<span>${UNREAD_SENTENCE}<span>${editing ? "It can change or delete data." : "It will run read-only."}</span></span></div>
-  <div class="run-sql"><div class="run-mode">Execution mode<span class="mode-badge" data-chosen="${mode}">${icons[mode]}${modeNames[mode]}</span></div><pre dir="ltr">${sqlBody(sql, true, "postgresql")}</pre></div>`;
+  <div class="run-sql"><div class="run-mode">Execution mode<span class="mode-badge" data-chosen="${mode}">${icons[mode]}${modeNames[mode]}</span></div><pre dir="ltr">${sqlBody(sql, true, "postgresql")}</pre></div>${request.withoutAutoStop ? '<p class="privacy">Auto-stop is off for this query.</p>' : ""}`;
   return modal("Run this statement?", body, "Run statement", editing, request);
 }
 

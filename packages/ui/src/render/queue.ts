@@ -20,6 +20,7 @@ import {
 } from "../html";
 import {
   checkIcon,
+  chevronDown,
   clockIcon,
   copyIcon,
   gaugeIcon,
@@ -47,6 +48,7 @@ export interface CardGate {
   cls: RiskClass;
   approveEnabled: boolean;
   approveLabel: string;
+  autoStopMinutes?: number;
   note: string;
 }
 
@@ -377,9 +379,12 @@ function readyActions(id: string, gate: CardGate, expiresAt: number): string {
   // A blocked Approve points at the reason written just above the actions.
   const described = gate.note ? ` aria-describedby="gate-${id}"` : "";
   const approve = `<button class="btn approve${tone}" type="button" data-approve="${id}"${described} ${gate.approveEnabled ? "" : "disabled"}>${gate.approveLabel}</button>`;
+  const actions = gate.autoStopMinutes
+    ? `<span class="approval">${approve}<button type="button" class="btn approve-more${tone}" aria-label="More approval options"${described} disabled>${chevronDown}</button></span>`
+    : approve;
   const left = expiresAt - Date.now();
   return `<div class="actions">
-             ${approve}
+             ${actions}
              <button class="btn reject" type="button" data-reject="${id}">Reject</button>
              <button class="deny-open" type="button" data-deny-open="${id}" title="Reject and ask the agent to change something">${messageIcon}Request changes</button><span class="nb-due">Expires in <span class="${left <= 45_000 ? "lease low" : "lease"}">${clock(left)}</span></span>
            </div>`;
@@ -468,7 +473,9 @@ export function runningActions(id: string, run: RunState): string {
   const limit =
     run.limitMs && !stop
       ? `<span class="autostop" title="Auto-stop is set to ${run.limitMs / 60_000} min on this connection">${clockIcon}Auto-stop in<span class="clock autostop-clock">${clock(run.limitMs - elapsed)}</span></span>`
-      : "";
+      : stop
+        ? ""
+        : `<span class="autostop">${clockIcon}Auto-stop off</span>`;
   const error = stop?.error
     ? `<div class="cs-unparsed stop-error" role="status">${xCircleIcon}<span class="stop-msg"><span>Stop could not be confirmed.</span><span class="stop-raw">${escapeHtml(stop.error)}</span></span></div>`
     : "";

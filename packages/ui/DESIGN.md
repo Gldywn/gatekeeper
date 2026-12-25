@@ -166,6 +166,11 @@ In Tables and columns, keep the search, schema selector and legend in view.
 Scroll the alphabetical list. With rules includes column overrides. Show
 rules on their rows and leave the default in the legend.
 
+Keep first setup in one sheet. Show the step beside Close and keep Continue
+in the same place through Permissions and Time limit. Use the same tables
+and agent instructions as Settings. Only Save and continue is gold when
+a draft is open. Done finishes setup with or without an agent.
+
 Before an agent connects, Connect an agent is the primary title bar action.
 Use its honey fill only for that invitation. Agents returns
 to the ordinary treatment. Keep the version in Settings, General, under Usage
@@ -236,6 +241,11 @@ free of layout containment so fixed elements can reach the window edges.
 ### Pending and running requests
 
 Read from the session to intent, tables, findings, SQL and decision.
+When the connection has a time limit, keep Approve in place and add
+the arrow used for Reject. Both menu choices follow the same checks.
+Show Auto-stop off in place of the countdown for an unlimited run.
+Only an explicit exception gets the note in Audit Trail.
+
 Center risk on the first intent line. Keep the decision bar aligned with the SQL
 and reachable at the foot of the pane. Scroll through the statement before any
 approval. Keep the SQL corner brackets and the operation tones. Writes and
@@ -341,8 +351,10 @@ for a short response and ease-in-out for light. Prefer opacity and transform.
 Keep actions, mode controls, SQL, results, errors, losses, refusals and holds
 still. Never wait for an effect. Compare the same identifier before and after
 a state change. Initial data, refresh, reordering, scrolling and uncovering
-never replay it. Loop only one real wait in view. The paused halo on Connect
-an agent repeats until an agent connects. Stop motion behind a window and
+never replay it. Loop only one real wait in view. Until an agent connects, a double
+outline expands around Connect an agent for 1.68 seconds, then rests for
+2.52 seconds. Keep the button fixed and its outline still on keyboard
+focus or with reduced motion. Stop motion behind a window and
 while hidden. Put keyframes and their uses inside
 `@media (prefers-reduced-motion: no-preference)`. The resting state stands alone.
 

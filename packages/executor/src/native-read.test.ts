@@ -368,6 +368,29 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => 
       await server.close();
     }
   });
+  it.each([300_000, 0])(
+    "applies the %i ms limit to a read before sending its SQL",
+    async (timeoutMs) => {
+      const server = await peer({
+        onStatement(_sql, reply) {
+          reply.send(...rowsReply([["n", 23]], [["1"]]));
+        },
+      });
+      try {
+        expect(await run(server.port, request({ timeoutMs, sql: "SELECT 1" }))).toMatchObject({
+          ok: true,
+        });
+        expect(server.connections[0]?.simple).toEqual([
+          "BEGIN TRANSACTION READ ONLY",
+          ...(timeoutMs ? [statementLimit(timeoutMs)] : []),
+          guard,
+          "ROLLBACK",
+        ]);
+      } finally {
+        await server.close();
+      }
+    },
+  );
   it("sends one unchanged extended statement, preserves text and stops on the first excess row", async () => {
     const columns: [string, number][] = [
       ["a", 20],

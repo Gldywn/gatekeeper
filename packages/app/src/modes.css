@@ -82,9 +82,54 @@
   color: #e2e2e7;
   padding: 12px 14px;
 }
-.mac #queue .dbar .btn.approve.destructive {
+.mac #queue .dbar .btn:is(.approve, .approve-more).destructive {
   background: linear-gradient(#ff938b, #ec716a);
   color: #2b0d0a;
+}
+.mac #queue .dbar .approval {
+  display: inline-flex;
+}
+.mac #queue .dbar .approval .approve {
+  border-radius: 8px 0 0 8px;
+}
+.mac #queue .dbar .approval .approve-more {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: 0 8px 8px 0;
+  border-left: 1px solid #0006;
+  padding-inline: 6px;
+}
+.approve-more svg {
+  width: 13px;
+  height: 13px;
+  transform: translate(-0.5px, 0.5px);
+}
+.approve-more:enabled:hover {
+  filter: brightness(1.07);
+}
+.approve-more:disabled {
+  opacity: 0.55;
+}
+.mac #queue .dbar .approval .btn:focus-visible {
+  z-index: 1;
+  position: relative;
+}
+.approval-menu button {
+  justify-content: space-between;
+}
+.approval-menu small {
+  color: var(--sub);
+  font: 470 12px var(--font-mono);
+}
+.approval-menu button:last-child {
+  color: var(--honey);
+}
+.destructive + .approval-menu button:last-child {
+  color: #ffaca6;
+}
+.mac .proposal-modal .run-sql + .privacy {
+  margin-top: var(--s3);
 }
 .mac #queue .cs-unparsed {
   font-size: 13px;
@@ -105,17 +150,17 @@
   color: #999ba9;
 }
 @media (max-width: 600px) {
-  .mac #queue .dbar .actions:has(.approve.write, .approve.destructive) {
+  .mac #queue .dbar .actions:has(.approve.write, .approve.destructive, .approval) {
     display: grid;
     grid-template-columns: max-content 1fr;
     column-gap: 12px;
     row-gap: 6px;
     justify-items: start;
   }
-  .mac #queue .dbar .actions:has(.approve.write, .approve.destructive) .deny-open {
+  .mac #queue .dbar .actions:has(.approve.write, .approve.destructive, .approval) .deny-open {
     padding-left: 0;
   }
-  .mac #queue .dbar .actions:has(.approve.write, .approve.destructive) .nb-due {
+  .mac #queue .dbar .actions:has(.approve.write, .approve.destructive, .approval) .nb-due {
     align-self: center;
   }
 }

@@ -408,6 +408,11 @@ it("requires a fresh approval within the armed mode, including the second click 
   for (const mode of ["read", "write", "destructive"] as const) {
     for (const verdict of ["read", "write", "destructive", "unknown"] as const) {
       const html = reviewCard(card, { mode, verdict });
+      expect(html).not.toContain("approve-more");
+      const timed = reviewCard(card, { mode, verdict }, false, 5);
+      expect(timed).toContain('aria-label="More approval options"');
+      expect(timed.match(/data-approve=/g)).toHaveLength(1);
+      expect(timed).toMatch(/class="btn approve-more[^"]*"[^>]*disabled/);
       const allowed =
         verdict === "unknown" || verdict === "read" || mode === "destructive" || mode === verdict;
       expect(html.includes("sql-frame")).toBe(allowed);
