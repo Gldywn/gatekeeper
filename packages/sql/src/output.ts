@@ -17,7 +17,7 @@ export function analyzeOutput(
   return engineFor(databaseType).output(sql, columns);
 }
 
-// The reviewer's annotation: the statement's tables, and the person and client data among the
+// The reviewer's annotation: the statement's tables, and the personal and company data among the
 // names of what it returns. Output that does not parse counts as untraced.
 function outputSchema(tables: string[], output: QueryOutput | null): SchemaContext {
   const names = output?.names ?? [];
@@ -29,7 +29,7 @@ function outputSchema(tables: string[], output: QueryOutput | null): SchemaConte
   };
 }
 
-// The Audit Trail never queries the database it audits, so SELECT * stays untraced there.
+// SELECT * stays untraced until the inspection supplies the column names.
 export function textSchema(
   sql: string,
   databaseType: string,

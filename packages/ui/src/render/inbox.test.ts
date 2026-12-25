@@ -282,8 +282,8 @@ describe("recentRowHtml", () => {
     );
     expect(html).toContain('<span class="ix-who" title="billing">billing</span>');
     expect(html).toContain('<span class="ix-fact">2 affected</span>');
-    expect(html).toContain('<span class="act-flag pii">PII</span>');
-    expect(html).toContain('<span class="act-flag client">Client</span>');
+    expect(html).toContain('aria-label="Personal data"');
+    expect(html).toContain('aria-label="Company data"');
     expect(html).toContain('<span class="ix-risk destructive" title="Destructive">');
     expect(recentRowHtml({ ...item, verdict: "read", status: "approved" }, false)).not.toContain(
       "ix-risk",
@@ -371,15 +371,15 @@ describe("row marks", () => {
   it("marks the class and the sensitive data only where the query ran", () => {
     const ran = recentRowHtml(base, false);
     expect(ran).toContain('class="ix-risk destructive"');
-    expect(ran).toContain('<span class="act-flag pii">PII</span>');
+    expect(ran).toContain('aria-label="Personal data"');
     for (const status of ["rejected", "expired", "failed"] as const) {
       const row = recentRowHtml({ ...base, status }, false);
       expect(row).not.toContain("ix-risk");
-      expect(row).not.toContain("act-flag pii");
+      expect(row).not.toContain("act-flags");
     }
     // Unconfirmed may have run: it keeps them.
     const unsure = recentRowHtml({ ...base, status: "failed", note: "execution_unknown" }, false);
     expect(unsure).toContain('class="ix-risk destructive"');
-    expect(unsure).toContain('<span class="act-flag pii">PII</span>');
+    expect(unsure).toContain('aria-label="Personal data"');
   });
 });

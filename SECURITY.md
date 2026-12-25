@@ -328,9 +328,13 @@ copy with the decision. A missing key or failed seal leaves no readable
 archive. Copy and export send plaintext to the clipboard or the file chosen
 in the system save panel.
 
-An Audit Trail export includes the statements, intent, session information
-and outcomes from the selected days, including earlier destinations of the
-same saved connection. It includes counts but no result rows. SQL and free
+The decision records data mark categories and the model's name, ID, policy
+and alert IDs. An unavailable check records a reason only if the statement
+was too long. Audit Trail exports
+label each recorded mark and alert with its source when known. They include
+statements, intent, session information, outcomes and counts from the selected
+days, including earlier destinations of the same saved connection. They
+exclude result rows. SQL and free
 text can themselves contain sensitive data. Check the file before sharing it.
 
 ## Network

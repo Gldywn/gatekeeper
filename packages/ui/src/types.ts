@@ -66,7 +66,7 @@ export interface HistItem {
   approval?: ApprovalAttribution;
   // The exact rejection text the agent received, when there was one.
   sent?: string;
-  // The flags recorded with the decision, so the local row shows the same chips as the trail.
+  // Both lists use the same flags recorded with the decision.
   sensitivity?: SensitivityRecord;
   // The load check had flagged it when the decision was made.
   heavy?: true;

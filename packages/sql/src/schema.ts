@@ -1,7 +1,5 @@
-import type { SensitivityRecord } from "@gatekeeper/shared";
-
 // What the reviewer is shown about a statement: the tables it touches, and among the names of
-// what it returns to the agent, those that read as person or client data.
+// what it returns to the agent, those that read as person or company data.
 export interface SchemaContext {
   tables: string[];
   pii: string[];
@@ -113,7 +111,7 @@ export function looksLikeClientData(column: string): boolean {
 }
 
 // A column carries at most one class; PII wins so anything that reads as personal is
-// surfaced as PII rather than client data.
+// surfaced as PII rather than company data.
 export function classifyColumn(column: string): "pii" | "client" | null {
   if (looksLikePii(column)) {
     return "pii";
@@ -198,24 +196,4 @@ export function piiColumns(names: string[]): string[] {
 
 export function clientColumns(names: string[]): string[] {
   return unique(names.filter((c) => classifyColumn(c) === "client"));
-}
-
-// `value` stays in every record a decision wrote: a literal is text the agent wrote itself, never
-// something the database hands it, so it is not flagged.
-export function sensitivityOf(schema: SchemaContext): SensitivityRecord {
-  return {
-    pii: schema.pii.length > 0,
-    value: false,
-    client: schema.client.length > 0,
-  };
-}
-
-// What a decision records. A flag found is a fact even in an output not fully traced, so it is
-// kept; an untraced output with nothing found records nothing, never an all-clear.
-export function recordedSensitivity(
-  schema: SchemaContext | null | undefined,
-): SensitivityRecord | undefined {
-  if (!schema) return undefined;
-  const found = schema.pii.length > 0 || schema.client.length > 0;
-  return schema.complete || found ? sensitivityOf(schema) : undefined;
 }

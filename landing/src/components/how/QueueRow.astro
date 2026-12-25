@@ -59,13 +59,18 @@ function row() {
       verdict,
       state: state === "rejected" ? state : "approved",
       approval: { source: state === "auto" ? "automatic" : "human" },
+      sensitivity: {
+        marks: [
+          ...(pii ? ["personal_data" as const] : []),
+          ...(client ? ["client_data" as const] : []),
+        ],
+      },
       rowCount: write || !Number.isFinite(count) ? null : count,
       affectedRows: write ? count : null,
     },
     directory[0],
   );
-  const flags = pii || client ? { pii: !!pii, client: !!client, value: false } : null;
-  return doneRowHtml(item, selected, `<span class="hage">${time}</span>`, "postgresql", flags);
+  return doneRowHtml(item, selected, `<span class="hage">${time}</span>`);
 }
 ---
 <Fragment set:html={row()} />

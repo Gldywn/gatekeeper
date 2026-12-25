@@ -143,7 +143,7 @@ gray, a hue in `oklch` can turn an accent blue in WebKit.
   SQL keywords, Write and attention. Keep a reason supplied by the person distinct
   from an automatic explanation.
 - Use `--ok` for Read and success, `--danger` for Destructive, failure and
-  possible PII, `--client` for client data, `--exec` for execution and `--auto`
+  possible personal data, `--client` for company data, `--exec` for execution and `--auto`
   only for Auto mode. A state always has a word or mark as well as color.
 - Geist (`--font-ui`) carries headings, labels, intent and prose. Geist Mono
   (`--font-mono`) carries SQL, identifiers, times and counts. Keep headings upright.
@@ -244,7 +244,10 @@ free of layout containment so fixed elements can reach the window edges.
   Show the session and one outcome fact below. Omit repeated session facts in a
   session group. Leave reasons and errors to the detail. Use tone for selection.
 - Distinguish an operation from its load, disclosures and outcome. Show the Auto
-  mode bolt once. Keep the Heavy query gauge on the row. Preserve recorded flags.
+  mode bolt once. Keep the Heavy query gauge on the row. Show one icon per
+  recorded category on successful or uncertain runs. Name all sources on hover
+  and in the accessible label. Keyboard focus outlines the icons as a group.
+  Enter opens the detail. Keep older flags without guessing their source.
 - A human decision can advance to the next waiting request. Start at the top
   of its SQL. A background change must preserve the open selection, scroll, draft
   and focus. Do not reopen an item someone left on a narrow window.
@@ -275,8 +278,11 @@ row estimate on hover and focus. In findings, emphasize the last part of a name.
 Shorten the qualifier from the left first. Keep punctuation with the name.
 Expose the full name on hover and to screen readers. Group settings on the same
 name, each with a labeled icon. Say what the query may read if Permissions
-cannot tell. Group possible disclosures in one sentence. Separate risky actions
-and unclear context. Functions and Views can require review even when the model
+cannot tell. Give each model alert one icon and one sentence. Reuse the person
+for Personal data and the shop for Company data across sources. Use the mask
+for Secrets and the question bubble for Unclear context. Keep the triangle for
+Risky actions. Use 15 px in findings and 16 px in model settings.
+Functions and Views can require review even when the model
 reports no concern.
 
 - For unreadable SQL, show the red alert. Repeat the statement, destination
@@ -303,6 +309,8 @@ receipt across Recently resolved and Audit Trail. Distinguish rows affected,
 rows returned and truncated results. Keep zero when meaningful. Show failures
 in Message. If execution is uncertain, ask the person to check the database
 without proposing a retry. Keep the original request folded and its state stable.
+In its detail, separate Permissions from the recorded model check. Never
+reconstruct flags from SQL or current settings.
 
 Keep Copy, Export, Enlarge, position and paging with the retained rows.
 Use `--result-action-size` for the height of all three buttons.

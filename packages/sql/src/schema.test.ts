@@ -344,7 +344,7 @@ describe("looksLikeClientData", () => {
 });
 
 describe("classifyColumn", () => {
-  it("labels personal PII, client data, or neither, with PII winning a tie", () => {
+  it("labels personal data, company data, or neither, with personal data winning a tie", () => {
     expect(classifyColumn("email")).toBe("pii");
     expect(classifyColumn("company_name")).toBe("client");
     expect(classifyColumn("company_email")).toBe("pii");
@@ -355,11 +355,11 @@ describe("classifyColumn", () => {
 });
 
 describe("clientColumns", () => {
-  it("keeps the names that read as client data", () => {
+  it("keeps the names that read as company data", () => {
     expect(clientColumns(["id", "siren", "company", "status"])).toEqual(["siren", "company"]);
   });
 
-  it("is disjoint from piiColumns: a personal column never counts as client data", () => {
+  it("is disjoint from piiColumns: a personal column never counts as company data", () => {
     expect(piiColumns(["email", "company"])).toEqual(["email"]);
     expect(clientColumns(["email", "company"])).toEqual(["company"]);
   });

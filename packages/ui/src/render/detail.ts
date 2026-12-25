@@ -39,13 +39,14 @@ export function detailHtml(
   requestOpen: boolean,
   // How many rows the agent was sent, null when the record does not say.
   sentCount: number | null,
+  findings = "",
 ): string {
   const cls = recordedClass(item);
   return `
       <div class="detail-flat ${cls === "read" ? "" : cls}">
         ${statusHtml(item, source)}${resultHtml(item, databaseType, cls, sentCount)}
         ${requestFoldHtml(item, requestOpen, databaseType)}
-        <div class="rq-body" id="detail-rq"${requestOpen ? "" : " hidden"}>${requestHtml(item, databaseType, cls)}</div>
+        <div class="rq-body" id="detail-rq"${requestOpen ? "" : " hidden"}>${requestHtml(item, databaseType, cls, findings)}</div>
       </div>`;
 }
 
@@ -225,7 +226,12 @@ export function resultsDialogHtml(item: HistItem, pending: number, databaseType:
   return `<div class="detail-card results-card" role="dialog" aria-modal="true" aria-labelledby="resultsTitle"><div class="panel-head"><span class="panel-head-ico">${tableIcon}</span><span class="panel-title" id="resultsTitle">${what}</span><button class="results-queue" type="button" data-results-queue${pending ? "" : " hidden"}>Queue<span class="n">${pending}</span></button><button class="detail-close" type="button" data-results-close aria-label="Close" title="Close">${xIcon}</button></div></div>`;
 }
 
-function requestHtml(item: HistItem, databaseType: string, cls: RiskClass): string {
+function requestHtml(
+  item: HistItem,
+  databaseType: string,
+  cls: RiskClass,
+  findings: string,
+): string {
   const meta = [
     escapeHtml(item.id),
     item.session?.sessionId ? escapeHtml(item.session.sessionId) : "",
@@ -235,5 +241,6 @@ function requestHtml(item: HistItem, databaseType: string, cls: RiskClass): stri
         <div class="top">${riskBadge(cls)}${heavyBadge(item.heavy)}</div>
         ${factsLine(meta)}
         <div class="cs-matrix" id="detail-cm">${accessMatrix(item.sql, databaseType, cls)}</div>
+        ${findings}
         ${sqlBlockHtml(item.sql, cls === "unknown", databaseType, null, { bodyId: "detail-sqlbody" })}`;
 }

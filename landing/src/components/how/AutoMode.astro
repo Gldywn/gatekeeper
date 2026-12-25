@@ -34,9 +34,9 @@ const stage = `:host{position:absolute;inset:0}
 // Illustrative scores against the default TypeSafe Jev thresholds.
 const scores = [
   { q: "Personal data", v: 0.03, cut: 0.57 },
-  { q: "Client data", v: 0.02, cut: 0.29 },
+  { q: "Company data", v: 0.02, cut: 0.29 },
   { q: "Risky actions", v: 0.04, cut: 0.65 },
-  { q: "Credentials", v: 0.01, cut: 0.355 },
+  { q: "Secrets", v: 0.01, cut: 0.355 },
   { q: "Unclear context", v: 0.12, cut: 0.36 },
 ];
 const pct = (n: number) => `${n * 100}%`;

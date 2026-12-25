@@ -1,7 +1,6 @@
 import type { AccessMode } from "@gatekeeper/shared";
 import type { RiskClass } from "../../sql/src/risk";
 import { visibleControls } from "../../sql/src/sanitize";
-import { recordedSensitivity } from "../../sql/src/schema";
 import { clock, relAge } from "../../ui/src/html";
 import { checkIcon, historyIcon, terminalIcon, xCircleIcon } from "../../ui/src/icons";
 import { overflowCue, SCROLL_NOTE } from "../../ui/src/overflow-cue";
@@ -36,6 +35,7 @@ import {
   type Finding,
   type Hold,
   holdFinding,
+  recordedFindings,
 } from "./models";
 import { type ConnectionMode, confirmRun, protection as connectionProtection } from "./modes";
 import { canHighlight, signal, signalChoice, signalQueue, traceCheck } from "./motion";
@@ -311,6 +311,17 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
   const queueTab = find<HTMLButtonElement>('[aria-controls="listQueue"]');
   const auditTab = find<HTMLButtonElement>('[aria-controls="listAudit"]');
   const frame = find("#inbox");
+  frame.onpointerover = (event) => {
+    if (!(event.target instanceof Element)) return;
+    const icon = event.target.closest(".review-icon");
+    const body = icon?.closest(".pane-body");
+    // The two-line source label must fit inside the scrolling pane.
+    if (icon && body)
+      icon.classList.toggle(
+        "below",
+        icon.getBoundingClientRect().top - body.getBoundingClientRect().top < 55,
+      );
+  };
   const pane = find("#detailBody");
   const queue = find("#queue");
   let modelHtml = "";
@@ -747,14 +758,9 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       for (const b of controls) b.disabled = true;
       try {
         const flags =
-          decision === "reject"
-            ? { heavy: card.loadResult?.heavy === true }
-            : decision === "approve"
-              ? {
-                  sensitivity: sensitivity(card, row.permissions),
-                  heavy: card.loadResult?.heavy === true,
-                }
-              : undefined;
+          decision === "reject" || decision === "approve"
+            ? { heavy: card.loadResult?.heavy === true, checked: !!current.decision }
+            : undefined;
         let token: unknown;
         if (decision === "approve" && unread) {
           token = await invoke("review", { decision: "confirm", reference, ...choice });
@@ -945,6 +951,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       engine,
       !grid || !table?.rows.length,
       entry.sentCount,
+      recordedFindings(item.sensitivity),
     );
     if (completed && item.status === "approved" && entry.approval?.source === "human")
       signal(detail.querySelector(".dt-status.ok .dt-st"), "cap");
@@ -1005,10 +1012,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
       }
       changes.apply(rows);
       checks.update(rows);
-      history = recent.map((entry) => ({
-        ...auditItem(entry, profile),
-        sensitivity: entry.sensitivity,
-      }));
+      history = recent.map((entry) => auditItem(entry, profile));
       if (advance(afterDecision(rows, current, trail.find(selected)?.state), true)) return;
       paint();
       if (
@@ -1038,12 +1042,3 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
   };
 }
 export type { Snapshot };
-
-export function sensitivity(card: Pick<Card, "schema">, check?: PermissionFinding) {
-  const result = recordedSensitivity(card.schema);
-  const pii = check?.hits.some((hit) => hit.property === "personal_data");
-  const client = check?.hits.some((hit) => hit.property === "client_data");
-  return pii || client
-    ? { pii: !!(pii || result?.pii), client: !!(client || result?.client), value: false }
-    : result;
-}

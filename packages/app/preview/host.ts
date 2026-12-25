@@ -147,7 +147,6 @@ const withoutAutoStop = new Set<string>();
 function settle(body: Body) {
   const { reference, decision } = body;
   const reason = body.reason as string | undefined;
-  const flags = body.flags as Pick<Entry, "sensitivity"> | undefined;
   const row = pending.find((r) => r.reference === reference);
   if (!row) throw Error("unknown review");
   if (decision === "takeOver") {
@@ -155,6 +154,11 @@ function settle(body: Body) {
     if (row.judging) row.judging = { ...row.judging, automatic: false };
     return true;
   }
+  const marks = [
+    ...new Set(row.permissions?.hits.map((hit) => hit.property).filter((p) => p !== "always_ask")),
+  ];
+  const check =
+    (body.flags as { checked?: boolean })?.checked || row.automatic ? row.decision : null;
   const record = (state: Entry["state"]) => {
     pending = pending.filter((r) => r !== row);
     const rows = state === "approved" ? result(row.sql) : null;
@@ -181,7 +185,21 @@ function settle(body: Body) {
       rowCount: rows?.rowCount ?? null,
       affectedRows: rows?.affectedRows ?? null,
       verdict: row.verdict,
-      sensitivity: flags?.sensitivity,
+      sensitivity:
+        (marks.length || check) && state !== "cancelled"
+          ? {
+              marks,
+              ...(check && {
+                check: {
+                  model: check.model,
+                  name: check.name,
+                  policy: models.policy,
+                  concerns: check.concerns,
+                  ...(check.reason === "size" && { reason: "size" as const }),
+                },
+              }),
+            }
+          : undefined,
       kept: !!rows || stopNotes.has(row.id),
       declinedBy: state === "rejected" ? "human" : undefined,
       reasonTyped: reason ? true : undefined,
@@ -482,10 +500,10 @@ function shell(body: Body): unknown {
       return structuredClone(models);
     case "permissions": {
       const input = body.input as { kind: string; changes: Change[] };
-      if (input.kind === "save") {
+      if (input.kind === "save" || input.kind === "correct") {
         for (const c of input.changes) savedMarks.set(key(c, c.property), c);
       }
-      if (input.kind === "save" || input.kind === "rules")
+      if (input.kind === "save" || input.kind === "rules" || input.kind === "correct")
         return { revision: "r", marks: [...savedMarks.values()], hasMemory: false };
       if (input.kind === "get")
         return {
@@ -496,7 +514,6 @@ function shell(body: Body): unknown {
         };
       if (input.kind === "count") return TABLES.length;
       if (input.kind === "pending") return suggestions;
-      if (input.kind === "correct") return { revision: "r", marks: [] };
       throw Error(`no fixture for permissions ${input.kind}`);
     }
     case "updateOffer": {
