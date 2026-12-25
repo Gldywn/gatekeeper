@@ -84,8 +84,10 @@ export const scenario = {
   invalid: params.get("invalid"),
   tlsOff: params.has("tlsOff"),
   requireTls: params.has("requireTls"),
-  // With view=url, the mode the host reads in the pasted URL and the options it leaves out.
-  url: (params.get("url") ?? "require") as Profile["tls"],
+  // With view=url, the mode the pasted URL asks for, if any, and the options the host leaves out.
+  // kept starts from verify-full.
+  url: params.get("url"),
+  kept: params.has("kept"),
   ignored: params.get("ignored")?.split(",") ?? [],
   // What a refused server shows to a test in the form: offer, blank (no password typed), long, self, missing, unproven or
   // change. With profiles, the test runs on the first saved connection.

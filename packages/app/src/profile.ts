@@ -52,7 +52,12 @@ export type Profile = Fields & {
 };
 export type Directory = { profiles: Profile[]; profileId: string | null };
 export type SaveResult = Directory | { running: true };
-type ParsedUrl = Fields & { token: string | null; ignored: string[] };
+type ParsedUrl = Omit<Fields, "tls"> & {
+  // Null when the URL says nothing about TLS.
+  tls: Fields["tls"] | null;
+  token: string | null;
+  ignored: string[];
+};
 export type Candidate = Omit<Fields, "port"> & {
   port: number | null;
   color: Color;
@@ -490,6 +495,8 @@ export function editProfile(
           | InvalidField;
         if ("invalid" in parsed) return () => failed(parsed);
         if (field("name").value.trim()) parsed.name = field("name").value;
+        // Only an explicit option may turn off a check that is on.
+        if (!parsed.tls && mode.value === "verify-full") parsed.tls = mode.value;
         return () => {
           editProfile(main, undefined, close, profiles, parsed, selectedColor(), back);
           main.querySelector<HTMLInputElement>('[name="url"]')!.value = url;

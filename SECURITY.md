@@ -11,8 +11,9 @@ MCP server 1.3.1 are described in the
 
 Gatekeeper treats agent input as untrusted. Agents propose SQL only through the relay
 over a private Unix socket. The service checks the relay credential on every message.
-Agents see results, never credentials. Auto mode delegates eligible reads on one
-connection. Everything else waits for the person. PostgreSQL enforces a
+Agents see results, never credentials. Unless the connection uses `verify-full`, a
+program that takes the place of the server can [receive the password](#desktop-app).
+Auto mode delegates eligible reads on one connection. Everything else waits for the person. PostgreSQL enforces a
 [read-only transaction](docs/APP-READS.md) for reads. Limit the login's privileges.
 Gatekeeper does not defend against a compromised
 app, a malicious approver, or another process running as the same OS user with access to the
@@ -33,17 +34,21 @@ the OpenSSL configuration override. Host and Port determine the route.
 A new connection starts in the TLS mode `require`. It encrypts the connection
 but does not check the server's certificate or its name. Someone between the
 app and the server can pose as the server, read and change queries and results,
-and receive your password. `verify-full` is there for that. Select it to check
-the server. Disabling TLS exposes traffic to interception.
+and receive your password. On a loopback Host whose tunnel is down, that can be
+any program on this Mac, an agent included. `verify-full` is there for that.
+Select it to check the server. Disabling TLS exposes traffic to interception.
 
 A pasted URL sets the mode it asks for, or the closest one that is never
 weaker. `verify-ca` and unknown values become `verify-full`. `allow` and
 `prefer` become `require`. A URL that names a CA file with `sslrootcert` gets
-`verify-full`, unless it turns TLS off. The form lists each option it did not
-follow as written. One of them is `channel_binding=require`. The app uses
-channel binding when the server offers it, but never insists on it, so in
-`require` someone in between can avoid it. The app never changes the mode of a
-saved connection. Only you can.
+`verify-full`, unless it turns TLS off. A URL that says nothing about TLS takes
+`require`, or keeps the `verify-full` you already selected. The app never
+changes the mode of a saved connection. Only you can.
+
+The form lists each URL option it did not follow as written. One of them is
+`channel_binding=require`. An ordinary login uses channel binding when the
+server offers it, but never insists on it. In `require`, someone in between
+can avoid it.
 
 `verify-full` checks the certificate against Server name when set and Host
 otherwise. Without a CA file, it trusts the public roots that ship with the app's service

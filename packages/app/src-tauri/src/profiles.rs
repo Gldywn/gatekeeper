@@ -482,13 +482,11 @@ impl Profiles {
             }
             ignored.push(key.into_owned());
         }
-        if let Some(tls) = asked {
-            fields.tls = tls;
-        }
         // With a CA file, libpq checks the server even in require.
-        if names_ca && fields.tls == Tls::Require {
-            fields.tls = Tls::VerifyFull;
+        if names_ca && asked != Some(Tls::Disable) {
+            asked = Some(Tls::VerifyFull);
         }
+        fields.tls = asked.unwrap_or(fields.tls);
         let password = url.password().map(decode).transpose()?.unwrap_or_default();
         if !fields.valid() || password.contains('\0') {
             return Err(());
@@ -506,6 +504,8 @@ impl Profiles {
             )
         });
         let mut view = json!(fields);
+        // Null when the URL says nothing, so the form can keep a check the person chose.
+        view["tls"] = json!(asked);
         view["token"] = json!(self.imported.as_ref().map(|(id, _)| id));
         view["ignored"] = json!(ignored);
         Ok(view)

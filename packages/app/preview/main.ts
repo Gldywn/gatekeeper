@@ -33,6 +33,7 @@ if (view) {
     }
     if (view === "url") {
       await click("main .btn");
+      if (scenario.kept) await choose("verify-full");
       (await find<HTMLInputElement>(".profile [name=url]")).value =
         "postgres://analyst@db.example.com/books";
       await click(".profile .import");

@@ -449,7 +449,7 @@ fn a_pasted_url_sets_the_closest_mode_that_is_never_weaker() {
     let mut store = store();
     let both = json!(["sslrootcert", "sslmode"]);
     for (options, tls, ignored) in [
-        ("", "require", json!([])),
+        ("", "", json!([])),
         ("sslmode=disable", "disable", json!([])),
         ("sslmode=allow", "require", json!(["sslmode"])),
         ("sslmode=prefer", "require", json!(["sslmode"])),
@@ -484,7 +484,8 @@ fn a_pasted_url_sets_the_closest_mode_that_is_never_weaker() {
     ] {
         let url = format!("postgres://analyst@db.example.com/ledger?{options}");
         let view = store.use_url(url).unwrap();
-        assert_eq!(view["tls"], tls, "{options}");
+        // The form decides when the URL says nothing.
+        assert_eq!(view["tls"].as_str().unwrap_or_default(), tls, "{options}");
         assert_eq!(view["ignored"], ignored, "{options}");
     }
 }
@@ -501,7 +502,8 @@ fn a_local_server_without_tls_keeps_the_password_of_the_url_for_the_retry() {
     request["password"] = Value::Null;
     request["token"] = view["token"].clone();
     request["fields"]["host"] = view["host"].clone();
-    request["fields"]["tls"] = view["tls"].clone();
+    assert!(view["tls"].is_null());
+    request["fields"]["tls"] = json!("require");
     let refused = store.handle(&request, |conn| {
         assert!(conn.fields.tls == Tls::Require);
         Err(Cause::NoTls)
