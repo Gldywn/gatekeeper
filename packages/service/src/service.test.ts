@@ -3547,7 +3547,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
 
   it("keeps the host's numbered access name in history across restart and revocation", async () => {
     const dir = root();
-    const app = await start(dir, undefined, [billing]);
+    const app = await start(dir, undefined, [billing, warehouse]);
     const agent = { harness: "claude-code", project: "Claude Code 2" };
     const { secret, registrationId } = await app.send({
       command: "register",
@@ -3561,7 +3561,24 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await call(client, cancel, { request_id: requestId });
     const history = { command: "history", profileId: billing.profileId, destinationRevision: "1" };
     const entry = { ...agent, id: requestId, sessionLabel: label.arguments.label };
-    expect((await app.send(history)).page).toMatchObject([entry]);
+    const original = await app.send(history);
+    expect(original.page).toMatchObject([entry]);
+    entry.sessionLabel = "Compare invoices";
+    await client.callTool({ name: label.name, arguments: { label: entry.sessionLabel } });
+    expect((await app.send({ command: "roster" })).sessions).toMatchObject([
+      { sessionId, label: entry.sessionLabel },
+    ]);
+    const renamed = await app.send(history);
+    expect(renamed.page).toMatchObject([entry]);
+    expect(renamed.labelRevision).not.toBe(original.labelRevision);
+    expect(await app.send({ ...history, labelsFor: [requestId] })).toEqual([
+      { sessionId, label: entry.sessionLabel },
+    ]);
+    expect(await app.send({ ...history, ...scopeOf(warehouse), labelsFor: [requestId] })).toEqual(
+      [],
+    );
+    await client.callTool({ name: label.name, arguments: { label: entry.sessionLabel } });
+    expect((await app.send(history)).labelRevision).toBe(renamed.labelRevision);
 
     // Simulate history written before the host supplied access names.
     app.ctx.db

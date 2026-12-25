@@ -21,7 +21,7 @@ import { loadPgParser } from "../../sql/src/pg/parse";
 import { wasmBytes } from "../../sql/src/pg/wasm";
 import { gearIcon } from "../../ui/src/icons";
 import { about } from "./about";
-import { accesses, presence, type Roster } from "./access";
+import { accesses, presence, type Roster, sessionNumbers } from "./access";
 import type { Back } from "./appearance";
 import { firstConnection, firstStep } from "./ask";
 import { connection } from "./connection";
@@ -74,6 +74,7 @@ function mount(version: string, profiles: Profile[]) {
   const drafts = feedback(main, version);
   const title = document.querySelector("header")!;
   let selected = profiles[0]?.profileId;
+  const { numbers, refresh: numberSessions } = sessionNumbers();
   let roster: Roster = { agents: [], lost: [] };
   let active: ReturnType<typeof inbox> | undefined;
   let updateSettings: ReturnType<typeof preferences> | undefined;
@@ -100,7 +101,7 @@ function mount(version: string, profiles: Profile[]) {
   }
   function renderPresence() {
     const p = profiles.find((p) => p.profileId === selected);
-    presence(main, roster, p, () => edit(p));
+    presence(main, roster, numbers, p, () => edit(p));
   }
   let pending = false;
   async function refresh() {
@@ -111,6 +112,7 @@ function mount(version: string, profiles: Profile[]) {
         action: "accesses",
       })) as Roster & Snapshot & { drafts?: number };
       drafts.count(state.drafts ?? 0);
+      numberSessions(state.agents, state.reviews);
       roster = state;
       updateSettings?.(state);
       renderPresence();
@@ -137,7 +139,7 @@ function mount(version: string, profiles: Profile[]) {
           list.innerHTML = links;
           list.querySelectorAll("button")[index]?.focus({ preventScroll: true });
         }
-        await active?.update(state);
+        await active?.update(state, numbers);
       }
     } finally {
       pending = false;
@@ -247,7 +249,18 @@ function mount(version: string, profiles: Profile[]) {
     };
     const agents = () => showAgents();
     const showAgents = (top?: number) =>
-      accesses(main, profiles, connect, back, settings, decision, permissions, returnTo, top);
+      accesses(
+        main,
+        profiles,
+        connect,
+        back,
+        settings,
+        decision,
+        permissions,
+        numbers,
+        returnTo,
+        top,
+      );
     const settings = () =>
       service(main, version, agents, back, decision, permissions, false, returnTo);
     const askConnect = connectAgent(main, (resume) =>

@@ -2,7 +2,10 @@ import { expect, it, vi } from "vitest";
 import { registerEngines } from "../../sql/src/engine";
 import { pgEngine } from "../../sql/src/pg/engine";
 import { loadPgParser } from "../../sql/src/pg/parse";
+import { agents, history, profiles, session } from "../preview/fixtures";
+import { sessionNumbers } from "./access";
 import { assessment } from "./assessment";
+import { historyList } from "./history";
 import { type ConnectionMode, connectionMark, nextCheck } from "./modes";
 import { positional } from "./result-row";
 import { formatted } from "./results";
@@ -297,6 +300,76 @@ it("always flags personal and client columns independently of the load estimate"
   expect(second.schema).toMatchObject({ pii: ["email"], client: ["company"] });
   expect(second.loadResult.heavy).toBe(false);
   expect(assessment(sql, null).schema?.complete).toBe(false);
+});
+
+it("holds the claim label and session numbers through rename, reorder and disconnect", () => {
+  const [agent] = agents(profiles());
+  const live = (id: string, label = "Quarterly revenue") => ({
+    ...agent.sessions[0],
+    sessionId: id,
+    label,
+  });
+  const pending = ["a", "b", "c"].map((id) =>
+    row(id, {
+      sessionId: id,
+      session: { ...session(0), sessionId: id, sessionLabel: "Quarterly revenue" },
+    }),
+  );
+  const { numbers, refresh } = sessionNumbers();
+  refresh([{ ...agent, sessions: [live("a"), live("b"), live("c")] }], pending);
+  expect([...numbers.values()]).toEqual([1, 2, 3]);
+  refresh([{ ...agent, sessions: [live("c"), live("b", "Changed")] }], pending);
+  const claims = localReviews(pending, pending[0], numbers);
+  expect(claims.map((c) => c.session?.sessionNumber)).toEqual([1, 2, 3]);
+  expect(claims[1].session?.sessionLabel).toBe("Quarterly revenue");
+  expect(reviewCard(claims[1])).toContain('<span class="sr-only">b </span>Requested');
+  refresh([], pending.slice(1));
+  expect([...numbers.values()]).toEqual([2, 3]);
+  refresh([], []);
+  expect(numbers.size).toBe(0);
+  refresh([], [...pending].reverse());
+  expect(pending.map((r) => numbers.get(r.sessionId))).toEqual([1, 2, 3]);
+  refresh(
+    [
+      { ...agent, sessions: [live("x")] },
+      { ...agent, name: "Claude Code 2", sessions: [live("y", "Quarterly  revenue")] },
+    ],
+    [],
+  );
+  expect([...numbers.values()]).toEqual([4, 5]);
+});
+
+it("refreshes older decisions after a rename and disconnect between polls", async () => {
+  const list = profiles();
+  const [older, recent] = history(list);
+  const invoke = vi
+    .fn()
+    .mockResolvedValueOnce({ page: [recent, older], more: false })
+    .mockResolvedValueOnce({
+      page: [{ ...recent, id: "newest" }, recent],
+      more: true,
+      labelRevision: "changed",
+    })
+    .mockResolvedValueOnce([{ sessionId: older.sessionId, label: "Renamed" }])
+    .mockResolvedValueOnce({ page: [recent], more: true, labelRevision: "changed" });
+  vi.stubGlobal("window", { __TAURI__: { core: { invoke } } });
+  try {
+    const trail = historyList(
+      new EventTarget() as HTMLElement,
+      { ...list[0], settings: { ...list[0].settings, recentlyResolved: 1 } },
+      () => older.id,
+    );
+    expect(older.project).toBe("Claude Code");
+    await trail.refresh(new Map());
+    expect(trail.find(older.id)?.sessionLabel).toBe(older.sessionLabel);
+    await trail.refresh(new Map());
+    expect(trail.find(older.id)?.sessionLabel).toBe("Renamed");
+    expect(invoke.mock.calls[2][1].labelsFor).toContain(older.id);
+    await trail.refresh(new Map());
+    expect(invoke).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("keeps the active profile and revision separate", () => {

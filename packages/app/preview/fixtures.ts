@@ -7,9 +7,10 @@ import type { Catalog, Model } from "../src/models";
 import type { Candidate, Profile } from "../src/profile";
 import type { Result } from "../src/result-row";
 import type { Review } from "../src/review";
+import { clients } from "../src/setup";
 
 // The homepage runs story=invoices, so changes to its fixtures affect the public demo.
-// Use invented projects, tables and addresses on example.com.
+// Use invented sessions, tables and addresses on example.com.
 
 export const invoiceDemo = "story=invoices&view=pending&profiles=2";
 const params = new URLSearchParams(
@@ -148,7 +149,7 @@ export function feedbackDrafts(): FeedbackDraft[] {
   const rows: FeedbackDraft[] = [
     {
       id: 1,
-      agent: "analytics",
+      agent: clients["codex-cli"],
       harness: "codex-cli",
       kind: "Bug report",
       title: "Audit Trail loses my place when I go back",
@@ -160,7 +161,7 @@ export function feedbackDrafts(): FeedbackDraft[] {
     },
     {
       id: 2,
-      agent: "billing-api",
+      agent: clients["claude-code"],
       harness: "claude-code",
       kind: "Feature idea",
       title: "Filter Audit Trail by agent",
@@ -214,38 +215,40 @@ export function profiles(): Profile[] {
   }));
 }
 
-const HARNESSES = ["claude-code", "codex", "opencode"];
-const PROJECTS = [
-  "billing-api",
-  "analytics",
-  "web-app",
-  "etl-jobs",
-  "search-indexer",
-  "payments",
-  "notifications",
-  "admin-panel",
-];
+const CLIENTS = ["claude-code", "codex-cli", "opencode"] as const;
 const TASKS = [
-  "Investigate duplicate invoices",
-  "Weekly retention report",
-  "Fix the slow product search",
+  "Quarterly revenue",
+  "Invoice review",
+  "Customer retention",
   "Backfill the October exports",
   "Audit unused indexes",
   "Reconcile refunds with the payment provider",
 ];
 
 export function session(i: number) {
+  const agent = Math.floor(i / Math.max(1, scenario.sessions)) % Math.max(1, scenario.agents);
+  const harness = CLIENTS[agent % CLIENTS.length];
+  const name = clients[harness];
+  const number = Math.floor(agent / CLIENTS.length) + 1;
+  function label() {
+    if (params.get("labels") === "none") return null;
+    if (params.get("labels") === "same") return TASKS[0];
+    if (scenario.longNames)
+      return "Compare quarterly revenue across subscription plans and reconcile outstanding invoices before the annual review";
+    return invoices && !i ? "Investigate duplicate invoices" : TASKS[i % TASKS.length];
+  }
   return {
     sessionId: `sess_${(0x8f2c1d07 + i * 7919).toString(16)}`,
-    harness: HARNESSES[i % HARNESSES.length],
-    project: PROJECTS[i % PROJECTS.length],
-    sessionLabel: TASKS[i % TASKS.length],
+    harness,
+    project: number === 1 ? name : `${name} ${number}`,
+    sessionLabel: label(),
   };
 }
 
 export function agents(list: Profile[]): Agent[] {
   return Array.from({ length: scenario.agents }, (_, i) => {
-    const s = session(i);
+    const start = i * Math.max(1, scenario.sessions);
+    const s = session(start);
     const allowed = list.map((p) => ({
       generation: `grant-${i}-${p.profileId}`,
       profileId: p.profileId,
@@ -255,13 +258,17 @@ export function agents(list: Profile[]): Agent[] {
       id: `agent-${i + 1}`,
       name: s.project,
       client: s.harness,
-      sessions: Array.from({ length: scenario.sessions }, (_, j) => ({
-        label: session(i + j).sessionLabel,
-        version: null,
-        active: (i + j) % 3 === 0 ? Date.now() - 10_000 : NOW - (4 + (i + j) * 3) * MIN,
-        seen: Date.now() - 5_000,
-        targets: allowed.map((g) => g.generation),
-      })),
+      sessions: Array.from({ length: scenario.sessions }, (_, j) => {
+        const { sessionId, sessionLabel } = session(start + j);
+        return {
+          sessionId,
+          label: sessionLabel,
+          version: null,
+          active: (i + j) % 3 === 0 ? Date.now() - 10_000 : NOW - (4 + (i + j) * 3) * MIN,
+          seen: Date.now() - 5_000,
+          targets: allowed.map((g) => g.generation),
+        };
+      }),
       allowed,
     };
   });
@@ -946,7 +953,7 @@ export function proposals([profile]: Profile[]): Proposal[] {
       profileId: profile.profileId,
       destinationRevision: profile.destinationRevision,
       revision: null,
-      agent: "analytics",
+      agent: clients["codex-cli"],
       harness: "codex-cli",
       reason: "`email` and `phone` identify a customer.",
       changes: ["email", "phone"].map((column) => ({

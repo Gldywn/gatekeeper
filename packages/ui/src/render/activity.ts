@@ -1,9 +1,9 @@
 import { textSchema } from "../../../sql/src/output";
-import { capitalize, clockTime, dayKey, dayLabel, escapeHtml } from "../html";
-import { agentBadge, alertTriangleIcon, chevronDown } from "../icons";
+import { clockTime, dayKey, dayLabel, escapeHtml, escapeName, shortSession } from "../html";
+import { alertTriangleIcon, chevronDown } from "../icons";
 import type { ActivityEntry } from "../types";
 import { entryFlags } from "./activity-export";
-import { auditItem, doneRowHtml } from "./inbox";
+import { auditItem, doneRowHtml, sessionHtml } from "./inbox";
 
 // The days of one feed, newest first: the current month's days stand on their own, and every
 // earlier day goes under its month, which arrives folded.
@@ -154,12 +154,6 @@ export function activityTailError(): string {
   return `<div class="act-tail-row act-tail-err"><span class="act-tail-slot">${alertTriangleIcon}</span><span class="act-tail-msg">Older days did not load.</span><button class="act-retry" type="button" data-act-retry>Retry</button></div>`;
 }
 
-// Cryptic session ids are long; keep a recognisable head and tail so a group still
-// maps back to its agent without spanning the whole row.
-function shortSession(id: string): string {
-  return id.length > 14 ? `${id.slice(0, 9)}…${id.slice(-4)}` : id;
-}
-
 // One agent session within a day: who it was and what it worked on, then its decisions. The whole
 // trail exports from the list pane's head, never from a session.
 export function activityGroupHtml(
@@ -168,17 +162,10 @@ export function activityGroupHtml(
   selected: string | null,
   databaseType: string,
 ): string {
-  const first = entries[0];
-  const harness = first.harness?.trim() || null;
-  const name = first.project?.trim() || harness || shortSession(sessionId);
-  const title = first.sessionLabel?.trim();
-  const titleText = title ? escapeHtml(capitalize(title)) : "";
   return `
         <section class="act-group">
-          <div class="act-group-head" title="${escapeHtml(sessionId)}">
-            ${agentBadge(harness)}
-            <span class="act-sess-name">${escapeHtml(name)}</span>
-            ${title ? `<span class="act-sess-title" title="${titleText}">${titleText}</span>` : ""}
+          <div class="act-group-head" title="${escapeName(sessionId)}">
+            ${sessionHtml(entries[0], shortSession(sessionId), "act-sess-name")}
           </div>
           <div class="act-entries">${entries.map((e) => activityEntryHtml(e, selected === e.id, databaseType)).join("")}</div>
         </section>`;

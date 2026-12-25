@@ -126,6 +126,7 @@ const command = z.discriminatedUnion("command", [
     .object({
       command: z.literal("history"),
       ...destination,
+      labelsFor: z.array(value).max(256).optional(),
       before: z.object({ decidedAt: z.number().int(), id: z.string() }).strict().optional(),
     })
     .strict(),
@@ -398,8 +399,17 @@ export async function serveAdmin(
       }
       case "history": {
         if (!hasProfile.get(input.profileId, input.destinationRevision)) return null;
+        if (input.labelsFor) {
+          // Use one already visible request per session. Never reveal another profile's labels.
+          return ctx.db
+            .prepare(`SELECT r.session_id AS sessionId, s.session_label AS label
+              FROM requests r JOIN sessions s USING(session_id)
+              WHERE r.id IN (SELECT value FROM json_each(?)) AND r.profile_id=?
+              AND r.released=1 AND r.decided_at IS NOT NULL`)
+            .all(JSON.stringify(input.labelsFor), input.profileId);
+        }
         const entries = listActivity(ctx, input, 21, input.before);
-        let remaining = 1024 * 1024 - 256;
+        let remaining = MAX_INPUT - 256;
         const page = [];
         for (const entry of entries.slice(0, 20)) {
           const meta = ctx.db
@@ -420,7 +430,7 @@ export async function serveAdmin(
           if (remaining < 0) break;
           page.push(item);
         }
-        return { page, more: entries.length > page.length };
+        return { page, more: entries.length > page.length, labelRevision: ctx.labelRevision };
       }
       case "maintain": {
         const deadlines = host.update(() => maintainLeases(ctx, host.reviewer, input.leases));
@@ -477,7 +487,7 @@ export async function serveAdmin(
             WHERE t.session_id=? AND g.registration_id=? AND g.allowed`)
               .pluck()
               .all(session_id, registrationId);
-            return [{ registrationId, ...row, targets }];
+            return [{ registrationId, sessionId: session_id, ...row, targets }];
           }),
         };
       }

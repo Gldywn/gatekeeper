@@ -386,9 +386,9 @@ async function proveRead(mode: unknown) {
         }
         const [one, two, three] = await run("start");
         await snap("Three", "#listQueue .pend + .pend + .pend");
-        await checkText(`#listQueue ${row(one)} .ix-who`, "Codex CLI");
-        await checkText(`#listQueue ${row(two)} .ix-who`, "Codex CLI");
-        await checkText(`#listQueue ${row(three)} .ix-who`, "Claude Code");
+        await checkText(`#listQueue ${row(one)} .ix-who`, "Invoice check #1");
+        await checkText(`#listQueue ${row(two)} .ix-who`, "Invoice check #2");
+        await checkText(`#listQueue ${row(three)} .ix-who`, "Invoice check");
         const stock = (await run("warehouse"))[3];
         await wait(".cell:nth-child(2) .count");
         await approve(one);
@@ -443,7 +443,7 @@ async function proveRead(mode: unknown) {
         await back();
         await click(`#listAudit ${row(three)}`);
         await snap("Restored", resultCell);
-        await checkText("#detail .pd-name", "Claude Code");
+        await checkText("#detail .pd-name", "Invoice check");
         if ((await wait(resultCell)).textContent !== "billing-only") throw Error();
         for (const format of ["csv", "csv", "json"]) {
           const option = `[data-flyout-fmt="${format}"]`;
@@ -568,13 +568,13 @@ async function proveRead(mode: unknown) {
     await invoke("captureSample", "read");
     await wait(".ix-row.pend");
     await sleep(600);
-    await checkText(".ix-row.pend .ix-who", "Codex CLI");
+    await checkText(".ix-row.pend .ix-who", "Connection test");
     if (document.querySelector("aside:is(:hover, :focus-within)")) throw Error();
     await invoke("capture09");
     await click(".ix-row.pend:enabled");
     const approve = "[data-approve]:enabled";
     await wait(approve);
-    await checkText("#queue .pd-name", "Codex CLI");
+    await checkText("#queue .pd-name", "Connection test");
     await sleep(600);
     await invoke("capture10");
     // Late findings can replace the card during the capture.
@@ -595,8 +595,8 @@ async function proveRead(mode: unknown) {
     await click(".issue-draft .discard");
     await wait(".fb:not([data-drafts])");
     await sleep(600);
-    await checkText(".ix-row.done .ix-who", "Codex CLI");
-    await checkText("#detail .pd-name", "Codex CLI");
+    await checkText(".ix-row.done .ix-who", "Connection test");
+    await checkText("#detail .pd-name", "Connection test");
     await invoke("capture11");
     check = "history";
     if (!(await invoke("offerUsage"))) throw Error("premature invitation");
@@ -610,7 +610,7 @@ async function proveRead(mode: unknown) {
     await wait("#inbox:not(:has(.invitation))");
     await click('[aria-controls="listAudit"]');
     await wait("#listAudit [data-row]");
-    await checkText("#listAudit .act-sess-name", "Codex CLI");
+    await checkText("#listAudit .act-sess-name", "Connection test");
     await sleep(450);
     await focus();
     await invoke("captureHistory");

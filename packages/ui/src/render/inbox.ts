@@ -5,9 +5,9 @@ import {
   clock,
   EXECUTION_UNKNOWN,
   escapeHtml,
+  escapeName,
   formatCount,
   relAge,
-  sessionDisplayName,
 } from "../html";
 import {
   agentBadge,
@@ -50,8 +50,35 @@ function riskIcon(cls: RiskClass): string {
 
 const HEAVY_MARK = `<span class="ix-risk heavy" title="Heavy query">${gaugeIcon}<span class="sr-only">Heavy query</span></span>`;
 
-function who(session: Card["session"], fallback: string): string {
-  return escapeHtml(sessionDisplayName(session, fallback));
+export function sessionNameHtml(
+  name: string,
+  number: number | undefined,
+  cls: "ix-who" | "pd-name" | "act-sess-name" | "ac-name" | "access-session",
+  context?: string,
+) {
+  const text = escapeName(name);
+  const title = text + (number ? ` #${number}` : "") + (context ? ` · ${escapeName(context)}` : "");
+  if (!number) return `<span class="${cls}" title="${title}">${text}</span>`;
+  return `<span class="${cls} numbered" title="${title}"><span class="session-text">${text}</span><span class="session-number" role="img" aria-label="Session ${number}"> #${number}</span></span>`;
+}
+
+export function sessionHtml(
+  session: Card["session"],
+  fallback: string,
+  cls: "ix-who" | "pd-name" | "act-sess-name" | "approval",
+): string {
+  // The host puts the registered agent name, including its number, in project.
+  const harness = session?.harness?.trim() || null;
+  const agent = session?.project?.trim() || harness || undefined;
+  const name = session?.sessionLabel?.trim() || agent || fallback;
+  const context =
+    cls === "approval" && session
+      ? [agent !== name && agent, session.sessionId].filter(Boolean).join(" · ")
+      : undefined;
+  return (
+    agentBadge(harness, agent, agent === name) +
+    sessionNameHtml(name, session?.sessionNumber, cls === "approval" ? "pd-name" : cls, context)
+  );
 }
 
 // A pending proposal: the held dot, the pulsing one while Auto mode evaluates it, or the spinner
@@ -77,7 +104,7 @@ export function queueRowHtml(
   const title = card.intent ? capitalize(card.intent) : card.id;
   return `<button class="ix-row pend" type="button" data-row="${escapeHtml(card.id)}" data-select="card" aria-current="${selected}">
       <span class="ix-mark">${mark}</span>
-      <span class="ix-main"><span class="ix-title">${escapeHtml(title)}</span><span class="ix-meta">${agentBadge(card.session?.harness?.trim() || null)}<span class="ix-who">${who(card.session, card.sessionId)}</span></span></span>
+      <span class="ix-main"><span class="ix-title">${escapeHtml(title)}</span><span class="ix-meta">${sessionHtml(card.session, card.sessionId, "ix-who")}</span></span>
       <span class="ix-end">${riskIcon(cls)}${side}</span>
     </button>`;
 }
@@ -158,7 +185,7 @@ export function doneRowHtml(
     flags && ran ? `<span class="act-flags">${activityFlagsHtml(flags)}</span>` : "";
   const meta = grouped
     ? ""
-    : `<span class="ix-meta">${agentBadge(item.session?.harness?.trim() || null)}<span class="ix-who">${who(item.session, item.id)}</span></span>`;
+    : `<span class="ix-meta">${sessionHtml(item.session, item.session?.sessionId || item.id, "ix-who")}</span>`;
   return `<button class="ix-row done${grouped ? " grouped" : ""}" type="button" data-row="${escapeHtml(item.id)}" data-select="${select}" aria-current="${selected}">
       <span class="ix-mark">${rowGlyph(item)}</span>
       <span class="ix-title">${title}</span>
@@ -213,6 +240,7 @@ export function auditItem(e: ActivityEntry, connection: HistItem["connection"]):
       harness: e.harness,
       project: e.project,
       sessionLabel: e.sessionLabel,
+      sessionNumber: e.sessionNumber,
     },
     intent: e.intent ?? undefined,
     result: counted

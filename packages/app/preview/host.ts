@@ -288,6 +288,12 @@ function shell(body: Body): unknown {
       return { state: scenario.service };
     }
     case "history":
+      if (Array.isArray(body.labelsFor)) {
+        const ids = new Set(body.labelsFor);
+        return (decided.get(String(body.id)) ?? [])
+          .filter((entry) => ids.has(entry.id))
+          .map(({ sessionId, sessionLabel }) => ({ sessionId, label: sessionLabel }));
+      }
       return page(String(body.id), body.before as { decidedAt: number; id: string } | undefined);
     case "auditDays": {
       if (scenario.audit === "unavailable") throw Error("unavailable");

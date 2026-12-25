@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { StoreContext } from "./db.js";
 import { type SessionRow, toSessionMeta } from "./rows.js";
 import type { SessionMeta } from "./types.js";
@@ -48,9 +49,13 @@ export function markSessionLeft(ctx: StoreContext, sessionId: string): void {
 
 /** An agent-set, session-level label shown in the roster (the task at hand). */
 export function setSessionLabel(ctx: StoreContext, sessionId: string, label: string): void {
+  const previous = getSession(ctx, sessionId)?.sessionLabel;
+  if (previous === label) return;
   ctx.db
     .prepare("UPDATE sessions SET session_label = ? WHERE session_id = ?")
     .run(label, sessionId);
+  // Only a rename can invalidate decisions already loaded into the window.
+  if (previous) ctx.labelRevision = randomUUID();
 }
 
 export function getSession(ctx: StoreContext, sessionId: string): SessionMeta | null {

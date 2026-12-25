@@ -12,6 +12,7 @@ export interface StoreContext {
   db: Database.Database;
   waiters: Set<() => void>;
   decisionPending: boolean;
+  labelRevision?: string;
   now: () => number;
   beforeLeaseSweep?: (now: number) => void;
   /** How long a pending proposal lives before it self-expires. */
