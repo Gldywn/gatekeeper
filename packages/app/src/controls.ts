@@ -22,7 +22,11 @@ export type ConnectionFailure = {
   // Only a test in the form learns this.
   certificate?: Presented | null;
 };
-export type TestResult = { connected: boolean; trusted?: Trusted } & ConnectionFailure;
+export type TestResult = {
+  connected: boolean;
+  trusted?: Trusted;
+  serverName?: string;
+} & ConnectionFailure;
 
 export type Route = {
   id: string;
@@ -51,7 +55,7 @@ type Editor = {
   session: string;
   busy?: boolean;
   editId?: string;
-  read: (withoutTls?: boolean) => Promise<{ fields: object } | InvalidField>;
+  read: (withoutTls?: boolean, proving?: boolean) => Promise<{ fields: object } | InvalidField>;
   rows: (value: Rows) => void;
   finish: (action: string, value: Reply) => void;
 };
@@ -159,7 +163,9 @@ export async function controls() {
         return null;
       current.busy = true;
       current.form.inert = true;
-      const snapshot = await current.read(action === "test" && index === 1).catch(() => null);
+      const snapshot = await current
+        .read(action === "test" && index === 1, action === "trust")
+        .catch(() => null);
       if (current !== editor || !current.form.isConnected) return null;
       if (!snapshot || "invalid" in snapshot) {
         // AppKit sends no reply for a null draft.
@@ -212,7 +218,7 @@ export async function controls() {
     subtree: true,
     childList: true,
     attributes: true,
-    attributeFilter: ["inert", "open", "hidden", "disabled", "data-control"],
+    attributeFilter: ["inert", "open", "hidden", "disabled", "data-control", "data-offer"],
   });
   schedule();
 }

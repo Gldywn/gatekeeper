@@ -47,6 +47,31 @@ fn a_provider_vouches_for_its_own_names_alone() {
     }
 }
 
+#[test]
+fn a_proposed_name_brings_only_its_own_authorities() {
+    let published = [["cloud.example.com", "example root"]];
+    let names = [
+        "instance.cloud.example.com",
+        "db.example.com",
+        "reader.cloud.example.com",
+    ]
+    .map(String::from);
+    let mut checked = Vec::new();
+    let known = trust::scoped_names(&names, &published, |i, roots| {
+        assert_eq!(roots, format!("{NODE}\nexample root"));
+        checked.push(i);
+        Some(ssl::X509_V_OK)
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(checked, [0, 2]);
+    assert_eq!(known, [&names[0], &names[2]].map(String::from));
+    let refused = trust::scoped_names(&names, &published, |_, _| {
+        Some(ssl::X509_V_ERR_CERT_HAS_EXPIRED)
+    });
+    assert_eq!(refused, Some(Err(Cause::Expired)));
+}
+
 // The loader and the default security level are those of libpq's own connection.
 #[test]
 fn every_published_root_loads_and_is_a_strong_authority() {

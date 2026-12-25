@@ -621,6 +621,56 @@
     "see .test[data-control=test]:enabled"
   ],
   "add-commands": ["profiles=0&view=test&commands=1", "see .test[data-control=test]:enabled"],
+  "name-one": ["profiles=0&view=test&trust=name", "see .trust.offer", "active .more-facts"],
+  "name-file": ["profiles=0&view=test&trust=name-file", "see .ca code", "see .trust.offer"],
+  "name-pair": ["profiles=0&view=test&trust=name-pair", "see .trust.offer", "active .more-facts"],
+  "name-missing": ["profiles=0&view=test&trust=name-missing", "see .issue", "active .choose"],
+  "name-list": ["profiles=0&view=test&trust=names", "see .allow:disabled", "active .names select"],
+  "name-selected": [
+    "profiles=0&view=test&trust=names-selected",
+    "see .allow[data-offer]",
+    "active .names select"
+  ],
+  "name-selected-proof": [
+    "profiles=0&view=test&trust=names-selected",
+    "click .allow:enabled",
+    "see .proved",
+    "active .profile footer .btn"
+  ],
+  "name-details": ["profiles=0&view=test&trust=names", "click .more-facts", "see .facts .digest"],
+  "name-success": [
+    "profiles=0&view=test&trust=name",
+    "click .allow",
+    "see .proved",
+    "active .profile footer .btn"
+  ],
+  "name-default": [
+    "profiles=1&trusted&view=test&trust=name-default",
+    "click .allow[data-offer]",
+    "see .proved + .impact",
+    "active .profile footer .btn"
+  ],
+  "name-trusted": [
+    "profiles=0&view=test&trust=name-pair",
+    "click .allow",
+    "see .trust-summary",
+    "active .profile footer .btn"
+  ],
+  "name-blank": ["profiles=0&view=test&trust=name-blank", "see .allow:not([data-offer])"],
+  "name-failed": [
+    "profiles=0&view=test&trust=name-failed",
+    "click .allow",
+    "see #field-error:not(:has(.listed))",
+    "active [name=serverName]"
+  ],
+  "name-pair-failed": [
+    "profiles=0&view=test&trust=name-pair-failed",
+    "click .allow",
+    "see #field-error .listed:only-child",
+    "active [name=serverName]"
+  ],
+  "name-wild": ["profiles=0&view=test&trust=name-wild", "see .listed", "active [name=serverName]"],
+  "name-ip": ["profiles=0&view=test&trust=name-ip", "see .listed", "active [name=serverName]"],
   "trust-offer": ["profiles=0&view=test&trust=offer", "see .trust.offer", "active .more-facts"],
   "trust-blank": [
     "profiles=0&view=test&trust=blank",

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID, X509Certificate } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -176,12 +176,27 @@ async function ask(
     ca,
     password = "",
     host = "db.example.com",
+    provider,
     wrote,
-  }: { ca?: string; password?: string; host?: string; wrote?: (roots: string) => void },
+  }: {
+    ca?: string;
+    password?: string;
+    host?: string;
+    provider?: string;
+    wrote?: (roots: string) => void;
+  },
 ): Promise<Reply | number> {
   const cwd = await mkdtemp(join(tmpdir(), "native-trust-"));
   try {
-    const child = spawn(app, ["--test-connection"], { cwd, env: { OPENSSL_CONF: "/dev/null" } });
+    const conformance = fileURLToPath(
+      new URL("../../app/src-tauri/target/debug/examples/conformance", import.meta.url),
+    );
+    if (provider) await writeFile(join(cwd, "provider.pem"), provider);
+    const child = spawn(
+      provider ? conformance : app,
+      [provider ? "--test-provider" : "--test-connection"],
+      { cwd, env: { OPENSSL_CONF: "/dev/null" } },
+    );
     let output = "";
     child.stdout.on("data", (chunk) => {
       output += chunk;
@@ -365,6 +380,105 @@ it.runIf(native)(
 );
 
 it.runIf(native)(
+  "offers only the exact names a tunnel can verify, without logging in",
+  async () => {
+    const names = [
+      "instance.cloud.example.com",
+      "writer.cloud.example.com",
+      "reader.cloud.example.com",
+    ];
+    const one = names[0]!;
+    const many = names.map((n) => `DNS:${n}`);
+    const { root, other, servers, alternatives } = await makeChains(one, "DNS", {
+      three: [one, ...many.slice(1)],
+      mixed: [one, "DNS:other.example.com", many[2]!],
+      repeated: [one, `DNS:${one.toUpperCase()}`],
+      wild: ["*.example.com"],
+      ambiguous: ["example.com", "DNS:*.example.com"],
+      address: [one, "IP:192.0.2.18"],
+      common: [],
+      long: Array.from({ length: 17 }, (_, i) => `${i ? "DNS:" : ""}db${i}.example.com`),
+    });
+    const ip = await makeChains("192.0.2.18", "IP");
+    const secret = randomUUID();
+    async function read(credentials: Credentials, ca?: string, provider?: string) {
+      const server = await startFake({ tls: () => credentials, auth: () => "scram", secret });
+      try {
+        const reply = await ask(server.port, "names", { host: "", ca, provider, password: secret });
+        for (const seen of server.connections) {
+          expect(seen.startup).toBeUndefined();
+          expect(seen.password).toBeUndefined();
+          expect(seen.proof).toBeUndefined();
+        }
+        return { reply, sni: server.connections.map((seen) => seen.servername || null) };
+      } finally {
+        await server.close();
+      }
+    }
+    const offered = (choices: string[], pem: string | null = null, listed = choices) => ({
+      reply: { cause: "verification", certificate: { names: { names: listed, choices, pem } } },
+    });
+    const manual = (hint: string) => ({
+      reply: { cause: "verification", certificate: { manual: { names: [hint], issuer: null } } },
+    });
+    const three = alternatives.three!;
+    const sent = { ...three, cert: three.cert + root };
+    const only = await read(servers.bare, root);
+    expect(only).toMatchObject(offered([one]));
+    expect(only.sni).toEqual([null, null, one]);
+    expect(await read(servers.good)).toMatchObject(offered([one], root));
+    expect(await read(servers.self)).toMatchObject(offered([one], servers.self.cert));
+    expect(await read(sent)).toMatchObject(offered(names, root));
+    expect(await read(three, root)).toMatchObject({ ...offered(names), sni: [null, null] });
+    expect(await read(three)).toMatchObject({
+      reply: { certificate: { incomplete: "Example Cloud Root CA" } },
+    });
+    expect(await read(three, other, root)).toEqual({
+      reply: { cause: "untrusted", certificate: null },
+      sni: [null],
+    });
+    // Only the conformance binary can substitute this invented provider's roots.
+    expect(await read(servers.bare, undefined, root)).toMatchObject(offered([one]));
+    expect(await read(three, undefined, root)).toMatchObject(offered(names));
+    expect(await read(alternatives.mixed!, undefined, root)).toMatchObject(
+      offered([one, names[2]!], null, [one, "other.example.com", names[2]!]),
+    );
+    expect(await read(servers.expired, undefined, root)).toMatchObject({
+      reply: { cause: "expired", certificate: null },
+    });
+    expect(await read(alternatives.repeated!, root)).toMatchObject(offered([one]));
+    expect(await read(alternatives.address!, root)).toMatchObject(offered([one]));
+    expect(await read(alternatives.wild!, root)).toMatchObject(manual("*.example.com"));
+    expect(await read(alternatives.ambiguous!, root)).toMatchObject(
+      offered(["example.com"], null, ["example.com", "*.example.com"]),
+    );
+    expect(await read(alternatives.common!, root)).toMatchObject(manual(one));
+    expect(await read(alternatives.long!, root)).toMatchObject({
+      reply: { cause: "verification", certificate: null },
+    });
+    expect(await read(ip.servers.bare, ip.root)).toMatchObject(manual("192.0.2.18"));
+    // The certificate is replaced between the reading and the click. Only a
+    // replacement valid for the chosen name can get as far as SCRAM.
+    for (const [tls, ok] of [
+      [servers.wrong, false],
+      [servers.bare, true],
+    ] as const) {
+      const server = await startFake({ tls: () => tls, auth: () => "scram", secret });
+      try {
+        expect(await ask(server.port, "proof", { ca: root, host: one, password: secret })).toEqual(
+          ok ? true : { cause: "unproven", certificate: null },
+        );
+        expect(!!server.connections[0]?.startup).toBe(ok);
+        expect(server.connections[0]?.password).toBeUndefined();
+      } finally {
+        await server.close();
+      }
+    }
+  },
+  45000,
+);
+
+it.runIf(native)(
   "trusts the roots a provider publishes for that provider's names alone",
   async () => {
     const host = "books.abcdefghijkl.eu-west-1.rds.amazonaws.com";
@@ -509,6 +623,11 @@ it.runIf(native)(
         certificate: { offered: { pem: root } },
       });
       expect(count()).toBe(5);
+      // A certificate for the loopback address itself still offers the signer alone.
+      expect(await ask(server.port, "names", { host: "" })).toMatchObject({
+        cause: "untrusted",
+        certificate: { offered: { pem: root } },
+      });
       expect(server.connections.every((seen) => !seen.startup)).toBe(true);
       // The proof demands the binding. An ordinary login under the same signer does without it.
       expect(await trusting.probe()).toBe(true);

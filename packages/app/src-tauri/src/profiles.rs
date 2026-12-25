@@ -264,6 +264,7 @@ struct Draft {
     #[serde(default)]
     forget_ca: bool,
     offer: Option<Uuid>,
+    proposed: Option<String>,
     read_only: bool,
     confirmed: bool,
 }
@@ -293,7 +294,9 @@ impl Command {
         let command = Self::deserialize(body).map_err(|_| ())?;
         let consistent = match &command {
             Self::Trust(draft) => draft.offer.is_some(),
-            Self::Test(draft) | Self::Save(draft) => draft.offer.is_none(),
+            Self::Test(draft) | Self::Save(draft) => {
+                draft.offer.is_none() && draft.proposed.is_none()
+            }
             _ => true,
         };
         consistent.then_some(command).ok_or(())
@@ -713,6 +716,7 @@ impl Profiles {
             trusted,
             forget_ca,
             offer,
+            proposed,
             read_only,
             confirmed,
         } = draft;
@@ -795,7 +799,9 @@ impl Profiles {
         if test {
             let profile = edit_id.map(|_| id);
             let trial = match offer {
-                Some(offer) => self.trust.prove(offer, profile, conn, setup, typed)?,
+                Some(offer) => self
+                    .trust
+                    .prove(offer, proposed, profile, conn, setup, typed)?,
                 None => self
                     .trust
                     .test(profile, conn, setup, typed, signer.as_ref()),

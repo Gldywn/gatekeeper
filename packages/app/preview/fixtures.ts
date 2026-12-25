@@ -247,6 +247,9 @@ export function profiles(): Profile[] {
     editId: `edit-${i + 1}-0`,
     readOnly: scenario.lock === "profile",
     hasPassword: true,
+    ...(!i && scenario.trust === "name-default"
+      ? { host: "localhost", serverName: "db.example.com" }
+      : {}),
     ...(!i && scenario.trusted
       ? { caName: signers.root.name, trusted: signers.root }
       : { caName: null }),

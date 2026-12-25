@@ -166,6 +166,15 @@ Example: Auto mode holds a read of a foreign table, a case that takes an extensi
 user mapping and a foreign table to meet. Under this rule it would have been one line in the
 document, and it stays only because it was already built.
 
+## Solve it for everyone, not for the case in front of us
+
+A real case shows a problem. It does not set the solution. Before proposing a fix, describe it without the tool, the provider or the setup where the problem was met. If it no longer makes sense that way, it is too specific. Do not propose it.
+
+- Never build on what another tool prints, or on how its command is written.
+- Between a clever guess and one clear choice for the person, take the choice.
+
+Example: behind a tunnel, a certificate can carry several names. The app shows them and the person picks one. Looking for the right one in what the tunnel command prints was refused, because it depends on that command.
+
 ## No exception lists
 
 Engine-specific lists of function names, argument positions or dialect spellings grow with

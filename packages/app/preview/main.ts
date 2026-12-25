@@ -7,10 +7,10 @@ import { scenario } from "./fixtures";
 const { view } = scenario;
 if (view) {
   const show = async () => {
-    async function find(selector: string) {
+    async function find<T extends HTMLElement = HTMLButtonElement>(selector: string) {
       for (let i = 0; i < 600; i++) {
-        const button = document.querySelector<HTMLButtonElement>(selector);
-        if (button && !button.disabled && !button.closest("[inert]")) return button;
+        const button = document.querySelector<T>(selector);
+        if (button && !button.matches(":disabled") && !button.closest("[inert]")) return button;
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       throw Error("Missing fixture control");
@@ -67,11 +67,19 @@ if (view) {
         ? {}
         : {
             name: "Books",
-            host: trust || scenario.remote || invalid ? "db.example.com" : "localhost",
+            host:
+              (trust && !trust.startsWith("name")) || scenario.remote || invalid
+                ? "db.example.com"
+                : "localhost",
             user: "analyst",
             database: "books",
-            password: trust === "blank" ? "" : crypto.randomUUID().slice(0, 10),
+            password:
+              trust === "blank" || trust === "name-blank" ? "" : crypto.randomUUID().slice(0, 10),
           };
+      if (trust === "name-default") {
+        fields.serverName = "";
+        fields.password = crypto.randomUUID().slice(0, 10);
+      }
       if (invalid === "url") {
         document.querySelector<HTMLInputElement>(".profile [name=url]")!.value =
           "postgres://analyst@db.example.com";
@@ -83,7 +91,7 @@ if (view) {
       if (invalid === "user") fields.user = "books\treader";
       if (invalid === "name") fields.name = "Billing\tEU";
       if (invalid === "password") fields.password = crypto.randomUUID().repeat(456);
-      if (invalid === "ca" || trust === "file") {
+      if (invalid === "ca" || trust === "file" || trust === "name-file") {
         const input = document.querySelector<HTMLInputElement>(".profile [type=file]")!;
         const files = new DataTransfer();
         files.items.add(new File([], "example.pem"));
@@ -106,6 +114,12 @@ if (view) {
         const action = editing ? "save" : "test";
         await find(`[data-control="${action}"]:enabled`);
         invalidCommandReply(action);
+      }
+      if (trust === "names-selected") {
+        const picker = await find<HTMLSelectElement>(".names select");
+        picker.selectedIndex = 3;
+        picker.dispatchEvent(new Event("input", { bubbles: true }));
+        picker.dispatchEvent(new Event("change", { bubbles: true }));
       }
     } else if (view === "audit" || view === "export") {
       await click('[aria-controls="listAudit"]');

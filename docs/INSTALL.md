@@ -27,13 +27,23 @@ New connections start with a five-minute limit for reads and changes. Set **Auto
 
 To delegate eligible reads, select a model under **Settings > Decision model**, then turn on **Auto mode** for the connection. The selected model checks reads across connections even when Auto mode is off. Review [what the model sees](APP-READS.md#auto-mode) before choosing one.
 
+#### Behind a tunnel
+
+Leave **Server name** empty and choose **Test connection**. If the certificate
+doesn’t match `localhost`, Gatekeeper can suggest a name. If it lists several,
+choose the address your tunnel leads to. A reader and a writer can share a
+certificate. Check the address with your provider. **Check and trust** fills
+in **Server name** when the server proves it recognizes your password.
+Choose **Save** to keep it. If the check is unavailable, enter the exact
+address from your provider yourself.
+
 #### If the server certificate isn't trusted
 
-Amazon RDS and Aurora connect with nothing to choose, except in [a few regions](LIMITS.md#connecting). The app ships the certificate authorities (CA) Amazon publishes for them. Behind a tunnel, enter the name Amazon gave your database in **Server name**.
+Amazon RDS and Aurora need no CA file, except in [a few regions](LIMITS.md#connecting). The app ships the certificate authorities (CA) Amazon publishes for them.
 
-Some other providers sign their servers with their own CA. **Test connection** then offers **Check and trust**. **Certificate details** shows the CA the server presented. The server must prove that it recognizes your password. Gatekeeper then trusts that signer for this connection only. Choose **Save** to keep it.
+Some other providers sign their servers with their own CA. If the server sends its CA, **Test connection** can offer **Check and trust**. **Certificate details** shows the CA the server presented. The server must prove that it recognizes your password. Gatekeeper then trusts that signer for this connection only. Choose **Save** to keep it.
 
-The CA file from your provider is the safest choice. Pick it under **CA certificate** at any time. You need it when the app doesn't know the signer and the server doesn't send its CA certificate, and in [a few other cases](LIMITS.md#connecting). See [what the check proves](../SECURITY.md#desktop-app).
+The CA file from your provider is the safest choice. Pick it under **CA certificate** at any time. If the signer is missing, choose the file first, then test again. You also need it in [a few other cases](LIMITS.md#connecting). See [what the check proves](../SECURITY.md#desktop-app).
 
 #### If the agent cannot connect
 

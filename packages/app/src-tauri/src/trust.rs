@@ -31,6 +31,8 @@ pub enum Check {
     Chosen,
     /// Reads the certificate of a server that is not trusted.
     Read,
+    /// A loopback host with no explicit TLS name may also need the server name.
+    Names,
     /// Asks the server to recognize the password on the certificate it presents.
     Proof,
 }
@@ -41,6 +43,7 @@ impl Check {
         match self {
             Self::Chosen => None,
             Self::Read => Some("certificate"),
+            Self::Names => Some("names"),
             Self::Proof => Some("proof"),
         }
     }
@@ -70,9 +73,9 @@ pub struct Trial {
 }
 
 struct Offer {
-    id: Uuid,
+    choices: Vec<(Uuid, Option<String>)>,
     tested: Tested,
-    candidate: Candidate,
+    candidate: Option<Candidate>,
 }
 
 struct Kept {
@@ -180,7 +183,16 @@ impl Trust {
         signer: Option<&Signer>,
     ) -> Trial {
         self.offer = None;
-        let check = if connection.ca.is_some() && signer.is_none() {
+        // Before connecting pins the address and fills in the TLS name. Only the original
+        // form can tell an empty name from one the person chose.
+        let fields = &connection.fields;
+        let check = if fields.local()
+            && fields.tls == Tls::VerifyFull
+            && fields.server_name.is_empty()
+            && signer.is_none()
+        {
+            Check::Names
+        } else if connection.ca.is_some() && signer.is_none() {
             Check::Chosen
         } else {
             Check::Read
@@ -198,13 +210,14 @@ impl Trust {
     pub fn prove(
         &mut self,
         id: Uuid,
+        proposed: Option<String>,
         profile: Option<Uuid>,
         mut connection: Connection,
         setup: Option<Setup>,
         typed: bool,
     ) -> Result<Trial, ()> {
         let Offer {
-            id: offered,
+            choices,
             tested,
             candidate,
         } = self.offer.take().ok_or(())?;
@@ -218,12 +231,21 @@ impl Trust {
             && connection.ca.as_ref().map(|c| &c.pem) == before.ca.as_ref().map(|c| &c.pem);
         // A saved password is never sent on a proof. The person types it for this server.
         let password = typed && (!tested.typed || connection.password == before.password);
-        if offered != id || tested.profile != profile || tested.setup != setup || !same || !password
+        if !choices.contains(&(id, proposed.clone()))
+            || tested.profile != profile
+            || tested.setup != setup
+            || !same
+            || !password
         {
             return Err(());
         }
-        connection.ca = Some(candidate.certificate(&connection.fields));
-        Ok(self.start(Check::Proof, connection, tested, Some(candidate)))
+        if let Some(name) = proposed {
+            connection.fields.server_name = name;
+        }
+        if let Some(authority) = &candidate {
+            connection.ca = Some(authority.certificate(&connection.fields));
+        }
+        Ok(self.start(Check::Proof, connection, tested, candidate))
     }
 
     fn start(
@@ -250,41 +272,96 @@ impl Trust {
         if current {
             self.running = None;
         }
-        match (outcome, trial.candidate) {
-            (Ok(()), None) => json!({"connected":true}),
-            (Ok(()), Some(candidate)) if current => {
+        if !current {
+            return match outcome {
+                Ok(()) if trial.check != Check::Proof => json!({"connected":true}),
+                Ok(()) => failed(Cause::Unproven, &trial.connection),
+                Err(refusal) => failed(refusal.cause, &trial.connection),
+            };
+        }
+        let proposed = trial.check == Check::Proof
+            && trial.connection.fields.server_name != trial.tested.connection.fields.server_name;
+        let Err(refusal) = outcome else {
+            let mut reply = json!({"connected":true});
+            if proposed {
+                reply["serverName"] = json!(trial.connection.fields.server_name);
+            }
+            if let Some(candidate) = trial.candidate {
                 let id = Uuid::new_v4();
-                let signer = &candidate.signer;
-                let reply = json!({"connected":true,"trusted":{"id":id,"signer":signer}});
+                reply["trusted"] = json!({"id":id,"signer":candidate.signer});
                 self.kept = Some(Kept {
                     id,
                     profile: trial.tested.profile,
                     server: server(&trial.connection.fields),
                     candidate,
                 });
-                reply
+            } else if trial.check == Check::Proof {
+                self.kept = None;
             }
-            (Ok(()), Some(_)) => failed(Cause::Unproven, &trial.connection),
-            (Err(refusal), _) => {
-                let mut reply = failed(refusal.cause, &trial.connection);
-                match refusal.certificate.filter(|_| current).map(|c| *c) {
-                    Some(Presented::Offered { signer, pem }) => {
-                        let id = Uuid::new_v4();
-                        reply["certificate"] = json!({"offer":id,"signer":signer});
-                        self.offer = Some(Offer {
-                            id,
-                            tested: trial.tested,
-                            candidate: Candidate { signer, pem },
-                        });
-                    }
-                    Some(Presented::Missing(name)) => {
-                        reply["certificate"] = json!({"missing":name});
-                    }
-                    None => (),
-                }
-                reply
-            }
+            return reply;
+        };
+        let mut reply = failed(refusal.cause, &trial.connection);
+        if refusal.cause == Cause::Unproven && proposed {
+            // Copying a name from a failed check could send that server the password.
+            let issuer = trial.candidate.map(|c| c.signer.name);
+            reply["certificate"] = json!({"manual":[], "issuer":issuer});
+            return reply;
         }
+        match refusal.certificate.map(|c| *c) {
+            Some(Presented::Offered { signer, pem })
+                if trial.check == Check::Read
+                    || (trial.check == Check::Names && trial.connection.ca.is_none()) =>
+            {
+                let id = Uuid::new_v4();
+                reply["certificate"] = json!({"offer":id,"signer":signer});
+                self.offer = Some(Offer {
+                    choices: vec![(id, None)],
+                    tested: trial.tested,
+                    candidate: Some(Candidate { signer, pem }),
+                });
+            }
+            Some(Presented::Names {
+                names,
+                choices,
+                signer,
+                pem,
+            }) if trial.check == Check::Names
+                && (pem.is_none() || trial.connection.ca.is_none()) =>
+            {
+                let choices: Vec<_> = choices
+                    .into_iter()
+                    .map(|name| (Uuid::new_v4(), Some(name)))
+                    .collect();
+                let options: Vec<_> = names
+                    .iter()
+                    .map(|name| {
+                        let offer = choices
+                            .iter()
+                            .find(|(_, n)| n.as_ref() == Some(name))
+                            .map(|(id, _)| id);
+                        json!({"name":name,"offer":offer})
+                    })
+                    .collect();
+                reply["certificate"] =
+                    json!({"names":options,"signer":signer,"trustSigner":pem.is_some()});
+                self.offer = Some(Offer {
+                    choices,
+                    tested: trial.tested,
+                    candidate: pem.map(|pem| Candidate { signer, pem }),
+                });
+            }
+            Some(Presented::Manual { names, issuer }) => {
+                reply["certificate"] = json!({"manual":names,"issuer":issuer});
+            }
+            Some(Presented::Incomplete(name)) => {
+                reply["certificate"] = json!({"missing":name,"mismatch":true});
+            }
+            Some(Presented::Missing(name)) => {
+                reply["certificate"] = json!({"missing":name});
+            }
+            _ => (),
+        }
+        reply
     }
 }
 

@@ -12,7 +12,13 @@ export type Signer = {
   digest: string;
   selfSigned: boolean;
 };
-export type Presented = { offer: string; signer: Signer } | { missing: string };
+type ServerName = { name: string; offer: string | null };
+type Names = { names: ServerName[]; signer: Signer; trustSigner: boolean };
+export type Presented =
+  | { offer: string; signer: Signer }
+  | Names
+  | { missing: string; mismatch?: boolean }
+  | { manual: string[]; issuer?: string | null };
 export type Trusted = { id: string; signer: Signer };
 
 const IMPACT =
@@ -79,9 +85,9 @@ const WEAK = "<p>A fake server could use this check to guess a weak password.</p
 const issue = (text: string) =>
   `<div id="ca-error" role="alert" class="warning failure issue">${xCircleIcon}<b>${text}</b></div>`;
 
-export const missingHtml = (signer: string) =>
+export const missingHtml = (signer: string, mismatch = "") =>
   issue(
-    `The server didn’t send the certificate for ${quoted(certificateText(signer))}. Choose the CA certificate from your provider.`,
+    `${mismatch ? `${escapeHtml(mismatch)} ` : ""}The server didn’t send the certificate for ${quoted(certificateText(signer))}. Choose the CA certificate from your provider.`,
   );
 // `signer` is ready to show: a name from the certificate, or the server's own address.
 export const unprovenHtml = (signer: string) =>
@@ -95,7 +101,17 @@ export const statusHtml = (p: Pick<Profile, "tls" | "trusted" | "serverName" | "
     ? `<div class="personal"><small>Trusted by you</small><span>${signerName(p.trusted, p.serverName || p.host)}</span></div>`
     : "";
 
-type Offer = { offer: string; signer: Signer };
+type Offer = {
+  offer: string;
+  signer: Signer;
+  names?: ServerName[];
+  trustSigner?: boolean;
+  mismatch?: string;
+};
+const selected = (offer: Offer) => offer.names?.find((n) => n.offer === offer.offer)?.name;
+const proved = "The server proved it recognizes your password.";
+const nameImpact =
+  "Changing the server name requires your password again. Agents lose access when you save this change.";
 // The server and login of the draft. The password is absent while the saved one is in use.
 type Login = { draft: string; password?: string };
 type View = {
@@ -105,24 +121,38 @@ type View = {
   // What the button says while there is no password to check with.
   asks?: string;
 };
-const impact = (editing: boolean) => (editing ? `<p class="impact">${IMPACT}</p>` : "");
+const impact = (editing: boolean, name = false) =>
+  editing ? `<p class="impact">${name ? nameImpact : IMPACT}</p>` : "";
 
-function question({ offer, signer }: Offer, { server, editing, asks }: View, extra: string) {
+function question({ offer, signer, names }: Offer, { server, editing, asks }: View, extra: string) {
   const press = asks
     ? `<button type="button" class="plain allow">${asks}</button>`
-    : `<button type="button" class="plain allow" data-offer="${escapeHtml(offer)}">Check and trust</button>`;
-  return `<p>Gatekeeper can check whether <code>${escapeHtml(server)}</code> recognizes your password.</p>
+    : `<button type="button" class="plain allow" ${offer ? `data-offer="${escapeHtml(offer)}"` : "disabled"}>Check and trust</button>`;
+  const who = server ? quoted(escapeHtml(server)) : "the server";
+  return `<p>Gatekeeper can check whether ${who} recognizes your password.${names ? " If it does, Gatekeeper fills in Server name." : ""}</p>
     <p>This sends your user name and database name. Your password stays on this Mac.</p>
-    ${signer.selfSigned ? "<p>This connection will stop working when the certificate changes.</p>" : ""}${impact(editing)}
+    ${signer.selfSigned ? "<p>This connection will stop working when the certificate changes.</p>" : ""}${impact(editing, !!names)}
+    ${names && asks === "Enter your password" ? "<p>If you don’t use a password, enter the exact server name or IP address from your provider.</p>" : ""}
     <div class="trust-actions">${details}${press}</div>${facts(extra)}`;
 }
 
 export function offerHtml(offer: Offer, view: View) {
-  const title = offer.signer.selfSigned
-    ? "The server signed its own certificate."
-    : "The server certificate isn’t trusted.";
+  const { names, mismatch, trustSigner } = offer;
+  const title =
+    names && !trustSigner
+      ? escapeHtml(mismatch!)
+      : offer.signer.selfSigned
+        ? "The server signed its own certificate."
+        : "The server certificate isn’t trusted.";
+  const picker =
+    names && names.length > 1
+      ? `<div class="choice names"><select aria-label="Server name"><option value="" disabled${offer.offer ? "" : " selected"}>Choose your server name…</option>${names.map((n) => `<option value="${escapeHtml(n.offer ?? "")}"${n.offer ? (n.offer === offer.offer ? " selected" : "") : " disabled"}>${escapeHtml(n.name)}</option>`).join("")}</select>${chevronDown}</div>`
+      : "";
+  const server = names ? (selected(offer) ?? "") : view.server;
+  const listed = server || names!.map((n) => n.name).join(", ");
   return `<section class="trust offer bunch" aria-labelledby="trust-title"><h3 id="trust-title">${title}</h3>
-    ${question(offer, view, certificate(offer.signer, view.server) + WEAK)}</section>`;
+    ${trustSigner ? `<p>It doesn’t match ${escapeHtml(view.server)}.</p>` : ""}${picker}
+    ${question(offer, { ...view, server }, certificate(offer.signer, listed) + WEAK)}</section>`;
 }
 
 export function changeHtml(offer: Offer, previous: Signer, view: View) {
@@ -138,7 +168,7 @@ export function changeHtml(offer: Offer, previous: Signer, view: View) {
 
 export function trustedHtml(signer: Signer, { server, editing }: View, proven: boolean) {
   const proof = proven
-    ? `<p class="proved">The server proved it recognizes your password. ${
+    ? `<p class="proved">${proved} ${
         signer.selfSigned
           ? "This connection trusts only this certificate."
           : "Its signer is trusted for this connection only."
@@ -209,9 +239,9 @@ export function authority({
     return profile?.trusted ?? undefined;
   };
   // Without its server, a saved signer leaves the default roots, as the host decides too.
-  const named = () => {
-    const { kind } = current();
-    return kind === "saved" && profile?.trusted && !signer() ? "none" : kind;
+  const effective = (): Choice => {
+    const now = current();
+    return now.kind === "saved" && profile?.trusted && !signer() ? { kind: "none" } : now;
   };
   const changed = () => current() !== saved;
 
@@ -234,11 +264,11 @@ export function authority({
       ? "Trusted by you"
       : choice.kind === "file"
         ? `<code>${escapeName(choice.name)}</code>`
-        : named() === "saved"
+        : effective().kind === "saved"
           ? `<code>${escapeName(profile!.caName!)}</code>`
           : "Default roots";
-    choose.textContent = named() === "none" ? "Choose…" : "Change…";
-    form.querySelector(".ca-again")?.toggleAttribute("hidden", named() !== "none");
+    choose.textContent = effective().kind === "none" ? "Choose…" : "Change…";
+    form.querySelector(".ca-again")?.toggleAttribute("hidden", effective().kind !== "none");
     // The row also carries its own rejected-file error, which the form owns.
     if (/^(ca-error|trust-title)$/.test(choose.getAttribute("aria-describedby") ?? ""))
       choose.removeAttribute("aria-describedby");
@@ -252,13 +282,30 @@ export function authority({
             (shown.impact && view.editing ? `<section class="trust">${impact(true)}</section>` : "")
           : pinned
             ? trustedHtml(pinned, view, proven)
-            : changed() && view.editing
-              ? `<section class="trust">${impact(true)}</section>`
-              : "";
+            : proven
+              ? `<section class="trust"><p class="proved">${proved}</p>${impact(view.editing, !changed())}</section>`
+              : changed() && view.editing
+                ? `<section class="trust">${impact(true)}</section>`
+                : "";
     find(".transport").insertAdjacentHTML("afterend", html);
     if (form.querySelector("#ca-error")) choose.setAttribute("aria-describedby", "ca-error");
     else if (form.querySelector("#trust-title"))
       choose.setAttribute("aria-describedby", "trust-title");
+    const field = find('[name="serverName"]');
+    if (/^(ca-error|trust-title)$/.test(field.getAttribute("aria-describedby") ?? ""))
+      field.removeAttribute("aria-describedby");
+    if (shown?.kind === "offer" && shown.offer.names)
+      field.setAttribute("aria-describedby", "trust-title");
+    const picker = form.querySelector<HTMLSelectElement>(".names select");
+    if (picker)
+      picker.onchange = () => {
+        if (shown?.kind !== "offer" || !shown.offer.names?.some((n) => n.offer === picker.value))
+          return;
+        shown.offer.offer = picker.value;
+        paint();
+        find(".names select").focus({ preventScroll: true });
+        reveal(find(".trust"));
+      };
     const panel = form.querySelector<HTMLElement>(".facts");
     const more = form.querySelector<HTMLButtonElement>(".more-facts");
     if (more && panel)
@@ -278,8 +325,9 @@ export function authority({
     const allow = form.querySelector<HTMLButtonElement>(".allow");
     if (allow) {
       const { offer } = allow.dataset;
-      allow.disabled = !enabled;
-      if (!offer) allow.onclick = ask;
+      allow.disabled = !enabled || (!offer && !asked);
+      if (!offer && asked) allow.onclick = ask;
+      else if (!offer) return;
       else if (native()) {
         allow.dataset.control = "trust";
         // AppKit draws over the page, so it needs to know what lies behind.
@@ -304,7 +352,9 @@ export function authority({
     shown = next;
     paint();
     reveal(form.querySelector(".trust") ?? form.querySelector(".issue"));
-    (target ?? find(".more-facts")).focus({ preventScroll: true });
+    (target ?? form.querySelector<HTMLElement>(".names select") ?? find(".more-facts")).focus({
+      preventScroll: true,
+    });
   }
 
   // A password typed after the offer, because the test used the saved one, still belongs to it.
@@ -321,6 +371,7 @@ export function authority({
   paint();
   return {
     changed,
+    proposed: () => (shown?.kind === "offer" ? selected(shown.offer) : undefined),
     // What the draft says of its authority. The host holds the certificate itself.
     draft: (verified: boolean) => {
       const now = current();
@@ -341,30 +392,42 @@ export function authority({
         paint();
       }
       const allow = form.querySelector<HTMLButtonElement>(".allow");
-      if (allow) allow.disabled = !ready;
+      if (allow) allow.disabled = !ready || (!allow.dataset.offer && !asked);
     },
     withdraw() {
       if (!shown) return;
       shown = undefined;
       paint();
     },
-    connected(trusted?: Trusted) {
+    connected(trusted?: Trusted, serverName?: string) {
       shown = undefined;
+      proven = !!serverName;
+      if (serverName) {
+        // Restoring an old name must not restore a signer the proof did not use.
+        if (!trusted) choice = effective();
+        find<HTMLInputElement>('[name="serverName"]').value = serverName;
+      }
       if (trusted) {
         choice = { kind: "trusted", trusted, address: address() };
         proven = true;
       }
       paint();
       // With commands, AppKit owns the footer and the page's own button does nothing.
-      if (trusted && !native()) find("footer .btn").focus({ preventScroll: true });
+      if (proven && !native()) find("footer .btn").focus({ preventScroll: true });
     },
-    failed({ cause, certificate }: ConnectionFailure) {
-      if (certificate && "offer" in certificate) {
+    failed({ cause, certificate }: ConnectionFailure, mismatch: string) {
+      if (certificate && "names" in certificate) {
+        const { names } = certificate;
+        const offer = names.length === 1 ? (names[0]!.offer ?? "") : "";
+        show({ kind: "offer", offer: { ...certificate, offer, mismatch }, login: login() }, null);
+      } else if (certificate && "offer" in certificate) {
         looked = signerName(certificate.signer, server());
         const previous = !!signer();
         show({ kind: "offer", offer: certificate, login: login() }, previous ? choose : null);
-      } else if (certificate) {
-        show(text(missingHtml(certificate.missing)));
+      } else if (certificate && "missing" in certificate) {
+        show(text(missingHtml(certificate.missing, certificate.mismatch ? mismatch : "")));
+        if (certificate.mismatch)
+          find('[name="serverName"]').setAttribute("aria-describedby", "ca-error");
       } else if (cause === "unproven") {
         show(text(unprovenHtml(looked)));
       } else if (refusal(cause)) show(text(issue(refusal(cause)!), false));
