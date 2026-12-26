@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import * as config from "../config.js";
+import { createContext } from "../store/db.js";
 import * as requests from "../store/requests.js";
 import { decided, rules } from "./rules.js";
 import { Conversations, type Message } from "./store.js";
@@ -12,6 +13,7 @@ import {
   billing,
   boot,
   claims,
+  discover,
   folder,
   gone,
   marker,
@@ -382,6 +384,35 @@ describe("the life of a reply", () => {
     expect(await next.ask(old)).toBeNull();
     expect((await next.send(chat.grant)).generation).not.toBe(generation);
     expect(await next.ask(old)).toBeNull();
+  });
+
+  it("opens the store of the version before, with its conversations, history and access", async () => {
+    const dir = folder();
+    const app = await boot(dir);
+    const chat = await talk(app, "good", false);
+    await chat.say("select 1");
+    const [requestId] = await chat.cards();
+    for (const claim of (await claims(app)).values()) await claim.run({ status: "failed" });
+    const before = await chat.open();
+    const history = await app.send({ command: "history", ...target });
+    await app.close();
+    const { db } = createContext({ path: join(dir, "app.sqlite") });
+    db.exec("DROP TABLE ask_questions; PRAGMA user_version = 7");
+    db.close();
+    const { conversationId, registrationId, grant } = chat;
+    const next = await boot(dir, { [registrationId]: agent });
+    expect(await next.ask({ action: "open", conversationId })).toEqual(before);
+    expect(await next.send({ command: "history", ...target })).toEqual(history);
+    await discover(next);
+    // The same access as before, so a result from before can still be shared.
+    const result = { status: "failed", error: marker };
+    const share = { action: "shareResult", ...target, conversationId, requestId, result };
+    expect(await next.ask(share)).toEqual({ sharedAt: expect.any(Number) });
+    await until(async () => {
+      const { messages } = await next.ask({ action: "open", conversationId });
+      return messages.at(-1).end && words(messages.at(-1)).includes(marker);
+    });
+    expect((await next.send({ ...grant, share: false })).generation).toBeTruthy();
   });
 
   it("still tells an unknown outcome with sharing off", async () => {

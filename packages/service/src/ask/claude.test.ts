@@ -14,6 +14,7 @@ import {
   quiet,
   standIn,
   talk,
+  target,
   until,
   words,
 } from "./testing.js";
@@ -238,6 +239,40 @@ describe("Claude, behind its adapter", { timeout: 15_000 }, () => {
     await shared.run();
     await replied(4);
     expect(JSON.stringify(written.mock.calls)).toContain(marker);
+  });
+
+  it("reads one result shared afterwards, and keeps it private while Claude is not there", async () => {
+    const { app, dir, say, replied, cards, prompts, conversationId } = await chat("good", false);
+    await say("select 1\nselect 2");
+    const [requestId, other] = await cards();
+    for (const claim of (await claims(app)).values()) await claim.run({ status: "failed" });
+    const share = {
+      action: "shareResult",
+      ...target,
+      conversationId,
+      requestId,
+      result: { status: "failed", error: marker },
+    };
+    const env = { PATH: "", HOME: dir };
+    const gone = { action: "agents", paths: { claude: null }, env, guard: [] };
+    await app.ask(gone);
+    expect(await app.ask(share)).toBeNull();
+    const shown = async () =>
+      (await app.ask({ action: "requests", conversationId, ids: [requestId, other] })).requests;
+    expect(await shown()).toMatchObject([{ shared: false }, { shared: false }]);
+    await app.ask({ ...gone, paths: { claude: standIn("claude") } });
+    const { sharedAt } = await app.ask(share);
+    expect(words(await replied(2))).toContain(marker);
+    expect(prompts().join("")).not.toContain(marker);
+    expect(await shown()).toMatchObject([{ sharedAt }, { shared: false }]);
+  });
+
+  it("proposes what to ask next, whole or not at all", async () => {
+    const { say } = await chat();
+    const reply = await say("say The answer.\n>> Which orders are missing?");
+    expect(words(reply)).toBe("The answer.");
+    expect(reply).toMatchObject({ next: "Which orders are missing?" });
+    expect(await say("say Done.\n>> <script>?")).not.toHaveProperty("next");
   });
 
   it("kills an adapter and a Claude that ignore Stop, with what they started", async () => {

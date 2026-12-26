@@ -464,6 +464,46 @@ fn ask_requires_one_foreground_gesture_for_the_exact_send_or_share() {
 }
 
 #[test]
+fn no_gesture_of_ask_passes_for_another() {
+    use serde_json::json;
+    let ask = |action: &str, more: Value| {
+        let mut input =
+            json!({"action":action,"conversationId":"a","profileId":"p","destinationRevision":"v"});
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        json!({"action":"ask","input":input})
+    };
+    let review = |more: Value| {
+        let mut body = json!({"action":"review","profileId":"p","requestId":"r"});
+        body.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        body
+    };
+    let gestures = [
+        ask("send", json!({"agent":"claude","text":"Which orders?"})),
+        // A proposed question is a Send of its own words, and a Send names its agent.
+        ask("send", json!({"agent":"claude","text":"Which are late?"})),
+        ask("send", json!({"agent":"codex-cli","text":"Which orders?"})),
+        json!({"action":"ask","input":{"action":"share","conversationId":"a","share":true}}),
+        ask("shareResult", json!({"requestId":"r"})),
+        ask("shareResult", json!({"requestId":"s"})),
+        review(json!({"decision":"reject","reason":"Which orders?"})),
+        review(json!({"decision":"approve"})),
+        review(json!({"decision":"confirm"})),
+    ];
+    for (i, made) in gestures.iter().enumerate() {
+        for (j, wanted) in gestures.iter().enumerate() {
+            assert!(needs_gesture(wanted, false));
+            let mut pending = Some((Instant::now(), made.clone()));
+            assert_eq!(consume_gesture(wanted, &mut pending).is_ok(), i == j);
+        }
+    }
+}
+
+#[test]
 fn key_pages_accept_only_the_model_and_its_own_gesture() {
     use serde_json::json;
     let page = |model: &str| json!({"action":"openModelKeys","model":model});

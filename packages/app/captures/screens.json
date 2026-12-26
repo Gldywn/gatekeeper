@@ -162,6 +162,42 @@
     "see .grid-slot .tabulator",
     "see span.choose-agent[data-agent=claude]"
   ],
+  "ask-claude-ready": [
+    "view=ask&ask=ready&agent=claude&bank=demo",
+    "see .questions .suggest",
+    "see button.choose-agent[data-agent=claude]"
+  ],
+  "ask-claude-generating": [
+    "view=ask&ask=generating&agent=claude",
+    "see .questions [role=status]",
+    "see .choose-agent[data-agent=claude]"
+  ],
+  "ask-claude-enable": [
+    "view=ask&ask=start&sharing=0&agent=two",
+    "click [data-schema]",
+    "see dialog.confirm-change[open]"
+  ],
+  "ask-claude-share-menu": [
+    "view=ask&ask=private&agent=claude&bank=demo",
+    "click .turn:last-child button.sharing",
+    "see [data-share-one]"
+  ],
+  "ask-claude-shared": [
+    "view=ask&ask=private&agent=claude&bank=demo",
+    "click .turn:last-child button.sharing",
+    "click [data-share-one]",
+    "see .turn:last-child span.sharing",
+    "active .turn:last-child span.sharing",
+    "see .turn:first-child button.sharing"
+  ],
+  "ask-claude-away": [
+    "view=ask&ask=chat&agent=claude&queue=3&arrive=650&away=return&bank=demo",
+    "see #detailBody[data-away] [data-approve]"
+  ],
+  "ask-claude-own": [
+    "view=ask&ask=double&agent=claude&queue=3&arrive=650&away=own",
+    "see #detailBody[data-away] .messages"
+  ],
   "ask-claude-menu": [
     "view=ask&ask=chat&agent=claude",
     "see .grid-slot .tabulator",
