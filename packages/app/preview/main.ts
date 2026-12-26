@@ -158,7 +158,7 @@ if (view) {
           // A capture can't send. Render the same refusal as a foreground Send.
           const { busy, statusLine } = await import("../src/thread");
           const button = await find(".ask-home, .turn:last-child [data-ask-retry]");
-          const agent = scenario.agent === "claude" ? "Claude" : "Codex";
+          const agent = scenario.agent?.startsWith("claude") ? "Claude" : "Codex";
           statusLine(button.closest(".turn") ?? button, busy(agent), "draft");
         }
       }

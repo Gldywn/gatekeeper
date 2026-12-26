@@ -250,9 +250,11 @@ export function conversations(
     share = true,
   ) {
     const chat: Chat = {
-      // Two agents are there, and the first conversation is always the other one's.
+      // With two agents, the first conversation is always of the other one.
       agent:
-        scenario.agent === "claude" || (scenario.agent && !chats.length) ? "claude" : "codex-cli",
+        scenario.agent?.startsWith("claude") || (scenario.agent && !chats.length)
+          ? "claude"
+          : "codex-cli",
       id,
       profileId,
       title,
@@ -572,7 +574,8 @@ export function conversations(
             scene === "looking"
               ? {}
               : {
-                  "codex-cli": scene === "none" ? "notFound" : "found",
+                  "codex-cli":
+                    scene === "none" || scenario.agent === "claude-only" ? "notFound" : "found",
                   claude: scenario.agent ? "found" : "notFound",
                 },
           conversations: chats.filter((c) => c.profileId === profileId),

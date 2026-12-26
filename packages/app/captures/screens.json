@@ -93,6 +93,11 @@
   ],
   "ask-agents-focus": ["view=ask&ask=ready&agent=two", "focus .choose-agent"],
   "ask-claude": ["view=ask&ask=chat&agent=claude", "see .grid-slot .tabulator"],
+  "ask-claude-only": [
+    "view=ask&ask=chat&agent=claude-only",
+    "see .grid-slot .tabulator",
+    "see span.choose-agent[data-agent=claude]"
+  ],
   "ask-claude-menu": [
     "view=ask&ask=chat&agent=claude",
     "see .grid-slot .tabulator",

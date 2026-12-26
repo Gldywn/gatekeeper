@@ -113,8 +113,8 @@ class Claude extends Session {
         !!plugins?.every(({ path }) => path === "builtin");
       if (this.listed) return;
     } else if (type === "user") {
-      // Another session, a server or a task can write here too, and Claude names them. The adapter
-      // names the person, and the result of a tool has no origin.
+      // Another session, a server or a task can write here too, and Claude always names them. Without a
+      // name it is its own: the result of a tool, the mark of a Stop, a summary.
       if (!origin || origin.kind === "human") return;
     } else if (!this.manual || !permissionMode || permissionMode === "default") return;
     throw new AskFailure("notClosed");
