@@ -592,6 +592,16 @@ const rules: Record<string, () => Broken[] | Promise<Broken[]>> = {
       return by > 1 ? [{ what: name(legend), by, detail: "legend scrolls out of sight" }] : [];
     }),
   editorButtons,
+  resultGrid: () =>
+    visible(".gk-grid.tabulator").flatMap((grid) => {
+      const box = grid.getBoundingClientRect();
+      const header = grid.querySelector(".tabulator-header")?.getBoundingClientRect();
+      const rows = grid.querySelector(".tabulator-tableholder")?.getBoundingClientRect();
+      if (!header?.height || !rows?.height)
+        return [{ what: name(grid), by: 1, detail: "missing header or rows" }];
+      const by = Math.max(box.top - header.top, rows.bottom - box.bottom);
+      return by > 1 ? [{ what: name(grid), by, detail: `${round(by)} outside the grid` }] : [];
+    }),
   space: () => {
     const front = sheet();
     if (!(front instanceof HTMLElement)) return [];

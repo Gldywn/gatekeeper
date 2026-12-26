@@ -231,11 +231,12 @@ export function showGrid(
     closeMenu();
     removeReader();
     marker.after(wrapper);
-    pane.style.removeProperty("min-height");
     overlay.close();
     overlay.hidden = true;
     overlay.replaceChildren();
     grid.redraw();
+    // The preview has no vertical scrollbar. Show entries from the start of the selected page.
+    if (pane.classList.contains("partial")) find(".tabulator-tableholder").scrollTop = 0;
     zoom.focus({ preventScroll: true });
   };
   // With no focused control Escape targets the body. The dialog's cancel event may be too late.
@@ -254,7 +255,6 @@ export function showGrid(
   zoom.onclick = enlarge;
   function enlarge() {
     closeMenu();
-    if (pane.classList.contains("grid-slot")) pane.style.minHeight = `${pane.offsetHeight}px`;
     const count = pane.closest("#inbox")!.querySelector("#queueCount")!;
     overlay.innerHTML = resultsDialogHtml(item, Number(count.textContent), "postgresql");
     overlay.querySelector(".panel-head")!.insertAdjacentHTML("afterbegin", relief);

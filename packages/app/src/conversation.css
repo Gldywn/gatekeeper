@@ -220,6 +220,7 @@
   color: var(--honey);
 }
 .messages {
+  --block-height: 36px;
   font: 450 14px / 1.5 var(--font-ui);
   color: var(--text);
   overflow-wrap: anywhere;
@@ -403,7 +404,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 36px;
+  min-height: var(--block-height);
   padding: 0;
   background: none;
   border: 0;
@@ -607,15 +608,18 @@
 .grid-slot > .res .gk-grid.tabulator {
   max-height: 176px;
 }
-/* Reserve the 32px header and 33px rows while Tabulator mounts on return. */
-.grid-slot[data-preview="1"] > .res .gk-grid {
-  min-height: 67px;
+/* Reserve space on the card. A height on the grid puts Tabulator in fixed-height mode even when enlarged. */
+.grid-slot:not(:has(.gk-grid[hidden])) {
+  min-height: calc(var(--block-height) + var(--preview));
 }
-.grid-slot[data-preview="2"] > .res .gk-grid {
-  min-height: 100px;
+.grid-slot[data-preview="1"] {
+  --preview: 67px;
 }
-.grid-slot[data-preview="3"] > .res .gk-grid {
-  min-height: 133px;
+.grid-slot[data-preview="2"] {
+  --preview: 100px;
+}
+.grid-slot[data-preview="3"] {
+  --preview: 133px;
 }
 .grid-slot .res {
   margin: 0;
@@ -1051,8 +1055,8 @@
     gap: 2px;
     padding-inline: 2px;
   }
-  .messages :is(.block-bar, .grid-slot > .res .res-bar) {
-    min-height: 32px;
+  .messages {
+    --block-height: 32px;
   }
 }
 .ask-home .continue {

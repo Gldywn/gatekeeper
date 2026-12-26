@@ -412,7 +412,8 @@ export function conversations(
     }
     move(pane.scrollTop + edge(button) - top, { own: true });
     const bar = request?.querySelector<HTMLElement>(".dbar")?.offsetHeight ?? 0;
-    const over = edge(content, "bottom") + bar + 8 - pane.clientHeight;
+    const block = content.closest(".grid-slot") ?? content;
+    const over = edge(block, "bottom") + bar + 8 - pane.clientHeight;
     const to = !opening
       ? back
       : over > 0

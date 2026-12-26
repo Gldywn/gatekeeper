@@ -53,6 +53,38 @@ async function play(name: string) {
     live = false;
     return states.join(" ");
   }
+  if (name === "enlarge" || name === "rows") {
+    await until(() => $(".turn:last-child .tabulator-row"), "No result rows");
+    await sleep(400);
+    const slot = $(".turn:last-child .grid-slot")!;
+    if (name === "rows") {
+      const fold = slot.querySelector<HTMLButtonElement>(".row-toggle")!;
+      fold.click();
+      await sleep(700);
+      pane.scrollTop += top(fold) - pane.clientHeight + 40;
+      await sleep(200);
+      fold.click();
+      await sleep(700);
+      expect(whole(slot), `Rows end at ${top(slot) + slot.clientHeight} of ${pane.clientHeight}`);
+    } else {
+      const before = top(slot);
+      const zoom = slot.querySelector<HTMLButtonElement>(".res-zoom")!;
+      zoom.click();
+      await sleep(300);
+      expect(Math.abs(top(slot) - before) <= 1, "Enlarge moved the result");
+      const rows = slot.querySelector<HTMLElement>(".tabulator-tableholder")!;
+      rows.scrollTop = rows.scrollHeight;
+      await sleep(200);
+      expect(rows.scrollTop > 0, "Large result did not scroll");
+      slot.querySelector<HTMLButtonElement>("[data-results-close]")!.click();
+      await sleep(400);
+      expect(document.activeElement === zoom, "Focus did not return to Enlarge");
+      expect(Math.abs(top(slot) - before) <= 1, "Closing the enlarged table moved the result");
+      expect(rows.scrollTop === 0, `Preview scrolled to ${rows.scrollTop}`);
+    }
+    pane.dataset.placed = "";
+    return;
+  }
   await until(approve, "No request");
   await sleep(400);
   if (name === "steady") {
@@ -352,7 +384,7 @@ if (view) {
           }
           pane.dataset.reading = "";
         }
-        if (scenario.ask === "place" && scenario.play) return play(scenario.play);
+        if (scenario.play) return play(scenario.play);
         if (scenario.away) return (await import("./absence")).play(scenario.away);
         if (scenario.ask === "reveal") {
           const sql = await find(".turn:nth-child(2) .card .sql");

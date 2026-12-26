@@ -435,6 +435,14 @@
     "see .turn:last-child .proof pre"
   ],
   "ask-enlarge": ["view=ask&ask=large", "click .cut", "see .results-overlay[open]"],
+  "ask-enlarge-back": ["view=ask&ask=large&play=enlarge", "see #detailBody[data-placed]"],
+  "ask-rows-back": ["view=ask&ask=large&play=rows", "see #detailBody[data-placed]"],
+  "audit-enlarge": [
+    "view=audit&ask=wide&columns=40&rows=120",
+    "click #listAudit .done",
+    "click #detail .res-zoom",
+    "see .results-overlay[open] .tabulator-header"
+  ],
   "ask-focus": [
     "view=ask&ask=chat",
     "see .messages .user",
