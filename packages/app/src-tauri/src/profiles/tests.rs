@@ -63,6 +63,36 @@ fn history_key_survives_reopen_without_silently_replacing_a_lost_key() {
     );
 }
 
+#[test]
+fn the_first_tab_survives_reopen_and_starts_on_queue_in_an_earlier_save() {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let id = Uuid::new_v4();
+    let mut store = Profiles::open(&dir, id).unwrap();
+    let saved = store.handle(&draft(), no_test).unwrap();
+    let mut earlier: Value = serde_json::from_slice(&store.vault.read().unwrap().unwrap()).unwrap();
+    let removed = earlier["relay"]
+        .as_object_mut()
+        .unwrap()
+        .remove("ask_first");
+    assert_eq!(removed, Some(json!(false)));
+    store
+        .vault
+        .write(&serde_json::to_vec(&earlier).unwrap())
+        .unwrap();
+    let mut store = Profiles::open(&dir, id).unwrap();
+    let mut registry = store.registry().clone();
+    assert!(!registry.ask_first);
+    registry.ask_first = true;
+    store.save_registry(registry).unwrap();
+    let mut store = Profiles::open(&dir, id).unwrap();
+    assert!(store.registry().ask_first);
+    let profiles = store
+        .handle(&json!({"action":"profiles"}), no_test)
+        .unwrap();
+    assert_eq!(profiles, saved["profiles"]);
+}
+
 fn draft() -> Value {
     json!({"action":"save","fields":{"name":"Billing","host":"db.example.com","port":5432,
         "database":"ledger","user":"analyst","tls":"verify-full"},

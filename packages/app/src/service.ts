@@ -12,7 +12,9 @@ import {
 } from "./appearance";
 import { tabs } from "./models";
 import { confirmChange, type Message, runningHeading } from "./profile";
+import { tray } from "./queue";
 import { delay, follow } from "./readiness";
+import { setFirstTab } from "./review";
 import { usageCard, usageSettings } from "./usage";
 
 type Service = {
@@ -20,6 +22,7 @@ type Service = {
   downloading?: boolean;
   usage?: boolean;
   sound?: { enabled: boolean; blocked: boolean };
+  askFirst?: boolean;
 };
 export const canManageAgents = (state: Service["state"]) =>
   state === "running" || state === "permission" || state === "login";
@@ -46,8 +49,9 @@ export function serviceSheet(
   {
     usage = false,
     sound = { enabled: true, blocked: false },
-  }: Pick<Service, "usage" | "sound"> = {},
-  errors: { statistics?: boolean; alertSound?: boolean } = {},
+    askFirst = false,
+  }: Pick<Service, "usage" | "sound" | "askFirst"> = {},
+  errors: { statistics?: boolean; alertSound?: boolean; firstTab?: boolean } = {},
 ) {
   const permission = state === "permission";
   const active = canManageAgents(state);
@@ -70,7 +74,10 @@ export function serviceSheet(
   <button type="button" class="plain control">${state === "running" ? refreshIcon : ""}${permission ? "Open System Settings" : blocked || state === "login" ? "Try again" : "Restart"}</button>${permission ? "" : `<button type="button" class="plain danger" ${state === "stopped" && !failed ? "disabled" : ""}>Disable</button>`}</div>
   </div>
   ${warning || failed ? `<div class="warning${failed ? " failure" : ""}" role="alert">${alertTriangleIcon}<span>${failed ? "Changes couldn’t be saved. Try again." : warning}</span></div>` : ""}
-  <section class="bunch alerts" aria-labelledby="sound-title">
+  <section class="bunch alerts" aria-labelledby="tab-label sound-title">
+    <div class="lined first-tab">${tray}<div><b id="tab-label">First tab</b><small id="tab-summary">Gatekeeper opens on this tab.</small>${errors.firstTab ? failure.replace(" hidden", "") : ""}</div>
+      <select class="set-select" data-setting="firstTab" aria-labelledby="tab-label" aria-describedby="tab-summary"><option>Queue</option><option${askFirst ? " selected" : ""}>Ask</option></select>
+    </div>
     <div class="lined"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 0 1 12 0c0 4 1 5 2 7a1 1 0 0 1-1 1.5H5A1 1 0 0 1 4 16c1-2 2-3 2-7ZM10 21a4 4 0 0 0 4 0"/></svg>
       <div><b id="sound-title">Alert sound</b>
         ${
@@ -169,10 +176,12 @@ export function service(
       void refresh(true);
     }
   }
-  async function change(toggle: HTMLInputElement, save: Promise<unknown>) {
+  async function change(toggle: HTMLInputElement | HTMLSelectElement, save: Promise<unknown>) {
     busy = true;
     const key = toggle.dataset.setting!;
-    const switches = main.querySelectorAll<HTMLInputElement>(".switch:enabled");
+    const switches = main.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
+      ".switch:enabled, .set-select",
+    );
     for (const control of switches) control.disabled = true;
     try {
       await save;
@@ -187,7 +196,7 @@ export function service(
       void refresh(false, toggle);
     }
   }
-  async function refresh(focus = false, changed?: HTMLInputElement) {
+  async function refresh(focus = false, changed?: HTMLInputElement | HTMLSelectElement) {
     if (!live || busy || reading) return;
     reading = true;
     try {
@@ -198,7 +207,7 @@ export function service(
       if (html === last && !focus && !changed) return;
       // Preserve the live switch through a fast save, but repaint on a rollback
       // or any other change, including a new or cleared warning.
-      if (changed && !errors[changed.dataset.setting!]) {
+      if (changed instanceof HTMLInputElement && !errors[changed.dataset.setting!]) {
         const sound = changed.dataset.setting === "alertSound";
         const enabled = sound ? status.sound?.enabled : status.usage;
         const previous = sound
@@ -229,6 +238,16 @@ export function service(
             enabled: sound.checked,
           }),
         );
+      const first = main.querySelector<HTMLSelectElement>(".first-tab select")!;
+      first.onchange = () => {
+        const ask = first.value === "Ask";
+        void change(
+          first,
+          window.__TAURI__.core
+            .invoke("shell", { action: "setFirstTab", ask })
+            .then(() => setFirstTab(ask)),
+        );
+      };
       find(".close").onclick = () => exit(close);
       find(".agents").onclick = () => exit(agents);
       find(".models").onclick = () => exit(models);

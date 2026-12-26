@@ -328,6 +328,7 @@ export function thread(
     get pending() {
       return pending;
     },
+    request: (id: string) => slots.get(id)?.host,
     destroy() {
       previews.clear();
       for (const slot of slots.values()) {

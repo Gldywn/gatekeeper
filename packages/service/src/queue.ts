@@ -714,8 +714,9 @@ export function attention(ctx: StoreContext, models: ModelReviews, ready: Set<st
     count++;
     if (!row.alert_stage && due.length < 256) due.push(row.id);
   }
-  const alert =
-    !!count &&
-    (handOffAlerts(ctx, due, NOTIFY_COOLDOWN_MS) !== null || remindAlerts(ctx, NOTIFY_COOLDOWN_MS));
+  // The request to ring for, so that a click on its notification can open it.
+  const alert = count
+    ? (handOffAlerts(ctx, due, NOTIFY_COOLDOWN_MS) ?? remindAlerts(ctx, NOTIFY_COOLDOWN_MS))
+    : null;
   return { count, alert };
 }

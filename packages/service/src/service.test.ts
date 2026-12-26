@@ -2236,7 +2236,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await app.answer("allow");
     expect(await app.send({ command: "attention", ready: [randomUUID()] })).toMatchObject({
       count: 1,
-      alert: true,
+      alert: expect.any(String),
     });
     // A connection ready for Auto mode holds back only the read, never a change or an unknown.
     for (const sql of ["UPDATE lab.orders SET status='x'", "SELEKT 1", "SELECT 2"])
@@ -2254,7 +2254,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       const model = { model: jevId, key: randomUUID(), revision, policy, thresholds: null };
       const mode = { command: "autoMode", ...target, revision, activation: randomUUID() };
       const status = { command: "attention", ready: [mode.activation] };
-      const silent = { count: 0, alert: false };
+      const silent = { count: 0, alert: null };
       await app.send(mode);
       await call(app.client, propose, proposal);
       await app.answer("allow");
@@ -2285,14 +2285,14 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
             },
           }),
         ).toEqual({ started: true, automatic: true });
-      expect(await app.send(status)).toMatchObject({ count: 1, alert: true });
+      expect(await app.send(status)).toMatchObject({ count: 1, alert: expect.any(String) });
       await call(app.client, propose, { ...proposal, idempotency_key: randomUUID() });
-      expect(await app.send(status)).toMatchObject({ count: 1, alert: false });
+      expect(await app.send(status)).toMatchObject({ count: 1, alert: null });
       app.ctx.db.exec("UPDATE alerts SET last_alert_at=0");
       app.ctx.db
         .prepare("UPDATE requests SET created_at=created_at-? WHERE state='pending'")
         .run(app.ctx.ttl + 1000);
-      expect(await app.send(status)).toMatchObject({ count: 2, alert: true });
+      expect(await app.send(status)).toMatchObject({ count: 2, alert: expect.any(String) });
       expect(fetch).toHaveBeenCalledTimes(reason === "withdrawn" ? 0 : 1);
     },
   );
@@ -2303,15 +2303,15 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const now = Date.now();
     app.ctx.now = () => now;
     const status = { command: "attention" };
-    const silent = { count: 0, alert: false };
+    const silent = { count: 0, alert: null };
     await call(app.client, propose, proposal);
     expect(await app.send(status)).toMatchObject(silent);
     await app.answer("allow");
     const first = await app.claim(billing);
-    expect(await app.send(status)).toMatchObject({ count: 1, alert: true });
+    expect(await app.send(status)).toMatchObject({ count: 1, alert: first.requestId });
     for (let i = 0; i < 3; i++)
       await call(app.client, propose, { ...proposal, idempotency_key: `more${i}` });
-    expect(await app.send(status)).toMatchObject({ count: 4, alert: false });
+    expect(await app.send(status)).toMatchObject({ count: 4, alert: null });
     expect(
       await app.send({
         command: "review",
@@ -2328,7 +2328,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         },
       }),
     ).toHaveProperty("bound");
-    expect(await app.send(status)).toMatchObject({ count: 3, alert: false });
+    expect(await app.send(status)).toMatchObject({ count: 3, alert: null });
     const day = Math.floor(now / 86_400_000);
     expect(await app.send({ command: "usage", day })).toEqual({
       requests: 4,
@@ -2346,18 +2346,18 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     });
     await app.close();
     const next = await start(dir, [billing]);
-    expect(await next.send(status)).toMatchObject({ count: 3, alert: false });
+    expect(await next.send(status)).toMatchObject({ count: 3, alert: null });
     const pastHalf = now + Math.ceil(app.ctx.ttl / 2) + 100;
     next.ctx.db
       .prepare("UPDATE requests SET created_at=created_at-?,expires_at=expires_at-?")
       .run(pastHalf - now, pastHalf - now);
-    expect(await next.send(status)).toMatchObject({ count: 3, alert: false });
+    expect(await next.send(status)).toMatchObject({ count: 3, alert: null });
     next.ctx.db.exec("UPDATE alerts SET last_alert_at=0");
-    expect(await next.send(status)).toMatchObject({ count: 3, alert: true });
+    expect(await next.send(status)).toMatchObject({ count: 3, alert: expect.any(String) });
     await next.close();
     const relaunch = await start(dir, [billing]);
     relaunch.ctx.db.exec("UPDATE alerts SET last_remind_at=0");
-    expect(await relaunch.send(status)).toMatchObject({ count: 3, alert: false });
+    expect(await relaunch.send(status)).toMatchObject({ count: 3, alert: null });
     await relaunch.answer("withdraw");
     expect(await relaunch.send(status)).toMatchObject(silent);
   });

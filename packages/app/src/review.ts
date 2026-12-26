@@ -315,11 +315,26 @@ export function changeRequests() {
   };
 }
 
+let askFirst = false;
+// Moves the tab in place. The open conversation and request stay as they are.
+export function setFirstTab(ask: boolean) {
+  askFirst = ask;
+  const tabs = document.querySelector(".pane-tabs");
+  tabs?.prepend(tabs.querySelector(`[aria-controls="${ask ? "listAsk" : "listQueue"}"]`)!);
+}
+
+// Only the person can settle this request, and they can do it now.
+export const needsPerson = (r: Review) =>
+  !r.startedAt && !r.waiting && !judging(r)?.automatic && r.expiresAt > Date.now();
+// Requests already brought to the front of Ask. None of them does it twice.
+const offered = new Set<string>();
+
 export function inbox(
   panel: HTMLElement,
   profile: Profile,
   refresh: () => void,
   drafts = new Map<string, Draft>(),
+  away = () => false,
 ) {
   const find = <T extends HTMLElement = HTMLElement>(s: string) => panel.querySelector<T>(s)!;
   const list = find("#listQueue");
@@ -352,6 +367,7 @@ export function inbox(
   const back = find("button.pane-back");
   const close = find("button.pane-close");
   let selected = "",
+    wanted = "",
     advanced = "",
     arrived = false,
     shown = "",
@@ -467,7 +483,7 @@ export function inbox(
     }
   }
   back.onclick = close.onclick = exit;
-  function tab(target: HTMLButtonElement) {
+  function tab(target: HTMLButtonElement, focus = true) {
     dismiss();
     if (!ask.hidden) chat?.hide();
     clear();
@@ -482,9 +498,9 @@ export function inbox(
       button.setAttribute("aria-selected", String(!body.hidden));
       button.tabIndex = body.hidden ? -1 : 0;
     }
-    selected = "";
+    selected = wanted = "";
     previous = "";
-    target.focus();
+    if (focus) target.focus();
     if (!ask.hidden) {
       pane.before(back);
       void showAsk();
@@ -498,9 +514,10 @@ export function inbox(
   ] as const;
   for (const [button] of tabs) button.onclick = () => tab(button);
   find(".pane-tabs").onkeydown = (e) => {
-    const i = tabs.findIndex(([button]) => button === e.target);
+    const order = [...find(".pane-tabs").children] as HTMLButtonElement[];
+    const i = order.indexOf(e.target as HTMLButtonElement);
     if (i < 0) return;
-    const n = tabs.length;
+    const n = order.length;
     const next =
       e.key === "ArrowRight"
         ? (i + 1) % n
@@ -513,7 +530,7 @@ export function inbox(
               : -1;
     if (next >= 0) {
       e.preventDefault();
-      tab(tabs[next]![0]);
+      tab(order[next]!);
     }
   };
   // Update every clock in the same frame, independently of polling and approval checks.
@@ -681,8 +698,10 @@ export function inbox(
     const id = event.target.closest<HTMLElement>("[data-row]")?.dataset.row;
     if (!id || rows.some((r) => r.id === id && r.waiting)) return;
     const chosen = selected !== id && audit.hidden;
+    // A click on the row already open does not end the hold on its Approve.
+    if (selected !== id) arrived = false;
     selected = id;
-    arrived = false;
+    wanted = "";
     paint();
     if (chosen && rows.some((r) => r.id === id && canHighlight(r, failed)))
       signalChoice(list, event);
@@ -692,6 +711,39 @@ export function inbox(
         .querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`)
         ?.focus();
   };
+  // Opens a request the person did not pick in the list. `holdApproval` guards its Approve.
+  function bring(id: string, alone = true, follow = true) {
+    advanced = id;
+    arrived = alone;
+    selected = id;
+    paint();
+    if (!follow || document.querySelector("dialog[open]")) return;
+    if (back.offsetWidth) back.focus();
+    else list.querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`)?.focus();
+  }
+  // Puts the oldest request in front of the person who comes back, unless Ask holds something
+  // of theirs. Leaving Ask keeps the conversation, its position and its draft.
+  function returnToQueue() {
+    if (
+      !live ||
+      ask.hidden ||
+      !away() ||
+      !chat ||
+      chat.engaged() ||
+      frame.closest("[inert]") ||
+      document.querySelector("dialog[open]") ||
+      getSelection()?.isCollapsed === false
+    )
+      return;
+    const waiting = rows.filter(needsPerson);
+    const [next] = waiting;
+    if (!next || offered.has(next.id)) return;
+    offered.add(next.id);
+    if (chat.reveal(next.id)) return;
+    for (const row of waiting) offered.add(row.id);
+    tab(queueTab);
+    bring(next.id);
+  }
   function advance(next: Review | undefined, alone: boolean) {
     if (
       !next ||
@@ -706,14 +758,7 @@ export function inbox(
       focus === document.body ||
       pane.contains(focus) ||
       (focus as HTMLElement | null)?.dataset.row === selected;
-    advanced = next.id;
-    arrived = alone;
-    selected = next.id;
-    paint();
-    if (follow && !document.querySelector("dialog[open]")) {
-      if (back.offsetWidth) back.focus();
-      else list.querySelector<HTMLElement>(`[data-row="${CSS.escape(next.id)}"]`)?.focus();
-    }
+    bring(next.id, alone, follow);
     return true;
   }
   function cardView(queue: HTMLElement, pane: HTMLElement, inline = true) {
@@ -1129,8 +1174,19 @@ export function inbox(
       button.innerHTML = xCircleIcon;
     }
   };
+  if (askFirst) {
+    find(".pane-tabs").prepend(askTab);
+    tab(askTab, false);
+  }
   return {
     ask: () => chat?.stream(),
+    asking: () => !ask.hidden,
+    // Shows Queue, then the request a notification is about once its connection holds it.
+    queue(id = "") {
+      if (list.hidden) tab(queueTab);
+      wanted = id;
+      refresh();
+    },
     preferences() {
       paint();
       refresh();
@@ -1160,7 +1216,14 @@ export function inbox(
       changes.apply(rows);
       checks.update(rows);
       history = recent.map((entry) => auditItem(entry, profile));
-      if (!ask.hidden) void chat?.refresh();
+      if (!ask.hidden) void chat?.refresh().then(returnToQueue);
+      // A snapshot from before the click may not hold it yet.
+      const asked = rows.find((r) => r.id === wanted);
+      if (asked && !asked.waiting) {
+        wanted = "";
+        const writing = queue.querySelector("[data-deny-input]");
+        if (!writing && !asked.startedAt && asked.id !== selected) return bring(asked.id);
+      }
       if (advance(afterDecision(rows, current, trail.find(selected)?.state), true)) return;
       paint();
       if (

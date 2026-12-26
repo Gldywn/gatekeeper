@@ -249,11 +249,18 @@ pending. Only then show the green arrow, which opens General.
 
 ## Queue, Ask and Audit Trail
 
-Open Queue first. Keep the agent bar in place across tabs. In Ask, keep the field
-and the conversation’s sharing switch available while requests wait. Use the same
-SQL card, approval rules and results grid as Queue. Leave each request in its turn.
+Open on the first tab chosen in General, Queue by default. Changing it swaps Queue and
+Ask and leaves what is open as it is. Keep the agent bar in place across tabs. In Ask,
+keep the field and the conversation’s sharing switch available while requests wait. Use
+the same SQL card, approval rules and results grid as Queue. Leave each request in its turn.
 Point to pending requests outside the visible pane. Follow a reply only while the
 person is at the end. Keep their place and draft when they switch conversations.
+
+The person who comes back finds a waiting request in front of them. After a minute
+without mouse or keyboard in Ask, open the oldest one in Queue, once. A draft, a
+selected text, an open dialog or a reply being written holds Ask in place. While the
+person is there, only the counter changes. If the oldest request belongs to the open
+conversation, stay there and bring its card into view. Hold **Approve** after any such move.
 
 Keep independent selections. Queue starts with Pending approval and its count,
 then Recently resolved without a count. Audit Trail groups by month, day and
@@ -357,7 +364,7 @@ Ask once about usage statistics after the person closes a successful read they
 approved in Queue. Keep recent rows visible. Use the empty pane or the space
 below the rows. Leave focus alone and yield to an incoming request. Default to
 off. Both the prompt and General open What we send. Keep the daily ping and
-its command there. Put Alert sound between Gatekeeper service and Usage
+its command there. Put First tab and Alert sound between Gatekeeper service and Usage
 statistics. If the system blocks sound, show the warning there and keep the
 saved preference while the switch is disabled.
 

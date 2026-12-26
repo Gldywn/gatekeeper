@@ -23,6 +23,7 @@ import { loadPgParser } from "../../sql/src/pg/parse";
 import { wasmBytes } from "../../sql/src/pg/wasm";
 import { gearIcon } from "../../ui/src/icons";
 import { about } from "./about";
+import { absence } from "./absence";
 import { accesses, presence, type Roster, sessionNumbers } from "./access";
 import type { Back } from "./appearance";
 import { firstConnection } from "./ask";
@@ -38,7 +39,7 @@ import { confirmChange, type Directory, editProfile, type Profile } from "./prof
 import { queue, sidebar } from "./queue";
 import { cells, labeled } from "./rail";
 import { follow, guardPresses, guardScreenClicks, latest, revealTogether } from "./readiness";
-import { inbox, localReviews, type Snapshot } from "./review";
+import { inbox, localReviews, type Snapshot, setFirstTab } from "./review";
 import { canManageAgents, service, serviceStatus } from "./service";
 import { preferences } from "./settings";
 import { connectAgent, setup } from "./setup";
@@ -59,6 +60,8 @@ declare global {
 function mount(version: string, profiles: Profile[]) {
   document.body.replaceChildren(document.querySelector("template")!.content);
   const main = document.querySelector("main")!;
+  // Before the guard, which can drop a key the person did press.
+  const away = absence(() => void refresh());
   guardPresses(window);
   guardScreenClicks(main);
   trackVisibility();
@@ -94,7 +97,7 @@ function mount(version: string, profiles: Profile[]) {
         .catch(() => console.warn("Could not open GitHub."));
     };
     active?.destroy();
-    active = profile ? inbox(panel, profile, () => void refresh(), conversations) : undefined;
+    active = profile ? inbox(panel, profile, () => void refresh(), conversations, away) : undefined;
     if (profile)
       updateSettings = preferences(
         panel,
@@ -147,8 +150,15 @@ function mount(version: string, profiles: Profile[]) {
     }
   });
   follow(() => void refresh());
+  // A window nobody can see still puts a waiting request in front of Ask, before the person is
+  // back.
+  const prepare = () => {
+    if (document.hidden && away() && active?.asking()) void refresh();
+  };
+  window.addEventListener("changed", prepare);
   void window.__TAURI__.event.listen("ask", () => {
-    if (!document.hidden) void active?.ask();
+    if (document.hidden) prepare();
+    else void active?.ask();
   });
   function showQueue(focus = true) {
     if (!profiles.length) return showConnection(focus);
@@ -414,14 +424,22 @@ function mount(version: string, profiles: Profile[]) {
     const leave = menuExit(main);
     if (!leave) return;
     if ((payload === "connect" || payload === "agents") && !(await allowSetup())) return;
-    if (payload === "queue") {
+    // A notification adds the request it is about.
+    const [name, request] = payload.split(" ");
+    if (name === "queue") {
       const state = (await window.__TAURI__.core.invoke("shell", {
         action: "accesses",
       })) as Snapshot;
       if (!leave() || main.querySelector(".flow")) return;
-      selected = state.reviews.find((r) => !r.startedAt)?.profileId ?? selected;
-      showQueue(false);
-      main.querySelector<HTMLElement>("#listQueue")?.focus();
+      const waiting = state.reviews.filter((r) => !r.startedAt);
+      if (request && !waiting.length) return;
+      const next = waiting.find((r) => r.id === request);
+      const profileId = (next ?? waiting[0])?.profileId ?? selected;
+      if (!active || profileId !== selected) {
+        selected = profileId;
+        showQueue(false);
+      }
+      active?.queue(next?.id);
       return;
     }
     if (
@@ -461,11 +479,12 @@ function mount(version: string, profiles: Profile[]) {
 async function start() {
   registerEngines({ postgresql: pgEngine });
   await revealTogether(document.body, async () => {
-    const [{ version }, profiles] = await Promise.all([
+    const [{ version }, profiles, status] = await Promise.all([
       window.__TAURI__.core.invoke("shell", { action: "version" }) as Promise<{
         version: string;
       }>,
       window.__TAURI__.core.invoke("shell", { action: "profiles" }) as Promise<Profile[]>,
+      serviceStatus().catch(() => undefined),
       controls(),
       loadPgParser(wasmBytes),
       Promise.allSettled([
@@ -477,6 +496,7 @@ async function start() {
         : undefined,
     ]);
     if (typeof version !== "string") throw Error("missing build version");
+    setFirstTab(!!status?.askFirst);
     return () => mount(version, labeled(profiles));
   });
   if (import.meta.env.MODE === "proof") await (await import("./proof")).prove();

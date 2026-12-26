@@ -30,7 +30,7 @@ if (view) {
       mode.dispatchEvent(new Event("input", { bubbles: true }));
     }
     if (view === "ask") {
-      await click('[aria-controls="listAsk"]');
+      if (scenario.first !== "ask") await click('[aria-controls="listAsk"]');
       if (scenario.ask === "list") {
         await find("#listAsk [data-open]");
         await click(".pane-back");
@@ -64,6 +64,7 @@ if (view) {
           observer.observe(document.querySelector("#queue")!, { subtree: true, childList: true });
         }
         row.click();
+        if (scenario.away) return (await import("./absence")).play(scenario.away);
         if (scenario.ask === "reveal") {
           const sql = await find(".turn:nth-child(2) .card .sql");
           const pane = await find<HTMLElement>("#detailBody");

@@ -1368,7 +1368,7 @@ code.name strong {
     width: 15px;
     height: 15px;
   }
-  .servicebox .bunch .lined:first-child {
+  .servicebox .bunch .lined {
     column-gap: 10px;
   }
   .flow.servicebox .lined > .plain {

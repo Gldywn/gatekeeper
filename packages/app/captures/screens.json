@@ -78,6 +78,31 @@
   "ask-audit": ["view=audit&ask=refunds", "click .done", "see #detail .tabulator"],
   "ask-arrival": ["view=ask&ask=arrival&queue=3&arrive=650", "see .messages .user"],
   "ask-menu": ["view=ask&ask=list", "click .row-menu", "see .conversation-menu [data-delete]"],
+  "ask-away": [
+    "view=ask&ask=chat&queue=3&arrive=650&away=return",
+    "see #detailBody[data-away] [data-approve]"
+  ],
+  "ask-stays": [
+    "view=ask&ask=chat&queue=3&arrive=650&away=stays",
+    "see #detailBody[data-away] .messages"
+  ],
+  "ask-reply-first": [
+    "view=ask&ask=stream&queue=3&arrive=650&away=reply",
+    "see #detailBody[data-away] [data-approve]"
+  ],
+  "ask-own": [
+    "view=ask&ask=double&queue=3&arrive=650&away=own",
+    "see #detailBody[data-away] .messages"
+  ],
+  "ask-notification": [
+    "view=ask&ask=chat&queue=3&arrive=650&away=notification",
+    "see #detailBody[data-away] [data-approve]"
+  ],
+  "ask-first": ["first=ask&ask=ready", "see .ask-home textarea"],
+  "ask-first-list": [
+    "view=ask&first=ask&ask=list",
+    "see .pane-tab:first-child[aria-selected=true]"
+  ],
   "ask-rename": [
     "view=ask&ask=list",
     "click .row-menu",
@@ -505,6 +530,12 @@
     "focus dialog.confirm-change[open] .typed input"
   ],
   "settings-general": ["open=settings", "see .tabs .service[aria-pressed=true]"],
+  "settings-first-tab": [
+    "open=settings&first=ask",
+    "focus .first-tab select",
+    "see .first-tab select"
+  ],
+  "settings-first-tab-failed": ["open=settings&first=error", "see .first-tab"],
   "settings-tab-hover": [
     "open=settings",
     "see .tabs .service[aria-pressed=true]",

@@ -151,6 +151,9 @@ function menu(
   };
 }
 
+// The conversation last open on each connection, so that coming back to it finds the same one.
+const opened = new Map<string, Conversation>();
+
 export function conversations(
   profile: Profile,
   list: HTMLElement,
@@ -206,7 +209,7 @@ export function conversations(
     previous = "",
     listDue = true;
   let state: string | undefined;
-  let active: Conversation | undefined;
+  let active = opened.get(fresh);
   let view: ReturnType<typeof thread> | undefined;
   let draft: Draft = { text: "" };
   let rows: Review[] = [];
@@ -219,6 +222,8 @@ export function conversations(
     older = false,
     first: number | undefined;
   let settled = -1;
+  // Whether `active` says what the service last answered.
+  let known = false;
   const visible = () => !list.hidden && list.isConnected && !!view;
   const focus = () => field.focus({ preventScroll: true });
   const say = (text = "") => {
@@ -302,7 +307,7 @@ export function conversations(
   }
   function hide() {
     epoch++;
-    if (active && !loading && pane.clientHeight)
+    if (view && active && !loading && pane.clientHeight)
       draft.top = readingAbove ? pane.scrollTop : undefined;
     pane.onscroll = null;
     layout.disconnect();
@@ -322,6 +327,8 @@ export function conversations(
   function open(c?: Conversation, focusField = true) {
     hide();
     active = c;
+    if (c) opened.set(fresh, c);
+    else opened.delete(fresh);
     first = undefined;
     loading = !!c;
     settled = -1;
@@ -388,6 +395,7 @@ export function conversations(
   }
   const stream = latest(async () => {
     if (!visible()) return;
+    known = false;
     const version = epoch;
     const current = view!;
     const next: Conversation[] = [];
@@ -410,7 +418,10 @@ export function conversations(
         break;
       }
     }
-    if (!active) return controls();
+    if (!active) {
+      known = true;
+      return controls();
+    }
     const conversationId = active.id;
     const initial = !current.last;
     const from = current.last?.id;
@@ -467,6 +478,7 @@ export function conversations(
       readingAbove = true;
     } else if (follow && !readingAbove) end();
     loading = false;
+    known = true;
     if (pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 4) unread = false;
     indicator();
   });
@@ -705,6 +717,26 @@ export function conversations(
     refresh,
     stream,
     back,
+    // The person is writing here, or the agent is.
+    engaged: () =>
+      !!draft.text ||
+      draft.original !== undefined ||
+      !!draft.sending ||
+      !known ||
+      !!active?.replying ||
+      !!root.querySelector("[data-deny-input]"),
+    // Tells whether the request belongs to this conversation, and brings its card into view.
+    reveal(id: string) {
+      const card = view?.request(id);
+      if (!card) return false;
+      frame.dataset.show = "detail";
+      if (outside(pane.getBoundingClientRect(), [card])) {
+        card.scrollIntoView({ block: "center" });
+        // Before the scroll event, which would pass for the person's own and skip the hold.
+        view?.place();
+      }
+      return true;
+    },
     escape() {
       if (!edit.hidden) {
         cancel();
