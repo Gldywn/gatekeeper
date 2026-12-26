@@ -43,19 +43,46 @@
   "ask-refunds": ["view=ask&ask=refunds", "see .grid-slot .tabulator"],
   "ask-old": ["view=ask&ask=old", "see .grid-slot .tabulator"],
   "ask-stopped": ["view=ask&ask=stopped", "see .edit-note:not([hidden])"],
+  "ask-interrupted": [
+    "view=ask&ask=interrupted",
+    "see .query-receipt",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-busy-first": [
+    "view=ask&ask=ready&stage=status",
+    "see .ask-home .continue [role=status]:not(:empty) + [data-gesture=ask-resend]"
+  ],
   "ask-write": ["view=ask&ask=write", "see .review-slot [data-approve]"],
   "ask-plain": ["view=ask&ask=plain", "see .answer"],
   "ask-twenty": ["view=ask&ask=twenty", "see .turn:nth-child(20) .review-slot [data-approve]"],
   "ask-many-messages": ["view=ask&ask=manyMessages", "see .turn:nth-child(100)"],
   "ask-cell": ["view=ask&ask=cell", "see .grid-slot .tabulator"],
   "ask-none": ["view=ask&ask=none&agents=0", "see .ask-home p"],
-  "ask-signed-out": ["view=ask&ask=signedOut", "see .answer .notice"],
-  "ask-unsupported": ["view=ask&ask=unsupported", "see .answer .notice"],
-  "ask-not-closed": ["view=ask&ask=notClosed", "see .answer .notice"],
-  "ask-limit": ["view=ask&ask=limit", "see .answer .notice"],
-  "ask-reply-failed": ["view=ask&ask=replyFailed", "see .answer .notice"],
-  "ask-too-long": ["view=ask&ask=tooLong", "see .answer .notice"],
-  "ask-busy": ["view=ask&ask=busy", "see .compose .notice:not([hidden])"],
+  "ask-signed-out": [
+    "view=ask&ask=signedOut",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-unsupported": [
+    "view=ask&ask=unsupported",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-not-closed": [
+    "view=ask&ask=notClosed",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-limit": ["view=ask&ask=limit", "see .continue [role=status]:not(:empty) + [data-ask-retry]"],
+  "ask-reply-failed": [
+    "view=ask&ask=replyFailed",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-too-long": [
+    "view=ask&ask=tooLong",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-busy": [
+    "view=ask&ask=busy&stage=status",
+    "see .continue [role=status]:not(:empty) + [data-gesture=ask-resend]"
+  ],
   "ask-unavailable": ["view=ask&ask=unavailable", "see .answer"],
   "ask-schema": [
     "view=ask&ask=start&sharing=0",
@@ -107,8 +134,14 @@
   "ask-actions-focus": ["view=ask&ask=list", "focus .chat-row .row-menu"],
   "ask-retry-focus": ["view=ask&ask=notClosed", "focus [data-ask-retry]"],
   "ask-reply-hover": ["view=ask&ask=review", "hover [data-stopreply]"],
-  "ask-closed": ["view=ask&ask=closed", "see .answer .notice"],
-  "ask-restart": ["view=ask&ask=restart", "see .answer .notice"],
+  "ask-closed": [
+    "view=ask&ask=closed",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-restart": [
+    "view=ask&ask=restart",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
   "session-queue": [
     "agents=1&sessions=3&history=3",
     "see .pend .ix-who[title='Quarterly revenue']",

@@ -24,7 +24,7 @@ async function windowEvents() {
     matches(selector: string) {
       if (selector === ":disabled") return this.disabled;
       if (selector.startsWith("dialog.")) return gesture === "ask-enable";
-      if (selector.startsWith("#queue")) return gesture === "ask-retry";
+      if (selector.startsWith("#queue")) return selector.includes(`[data-gesture="${gesture}"]`);
       if (selector === "[data-deny-input]") return notes.has(this);
       return selector.startsWith(".compose") && !notes.has(this);
     },
@@ -176,6 +176,29 @@ it("only enables schema from the dialog and retries the visible question, never 
   expect(posted).toEqual([
     { action: "ask", input: { ...input, text: field.value, enableSchema: true, share: false } },
     { action: "ask", input: { ...input, text: source.textContent } },
+  ]);
+});
+
+it("retries a refused Send from the live field with the same checks as Send", async () => {
+  const { emit, field, source, composer, control, posted, ids, send } = await windowEvents();
+  const resend = control("ask-resend");
+  source.textContent = "Earlier question";
+  emit("click", resend, { isTrusted: false });
+  await Promise.resolve();
+  emit("compositionstart", field);
+  emit("click", resend);
+  emit("compositionend", field);
+  send.disabled = true;
+  emit("click", resend);
+  send.disabled = false;
+  emit("click", resend);
+  composer.first = false;
+  field.value = "Different question";
+  emit("click", resend);
+  const input = { ...ids, action: "send", agent: "codex-cli" };
+  expect(posted).toEqual([
+    { action: "ask", input: { ...input, text: " How many?\n", share: false } },
+    { action: "ask", input: { ...input, text: field.value } },
   ]);
 });
 

@@ -42,8 +42,9 @@ if (!window.bound) {
     }
     if (!enabled(field) || !enabled(send)) return;
     const enableSchema = target.matches('dialog.confirm-change[open] [data-gesture="ask-enable"]');
-    const retry = target.matches("#queue [data-ask-retry]");
-    if (!enableSchema && !retry && target !== (enter ? field : send)) return;
+    const retry = target.matches('#queue [data-ask-retry][data-gesture="ask-retry"]');
+    const resend = target.matches('#queue [data-ask-retry][data-gesture="ask-resend"]');
+    if (!enableSchema && !retry && !resend && target !== (enter ? field : send)) return;
     const source = retry && document.querySelector("#queue [data-retry-source]");
     if (retry && !enabled(source)) return;
     const text = retry ? source.textContent : field.value;

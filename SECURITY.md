@@ -160,8 +160,8 @@ document. Native code checks the visible, focused window and consumes the matchi
 action once within one second. The script also accepts Enter in the Request
 changes field, in the Ask message field or on the sharing switch, outside
 composition. It reads the note, question or sharing choice from the controls
-at that gesture. Try again reads
-the last question from the conversation. The page supplies
+at that gesture. Try again reads the last question from the conversation
+or, after a refused Send, the draft still in the field. The page supplies
 the conversation and destination identifiers. The host checks the current
 destination and the service checks the conversation and agent. Neither can
 prove which connection the page showed. The script ignores activations during
