@@ -182,11 +182,11 @@ export function afterDecision(rows: Review[], current: Review | undefined, state
   const pending = rows.filter((r) => !r.startedAt && r.expiresAt > Date.now());
   return pending.find((r) => r.createdAt > current.createdAt) ?? pending[0];
 }
-export function approvalMoved(
-  last: Pick<DOMRect, "top" | "left">,
-  next: Pick<DOMRect, "top" | "left">,
-  scroll: number,
-) {
+type ApprovalPosition = { top: number; left: number; scrollTop: number; end: number };
+export function approvalMoved(last: ApprovalPosition, next: ApprovalPosition, scrolled: boolean) {
+  // When the pane grows, the browser can pull it back without the person scrolling.
+  const pulled = next.end < last.end && last.scrollTop > next.end + 1;
+  const scroll = scrolled && !pulled ? next.scrollTop - last.scrollTop : 0;
   const dy = next.top - last.top;
   return Math.abs(next.left - last.left) > 1 || (Math.abs(dy) > 1 && Math.abs(dy + scroll) > 1);
 }
@@ -955,14 +955,20 @@ export function inbox(
       let hold = holdApproval(row, inline ? row.id : advanced, inline || arrived, resume);
       if (inline && outer) {
         // A grid loading or a card settling above can move Approve under the pointer.
-        let last = approve.getBoundingClientRect();
-        let top = outer.scrollTop;
+        const measure = () => {
+          const { top, left } = approve.getBoundingClientRect();
+          return {
+            top,
+            left,
+            scrollTop: outer.scrollTop,
+            end: outer.scrollHeight - outer.clientHeight,
+          };
+        };
+        let last = measure();
         place = (scrolled) => {
-          const next = approve.getBoundingClientRect();
-          const currentTop = outer.scrollTop;
-          const moved = approvalMoved(last, next, scrolled ? currentTop - top : 0);
+          const next = measure();
+          const moved = approvalMoved(last, next, scrolled);
           last = next;
-          top = currentTop;
           if (!moved) return;
           hold?.();
           restoreFocus ||= document.activeElement === approve;

@@ -74,7 +74,11 @@ if (view) {
           await find(".turn:first-child .query-receipt");
           await find(".turn:nth-child(2) [data-approve]");
         }
-        if (scenario.stage === "settle" || scenario.stage === "clamp") {
+        if (
+          scenario.stage === "settle" ||
+          scenario.stage === "clamp" ||
+          scenario.stage === "finish"
+        ) {
           const sql = await find<HTMLElement>(".turn:nth-child(2) .card .sql");
           const section = sql.closest<HTMLElement>(".review-slot")!;
           section.scrollIntoView({ block: "center" });
@@ -83,7 +87,11 @@ if (view) {
           const button = await find(".turn:nth-child(2) [data-approve]");
           const pane = await find<HTMLElement>("#detailBody");
           pane.scrollTop =
-            scenario.stage === "clamp" ? pane.scrollHeight - pane.clientHeight - 80 : 0;
+            scenario.stage === "finish"
+              ? pane.scrollHeight
+              : scenario.stage === "clamp"
+                ? pane.scrollHeight - pane.clientHeight - 80
+                : 0;
           const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
           await frame();
           const top = button.getBoundingClientRect().top;
@@ -97,8 +105,11 @@ if (view) {
             });
             changes.observe(pane, { subtree: true, childList: true });
           }
-          await click(".turn:first-child [data-reject]");
-          await find(".turn:first-child .query-receipt");
+          if (scenario.stage === "finish") await find(".live-bar[hidden]");
+          else {
+            await click(".turn:first-child [data-reject]");
+            await find(".turn:first-child .query-receipt");
+          }
           await frame();
           if (button.getBoundingClientRect().top === top || !button.disabled)
             throw Error("Missing hold on the next request");

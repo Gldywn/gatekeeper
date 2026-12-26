@@ -15,6 +15,10 @@
     "view=ask&ask=double&stage=clamp",
     "see #detailBody[data-settled] [data-approve]:enabled"
   ],
+  "ask-finish": [
+    "view=ask&ask=review&stage=finish",
+    "see #detailBody[data-settled] [data-approve]:enabled"
+  ],
   "ask-unconfirmed": ["view=ask&ask=unconfirmed", "see .line strong.err", "see .dt-msg"],
   "ask-reveal": [
     "view=ask&ask=reveal",

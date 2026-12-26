@@ -316,6 +316,15 @@ export function conversations(
       if (scene === "review" || scene === "long" || scene === "running" || scene === "held") {
         reply.end = null;
         chat.replying = true;
+        if (scenario.stage === "finish")
+          later(
+            () => {
+              reply.end = "done";
+              chat.replying = false;
+            },
+            2400,
+            "ask",
+          );
       }
       chat.waiting++;
       pending().push(row);
