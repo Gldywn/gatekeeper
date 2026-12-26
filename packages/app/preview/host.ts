@@ -51,7 +51,10 @@ if (scenario.arrive) {
   const all = pending;
   pending = [];
   for (let n = 4; n < all.length + 4; n += 4)
-    later(() => (pending = all.slice(0, n)), scenario.arrive + n);
+    later(() => {
+      // Keep what the conversation itself has asked meanwhile.
+      pending = [...pending.filter((r) => !all.includes(r)), ...all.slice(0, n)];
+    }, scenario.arrive + n);
 }
 let followUp: Review | undefined;
 const automatic = new Set(scenario.auto && directory[0] ? [directory[0].profileId] : []);
@@ -138,7 +141,7 @@ const chat = conversations(
   },
 );
 // What the native host says after a change nobody in the window asked for.
-function later(change: () => void, wait?: number, event = "changed") {
+export function later(change: () => void, wait?: number, event = "changed") {
   setTimeout(() => {
     change();
     for (const handler of listeners.get(event) ?? []) handler({ payload: "" });
@@ -146,6 +149,7 @@ function later(change: () => void, wait?: number, event = "changed") {
 }
 const PAGE = 20;
 let sound = scenario.sound !== "off";
+let askFirst = scenario.first === "ask";
 let usage: boolean | undefined = scenario.usage === "on" ? true : undefined;
 
 function page(id: string, before?: { decidedAt: number; id: string }) {
@@ -172,7 +176,8 @@ function settle(body: Body) {
     (body.flags as { checked?: boolean })?.checked || row.automatic ? row.decision : null;
   const record = (state: Entry["state"]) => {
     pending = pending.filter((r) => r !== row);
-    const rows = state === "approved" ? (chat.result(row.id) ?? result(row.sql)) : null;
+    const saved = state === "approved" ? (chat.result(row.id) ?? result(row.sql)) : null;
+    const rows = saved && "rows" in saved ? saved : null;
     const shared = chat.settle(row.id, state === "approved");
     if (rows && row.sql === SQL.check) followUp = voidDuplicates(row);
     decided.get(row.profileId)?.unshift({
@@ -385,7 +390,12 @@ function shell(body: Body): unknown {
         state: scenario.service,
         usage: !!usage,
         sound: { enabled: sound, blocked: scenario.soundBlocked },
+        askFirst,
       };
+    case "setFirstTab":
+      if (scenario.first === "error") throw Error();
+      askFirst = body.ask === true;
+      return askFirst;
     case "setAlertSound":
       if (scenario.sound === "error") throw Error();
       sound = body.enabled === true;
@@ -454,13 +464,15 @@ function shell(body: Body): unknown {
       const entry = decided.get(String(body.id))?.find((e) => e.id === body.requestId);
       if (!entry?.kept) throw Error("no rows");
       if (stopNotes.has(entry.id)) return { note: stopNotes.get(entry.id) };
+      const saved = chat.result(entry.id);
+      if (saved) return saved;
       if (scenario.changes === "user" && entry.state === "failed")
         return { note: "The database user “nova” didn’t match “lino”." };
       if (entry.state === "failed")
         return {
           note: '23514  new row for relation "items" violates check constraint "minimum_price"\nFailing row contains (184, 9.00).',
         };
-      return chat.result(entry.id) ?? result(entry.sql);
+      return result(entry.sql);
     }
     case "autoMode":
       if (body.enabled) automatic.add(String(body.profileId));
@@ -551,7 +563,13 @@ function shell(body: Body): unknown {
       Object.assign(kev, { state: "download", received: undefined, failed: false });
       return structuredClone(models);
     case "permissions": {
-      const input = body.input as { kind: string; changes: Change[] };
+      const input = body.input as {
+        kind: string;
+        profileId: string;
+        agent: string;
+        changes: Change[];
+      };
+      if (input.kind === "suggest") return chat.suggestions(input.profileId, input.agent);
       if (input.kind === "save" || input.kind === "correct") {
         for (const c of input.changes) savedMarks.set(key(c, c.property), c);
       }

@@ -1,18 +1,28 @@
-import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { duplexPair } from "node:stream";
-import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import * as config from "../config.js";
-import { lines } from "../private.js";
-import type { Profile } from "../queue.js";
-import { startAppService } from "../service.js";
-import * as sockets from "../socket.js";
+import { createContext } from "../store/db.js";
 import * as requests from "../store/requests.js";
-import { rules } from "./rules.js";
+import { decided, rules } from "./rules.js";
 import { Conversations, type Message } from "./store.js";
+import {
+  agent,
+  askKey,
+  billing,
+  boot,
+  claims,
+  discover,
+  folder,
+  gone,
+  marker,
+  quiet,
+  talk,
+  target,
+  until,
+  words,
+} from "./testing.js";
 import { cut } from "./tools.js";
 
 // Short enough for an agent that never answers.
@@ -21,203 +31,6 @@ vi.mock("../config.js", async (load) => ({
   ASK_START_MS: 1_500,
   ASK_STOP_MS: 300,
 }));
-
-const { privateKey } = generateKeyPairSync("ed25519");
-const askKey = randomBytes(32);
-const installationId = randomUUID();
-const codex = fileURLToPath(new URL("../../evals/agents/fake-codex.mjs", import.meta.url));
-const billing = { name: "Billing", profileId: "a", destinationRevision: "1", schemaAccess: true };
-const target = { profileId: "a", destinationRevision: "1" };
-const agent = { harness: "codex-cli", project: "Codex in Ask" };
-const marker = "only-in-the-private-row";
-const cleanup: (() => unknown)[] = [];
-afterEach(async () => {
-  for (const undo of cleanup.splice(0).reverse()) await undo();
-  vi.restoreAllMocks();
-});
-
-const gone = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch {
-    return true;
-  }
-};
-async function until<T>(
-  read: () => T | Promise<T>,
-  what = "a change",
-  ms = 8000,
-): Promise<Exclude<T, undefined | null | false | 0>> {
-  for (const end = performance.now() + ms; performance.now() < end; ) {
-    const value = await read();
-    if (value) return value as Exclude<T, undefined | null | false | 0>;
-    await new Promise((done) => setTimeout(done, 10));
-  }
-  throw new Error(`Waited too long for ${what}.`);
-}
-
-type App = Awaited<ReturnType<typeof boot>>;
-async function boot(dir: string, agents = {}, profiles: Profile[] = [billing], key = askKey) {
-  const [control, peer] = duplexPair();
-  const launch = { installationId, launchNonce: randomUUID(), childGeneration: randomUUID() };
-  const sweep = vi.spyOn(requests, "sweep");
-  // Another test covers the relay's socket. Without it this file runs where none is allowed.
-  const listen = vi
-    .spyOn(sockets, "listenSocket")
-    .mockResolvedValue({ close: async () => {} } as never);
-  const app = await startAppService({
-    stateDir: dir,
-    socketDir: dir,
-    key: privateKey,
-    askKey: key,
-    version: "1.0.0",
-    control,
-    launch,
-  });
-  const [ctx] = sweep.mock.calls[0];
-  sweep.mockRestore();
-  listen.mockRestore();
-  cleanup.push(app.close);
-  const replies = lines(peer);
-  const told: string[] = [];
-  let ownerLease: string | undefined;
-  let turn = Promise.resolve<unknown>(undefined);
-  function send(input: object) {
-    const answer = turn.then(async () => {
-      peer.write(`${JSON.stringify({ input, owner: launch, ownerLease })}\n`);
-      let line = (await replies.next()).value!;
-      for (; line.startsWith('{"changed"'); line = (await replies.next()).value!) told.push(line);
-      const reply = JSON.parse(line);
-      if (reply?.ownerLease) ownerLease = reply.ownerLease;
-      return reply;
-    });
-    turn = answer.catch(() => {});
-    return answer;
-  }
-  await send({ command: "attach", profiles, agents });
-  const ask = (input: object) => send({ command: "ask", input });
-  return { ...app, ctx, control, send, ask, told };
-}
-
-function folder() {
-  const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "ask-")));
-  cleanup.push(() => fs.rmSync(dir, { recursive: true, force: true }));
-  return dir;
-}
-
-/** One conversation with the stand-in, in the place of the window and the host. */
-async function talk(app: App, fake = "good", share = true, access?: { registrationId: string }) {
-  const log = join(folder(), "agent.log");
-  fs.writeFileSync(log, "");
-  await app.ask({
-    action: "agents",
-    paths: { "codex-cli": codex, "claude-code": null },
-    env: {
-      PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
-      SECRET: marker,
-      FAKE: fake,
-      FAKE_LOG: log,
-    },
-    guard: [],
-  });
-  const { registrationId } = access ?? (await app.send({ command: "registerAsk", agent }));
-  const conversationId = randomUUID();
-  const grant = { command: "grantAsk", ...target, registrationId, conversationId };
-  const notes = () =>
-    fs
-      .readFileSync(log, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
-  const open = () => app.ask({ action: "open", conversationId });
-  const messages = async () => (await open())?.messages as Message[];
-  // One Send: the access, then the question.
-  async function send(text: string) {
-    const { generation } = await app.send({ ...grant, share });
-    return app.ask({ action: "send", conversationId, registrationId, generation, text });
-  }
-  /** The reply that ended last, once `count` have. */
-  const replied = async (count = 1) =>
-    until(async () => {
-      const ended = (await messages()).filter(({ end }) => end);
-      return ended.length >= count ? ended.at(-1) : undefined;
-    }, `reply ${count}`);
-  async function say(text: string) {
-    const count = ((await messages()) ?? []).filter(({ end }) => end).length;
-    expect(await send(text)).toEqual({});
-    return replied(count + 1);
-  }
-  const prompts = () => notes().flatMap(({ prompt }) => prompt ?? []) as string[];
-  const cards = (list: Message[]) =>
-    list.flatMap(({ parts }) => parts!.flatMap((p) => ("request" in p ? [p.request] : [])));
-  return {
-    conversationId,
-    registrationId,
-    grant,
-    log,
-    notes,
-    prompts,
-    open,
-    messages,
-    send,
-    replied,
-    say,
-    cards: async () => cards(await messages()),
-    pid: () =>
-      (notes()
-        .filter((note) => note.pid)
-        .at(-1)?.pid ?? 0) as number,
-  };
-}
-
-const words = (message: { parts: Message["parts"] }) =>
-  message.parts!.flatMap((part) => ("text" in part ? [part.text] : [])).join("");
-
-/** Takes every open request, and returns what decides each. */
-async function claims(app: App) {
-  const held = new Map<string, Awaited<ReturnType<typeof hold>>>();
-  async function hold(row: Record<string, unknown>) {
-    const { requestId, leaseId, sql, registrationId, generation } = row;
-    const action = { requestId, leaseId, sql, registrationId, generation, ...target };
-    const act = (more: object) =>
-      app.send({ command: "review", action: { ...action, source: "human", ...more } });
-    const approve = async () => {
-      const { bound } = await act({ kind: "approve" });
-      const { withheld } = await act({ ...bound, kind: "dispatch" });
-      return { bound, withheld } as { bound: object; withheld: boolean };
-    };
-    const settle = async (
-      { bound, withheld }: Awaited<ReturnType<typeof approve>>,
-      outcome?: object,
-    ) => {
-      const shown = {
-        status: "approved",
-        rows: [[marker]],
-        fields: [{ name: "v", typeOid: 25 }],
-        rowCount: 1,
-        truncated: false,
-      };
-      const hidden = { status: "approved", sentCount: 1, rowCount: 1, truncated: false };
-      const archive = randomBytes(60).toString("base64");
-      const done = { ...bound, kind: "resolve", archive };
-      expect(await act({ ...done, outcome: outcome ?? (withheld ? hidden : shown) })).toEqual({});
-    };
-    return {
-      approve,
-      settle,
-      run: async (outcome?: object) => settle(await approve(), outcome),
-      refuse: (reason?: string) => act({ kind: "reject", reason }),
-    };
-  }
-  for (;;) {
-    const row = await app.send({ command: "claim", ...target });
-    if (!row) return held;
-    held.set(row.requestId, await hold(row));
-  }
-}
-// Long enough for a second reply to start, if anything would start one.
-const quiet = () => new Promise((done) => setTimeout(done, 250));
 
 describe("the life of a reply", () => {
   it("ends while requests wait, then tells each decision once, in the order they are taken", async () => {
@@ -451,6 +264,157 @@ describe("the life of a reply", () => {
     expect(cards[1]).not.toHaveProperty("shared");
   });
 
+  it("offers only the chosen result to its own conversation for ten minutes from the click", async () => {
+    const app = await boot(folder());
+    const chat = await talk(app, "good", false);
+    const { conversationId } = chat;
+    await chat.say("select 1\nselect 2\nselect 3");
+    const ids = await chat.cards();
+    const [, requestId] = ids;
+    for (const claim of (await claims(app)).values()) await claim.run();
+    const { db, resultTtl } = app.ctx;
+    db.prepare("UPDATE requests SET decided_at=decided_at-?").run(resultTtl + 1);
+    const selected = { ...target, conversationId, requestId };
+    const archive = { command: "archive", ...selected };
+    const result = {
+      status: "approved",
+      fields: [{ name: "v", typeOid: 25 }],
+      rows: [[marker]],
+      rowCount: 1,
+      truncated: false,
+    };
+    const share = { action: "shareResult", ...selected, result };
+    const other = await talk(app, "good", false, chat);
+    await other.say("say hello");
+    for (const wrong of [
+      { conversationId: other.conversationId },
+      { profileId: "b" },
+      { destinationRevision: "2" },
+    ]) {
+      expect(await app.send({ ...archive, ...wrong })).toBeNull();
+      expect(await app.ask({ ...share, ...wrong })).toBeNull();
+    }
+    expect(await app.ask({ ...share, result: { status: "failed", error: marker } })).toBeNull();
+    await chat.send("wait here");
+    expect(await app.ask(share)).toEqual({ busy: true });
+    expect(await app.send(archive)).toEqual(expect.any(String));
+    await app.ask({ action: "stop", conversationId });
+    await chat.replied(2);
+    const { sharedAt } = await app.ask(share);
+    expect(words(await chat.replied(3))).toContain(marker);
+    expect(chat.prompts().join("")).not.toContain(marker);
+    expect(await app.ask(share)).toBeNull();
+    expect(await app.send(archive)).toBeNull();
+    const { requests } = await app.ask({ action: "requests", conversationId, ids });
+    expect(requests.map((r: { sharedAt?: number }) => r.sharedAt)).toEqual([
+      undefined,
+      sharedAt,
+      undefined,
+    ]);
+    expect((await chat.open()).conversation.share).toBe(false);
+    expect(words(await other.say(decided(ids)))).not.toContain(marker);
+    expect(words(await chat.say(decided(ids))).split(marker)).toHaveLength(2);
+    vi.spyOn(app.ctx, "now").mockReturnValue(sharedAt + resultTtl);
+    await app.send({
+      command: "attach",
+      profiles: [billing],
+      agents: { [chat.registrationId]: agent },
+    });
+    expect(words(await chat.say(decided([requestId])))).not.toContain(marker);
+  });
+
+  it("withdraws a shared result before its first read even if access returns", async () => {
+    const app = await boot(folder());
+    const chat = await talk(app, "reads nothing", false);
+    await chat.say("select 1");
+    const [[requestId, claim]] = await claims(app);
+    await claim.run({ status: "failed" });
+    const { conversationId } = chat;
+    const result = { status: "failed", error: marker };
+    const input = { action: "shareResult", ...target, conversationId, requestId, result };
+    expect(await app.ask(input)).toEqual({ sharedAt: expect.any(Number) });
+    await until(() => chat.prompts().length === 2);
+    const [{ generation }] = (await app.send({ command: "grants" })).grants;
+    expect(await app.send({ command: "decide", generation, decision: "withdraw" })).toEqual({});
+    expect((await chat.replied(2)).end).toBe("stopped");
+    await talk(app, "good", false, chat);
+    expect(words(await chat.say(decided([requestId])))).toContain('"status":"rejected"');
+  });
+
+  it("forgets the delivery on restart and refuses earlier grants even after access returns", async () => {
+    const dir = folder();
+    const app = await boot(dir);
+    const chat = await talk(app, "good", false);
+    await chat.say("select 1\nselect 2");
+    const [one, two] = await chat.cards();
+    for (const claim of (await claims(app)).values()) await claim.run({ status: "failed" });
+    const { conversationId, registrationId } = chat;
+    const share = {
+      ...target,
+      conversationId,
+      action: "shareResult",
+      requestId: one,
+      result: { status: "failed", error: marker },
+    };
+    const { sharedAt } = await app.ask(share);
+    expect(words(await chat.replied(2))).toContain(marker);
+    await app.close();
+    const next = await boot(dir, { [registrationId]: agent });
+    await talk(next, "good", false, chat);
+    const { generation } = await next.send(chat.grant);
+    expect(
+      await next.ask({
+        action: "send",
+        conversationId,
+        registrationId,
+        generation,
+        text: decided([one]),
+      }),
+    ).toEqual({});
+    const last = await until(async () => {
+      const { messages } = await next.ask({ action: "open", conversationId });
+      return messages[4]?.end && messages[4];
+    });
+    expect(words(last)).toContain('"shared":false');
+    const { page } = await next.send({ command: "history", ...target });
+    expect(page).toContainEqual(expect.objectContaining({ id: one, sharedAt }));
+    expect(await next.ask(share)).toBeNull();
+    await next.send({ command: "decide", generation, decision: "withdraw" });
+    const old = { ...share, requestId: two };
+    expect(await next.ask(old)).toBeNull();
+    expect((await next.send(chat.grant)).generation).not.toBe(generation);
+    expect(await next.ask(old)).toBeNull();
+  });
+
+  it("opens the store of the version before, with its conversations, history and access", async () => {
+    const dir = folder();
+    const app = await boot(dir);
+    const chat = await talk(app, "good", false);
+    await chat.say("select 1");
+    const [requestId] = await chat.cards();
+    for (const claim of (await claims(app)).values()) await claim.run({ status: "failed" });
+    const before = await chat.open();
+    const history = await app.send({ command: "history", ...target });
+    await app.close();
+    const { db } = createContext({ path: join(dir, "app.sqlite") });
+    db.exec("DROP TABLE ask_questions; PRAGMA user_version = 7");
+    db.close();
+    const { conversationId, registrationId, grant } = chat;
+    const next = await boot(dir, { [registrationId]: agent });
+    expect(await next.ask({ action: "open", conversationId })).toEqual(before);
+    expect(await next.send({ command: "history", ...target })).toEqual(history);
+    await discover(next);
+    // The same access as before, so a result from before can still be shared.
+    const result = { status: "failed", error: marker };
+    const share = { action: "shareResult", ...target, conversationId, requestId, result };
+    expect(await next.ask(share)).toEqual({ sharedAt: expect.any(Number) });
+    await until(async () => {
+      const { messages } = await next.ask({ action: "open", conversationId });
+      return messages.at(-1).end && words(messages.at(-1)).includes(marker);
+    });
+    expect((await next.send({ ...grant, share: false })).generation).toBeTruthy();
+  });
+
   it("still tells an unknown outcome with sharing off", async () => {
     const app = await boot(folder());
     const chat = await talk(app, "good", false);
@@ -577,7 +541,9 @@ describe("the limits", () => {
     ["an instruction file", "notClosed"],
     ["not isolated", "unsupported"],
     ["an old version", "unsupported"],
-    ["silent at start", "unsupported"],
+    ["silent at start", "failed"],
+    ["refuses the folder", "failed"],
+    ["a broken call", "failed"],
     ["signed out", "signedOut"],
     ["a line too long", "failed"],
     ["crash", "failed"],
@@ -594,7 +560,7 @@ describe("the limits", () => {
     if (end !== "limit" && end !== "tooLong") await until(() => gone(chat.pid()), "its end");
     const { agents } = await app.ask({ action: "list", profileId: "a" });
     expect(agents).toEqual({
-      "claude-code": "notFound",
+      claude: "notFound",
       "codex-cli": end === "signedOut" || end === "unsupported" ? end : "found",
     });
   });
@@ -689,6 +655,9 @@ describe("the limits", () => {
   });
 
   it("cuts a result at 40,000 characters, on whole rows, and says so", () => {
+    const message = cut({ terminal: { error: "\u0001".repeat(12_000) } });
+    expect(message.length).toBeLessThanOrEqual(config.ASK_MAX_TEXT);
+    expect(JSON.parse(message).terminal.truncated).toBe(true);
     const rows = Array.from({ length: 3000 }, (_, i) => [i, "x".repeat(20)]);
     const reply = {
       requestId: "r",

@@ -161,7 +161,8 @@ document. Native code checks the visible, focused window and consumes the matchi
 action once within one second. The script also accepts Enter in the Request
 changes field, in the Ask message field or on the sharing switch, outside
 composition. It reads the note, question or sharing choice from the controls
-at that gesture. Try again reads the last question from the conversation
+at that gesture. A click on a suggestion sends the text on that button
+through the same check as Send. Try again reads the last question from the conversation
 or, after a refused Send, the draft still in the field. The page supplies
 the conversation and destination identifiers. The host checks the current
 destination and the service checks the conversation and agent. Neither can
@@ -242,6 +243,32 @@ designed the database wrote these labels and values, so they can still be
 private. The app leaves out a `CHECK` with a single value, and those of a
 partition or a table that inherits from another. Both can name the customers
 whose rows a table holds.
+
+Opening Ask to start a conversation with Schema access on, or enabling
+it there, can send table and column names **without clicking Send**.
+The agent shown in the field when preparation starts and its model
+provider receive the names. With Ask as the first tab, opening the app
+or choosing a connection opens Ask. The
+field uses the last agent chosen in the menu since the app opened, then
+the last one used on this connection, then the first available in the
+menu (Codex when both are installed). A draft keeps its agent.
+Even with two agents and no previous choice, names can leave as soon
+as Ask opens. Choosing another agent does not restart a preparation.
+The first agent can still receive the names after the switch. This can use the
+person's quota. Schema access alone allows this, even before a first
+conversation or after withdrawing an agent's query access. Turn it off
+to stop automatic suggestions. Names already sent cannot be recalled.
+
+The host reads only the catalog for this login. The prompt contains fixed
+instructions and unqualified table and column names, which can themselves
+be sensitive. It includes no connection details, types, keys, comments,
+rows, conversation or draft. The agent starts under the same lock with
+no tools, no grant and no query session. This run cannot request SQL.
+The app seals the questions locally and keeps a keyed fingerprint of the
+names for this connection. Matching names reuse the questions or the
+agent's choice to suggest none. After a failed attempt, both agents wait
+24 hours before trying again for the same names on this connection.
+A next question comes in the ordinary reply itself.
 
 Remember mode keeps local destination and column identifiers, the setting
 and its count or mute state. A marker on the request prevents repeat
@@ -395,23 +422,67 @@ also read PostgreSQL's primary error message. It can quote a value from a row.
 The detail and the Stop note stay private. If the host cannot seal a result or
 confirm the sharing choice, it withholds the result from Ask.
 
+**Share this result** requires its own trusted activation, bound to the conversation,
+request, connection and revision. The host opens the sealed copy for that request.
+The window cannot supply the result. The service checks the original grant and destination
+before returning the sealed copy and again before accepting the rows or primary message.
+Only that conversation's `get_query_result` can read the delivery, for ten minutes
+from the click. It stays in memory. Restarting the service ends access to it.
+This changes neither the sharing switch nor any other request.
+
 Ask starts an agent installed on this Mac, with the sign-in and the environment the person's own
-terminal gives it. Whatever reaches that agent, from the person or from the database, it can only
-call Gatekeeper's six tools. Nothing it calls approves, sends or shares anything: a change always
+terminal gives it. During a conversation it can only call Gatekeeper's six tools.
+Nothing it calls approves, sends or shares anything: a change always
 needs the person, and only a click or Enter checked by native code can send a question, send a
-change request or start sharing results. At each start the service requires Codex to confirm an isolated session, with no
-environment, no web search and no personal instruction file. It refuses every permission. If the
-agent names a tool that is not ours, even once, its process ends with everything it started. This
-check is the lock, not a version number. It cannot prove what a program under the same account
-does outside that protocol.
+change request or start sharing results. The service refuses every permission. If the agent names a
+tool that is not ours, even once, its process ends with everything it started. This check is the
+lock, not a version number. It cannot prove what a program under the same account does outside that
+protocol.
+
+- **Codex.** At each start the service requires it to confirm an isolated session, with no
+  environment, no web search and no personal instruction file.
+- **Claude.** The service asks for a session with our tools alone, no personal settings, memory,
+  skills or instructions, and no saved transcript. A policy that Claude reads before any other
+  settings allows no hook but those of an organization, and turns off Remote Control and the
+  connectors of claude.ai. It holds even if the `claude` found in the `PATH` is a launcher that adds
+  settings of its own. At each question Claude must say that it has exactly our tools, our server, no
+  plugin but the parts of Claude Code itself, and the mode that approves nothing by itself. Until it
+  does, our tools do not answer. If it says anything else, or changes its mode, its process ends.
+- **Messages from elsewhere.** Another Claude session of the same person can write to this one, and
+  no setting we can impose prevents it. The first message that Claude says is not from the person
+  ends the process and the reply. It can never approve, send or share.
+- **Organizations.** What one imposes on Claude Code or Codex, such as its hooks, still applies and
+  can see what they see. Its own policy replaces ours.
+
+The service speaks to Claude through
+[Zed's adapter](https://github.com/agentclientprotocol/claude-agent-acp), one script sealed in the
+service's own signed executable, which runs it in a separate process. That process gets the person's
+environment, like Claude, but no key, no connection and no channel to the host. The host accepts
+neither its signature nor its path where it expects the relay or itself. It is third-party code
+under the person's account, reviewed at each update. It does the following beyond carrying messages:
+
+- It starts the person's own `claude`, never a copy of ours, and opens no sign-in file. It asks
+  `claude auth status` who is signed in and passes the e-mail address and the organization to the
+  service, which drops them as it reads them.
+- It reads the whole settings file of Claude Code (`~/.claude/settings.json`, or the folder that
+  `CLAUDE_CONFIG_DIR` names) and the settings of the organization, for which macOS can start
+  `plutil`. What can change a reply is the preferred model, the effort and the starting mode. The
+  service then sets the mode itself. It receives the names of the model and the mode, and ignores
+  them. Nothing in the file is stored or logged.
+- It listens on a random port of `127.0.0.1` while it runs, because Claude Code reaches our tools
+  that way, never through a proxy. Each session has its own key, given to Claude on its input, never
+  on a command line. A call must also name a tool use of the conversation, so another program is
+  refused.
+- It asks Claude for a title of the conversation, a second small request with the question to the
+  same provider. Gatekeeper ignores it.
 
 A value in a result can still influence what the agent says or proposes. With Auto mode on, that
 includes reads Auto mode accepts, 20 at most for one question.
 
 The questions and replies are sealed with AES-256-GCM before they reach the local store, each bound
 to its conversation and its place. The key is random, separate from the one that seals results, and
-kept in the app's Keychain item. The host gives it to the service, which can therefore read the
-conversations but no saved result. Titles, SQL and the goal of a request stay readable in the
+kept in the app's Keychain item. The host gives the service the conversation key.
+Only the host can open saved results. Titles, SQL and the goal of a request stay readable in the
 store, as for every agent. The agent's words, the prompts, its error output and the person's
 environment never go to a log.
 

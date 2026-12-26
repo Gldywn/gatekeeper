@@ -16,7 +16,7 @@ async function find(selector: string, enabled = "*", proof = false) {
     if (node && !document.querySelector(".loading-cover")) return node;
     await sleep(50);
   }
-  throw Error(`Missing ${selector}`);
+  throw Error(`Missing ${selector}. ${document.title}`);
 }
 
 // The offscreen window gets neither pointer nor keyboard input.

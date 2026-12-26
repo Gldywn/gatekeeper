@@ -21,12 +21,14 @@ export function visibleControls(sql: string): string {
 // A JSON text that parses back to the exact SQL, yet shows a reader of the file no hidden
 // character: each is written as its \u escape. Only JSON strings can hold one.
 export function escapeHiddenJson(json: string): string {
-  return json.replace(HIDDEN, (ch) =>
-    ch
-      .split("")
-      .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`)
-      .join(""),
-  );
+  return json.replace(HIDDEN, jsonEscape);
+}
+
+export function jsonEscape(ch: string) {
+  return ch
+    .split("")
+    .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`)
+    .join("");
 }
 
 // Display only: two or more blank lines in a row become one marked line, so padding cannot push

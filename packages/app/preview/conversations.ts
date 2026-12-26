@@ -192,6 +192,7 @@ const summary: Partial<Record<Key, string>> = {
   report: "Each delay is measured from payment to shipment, rounded down to whole hours.",
 };
 const explanation: Partial<Record<Key, string>> = {
+  failed: "I used the wrong column. I can check tracking_number instead.",
   count: "Three orders have waited over 24 hours.",
   net: "Two orders are still waiting after excluding refunds.",
   late: "Two are in North. Order 1842 has waited the longest, 39 hours.",
@@ -205,6 +206,7 @@ const explanation: Partial<Record<Key, string>> = {
 
 type Chat = {
   id: string;
+  agent: string;
   title: string;
   share: boolean;
   at: number;
@@ -219,7 +221,9 @@ type Input = {
   action: string;
   profileId: string;
   conversationId: string;
+  requestId: string;
   text: string;
+  agent: string;
   share: boolean;
   title: string;
   ids: string[];
@@ -248,6 +252,11 @@ export function conversations(
     share = true,
   ) {
     const chat: Chat = {
+      // With two agents, the first conversation is always of the other one.
+      agent:
+        scenario.agent?.startsWith("claude") || (scenario.agent && !chats.length)
+          ? "claude"
+          : "codex-cli",
       id,
       profileId,
       title,
@@ -283,8 +292,8 @@ export function conversations(
     const open = phase === "review" || phase === "running";
     const session = {
       sessionId: chat.id,
-      harness: "codex-cli",
-      project: "Codex",
+      harness: chat.agent,
+      project: chat.agent === "claude" ? "Claude in Ask" : "Codex",
       sessionLabel: chat.title,
     };
     const row: Review = {
@@ -349,19 +358,18 @@ export function conversations(
       verdict: row.verdict,
       approval: declined ? undefined : { source: "human" },
       declinedBy: declined ? "human" : undefined,
-      kept: !!data,
+      kept: !!data || key === "failed",
       sentCount: count,
       rowCount: count,
       affectedRows: null,
       truncated: false,
       ...(!chat.current && { previousDestination: true }),
       ...(!chat.share && !declined && { shared: false as const }),
+      ...(scenario.stage === "shared" && { sharedAt: NOW }),
     });
     if (chat.share && explanation[key] && !declined) reply.parts.push({ text: explanation[key]! });
-    if (error && error !== EXECUTION_UNKNOWN && chat.share)
-      reply.parts.push({ text: "I used the wrong column. I can check tracking_number instead." });
   }
-  if (scene && !["none", "start", "new"].includes(scene)) {
+  if (scene && !["none", "start", "new", "looking", "generating"].includes(scene)) {
     query(create("Payments for order 1842"), "payments", "done", 1660);
     const tracking = create("Missing tracking numbers", undefined, undefined, scene !== "failed");
     if (scene === "failed" || scene === "error") query(tracking, "failed", "error");
@@ -502,17 +510,28 @@ export function conversations(
       }
     }
   }
+  if (scene === "chat" || scene === "busy") chats[0].messages.at(-1)!.next = "What counts as paid?";
+  const preparing = new Map<string, string>();
   return {
+    suggestions(profileId: string, agent: string) {
+      if (scene === "generating") {
+        if (!preparing.has(profileId)) preparing.set(profileId, agent);
+        return { preparing: preparing.get(profileId) };
+      }
+      return {
+        questions: [samples.count.question, samples.empty.question, samples.refunds.question],
+      };
+    },
     presence(roster: Agent[]) {
       if (!scene) return roster;
-      return [...roster].reverse().map((agent) => {
+      const shown = [...roster].reverse().map((agent) => {
         const codex = agent.client === "codex-cli";
         const sessions = agent.sessions.map((s) => ({
           ...s,
           active: NOW,
           label: codex ? "Invoice review" : "Quarterly revenue",
         }));
-        if (codex && sessions.length && chats.length > 2 && scene !== "old")
+        if (codex && sessions.length && chats[2]?.agent === "codex-cli" && scene !== "old")
           sessions.push({
             ...sessions[0],
             label: chats[0].title,
@@ -521,11 +540,20 @@ export function conversations(
           });
         return { ...agent, sessions };
       });
+      const [chat] = chats;
+      if (chat?.agent === "claude" && shown.length && scene !== "old") {
+        const [{ sessions, allowed }] = shown;
+        const session = { ...sessions[0], label: chat.title, sessionId: chat.id, active: chat.at };
+        const own = { id: "ask-claude", name: "Claude in Ask", client: "claude", ask: true };
+        shown.push({ ...own, sessions: [session], allowed });
+      }
+      return shown;
     },
     result(id: string) {
       const info = requests.get(id);
       if (!info) return;
       const sample = samples[info.key];
+      if ("note" in sample) return { note: sample.note, databaseMessage: sample.note };
       if (scene === "truncated" && info.key === "late")
         return { ...orders, truncated: true, rowCount: null };
       if ("data" in sample)
@@ -555,20 +583,30 @@ export function conversations(
       const { action, profileId, conversationId, share, text } = input;
       if (action === "list")
         return {
-          agents: { "codex-cli": scene === "none" ? "notFound" : "found" },
+          agents:
+            scene === "looking"
+              ? {}
+              : {
+                  "codex-cli":
+                    scene === "none" || scenario.agent === "claude-only" ? "notFound" : "found",
+                  claude: scenario.agent ? "found" : "notFound",
+                },
+          preparing: preparing.get(profileId),
           conversations: chats.filter((c) => c.profileId === profileId),
           more: false,
         };
       let c = chats.find((c) => c.id === conversationId);
+      if (action === "send" && input.enableSchema)
+        profiles.find((p) => p.profileId === profileId)!.settings.schemaAccess = true;
+      if ((action === "send" || action === "shareResult") && (busy || c?.replying)) {
+        busy = false;
+        return { busy: true };
+      }
       if (action === "send") {
-        if (input.enableSchema)
-          profiles.find((p) => p.profileId === profileId)!.settings.schemaAccess = true;
-        if (busy) {
-          busy = false;
-          return { busy: true };
+        if (!c) {
+          c = create(text, profileId, conversationId, share);
+          c.agent = input.agent;
         }
-        if (c?.replying) return { busy: true };
-        c ??= create(text, profileId, conversationId, share);
         const chat = c,
           reply = question(c, text, null);
         later(() => {
@@ -596,6 +634,16 @@ export function conversations(
       }
       if (action === "rename") c.title = input.title;
       if (action === "share") c.share = share;
+      if (action === "shareResult") {
+        const info = requests.get(input.requestId);
+        const entry = decided.get(c.profileId)?.find((e) => e.id === input.requestId);
+        if (info?.chat !== c || entry?.shared !== false) throw Error();
+        delete entry.shared;
+        entry.sharedAt = Date.now();
+        const text = explanation[info.key]!;
+        c.messages.push({ id: ++serial, author: "agent", parts: [{ text }], end: "done" });
+        return { sharedAt: entry.sharedAt };
+      }
       if (action === "delete") {
         if (c.waiting) throw Error("Pending request");
         chats.splice(chats.indexOf(c), 1);

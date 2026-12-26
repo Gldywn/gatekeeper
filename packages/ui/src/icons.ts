@@ -1,4 +1,5 @@
-import { svg as claudeSvg } from "@thesvg/icons/claude-code";
+import { svg as claudeSvg } from "@thesvg/icons/claude";
+import { svg as claudeCodeSvg } from "@thesvg/icons/claude-code";
 import { svg as codexSvg } from "@thesvg/icons/codex";
 import { svg as geminiSvg } from "@thesvg/icons/gemini";
 import { svg as kimiSvg } from "@thesvg/icons/kimi";
@@ -22,15 +23,16 @@ const bare = (svg: string) =>
       css.replace(/([\w-]+):([^;]+);?/g, ' $1="$2"'),
     );
 const MARKS: Record<string, string> = {
+  "claude-code": bare(claudeCodeSvg),
   claude: bare(claudeSvg),
   codex: bare(codexSvg),
   opencode: bare(opencodeSvg),
   gemini: bare(geminiSvg),
   kimi: bare(kimiSvg),
 };
-// The harness is the MCP client name (claude-code, codex, opencode, gemini). kimi
+// The harness is the MCP client name (claude-code, codex, opencode, gemini), and claude in Ask. kimi
 // is kept for the day a harness reports its sub-model; MCP does not expose it today.
-const BRANDS = ["claude", "codex", "opencode", "gemini", "kimi"] as const;
+const BRANDS = ["claude-code", "claude", "codex", "opencode", "gemini", "kimi"] as const;
 
 export function harnessIcon(harness: string | null): string {
   const key = (harness ?? "").toLowerCase();

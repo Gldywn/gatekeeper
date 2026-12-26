@@ -91,7 +91,8 @@ impl Host {
                 _ => "login",
             }
         };
-        json!({"state":state,"downloading":self.download.as_ref().is_some_and(models::Download::running)})
+        json!({"state":state,"downloading":self.download.as_ref().is_some_and(models::Download::running),
+            "askFirst":self.profiles.registry().ask_first})
     }
 
     pub fn executing(&self) -> bool {

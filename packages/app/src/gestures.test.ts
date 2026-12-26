@@ -11,7 +11,7 @@ async function windowEvents() {
   const listeners: Record<string, (event: object) => void> = {};
   const notes = new Map<object, { querySelector(selector: string): object }>();
   const control = (gesture: string) => ({
-    dataset: { gesture },
+    dataset: { gesture, requestId: "" },
     disabled: false,
     hidden: false,
     checked: false,
@@ -23,6 +23,7 @@ async function windowEvents() {
     },
     matches(selector: string) {
       if (selector === ":disabled") return this.disabled;
+      if (selector.startsWith("dialog.conversation-menu")) return gesture === "ask-result";
       if (selector.startsWith("dialog.")) return gesture === "ask-enable";
       if (selector.startsWith("#queue")) return selector.includes(`[data-gesture="${gesture}"]`);
       if (selector === "[data-deny-input]") return notes.has(this);
@@ -148,6 +149,21 @@ it("only authorizes enabling sharing on this conversation, by click or Enter", a
   expect(posted).toEqual([expected, expected]);
 });
 
+it("binds a trusted menu activation to one result of the open conversation", async () => {
+  const { emit, control, composer, posted, ids } = await windowEvents();
+  const button = control("ask-result");
+  button.dataset.requestId = "second";
+  emit("click", button);
+  composer.first = false;
+  emit("click", button, { isTrusted: false });
+  await Promise.resolve();
+  emit("click", button, { detail: 2 });
+  emit("click", button, { detail: 0 });
+  expect(posted).toEqual([
+    { action: "ask", input: { ...ids, action: "shareResult", requestId: "second" } },
+  ]);
+});
+
 it("ignores activations forwarded during scripted dispatch even when not cancelable", async () => {
   const { emit, toggle, posted, composer, control, send } = await windowEvents();
   const approve = control(JSON.stringify({ action: "review", decision: "approve" }));
@@ -199,6 +215,29 @@ it("retries a refused Send from the live field with the same checks as Send", as
   expect(posted).toEqual([
     { action: "ask", input: { ...input, text: " How many?\n", share: false } },
     { action: "ask", input: { ...input, text: field.value } },
+  ]);
+});
+
+it("binds a suggestion to the visible button, never the draft or a scripted click", async () => {
+  const { emit, control, composer, posted, ids, send } = await windowEvents();
+  const button = control("ask-suggest");
+  button.textContent = "Which orders are late?";
+  emit("click", button, { isTrusted: false });
+  await Promise.resolve();
+  button.hidden = true;
+  emit("click", button);
+  button.hidden = false;
+  send.disabled = true;
+  emit("click", button);
+  send.disabled = false;
+  emit("click", button);
+  composer.first = false;
+  button.textContent = "Which orders are those?";
+  emit("click", button);
+  const input = { ...ids, action: "send", agent: "codex-cli" };
+  expect(posted).toEqual([
+    { action: "ask", input: { ...input, text: "Which orders are late?", share: false } },
+    { action: "ask", input: { ...input, text: button.textContent } },
   ]);
 });
 

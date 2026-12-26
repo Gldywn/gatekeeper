@@ -274,7 +274,9 @@ impl Process {
 
     fn exchange(&mut self, value: Value) -> Result<Value, ()> {
         let archive = value["input"]["command"] == "archive";
-        let structure = value["input"]["command"] == "collected";
+        let large = value["input"]["command"] == "collected"
+            || (value["input"]["command"] == "ask"
+                && value["input"]["input"]["action"] == "shareResult");
         let decision = value["input"]["action"]["kind"] == "resolve"
             || value["input"]["action"]["observation"].is_object();
         if self.child.wait(libc::WNOHANG)?.is_some() {
@@ -284,7 +286,7 @@ impl Process {
         if data.len()
             > if decision {
                 21 * 1024 * 1024
-            } else if structure {
+            } else if large {
                 9 * 1024 * 1024
             } else {
                 1024 * 1024

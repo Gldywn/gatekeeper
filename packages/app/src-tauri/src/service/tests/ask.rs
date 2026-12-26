@@ -98,6 +98,59 @@ fn share_schema(host: &mut Host) {
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
+fn suggestions_use_only_catalog_names_and_create_no_grant() {
+    let Chat {
+        root,
+        log,
+        mut host,
+        send,
+    } = chat("good");
+    let profile = Uuid::deserialize(&send["profileId"]).unwrap();
+    let revision = Uuid::deserialize(&send["destinationRevision"]).unwrap();
+    let list = json!({"action":"list","profileId":profile});
+    host.ask_command(&list, false).unwrap();
+    turn_until(&mut host, "no agent", |host, _| {
+        host.ask_command(&list, false).unwrap()["agents"]["codex-cli"] == "found"
+    });
+    let mut input = json!({"agent":"codex-cli","checkOnly":false,"tables":[{"table":"injected"}]});
+    let rows =
+        [json!({"schema":"private","table":"orders","columns":["total"],"comment":"ignored"})];
+    assert!(
+        host.suggest_questions(profile, revision, &input, &rows)
+            .is_err()
+    );
+    share_schema(&mut host);
+    let large = [json!({"table":"orders","columns":["x".repeat(900 * 1024)]})];
+    assert_eq!(
+        host.suggest_questions(profile, revision, &input, &large),
+        Ok(json!({}))
+    );
+    assert_eq!(
+        host.suggest_questions(profile, revision, &input, &rows),
+        Ok(json!({"preparing":"codex-cli"}))
+    );
+    turn_until(&mut host, "still preparing", |host, _| {
+        host.ask_command(&list, false).unwrap()["preparing"].is_null()
+    });
+    input["checkOnly"] = json!(true);
+    let kept = host
+        .suggest_questions(profile, revision, &input, &rows)
+        .unwrap();
+    assert_eq!(kept["questions"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        notes(&log, "prompt"),
+        [json!(
+            "Gatekeeper: table and column names\n[[\"orders\",\"total\"]]"
+        )]
+    );
+    assert_eq!(notes(&log, "pid").len(), 1);
+    assert!(host.grants().unwrap().is_empty());
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
 fn ask_needs_a_click_and_the_schema_then_finds_the_agent_and_replies() {
     let Chat {
         root,
@@ -111,6 +164,15 @@ fn ask_needs_a_click_and_the_schema_then_finds_the_agent_and_replies() {
     assert!(host.ask_command(&send, false).is_err());
     let share = json!({"action":"share","conversationId":send["conversationId"],"share":true});
     assert!(host.ask_command(&share, false).is_err());
+    let injected = json!({"action":"suggest","profileId":send["profileId"],
+        "destinationRevision":send["destinationRevision"],"agent":"codex-cli",
+        "checkOnly":false,"tables":[{"table":"injected","columns":[]}]});
+    assert!(host.ask_command(&injected, true).is_err());
+    let locked = Mutex::new(host);
+    let mut automatic = injected.clone();
+    automatic["kind"] = json!("suggest");
+    assert!(Host::permissions(&locked, &automatic).is_err());
+    let mut host = locked.into_inner().unwrap();
     for action in ["agents", "send", "other"] {
         let input = json!({"action":action,"paths":{},"env":{},"guard":["/bin/sh"]});
         assert!(host.ask_command(&input, true).is_err(), "{action}");
@@ -130,6 +192,7 @@ fn ask_needs_a_click_and_the_schema_then_finds_the_agent_and_replies() {
     assert!(host.ask_command(&hello, false).is_err());
     hello["text"] = json!("say hello");
     assert_eq!(host.ask_command(&hello, true), Ok(json!({})));
+    assert!(host.ask_command(&injected, true).is_err());
     let open = json!({"action":"open","conversationId":send["conversationId"]});
     let mut asked = false;
     turn_until(&mut host, "no reply", |host, turn| {
@@ -154,7 +217,7 @@ fn ask_needs_a_click_and_the_schema_then_finds_the_agent_and_replies() {
     let agents = host.ask_command(&list, false).unwrap()["agents"].clone();
     assert_eq!(
         agents,
-        json!({"codex-cli":"found","claude-code":"notFound"})
+        json!({"codex-cli":"found","claude":"notFound"})
     );
     assert_eq!(notes(&log, "pid").len(), 1);
     let pid = notes(&log, "pid")[0].as_i64().unwrap();
@@ -173,6 +236,110 @@ fn ask_needs_a_click_and_the_schema_then_finds_the_agent_and_replies() {
     let pid = notes(&log, "pid")[1].as_i64().unwrap();
     shutdown(host);
     assert!(gone(pid));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn share_opens_only_the_chosen_copy_and_sends_only_the_primary_error() {
+    let Chat {
+        root,
+        log,
+        mut host,
+        mut send,
+    } = chat("good");
+    share_schema(&mut host);
+    let profile = serde_json::from_value(send["profileId"].clone()).unwrap();
+    host.access
+        .mark_ready((profile, host.profiles.edit_id(profile).unwrap()));
+    send["share"] = json!(false);
+    send["text"] = json!("select 1\nselect 2\nselect 3");
+    host.ask_command(&send, true).unwrap();
+    let open = json!({"action":"open","conversationId":send["conversationId"]});
+    turn_until(&mut host, "three cards", |host, _| {
+        host.reviews.waiting().len() == 3
+            && host.ask_command(&open, false).unwrap()["messages"][1]["end"] == "done"
+    });
+    let mut ids = BTreeMap::new();
+    for (reference, card, _) in host.reviews.waiting() {
+        let sql = card["sql"].as_str().unwrap();
+        ids.insert(sql.to_owned(), card["requestId"].clone());
+        host.review_command(&json!({"action":"review","reference":reference,"decision":"approve"}))
+            .unwrap();
+        let (_, bound, _) = host
+            .reviews
+            .waiting()
+            .into_iter()
+            .find(|c| c.0 == reference)
+            .unwrap();
+        host.dispatch(reference, &bound).unwrap();
+        let value = match sql {
+            "select 3" => json!({"ok":false,"dispatched":true,"kind":"database","code":"23505",
+                "databaseMessage":"only-in-the-private-error\nsecond line","databaseDetail":"only-in-the-detail"}),
+            _ => {
+                let row = if sql == "select 2" {
+                    "only-in-the-private-row"
+                } else {
+                    "another-private-row"
+                };
+                json!({"ok":true,"dispatched":true,"fields":[{"name":"v","typeOid":25}],
+                    "rows":[[row],["v".repeat(1024 * 1024)]],"truncated":false})
+            }
+        };
+        host.reviews.mock_result(reference).send(value).unwrap();
+    }
+    host.update_reviews(true).unwrap();
+    let mut input = json!({"action":"shareResult","conversationId":send["conversationId"],
+        "profileId":profile,"destinationRevision":send["destinationRevision"],"requestId":ids["select 2"]});
+    assert!(host.ask_command(&input, false).is_err());
+    for field in [
+        "conversationId",
+        "profileId",
+        "destinationRevision",
+        "result",
+    ] {
+        let mut wrong = input.clone();
+        wrong[field] = json!(Uuid::new_v4());
+        assert!(host.ask_command(&wrong, true).is_err());
+    }
+    assert!(host.ask_command(&input, true).unwrap()["sharedAt"].is_number());
+    turn_until(&mut host, "shared grid", |host, _| {
+        host.ask_command(&open, false).unwrap()["messages"][2]["end"] == "done"
+    });
+    assert!(host.ask_command(&input, true).is_err());
+    let text = notes(&log, "text");
+    let delivered = text.last().unwrap().as_str().unwrap();
+    assert!(
+        delivered.contains("only-in-the-private-row") && delivered.contains("\"truncated\":true")
+    );
+    assert!(!json!(text).to_string().contains("another-private-row"));
+    assert!(
+        !json!(text)
+            .to_string()
+            .contains("only-in-the-private-error")
+    );
+    assert!(
+        !json!(notes(&log, "prompt"))
+            .to_string()
+            .contains("only-in-the-private-row")
+    );
+    input["requestId"] = ids["select 3"].clone();
+    host.ask_command(&input, true).unwrap();
+    turn_until(&mut host, "shared failure", |host, _| {
+        host.ask_command(&open, false).unwrap()["messages"][3]["end"] == "done"
+    });
+    let text = notes(&log, "text");
+    let answer: Value = serde_json::from_str(text.last().unwrap().as_str().unwrap()).unwrap();
+    assert_eq!(
+        answer["terminal"],
+        json!({"status":"failed","error":"only-in-the-private-error\nsecond line"})
+    );
+    assert!(!json!(text).to_string().contains("only-in-the-detail"));
+    assert_eq!(
+        host.ask_command(&open, false).unwrap()["conversation"]["share"],
+        false
+    );
+    shutdown(host);
     fs::remove_dir_all(root).unwrap();
 }
 

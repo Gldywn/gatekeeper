@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { EXECUTION_UNKNOWN } from "../../ui/src/html";
-import { type Draft, sentDraft } from "./conversation";
+import { type Draft, nextAgent, sentDraft } from "./conversation";
 import { sendKey } from "./readiness";
 import { outside, repeatable } from "./thread";
 
@@ -51,4 +51,21 @@ it("points to a pending card outside the visible conversation, including in the 
   });
   expect(outside(pane, [last])).toEqual({ section: last, below: true, count: 1 });
   expect(outside(pane, [box(130)])).toBeUndefined();
+});
+
+it("gives a new conversation the last agent chosen, and never one that is not there", () => {
+  const both = { "codex-cli": "found", claude: "signedOut" };
+  const one = { "codex-cli": "notFound", claude: "found" };
+  const latest = [
+    { agent: "codex-cli", current: false },
+    { agent: "claude", current: true },
+  ];
+  expect(nextAgent(both, "codex-cli", latest)).toBe("codex-cli");
+  expect(nextAgent(both, undefined, latest)).toBe("claude");
+  expect(nextAgent(both, undefined, [])).toBe("codex-cli");
+  expect(nextAgent(one, undefined, [])).toBe("claude");
+  expect(nextAgent(one, "codex-cli", [])).toBe("claude");
+  // The host has not looked yet, or found none.
+  expect(nextAgent({}, undefined, latest)).toBeUndefined();
+  expect(nextAgent({ "codex-cli": "notFound", claude: "notFound" }, "claude", [])).toBeUndefined();
 });

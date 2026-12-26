@@ -34,6 +34,25 @@ if (!window.bound) {
     const { conversationId, profileId, destinationRevision } = composer.dataset;
     const agent = composer.querySelector(".choose-agent")?.dataset.agent;
     if (!agent) return;
+    if (target.dataset.gesture === "ask-result") {
+      const { requestId } = target.dataset;
+      if (
+        requestId &&
+        !composer.hasAttribute("data-new") &&
+        target.matches("dialog.conversation-menu[open] [data-share-one]")
+      )
+        post({
+          action: "ask",
+          input: {
+            action: "shareResult",
+            conversationId,
+            profileId,
+            destinationRevision,
+            requestId,
+          },
+        });
+      return;
+    }
     if (target === toggle) {
       // The click has already toggled a checkbox. Enter has not.
       if (!composer.hasAttribute("data-new") && (enter ? !toggle.checked : toggle.checked))
@@ -44,10 +63,12 @@ if (!window.bound) {
     const enableSchema = target.matches('dialog.confirm-change[open] [data-gesture="ask-enable"]');
     const retry = target.matches('#queue [data-ask-retry][data-gesture="ask-retry"]');
     const resend = target.matches('#queue [data-ask-retry][data-gesture="ask-resend"]');
-    if (!enableSchema && !retry && !resend && target !== (enter ? field : send)) return;
+    const suggested = target.matches('#queue button[data-gesture="ask-suggest"]');
+    if (!enableSchema && !retry && !resend && !suggested && target !== (enter ? field : send))
+      return;
     const source = retry && document.querySelector("#queue [data-retry-source]");
     if (retry && !enabled(source)) return;
-    const text = retry ? source.textContent : field.value;
+    const text = suggested ? target.textContent : retry ? source.textContent : field.value;
     if (!text?.trim()) return;
     const input = { action: "send", conversationId, profileId, destinationRevision, agent, text };
     if (composer.hasAttribute("data-new")) input.share = toggle.checked;

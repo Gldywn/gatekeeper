@@ -55,6 +55,7 @@ for (const [bytes, present, absent] of [
 }
 
 const version = plist("CFBundleShortVersionString");
+const pinned = JSON.parse(readFileSync(resolve(base, "../../service/package.json"), "utf8"));
 const root = mkdtempSync("/private/tmp/gk-");
 const cache = mkdtempSync(join(root, "cache-"));
 const child = spawn(service, [], {
@@ -94,6 +95,25 @@ try {
   assert(statSync(join(root, "app.sqlite")).size > 0);
   const entries = readdirSync(cache, { recursive: true, withFileTypes: true });
   assert(!entries.some((entry) => entry.isFile()), "Unexpected external compilation cache");
+
+  // For Ask, the same executable speaks to Claude. It holds that whole script and starts no copy of
+  // Claude: without the person's own command it can only say who it is.
+  const adapter = spawn(service, ["claude-adapter"], {
+    cwd: root,
+    env: { HOME: root, NODE_OPTIONS: "--invalid-option", CLAUDE_CODE_EXECUTABLE: "/usr/bin/false" },
+    stdio: ["pipe", "pipe", "ignore"],
+    timeout: 15000,
+  });
+  const left = once(adapter, "exit");
+  const hello = { protocolVersion: 1, clientCapabilities: {} };
+  adapter.stdin.write(
+    `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: hello })}\n`,
+  );
+  const said = await createInterface({ input: adapter.stdout })[Symbol.asyncIterator]().next();
+  adapter.stdin.end();
+  assert.deepEqual(await left, [0, null]);
+  const name = "@agentclientprotocol/claude-agent-acp";
+  assert.equal(JSON.parse(said.value).result.agentInfo.version, pinned.dependencies[name]);
 } finally {
   control.destroy();
   await exit;

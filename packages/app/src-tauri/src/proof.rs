@@ -407,12 +407,15 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
     let run = window.state::<Run>();
     let mut samples = run.samples.lock().map_err(|_| ())?;
     if matches!(client, "about" | "quit" | "settings" | "restart") {
-        super::desktop::select(match client {
-            "about" => 1,
-            "settings" => 2,
-            "restart" => 5,
-            _ => 6,
-        });
+        super::desktop::select(
+            match client {
+                "about" => 1,
+                "settings" => 2,
+                "restart" => 5,
+                _ => 6,
+            },
+            std::ptr::null(),
+        );
         return Ok(());
     }
     if matches!(client, "hide" | "reopen") {
@@ -457,7 +460,7 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
                 return Err(());
             }
         } else {
-            super::desktop::select(7);
+            super::desktop::select(7, std::ptr::null());
         }
         for _ in 0..50 {
             if window.is_visible().map_err(|_| ())? {

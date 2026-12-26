@@ -2,8 +2,9 @@ use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
-// The registry's name for an agent, and its command in the person's PATH.
-const AGENTS: [(&str, &str); 2] = [("codex-cli", "codex"), ("claude-code", "claude")];
+// The registry's name for an agent, and its command in the person's PATH. Claude Code is the one of
+// the terminal, and Ask's own is Claude.
+const AGENTS: [(&str, &str); 2] = [("codex-cli", "codex"), ("claude", "claude")];
 
 /// The agents of this Mac. The person's shell is asked once for each launch, on the first look at
 /// Ask. The answer holds their environment: it stays in memory and never reaches a log.
@@ -97,13 +98,25 @@ struct Send {
     enable_schema: bool,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ShareResult {
+    #[serde(rename = "action")]
+    _action: String,
+    profile_id: Uuid,
+    destination_revision: Uuid,
+    conversation_id: Uuid,
+    request_id: String,
+}
+
 impl Host {
     /// What the window reads and asks for. `clicked` says that native code has just consumed the
-    /// person's own click or Enter for this very body. Without it nothing is sent to an agent and
-    /// no result starts to be shared.
+    /// person's own click or Enter for this very body. Only then can a question be sent
+    /// or sharing turned on. Suggestions use the host's catalog path instead.
     pub fn ask_command(&mut self, input: &Value, clicked: bool) -> Result<Value, ()> {
         match input["action"].as_str().ok_or(())? {
             "send" if clicked => self.send_ask(input),
+            "shareResult" if clicked => self.share_result(input),
             "share" if clicked || input["share"] == false => self.ask_service(input),
             "list" => {
                 self.agents.look(&self.root);
@@ -112,6 +125,31 @@ impl Host {
             "open" | "requests" | "stop" | "rename" | "delete" => self.ask_service(input),
             _ => Err(()),
         }
+    }
+
+    fn share_result(&mut self, input: &Value) -> Result<Value, ()> {
+        let target: ShareResult = Deserialize::deserialize(input).map_err(|_| ())?;
+        self.profiles
+            .current(target.profile_id, target.destination_revision)
+            .ok_or(())?;
+        self.reconcile()?;
+        let saved = self.open_archive(json!({
+            "command":"archive","conversationId":target.conversation_id,"requestId":target.request_id,
+            "profileId":target.profile_id,"destinationRevision":target.destination_revision
+        }))?;
+        let result = if saved["status"] == "approved" {
+            saved
+        } else {
+            let primary = saved["databaseMessage"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or(())?;
+            json!({"status":"failed","error":primary})
+        };
+        self.ask_service(&json!({
+            "action":"shareResult","conversationId":target.conversation_id,"requestId":target.request_id,
+            "profileId":target.profile_id,"destinationRevision":target.destination_revision,"result":result
+        }))
     }
 
     fn send_ask(&mut self, input: &Value) -> Result<Value, ()> {
@@ -155,6 +193,33 @@ impl Host {
         self.ask_service(&json!({
             "action":"send","conversationId":send.conversation_id,"registrationId":registration,
             "generation":generation,"text":send.text
+        }))
+    }
+
+    pub(super) fn suggest_questions(
+        &mut self,
+        profile: Uuid,
+        revision: Uuid,
+        input: &Value,
+        rows: &[Value],
+    ) -> Result<Value, ()> {
+        let agent = input["agent"].as_str().ok_or(())?;
+        access::ask_name(agent).ok_or(())?;
+        if !self.profiles.shares_schema(profile) {
+            return Err(());
+        }
+        // Only the driver's catalog can supply names. An oversized frame would close
+        // the service channel, so leave large catalogs to ordinary questions.
+        let names: Vec<_> = rows
+            .iter()
+            .map(|r| json!({"table":r["table"],"columns":r["columns"]}))
+            .collect();
+        if serde_json::to_vec(&names).map_err(|_| ())?.len() > 900 * 1024 {
+            return Ok(json!({}));
+        }
+        self.ask_service(&json!({
+            "action":"suggest","profileId":profile,"destinationRevision":revision,
+            "agent":agent,"tables":names,"checkOnly":input["checkOnly"] == true
         }))
     }
 

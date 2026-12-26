@@ -662,9 +662,16 @@ fn outcome_action(
     key: impl FnOnce() -> Option<[u8; 32]>,
 ) -> Result<Value, ()> {
     let primary = value["databaseMessage"].clone();
-    let (mut outcome, private) = resolution(value, stop)?;
-    if withheld == Some(false) && primary.is_string() && outcome["sqlstate"].is_string() {
-        outcome["databaseMessage"] = primary;
+    let (mut outcome, mut private) = resolution(value, stop)?;
+    if primary.is_string() && outcome["sqlstate"].is_string() {
+        if withheld == Some(false) {
+            outcome["databaseMessage"] = primary;
+        } else if withheld == Some(true)
+            && let Some(note) = &mut private
+        {
+            // A note can also contain a detail and a Stop reason. Never split it to share it.
+            note["databaseMessage"] = primary;
+        }
     }
     if (outcome["status"] == "approved" || private.is_some())
         && let Some(key) = key()
@@ -1020,6 +1027,20 @@ impl Host {
         Ok(())
     }
 
+    pub(super) fn open_archive(&mut self, query: Value) -> Result<Value, ()> {
+        let request = query["requestId"].as_str().ok_or(())?.to_owned();
+        let key = self.profiles.archive_key(false).ok_or(())?;
+        let encoded = self.service()?.call(query)?;
+        let bytes = archive(
+            false,
+            &key,
+            &request,
+            encoded.as_str().ok_or(())?.as_bytes(),
+        )
+        .ok_or(())?;
+        serde_json::from_slice(&bytes).map_err(|_| ())
+    }
+
     pub(super) fn review_command(&mut self, body: &Value) -> Result<Value, ()> {
         if let Some(action @ ("history" | "rows")) = body["action"].as_str() {
             let id: Uuid = serde_json::from_value(body["id"].clone()).map_err(|_| ())?;
@@ -1029,13 +1050,9 @@ impl Host {
                     .as_str()
                     .filter(|s| s.len() <= 200)
                     .ok_or(())?;
-                let key = self.profiles.archive_key(false).ok_or(())?;
-                let encoded = self.service()?.call(json!({
+                return self.open_archive(json!({
                     "command":"archive", "profileId":id, "destinationRevision":revision, "requestId":request
-                }))?;
-                let bytes = archive(false, &key, request, encoded.as_str().ok_or(())?.as_bytes())
-                    .ok_or(())?;
-                return serde_json::from_slice(&bytes).map_err(|_| ());
+                }));
             }
             let mut query =
                 json!({"command":"history","profileId":id,"destinationRevision":revision});

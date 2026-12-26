@@ -126,6 +126,7 @@ impl Host {
                 .clone(),
             Some("save" | "correct") => input["changes"].clone(),
             Some("get") => input["targets"].clone(),
+            Some("suggest") if state.profiles.shares_schema(profile) => Value::Null,
             Some("count") => Value::Null,
             _ => return Err(()),
         };
@@ -176,6 +177,9 @@ impl Host {
             return Ok(tables);
         }
         let rows = tables.as_array().ok_or(())?;
+        if input["kind"] == "suggest" {
+            return state.suggest_questions(profile, revision, input, rows);
+        }
         if input["kind"] == "get" {
             let mut reply = state.permission_call(&json!({
                 "kind":"get","profileId":profile,"destinationRevision":revision

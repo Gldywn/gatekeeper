@@ -174,10 +174,11 @@ After a forced sleep, the same control stream gets one renewal interval to
 reattach and keep the original dispatched attempt for settlement only.
 Losing the stream or the grant prevents recovery.
 The service stamps alert stages and the halfway reminder in its own queue.
-The native app receives only a count and a flag for notifications. Requests
+The native app receives only a count and, when it must ring, the id of the oldest
+request concerned. The notification carries that id and no detail. Requests
 and reminders use the default macOS notification sound unless Alert sound is
 off in Settings > General. macOS controls permission, volume and Focus. A click opens
-the queue. Quitting ends the app and service, with confirmation if a
+that request in Queue if it still waits, on its own connection. Quitting ends the app and service, with confirmation if a
 read is in progress.
 
 Each authenticated relay stream gets a fresh MCP server. Open sessions share one
@@ -227,6 +228,12 @@ The Ask tab calls `Host::ask_command` to open a conversation or change it. The w
 keeps drafts and reading positions in memory. It uses the same pending requests as Queue
 and reads each outcome and result by request ID, as in Audit Trail.
 
+After a minute without mouse or keyboard in Ask, the window opens the oldest waiting request of
+the open connection in Queue (`packages/app/src/absence.ts`). It decides on a snapshot it has just
+read, and never twice for the same request. A hidden window reads nothing, except in Ask once that
+minute is over. It then reads every two seconds at most, after a notice, and tells the host that
+nobody is looking, so the host does not check the connections for it. The registry keeps the choice of the first tab.
+
 ```
  window ──ask──► native host ──private channel──► service ──stdio──► agent
                  checks the click,                 turns, sealed text
@@ -235,18 +242,44 @@ and reads each outcome and result by request ID, as in Audit Trail.
 ```
 
 **One interface.** `agent.ts` says what Ask needs from an agent: start it closed, send one text,
-read the reply, interrupt, close. `codex.ts` is the only file that knows `codex app-server`.
+read the reply, interrupt, close. `session.ts` holds the life of one process, the same for every agent.
+`codex.ts` is the only file that knows `codex app-server`, and `claude.ts` the only one that knows the
+Agent Client Protocol.
 The rules every agent gets are in `rules.ts`.
 
 **Finding the agents.** On the first look at Ask, once for each launch, the host starts the
 login shell as for Before connecting and reads its environment between two random marks, in ten
 seconds at most. It looks for `codex` and `claude` in that `PATH` and gives the service the paths
 and the environment. An agent gets that environment whole, since a proxy or a sign-in can live
-there. An agent is `found`, `notFound`, `signedOut` or `unsupported`. The last two come from its
+there. Claude is `claude` in Ask, and `claude-code` stays the one a person connects from the terminal.
+An agent is `found`, `notFound`, `signedOut` or `unsupported`, which means too old. The last two come from its
 start: no version number is read.
 
 **The lock.** [Security](../SECURITY.md#desktop-app) describes it. It is checked at each start.
 `evals/ask-lock.mjs` [checks it on a real agent](DEVELOPMENT.md#the-lock-of-ask).
+
+**Claude's adapter.** Claude Code speaks to its own SDK, not a protocol of ours. The published adapter,
+`@agentclientprotocol/claude-agent-acp`, translates. `bundle.mjs` makes one script of it and seals it
+in `gatekeeper-service` as an asset. `child.ts` runs that script, and nothing of the service, when the
+executable gets `claude-adapter` as its argument. The 230 MB copy of Claude Code that the SDK can bring
+is left out for the whole repository (`ignoredOptionalDependencies` in `pnpm-workspace.yaml`).
+
+```
+ service ──stdio──► gatekeeper-service claude-adapter ──stdio──► the person's claude
+    ▲                              ▲ 127.0.0.1, one key a session     │
+    └────── mcp/message ───────────┴──────────── our tools ───────────┘
+```
+
+**Suggestions.** On a new conversation screen with Schema access, the host uses the
+permissions catalog to read visible table and column names without starting a saved
+command. The service checks the destination and Schema access before starting an
+agent, giving it names and saving the result. It starts with no tools and has one
+minute to return three plain questions or none. It leaves its place to a Send.
+The window checks the catalog again before showing the result. A keyed fingerprint
+of the sorted names and destination binds the sealed questions to this connection.
+It ignores column order and the choice of agent. Failed or interrupted attempts
+wait 24 hours. A completed reply can carry one more question on its last line.
+The service separates it from the answer when reading the message.
 
 **Tools.** Each conversation has one ordinary MCP session on an in-memory transport. The service
 fills in the connection. The session keeps its ID when the agent or the service starts again, so
@@ -261,6 +294,11 @@ knows: it is set when the agent reads the outcome, or when the reply about it en
 decisions that wait give one reply. A service that stops in the middle leaves the decision for
 the next one, for ten minutes. After a Stop, only a decision the person takes later starts a
 reply, never Auto mode.
+
+**Share this result** starts one reply immediately or returns busy without recording a share.
+The prompt names only the request. The service records the time in `requests.policy_json.sharedAt`
+with the new reply. This records when the result became available, even if the agent never reads it.
+There is no pending delivery to resume after a restart.
 
 | Bound | What happens past it |
 | --- | --- |
@@ -424,7 +462,7 @@ An approved result shared with the agent has two copies.
   in [`SECURITY.md`](../SECURITY.md#desktop-app).
 
 For a failed statement the host seals the database message and detail in the same
-`results` table. Only the window can open this copy. A relay gets fixed failure
+`results` table. Only the host can open this copy. A relay gets fixed failure
 text and SQLSTATE when known. For a shared Ask failure, the primary message
 can also enter `requests.result_json` for the same ten minutes as shared rows.
 The detail stays in the sealed copy.
@@ -433,3 +471,9 @@ At dispatch the service freezes the Ask conversation's sharing choice in
 `requests.withheld`. If sharing is off or uncertain, the host sends only the
 sealed copy, status and counts. No agent copy is created. Reads, retries and
 polls report a settled request. An unknown execution outcome stays explicit.
+
+For a later share the host opens the saved rows or the primary message sealed separately
+from the full note. The service checks the request against the conversation and the original
+grant and revision. It keeps one bounded tool reply in memory for ten minutes from the click.
+Only an authorized `get_query_result` in that conversation can receive it. Polls and submission
+retries still report a settled request. Neither `withheld` nor `result_json` changes.

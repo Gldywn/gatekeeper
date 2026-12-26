@@ -792,7 +792,7 @@
 .schema-tip .dismiss:hover {
   background: #ffffff10;
 }
-.mac .agents-strip:has(+ .schema-tip) {
+.gk:has(#listAsk[hidden]) .agents-strip:has(+ .schema-tip) {
   border-radius: 0;
 }
 .schema-tip.inline {

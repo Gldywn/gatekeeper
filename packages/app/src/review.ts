@@ -4,7 +4,7 @@ import { visibleControls } from "../../sql/src/sanitize";
 import { clock, relAge } from "../../ui/src/html";
 import { checkIcon, historyIcon, terminalIcon, xCircleIcon } from "../../ui/src/icons";
 import { overflowCue, SCROLL_NOTE } from "../../ui/src/overflow-cue";
-import { detailHtml } from "../../ui/src/render/detail";
+import { decisionTime, detailHtml } from "../../ui/src/render/detail";
 import {
   auditItem,
   emptyListHtml,
@@ -315,6 +315,14 @@ export function changeRequests() {
   };
 }
 
+let askFirst = false;
+// Moves the tab in place. The open conversation and request stay as they are.
+export function setFirstTab(ask: boolean) {
+  askFirst = ask;
+  const tabs = document.querySelector(".pane-tabs");
+  tabs?.prepend(tabs.querySelector(`[aria-controls="${ask ? "listAsk" : "listQueue"}"]`)!);
+}
+
 export function inbox(
   panel: HTMLElement,
   profile: Profile,
@@ -351,6 +359,7 @@ export function inbox(
   const back = find("button.pane-back");
   const close = find("button.pane-close");
   let selected = "",
+    wanted = "",
     advanced = "",
     arrived = false,
     shown = "",
@@ -383,8 +392,14 @@ export function inbox(
       drafts,
       cardView,
       readResult,
-      () => tab(queueTab),
-      refresh,
+      (id) => {
+        tab(queueTab);
+        if (id) bring(id);
+      },
+      (id, sharedAt) => {
+        if (id && sharedAt) trail.shared(id, sharedAt);
+        refresh();
+      },
     );
     chat.show();
     chat.paint(rows);
@@ -466,7 +481,7 @@ export function inbox(
     }
   }
   back.onclick = close.onclick = exit;
-  function tab(target: HTMLButtonElement) {
+  function tab(target: HTMLButtonElement, focus = true) {
     dismiss();
     if (!ask.hidden) chat?.hide();
     clear();
@@ -481,9 +496,9 @@ export function inbox(
       button.setAttribute("aria-selected", String(!body.hidden));
       button.tabIndex = body.hidden ? -1 : 0;
     }
-    selected = "";
+    selected = wanted = "";
     previous = "";
-    target.focus();
+    if (focus) target.focus();
     if (!ask.hidden) {
       pane.before(back);
       void showAsk();
@@ -497,9 +512,10 @@ export function inbox(
   ] as const;
   for (const [button] of tabs) button.onclick = () => tab(button);
   find(".pane-tabs").onkeydown = (e) => {
-    const i = tabs.findIndex(([button]) => button === e.target);
+    const order = [...find(".pane-tabs").children] as HTMLButtonElement[];
+    const i = order.indexOf(e.target as HTMLButtonElement);
     if (i < 0) return;
-    const n = tabs.length;
+    const n = order.length;
     const next =
       e.key === "ArrowRight"
         ? (i + 1) % n
@@ -512,7 +528,7 @@ export function inbox(
               : -1;
     if (next >= 0) {
       e.preventDefault();
-      tab(tabs[next]![0]);
+      tab(order[next]!);
     }
   };
   // Update every clock in the same frame, independently of polling and approval checks.
@@ -680,8 +696,10 @@ export function inbox(
     const id = event.target.closest<HTMLElement>("[data-row]")?.dataset.row;
     if (!id || rows.some((r) => r.id === id && r.waiting)) return;
     const chosen = selected !== id && audit.hidden;
+    // A click on the row already open does not end the hold on its Approve.
+    if (selected !== id) arrived = false;
     selected = id;
-    arrived = false;
+    wanted = "";
     paint();
     if (chosen && rows.some((r) => r.id === id && canHighlight(r, failed)))
       signalChoice(list, event);
@@ -691,6 +709,16 @@ export function inbox(
         .querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`)
         ?.focus();
   };
+  // Opens a request the person did not pick in the list. `holdApproval` guards its Approve.
+  function bring(id: string, alone = true, follow = true) {
+    advanced = id;
+    arrived = alone;
+    selected = id;
+    paint();
+    if (!follow || document.querySelector("dialog[open]")) return;
+    if (back.offsetWidth) back.focus();
+    else list.querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`)?.focus();
+  }
   function advance(next: Review | undefined, alone: boolean) {
     if (
       !next ||
@@ -705,14 +733,7 @@ export function inbox(
       focus === document.body ||
       pane.contains(focus) ||
       (focus as HTMLElement | null)?.dataset.row === selected;
-    advanced = next.id;
-    arrived = alone;
-    selected = next.id;
-    paint();
-    if (follow && !document.querySelector("dialog[open]")) {
-      if (back.offsetWidth) back.focus();
-      else list.querySelector<HTMLElement>(`[data-row="${CSS.escape(next.id)}"]`)?.focus();
-    }
+    bring(next.id, alone, follow);
     return true;
   }
   function cardView(queue: HTMLElement, pane: HTMLElement, inline = true) {
@@ -1057,7 +1078,7 @@ export function inbox(
     const kept = entry.kept
       ? ((await invoke("rows", { id: profile.profileId, requestId: item.id }).catch(() => null)) as
           | Result
-          | { note: string }
+          | { note: string; databaseMessage?: string }
           | null)
       : null;
     if (item.status === "failed" && kept && "note" in kept) item.note = kept.note;
@@ -1079,7 +1100,8 @@ export function inbox(
         rowCount: entry.rowCount ?? null,
         truncated: true,
       };
-    return { data, table, grid };
+    const shareable = !!data || !!(kept && "note" in kept && kept.databaseMessage);
+    return { data, table, grid, shareable };
   }
   async function showResult(item: HistItem, entry: Entry, completed: boolean) {
     const opening = generation;
@@ -1092,12 +1114,17 @@ export function inbox(
       !grid || !table?.rows.length,
       entry.sentCount,
       recordedFindings(item.sensitivity),
-      entry.shared,
+      entry.sharedAt ? false : entry.shared,
     );
-    if (entry.shared === false)
+    if (entry.shared === false || entry.sharedAt)
       detail
         .querySelector(".dt-result .dt-fact,.dt-msg")
-        ?.insertAdjacentHTML("afterend", sharing(false));
+        ?.insertAdjacentHTML("afterend", sharing(!!entry.sharedAt, entry.harness!));
+    if (entry.sharedAt) {
+      const time = document.createElement("time");
+      time.textContent = decisionTime(entry.sharedAt);
+      detail.querySelector(".sharing")?.append(time);
+    }
     if (completed && item.status === "approved" && entry.approval?.source === "human")
       signal(detail.querySelector(".dt-status.ok .dt-st"), "cap");
     const title = document.createElement("h2");
@@ -1128,8 +1155,18 @@ export function inbox(
       button.innerHTML = xCircleIcon;
     }
   };
+  if (askFirst) {
+    find(".pane-tabs").prepend(askTab);
+    tab(askTab, false);
+  }
   return {
-    ask: () => chat?.stream(),
+    ask: () => chat?.notice(),
+    // Shows Queue, then the request a notification is about once its connection holds it.
+    queue(id = "") {
+      if (list.hidden) tab(queueTab);
+      wanted = id;
+      refresh();
+    },
     preferences() {
       paint();
       refresh();
@@ -1160,6 +1197,13 @@ export function inbox(
       checks.update(rows);
       history = recent.map((entry) => auditItem(entry, profile));
       if (!ask.hidden) void chat?.refresh();
+      // A snapshot from before the click may not hold it yet.
+      const asked = rows.find((r) => r.id === wanted);
+      if (asked && !asked.waiting) {
+        wanted = "";
+        const writing = queue.querySelector("[data-deny-input]");
+        if (!writing && !asked.startedAt && asked.id !== selected) return bring(asked.id);
+      }
       if (advance(afterDecision(rows, current, trail.find(selected)?.state), true)) return;
       paint();
       if (

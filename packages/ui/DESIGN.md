@@ -252,11 +252,35 @@ pending. Only then show the green arrow, which opens General.
 
 ## Queue, Ask and Audit Trail
 
-Open Queue first. Keep the agent bar in place across tabs. In Ask, keep the field
-and the conversation’s sharing switch available while requests wait. Use the same
-SQL card, approval rules and results grid as Queue. Leave each request in its turn.
+Open on the first tab chosen in General, Queue by default. Changing it swaps Queue and
+Ask and leaves what is open as it is. Keep the agent bar in place across tabs. In Ask,
+keep the field and the conversation’s sharing switch available while requests wait. Use
+the same SQL card, approval rules and results grid as Queue. Leave each request in its turn.
 Point to pending requests outside the visible pane. Follow a reply only while the
 person is at the end. Keep their place and draft when they switch conversations.
+Name the agent of the conversation wherever it matters: the field, the sharing switch, a result and a
+failure. It never changes in a conversation, so the menu in the field opens a new one, and it exists
+only when two agents are found. In Ask, Claude has its own name and mark. Claude Code keeps its own in
+Queue, Audit Trail and Agents, for the one of the terminal. Never name two agents side by side.
+
+In Ask, open **Share this result** from **Not shared with** its agent on the saved
+grid or private error. After sharing, replace that control with **Shared with** the agent
+and keep focus there. Keep the grid and the conversation's switch in place.
+Audit Trail shows the sharing time with the decision and offers no action.
+
+Show three suggested questions below the sharing switch when available. Keep the
+field usable and name the agent preparing the questions in the status. If the
+person switches agents, the first one finishes the preparation. With Schema access off,
+use the first question's space for a single button with a honey sparkle. Keep
+the preparation message in the same place. Show the banner below Agents only
+outside Ask. A click on a question sends it and preserves any draft. Put one next
+question to the left of Try again. A status message takes its place.
+
+The person who comes back finds a waiting request in front of them. After a minute
+without mouse or keyboard in Ask, open the oldest one in Queue, once. A draft, a
+selected text, an open dialog or a reply being written holds Ask in place. While the
+person is there, only the counter changes. If the oldest request belongs to the open
+conversation, stay there and bring its card into view. Hold **Approve** after any such move.
 
 Keep independent selections. Queue starts with Pending approval and its count,
 then Recently resolved without a count. Audit Trail groups by month, day and
@@ -361,7 +385,7 @@ Ask once about usage statistics after the person closes a successful read they
 approved in Queue. Keep recent rows visible. Use the empty pane or the space
 below the rows. Leave focus alone and yield to an incoming request. Default to
 off. Both the prompt and General open What we send. Keep the daily ping and
-its command there. Put Alert sound between Gatekeeper service and Usage
+its command there. Put First tab and Alert sound between Gatekeeper service and Usage
 statistics. If the system blocks sound, show the warning there and keep the
 saved preference while the switch is disabled.
 

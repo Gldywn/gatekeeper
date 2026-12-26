@@ -13,6 +13,8 @@ export default defineConfig({
           if (!bundle["index.html"]) return;
           const sizes = { main: 0, results: 0, conversation: 0, styles: 0 };
           for (const file of Object.values(bundle)) {
+            // The licenses load only when a person opens them.
+            if (file.name === "THIRD-PARTY-NOTICES") continue;
             if (file.type === "chunk") {
               const code = file.code.replace(/data:application\/wasm;base64,[\w+/=]+/, "");
               sizes[file.name === "results" || file.name === "conversation" ? file.name : "main"] +=
@@ -22,7 +24,7 @@ export default defineConfig({
                 Buffer.byteLength(file.source);
             }
           }
-          const limits = { main: 410_000, results: 480_000, conversation: 32_000, styles: 245_000 };
+          const limits = { main: 410_000, results: 480_000, conversation: 48_000, styles: 245_000 };
           for (const key of ["main", "results", "conversation", "styles"] as const) {
             if (sizes[key] > limits[key])
               this.error(`${key} is ${sizes[key]} bytes. The limit is ${limits[key]} bytes.`);

@@ -897,7 +897,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const { db } = app.ctx;
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const frames = vi.spyOn(app.control, "write");
-    const { client, agent, act, dispatch, share, target } = await askSession(app);
+    const { client, agent, act, dispatch, share, target, grant } = await askSession(app);
     const replies = vi.spyOn(client, "callTool");
     const row = "only-in-the-private-row";
     const message = "only-in-the-private-error";
@@ -916,7 +916,9 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       sqlstate: "23505",
       databaseMessage: message,
     };
+    let chosen = "";
     for (const [key, invalid, outcome] of [
+      ["other", full, counts],
       ["row", full, counts],
       ["error", error, { status: "failed" }],
     ] as const) {
@@ -929,6 +931,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       expect(await act(done)).toEqual({});
       expect(await act(done)).toBeNull();
       const { requestId } = bound;
+      if (key === "row") chosen = requestId;
       const settled = {
         requestId,
         state: "settled",
@@ -951,7 +954,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await client.callTool(label);
     await client.callTool({ name: "get_schema", arguments: {} });
     const { page } = await app.send({ command: "history", ...target });
-    expect(page).toHaveLength(2);
+    expect(page).toHaveLength(3);
     expect(page.find((r: { state: string }) => r.state === "approved")).toMatchObject({
       ...agent,
       rowCount: 2,
@@ -960,47 +963,69 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       truncated: true,
       kept: true,
     });
-    for (const format of ["md", "csv", "json"]) {
-      const token = randomUUID();
-      const audit = (input: object) => app.send({ command: "audit", ...target, input });
-      let chunk = await audit({
-        kind: "file",
-        format,
-        token,
-        ranges: [[0, Date.now() + 1000]],
-        queries: 2,
-        locale: "en",
-        timeZone: "UTC",
-      });
-      let file = "";
-      while (!chunk.done) {
-        file += chunk.data;
-        chunk = await audit({ kind: "next", token });
+    const outside = await connect(app, app.accesses.register().secret);
+    await outside.client.callTool(label);
+    for (const sharing of [false, true]) {
+      if (sharing) {
+        const input = {
+          action: "shareResult",
+          requestId: chosen,
+          conversationId: grant.conversationId,
+          ...target,
+          result: full,
+        };
+        expect(await app.send({ command: "ask", input })).toEqual({ sharedAt: expect.any(Number) });
       }
-      if (format === "md") expect(file).toContain(agent.project);
-      expect(file).not.toContain(archive);
-    }
-    const outputs = [
-      JSON.stringify(await Promise.all(replies.mock.results.map((r) => r.value))),
-      JSON.stringify(frames.mock.calls),
-      JSON.stringify(log.mock.calls),
-    ];
-    for (const schema of ["main", "temp"]) {
-      const tables = db
-        .prepare(`SELECT name FROM ${schema}.sqlite_master WHERE type='table'`)
-        .pluck()
-        .all() as string[];
-      for (const table of tables)
-        outputs.push(JSON.stringify(db.prepare(`SELECT * FROM ${schema}."${table}"`).all()));
-    }
-    for (const suffix of ["", "-wal"]) {
-      const path = join(dir, `app.sqlite${suffix}`);
-      if (fs.existsSync(path)) outputs.push(fs.readFileSync(path).toString("latin1"));
-    }
-    for (const output of outputs) {
-      expect(output).not.toContain(row);
-      expect(output).not.toContain(message);
-      expect(output).not.toContain("sqlstate");
+      const reply = await outside.client.callTool({
+        name: read,
+        arguments: { request_id: chosen },
+      });
+      expect(reply.isError).toBe(true);
+      expect(JSON.stringify(reply)).not.toContain(row);
+      for (const format of ["md", "csv", "json"]) {
+        const token = randomUUID();
+        const audit = (input: object) => app.send({ command: "audit", ...target, input });
+        let chunk = await audit({
+          kind: "file",
+          format,
+          token,
+          ranges: [[0, Date.now() + 1000]],
+          queries: 3,
+          locale: "en",
+          timeZone: "UTC",
+        });
+        let file = "";
+        while (!chunk.done) {
+          file += chunk.data;
+          chunk = await audit({ kind: "next", token });
+        }
+        if (format === "md") expect(file).toContain(agent.project);
+        expect(file).not.toContain(archive);
+        expect(file).not.toContain(row);
+        expect(file).not.toContain(message);
+      }
+      const outputs = [
+        JSON.stringify(await Promise.all(replies.mock.results.map((r) => r.value))),
+        JSON.stringify(frames.mock.calls),
+        JSON.stringify(log.mock.calls),
+      ];
+      for (const schema of ["main", "temp"]) {
+        const tables = db
+          .prepare(`SELECT name FROM ${schema}.sqlite_master WHERE type='table'`)
+          .pluck()
+          .all() as string[];
+        for (const table of tables)
+          outputs.push(JSON.stringify(db.prepare(`SELECT * FROM ${schema}."${table}"`).all()));
+      }
+      for (const suffix of ["", "-wal"]) {
+        const path = join(dir, `app.sqlite${suffix}`);
+        if (fs.existsSync(path)) outputs.push(fs.readFileSync(path).toString("latin1"));
+      }
+      for (const output of outputs) {
+        expect(output).not.toContain(row);
+        expect(output).not.toContain(message);
+        expect(output).not.toContain("sqlstate");
+      }
     }
   });
 
@@ -2347,7 +2372,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await app.answer("allow");
     expect(await app.send({ command: "attention", ready: [randomUUID()] })).toMatchObject({
       count: 1,
-      alert: true,
+      alert: expect.any(String),
     });
     // A connection ready for Auto mode holds back only the read, never a change or an unknown.
     for (const sql of ["UPDATE lab.orders SET status='x'", "SELEKT 1", "SELECT 2"])
@@ -2365,7 +2390,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       const model = { model: jevId, key: randomUUID(), revision, policy, thresholds: null };
       const mode = { command: "autoMode", ...target, revision, activation: randomUUID() };
       const status = { command: "attention", ready: [mode.activation] };
-      const silent = { count: 0, alert: false };
+      const silent = { count: 0, alert: null };
       await app.send(mode);
       await call(app.client, propose, proposal);
       await app.answer("allow");
@@ -2396,14 +2421,14 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
             },
           }),
         ).toEqual({ started: true, automatic: true });
-      expect(await app.send(status)).toMatchObject({ count: 1, alert: true });
+      expect(await app.send(status)).toMatchObject({ count: 1, alert: expect.any(String) });
       await call(app.client, propose, { ...proposal, idempotency_key: randomUUID() });
-      expect(await app.send(status)).toMatchObject({ count: 1, alert: false });
+      expect(await app.send(status)).toMatchObject({ count: 1, alert: null });
       app.ctx.db.exec("UPDATE alerts SET last_alert_at=0");
       app.ctx.db
         .prepare("UPDATE requests SET created_at=created_at-? WHERE state='pending'")
         .run(app.ctx.ttl + 1000);
-      expect(await app.send(status)).toMatchObject({ count: 2, alert: true });
+      expect(await app.send(status)).toMatchObject({ count: 2, alert: expect.any(String) });
       expect(fetch).toHaveBeenCalledTimes(reason === "withdrawn" ? 0 : 1);
     },
   );
@@ -2414,15 +2439,15 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const now = Date.now();
     app.ctx.now = () => now;
     const status = { command: "attention" };
-    const silent = { count: 0, alert: false };
+    const silent = { count: 0, alert: null };
     await call(app.client, propose, proposal);
     expect(await app.send(status)).toMatchObject(silent);
     await app.answer("allow");
     const first = await app.claim(billing);
-    expect(await app.send(status)).toMatchObject({ count: 1, alert: true });
+    expect(await app.send(status)).toMatchObject({ count: 1, alert: first.requestId });
     for (let i = 0; i < 3; i++)
       await call(app.client, propose, { ...proposal, idempotency_key: `more${i}` });
-    expect(await app.send(status)).toMatchObject({ count: 4, alert: false });
+    expect(await app.send(status)).toMatchObject({ count: 4, alert: null });
     expect(
       await app.send({
         command: "review",
@@ -2439,7 +2464,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         },
       }),
     ).toHaveProperty("bound");
-    expect(await app.send(status)).toMatchObject({ count: 3, alert: false });
+    expect(await app.send(status)).toMatchObject({ count: 3, alert: null });
     const day = Math.floor(now / 86_400_000);
     expect(await app.send({ command: "usage", day })).toEqual({
       requests: 4,
@@ -2457,18 +2482,18 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     });
     await app.close();
     const next = await start(dir, [billing]);
-    expect(await next.send(status)).toMatchObject({ count: 3, alert: false });
+    expect(await next.send(status)).toMatchObject({ count: 3, alert: null });
     const pastHalf = now + Math.ceil(app.ctx.ttl / 2) + 100;
     next.ctx.db
       .prepare("UPDATE requests SET created_at=created_at-?,expires_at=expires_at-?")
       .run(pastHalf - now, pastHalf - now);
-    expect(await next.send(status)).toMatchObject({ count: 3, alert: false });
+    expect(await next.send(status)).toMatchObject({ count: 3, alert: null });
     next.ctx.db.exec("UPDATE alerts SET last_alert_at=0");
-    expect(await next.send(status)).toMatchObject({ count: 3, alert: true });
+    expect(await next.send(status)).toMatchObject({ count: 3, alert: expect.any(String) });
     await next.close();
     const relaunch = await start(dir, [billing]);
     relaunch.ctx.db.exec("UPDATE alerts SET last_remind_at=0");
-    expect(await relaunch.send(status)).toMatchObject({ count: 3, alert: false });
+    expect(await relaunch.send(status)).toMatchObject({ count: 3, alert: null });
     await relaunch.answer("withdraw");
     expect(await relaunch.send(status)).toMatchObject(silent);
   });
@@ -3960,7 +3985,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     }
     // Restore the queue as it existed at version 1, before feedback drafts and decision facts.
     const previous = new Database(path);
-    previous.exec(`DROP TABLE messages; DROP TABLE conversations; DROP INDEX idx_ask_errors;
+    previous.exec(`DROP TABLE ask_questions; DROP TABLE messages; DROP TABLE conversations; DROP INDEX idx_ask_errors;
       DROP INDEX idx_ask_sessions; DROP INDEX idx_ask_told; ALTER TABLE requests DROP COLUMN told;
       ALTER TABLE sessions DROP COLUMN conversation_id; ALTER TABLE requests DROP COLUMN withheld;
       DROP TABLE schema_hint_closed; DROP TABLE feedback_drafts; DROP TABLE feedback_receipts;
@@ -3969,7 +3994,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     previous.close();
     stamp(1);
     const next = await start(dir, [billing]);
-    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(7);
+    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(8);
     expect(get(next.ctx, requestId)?.state).toBe("pending");
     expect(next.ctx.db.prepare("SELECT registration_id FROM request_targets").pluck().get()).toBe(
       access.registrationId,
@@ -4232,7 +4257,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(grants).toMatchObject([{ registrationId, allowed: 1 }]);
     await app.close();
     const previous = new Database(join(dir, "app.sqlite"));
-    previous.exec(`DROP TABLE messages; DROP TABLE conversations; DROP INDEX idx_ask_errors;
+    previous.exec(`DROP TABLE ask_questions; DROP TABLE messages; DROP TABLE conversations; DROP INDEX idx_ask_errors;
       DROP INDEX idx_ask_sessions; DROP INDEX idx_ask_told; ALTER TABLE requests DROP COLUMN told;
       ALTER TABLE sessions DROP COLUMN conversation_id; ALTER TABLE requests DROP COLUMN withheld;
       PRAGMA user_version=5`);
@@ -4243,7 +4268,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       profiles: [billing],
       agents: { [registrationId]: agent },
     });
-    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(7);
+    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(8);
     expect(await next.grants()).toEqual(grants);
     const fresh = await connect(next, secret);
     await fresh.client.callTool(label);

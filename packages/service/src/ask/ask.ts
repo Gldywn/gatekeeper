@@ -12,22 +12,50 @@ import {
 } from "../config.js";
 import { MAX_INPUT } from "../protocol.js";
 import { askTarget } from "../queue.js";
+import { result } from "../review.js";
 import type { ServiceSessions } from "../sessions.js";
 import { listRequests } from "../store/audit.js";
 import { queueTransaction, type StoreContext } from "../store/db.js";
+import { getForSession } from "../store/requests.js";
+import { toTicket } from "../ticket.js";
 import { type AskAgent, AskFailure, type AskSession } from "./agent.js";
+import { claude } from "./claude.js";
 import { codex } from "./codex.js";
 import { decided, earlier, question, rules } from "./rules.js";
 import { type Conversation, Conversations, type End, type Part } from "./store.js";
-import { openTools } from "./tools.js";
+import { followUp, namesOf, prepare, suggest } from "./suggest.js";
+import { cut, openTools } from "./tools.js";
 
 const exact = (text: string) => !text.includes("\0") && toUSVString(text) === text;
 const conversationId = z.string().uuid();
 const messageId = z.number().int().positive();
+const shareResult = z
+  .object({
+    action: z.literal("shareResult"),
+    conversationId,
+    requestId: z.string().min(1).max(200),
+    profileId: z.string(),
+    destinationRevision: z.string(),
+    result: z.union([
+      result,
+      z
+        .object({
+          status: z.literal("failed"),
+          error: z
+            .string()
+            .min(1)
+            .max(16 * 1024),
+        })
+        .strict(),
+    ]),
+  })
+  .strict();
+type Share = z.infer<typeof shareResult>;
 export const askCommand = z
   .object({
     command: z.literal("ask"),
     input: z.discriminatedUnion("action", [
+      suggest,
       // The person's own environment. It can hold a sign-in, so it stays in memory.
       z
         .object({
@@ -80,6 +108,7 @@ export const askCommand = z
         })
         .strict(),
       z.object({ action: z.literal("share"), conversationId, share: z.boolean() }).strict(),
+      shareResult,
       z.object({ action: z.literal("delete"), conversationId }).strict(),
     ]),
   })
@@ -87,7 +116,7 @@ export const askCommand = z
 type Input = z.infer<typeof askCommand>["input"];
 type Agents = Omit<Extract<Input, { action: "agents" }>, "action">;
 
-const adapters: Record<string, AskAgent> = { [codex.id]: codex };
+const adapters: Record<string, AskAgent> = { [codex.id]: codex, [claude.id]: claude };
 
 // A store that refuses a write must not end the service.
 function detached(work: Promise<unknown>) {
@@ -130,6 +159,19 @@ export class Ask {
   /** Tells the host that a conversation changed. */
   ring?: () => void;
   private readonly live = new Map<string, Live>();
+  private readonly shared = new Map<
+    string,
+    { conversationId: string; generation: string; until: number; text: string }
+  >();
+  private readonly preparing = new Map<
+    string,
+    {
+      fingerprint: string;
+      stop: AbortController;
+      allowed(): boolean;
+      agent: string;
+    }
+  >();
   /** The last process of a conversation, until it has gone. The next one takes its session. */
   private readonly leaving = new Map<string, Promise<unknown>>();
   /** Replies until their last write, even in a conversation that is already gone. */
@@ -161,6 +203,7 @@ export class Ask {
   command(input: Input): object | null {
     if (input.action === "agents") return this.find(input);
     if (input.action === "list") return this.list(input);
+    if (input.action === "suggest") return this.suggest(input);
     const conversation = this.conversations.get(input.conversationId);
     if (!conversation) return null;
     const { id } = conversation;
@@ -181,10 +224,14 @@ export class Ask {
       case "share":
         this.set(id, "share_results", Number(input.share));
         return {};
+      case "shareResult":
+        return this.share(conversation, input);
       case "delete": {
         if (this.conversations.open(id)) return null;
         // Its tools stop answering with the row, before the process ends.
         this.ctx.db.prepare("DELETE FROM conversations WHERE id=?").run(id);
+        for (const [request, copy] of this.shared)
+          if (copy.conversationId === id) this.shared.delete(request);
         const live = this.live.get(id);
         if (live) detached(this.release(live));
         return {};
@@ -212,12 +259,71 @@ export class Ask {
     const page = this.conversations.list({ profileId, before });
     return {
       agents: this.states,
+      preparing: this.preparing.get(profileId)?.agent,
       conversations: page.slice(0, 100).map((row) => ({
         ...this.summary(row),
         lastQuestion: this.conversations.question(row.id, true),
       })),
       more: page.length > 100,
     };
+  }
+
+  private suggest(input: z.infer<typeof suggest>) {
+    const { profileId, destinationRevision, agent, tables, checkOnly } = input;
+    const allowed = () =>
+      !this.closed &&
+      this.ready() &&
+      !!this.ctx.db
+        .prepare(
+          "SELECT 1 FROM profiles WHERE profile_id=? AND destination_revision=? AND schema_access",
+        )
+        .get(profileId, destinationRevision);
+    if (!allowed()) return null;
+    const names = namesOf(tables);
+    const fingerprint = this.conversations.fingerprint(input, names);
+    const previous = this.preparing.get(profileId);
+    if (previous?.fingerprint === fingerprint) return { preparing: previous.agent };
+    if (previous && !checkOnly) {
+      previous.stop.abort();
+      this.preparing.delete(profileId);
+    }
+    const questions = this.conversations.questions(fingerprint, profileId);
+    if (questions) return { questions };
+    const path = this.agents?.paths[agent];
+    if (
+      checkOnly ||
+      !names.length ||
+      !path ||
+      this.states[agent] !== "found" ||
+      !Object.hasOwn(adapters, agent) ||
+      this.live.size + this.preparing.size >= ASK_MAX_AGENTS
+    )
+      return {};
+
+    this.write(() => this.conversations.keepQuestions(input, fingerprint));
+    const stop = new AbortController();
+    const job = { stop, fingerprint, allowed, agent };
+    this.preparing.set(profileId, job);
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(60_000)]);
+    const start = { path, env: this.agents!.env, guard: this.agents!.guard, cwd: this.cwd, signal };
+    const run = prepare(adapters[agent], start, names, allowed)
+      .then((result) => {
+        if (result && !signal.aborted && allowed())
+          this.write(() => this.conversations.keepQuestions(input, fingerprint, result));
+      })
+      .catch((error) => {
+        if (!signal.aborted && error instanceof AskFailure && error.kind !== "notClosed")
+          this.states[agent] = error.kind;
+      })
+      .finally(() => {
+        if (this.preparing.get(profileId) === job) this.preparing.delete(profileId);
+        this.runs.delete(run);
+        this.tell();
+        this.wake();
+      });
+    this.runs.add(run);
+    detached(run);
+    return { preparing: agent };
   }
 
   private summary(row: ReturnType<Conversations["list"]>[number]) {
@@ -240,8 +346,9 @@ export class Ask {
     let more = false;
     for (const message of this.conversations.messages(id, before)) {
       if (message.id < from) break;
-      const shown =
-        message.id === reply?.id ? { ...message, parts: reply.parts, tool: reply.tool } : message;
+      const shown = followUp(
+        message.id === reply?.id ? { ...message, parts: reply.parts, tool: reply.tool } : message,
+      );
       room -= Buffer.byteLength(JSON.stringify(shown)) + 1;
       more = room < 0;
       if (more) break;
@@ -262,9 +369,61 @@ export class Ask {
     return {};
   }
 
+  // Unlike the person's history, sharing requires the request's original grant and destination.
+  // Check before the host opens the copy and again when it comes back.
+  shareTarget({
+    conversationId,
+    requestId,
+    profileId,
+    destinationRevision,
+  }: Omit<Share, "action" | "result">) {
+    return this.ctx.db
+      .prepare(`SELECT t.registration_id AS registrationId, t.generation,
+        s.session_id AS sessionId, r.state
+      FROM current_targets t JOIN requests r ON r.id=t.request_id
+      JOIN sessions s ON s.session_id=r.session_id JOIN conversations c ON c.id=s.conversation_id
+      JOIN results k ON k.request_id=r.id
+      WHERE r.id=? AND c.id=? AND t.channel='ask' AND t.allowed AND s.harness=c.agent
+        AND t.profile_id=? AND t.destination_revision=?
+        AND c.profile_id=t.profile_id AND c.destination_revision=t.destination_revision
+        AND r.withheld=1 AND r.state IN ('approved','failed') AND r.result_json IS NULL
+        AND json_extract(r.policy_json,'$.sharedAt') IS NULL`)
+      .get(requestId, conversationId, profileId, destinationRevision) as
+      | (Access & { sessionId: string; state: string })
+      | undefined;
+  }
+
+  private share(conversation: Conversation, input: Share) {
+    const target = this.shareTarget(input);
+    // Once shared it cannot be shared again, so an agent that is not there leaves it private.
+    if (this.states[conversation.agent] === "notFound") return null;
+    if (!target || target.state !== input.result.status) return null;
+    const { conversationId, requestId, result } = input;
+    if (this.live.get(conversationId)?.reply || !this.room(conversationId)) return { busy: true };
+    const request = getForSession(this.ctx, requestId, target.sessionId);
+    // The ten minutes start now, even for an old decision. Keep only the bounded delivery.
+    const text = cut(toTicket({ ...request, result }, 0));
+    const sharedAt = this.ctx.now();
+    this.begin(conversation, target, decided([requestId]), { share: { requestId, sharedAt } });
+    this.shared.set(requestId, {
+      conversationId,
+      generation: target.generation,
+      until: sharedAt + this.ctx.resultTtl,
+      text,
+    });
+    return { sharedAt };
+  }
+
   // Four agents at most. One that waits for nobody leaves its place: it can start again later.
   private room(id: string) {
-    if (this.live.has(id) || this.live.size < ASK_MAX_AGENTS) return true;
+    if (this.live.has(id) || this.live.size + this.preparing.size < ASK_MAX_AGENTS) return true;
+    // A person's question takes precedence over suggestions.
+    const first = this.preparing.entries().next().value;
+    if (first) {
+      first[1].stop.abort();
+      this.preparing.delete(first[0]);
+      return true;
+    }
     const [oldest] = [...this.live.values()]
       .filter(({ reply }) => !reply)
       .sort((a, b) => a.idle - b.idle);
@@ -286,17 +445,29 @@ export class Ask {
     { id, agent }: Conversation,
     access: Access,
     prompt: string,
-    { text, telling = [] }: { text?: string; telling?: string[] },
+    {
+      text,
+      telling = [],
+      share,
+    }: { text?: string; telling?: string[]; share?: { requestId: string; sharedAt: number } },
   ) {
     let live = this.live.get(id);
     if (live && (live.generation !== access.generation || !live.session?.alive())) {
       detached(this.release(live));
       live = undefined;
     }
-    const [asked, reply] = this.write(() => [
-      text === undefined ? undefined : this.conversations.add(id, "person", [{ text }]),
-      this.conversations.add(id, "agent", []),
-    ]);
+    const [asked, reply] = this.write(() => {
+      if (share)
+        this.ctx.db
+          .prepare(
+            "UPDATE requests SET policy_json=json_set(policy_json,'$.sharedAt',?) WHERE id=?",
+          )
+          .run(share.sharedAt, share.requestId);
+      return [
+        text === undefined ? undefined : this.conversations.add(id, "person", [{ text }]),
+        this.conversations.add(id, "agent", []),
+      ] as const;
+    });
     live ??= { id, agent, ...access, start: new AbortController(), sent: 0, idle: 0 };
     live.sent = this.conversations.sent(id);
     live.halted = undefined;
@@ -355,7 +526,7 @@ export class Ask {
     const { signal } = live.start;
     if (!this.agents) await once(this.found, "agents", { signal });
     const path = this.agents?.paths[agent];
-    if (!adapter || !path) throw new AskFailure("unsupported");
+    if (!adapter || !path) throw Error();
     await this.leaving.get(id);
     const tools = await openTools(this.sessions, registrationId, {
       conversationId: id,
@@ -417,6 +588,21 @@ export class Ask {
           .run(tools.sessionId, live.id);
     });
     this.tell();
+    // Only a successful read in this session can return a withheld ticket. Never substitute
+    // for a poll, a submission retry, or a request whose grant has been withdrawn.
+    if (name === "get_query_result" && data.terminal?.shared === false) {
+      const copy = this.shared.get(data.requestId);
+      if (
+        copy &&
+        copy.conversationId === live.id &&
+        copy.generation === live.generation &&
+        copy.until > this.ctx.now() &&
+        this.live.get(live.id) === live &&
+        live.reply === reply &&
+        !live.halted
+      )
+        return { ok: true, text: copy.text };
+    }
     return answer;
   }
 
@@ -484,8 +670,17 @@ export class Ask {
   };
 
   private look() {
-    if (this.closed || !this.ready()) return;
+    for (const job of this.preparing.values()) if (!job.allowed()) job.stop.abort();
     const now = this.ctx.now();
+    for (const [id, copy] of this.shared)
+      if (
+        now >= copy.until ||
+        !this.ctx.db
+          .prepare("SELECT 1 FROM current_targets WHERE request_id=? AND generation=? AND allowed")
+          .get(id, copy.generation)
+      )
+        this.shared.delete(id);
+    if (this.closed || !this.ready()) return;
     for (const live of this.live.values()) {
       const { id, agent, registrationId, generation, reply } = live;
       const lost = !askTarget(this.ctx, registrationId, { conversationId: id, generation }, agent);
@@ -517,7 +712,9 @@ export class Ask {
 
   async close() {
     this.closed = true;
+    this.shared.clear();
     clearTimeout(this.telling);
+    for (const job of this.preparing.values()) job.stop.abort();
     for (const live of this.live.values()) detached(this.release(live));
     // The store closes after this.
     await Promise.allSettled([...this.runs, ...this.leaving.values()]);

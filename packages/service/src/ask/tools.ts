@@ -9,10 +9,24 @@ import type { AskTools } from "./agent.js";
 
 // Whole rows only, so that the agent never reads half a value. It learns of the cut from the
 // field that already says so when the host cuts a result.
-export function cut(reply: { terminal?: { rows?: unknown[]; fields?: unknown[] } }) {
+export function cut(reply: {
+  terminal?: { rows?: unknown[]; fields?: unknown[]; error?: string };
+}) {
   const text = JSON.stringify(reply);
   const { terminal } = reply;
-  if (text.length <= ASK_MAX_TEXT || !terminal?.rows) return text;
+  if (text.length <= ASK_MAX_TEXT || !terminal) return text;
+  // Escapes can make even a bounded primary message larger than a delivery.
+  if (terminal.error) {
+    const short = { ...reply, terminal: { ...terminal, error: "", truncated: true } };
+    let room = ASK_MAX_TEXT - JSON.stringify(short).length;
+    for (const char of terminal.error) {
+      room -= JSON.stringify(char).length - 2;
+      if (room < 0) break;
+      short.terminal.error += char;
+    }
+    return JSON.stringify(short);
+  }
+  if (!terminal.rows) return text;
   const short = { ...reply, terminal: { ...terminal, rows: [] as unknown[], truncated: true } };
   if (JSON.stringify(short).length > ASK_MAX_TEXT) short.terminal.fields = [];
   let room = ASK_MAX_TEXT - JSON.stringify(short).length;

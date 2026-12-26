@@ -1,8 +1,38 @@
 {
-  "ask-start": ["view=ask&ask=start&sharing=0", "see .schema-request"],
-  "ask-ready": ["view=ask&ask=ready", "see .ask-home textarea"],
+  "ask-start": ["view=ask&ask=start&sharing=0", "see [data-schema]"],
+  "ask-start-hover": ["view=ask&ask=start&sharing=0", "hover [data-schema]"],
+  "ask-start-focus": ["view=ask&ask=start&sharing=0", "focus [data-schema]"],
+  "ask-queue-schema": ["sharing=0", "see .schema-tip"],
+  "ask-audit-schema": ["view=audit&sharing=0", "see .schema-tip"],
+  "ask-questions": [
+    "view=ask&ask=start&sharing=0",
+    "click [data-schema]",
+    "click dialog.confirm-change [value=yes]",
+    "see .questions .suggest:nth-child(3)"
+  ],
+  "ask-claude-questions": ["view=ask&ask=start&agent=claude-only", "see .questions .suggest"],
+  "ask-agents-questions": ["view=ask&ask=start&agent=two", "see .questions .suggest"],
+  "ask-enabled": [
+    "view=ask&ask=generating&sharing=0",
+    "click [data-schema]",
+    "click dialog.confirm-change [value=yes]",
+    "see .questions [role=status]",
+    "active .ask-field textarea"
+  ],
+  "ask-ready": ["view=ask&ask=ready", "see .questions .suggest:nth-child(3)"],
+  "ask-generating": [
+    "view=ask&ask=generating",
+    "see .questions [role=status]",
+    "focus .ask-field textarea"
+  ],
+  "ask-suggest-focus": ["view=ask&ask=ready", "focus .questions .suggest"],
+  "ask-next-hover": ["view=ask&ask=chat", "hover .continue .suggest"],
   "ask-list": ["view=ask&ask=list", "see .pane-tab[aria-selected=true]"],
-  "ask-chat": ["view=ask&ask=chat", "see .grid-slot .tabulator"],
+  "ask-chat": [
+    "view=ask&ask=chat",
+    "see .grid-slot .tabulator",
+    "see .continue .suggest + [data-ask-retry]"
+  ],
   "ask-review": ["view=ask&ask=review", "see .review-slot [data-approve]"],
   "ask-running": ["view=ask&ask=running", "see .review-slot [data-stop]"],
   "ask-long": ["view=ask&ask=long", "see .review-slot [data-approve]"],
@@ -36,8 +66,61 @@
   "ask-auto": ["view=ask&ask=auto&auto=1", "see .ask-home textarea"],
   "ask-declined": ["view=ask&ask=declined", "see .query-receipt strong"],
   "ask-error": ["view=ask&ask=error", "see .dt-msg.err"],
-  "ask-failed": ["view=ask&ask=failed", "see .dt-msg.err"],
-  "ask-private": ["view=ask&ask=private", "see .grid-slot .tabulator"],
+  "ask-failed": ["view=ask&ask=failed&bank=demo", "see .dt-msg.err"],
+  "ask-private": ["view=ask&ask=private&bank=demo", "see .grid-slot .tabulator"],
+  "ask-share-menu": [
+    "view=ask&ask=private&bank=demo",
+    "click .turn:last-child button.sharing",
+    "see [data-share-one]"
+  ],
+  "ask-share-focus": [
+    "view=ask&ask=private&bank=demo",
+    "click .turn:last-child button.sharing",
+    "see [data-share-one]",
+    "active [data-share-one]",
+    "focus [data-share-one]"
+  ],
+  "ask-share-busy": [
+    "view=ask&ask=private&bank=demo&stage=busy",
+    "click .turn:last-child button.sharing",
+    "click [data-share-one]",
+    "see .turn:last-child .share-error",
+    "active .turn:last-child button.sharing"
+  ],
+  "ask-shared": [
+    "view=ask&ask=private&bank=demo",
+    "click .turn:last-child button.sharing",
+    "click [data-share-one]",
+    "see .turn:last-child span.sharing",
+    "active .turn:last-child span.sharing",
+    "see .turn:first-child button.sharing",
+    "see .turn:last-child .answer + .answer p"
+  ],
+  "ask-failed-menu": [
+    "view=ask&ask=failed&bank=demo",
+    "click button.sharing",
+    "see [data-share-one]"
+  ],
+  "ask-failed-focus": [
+    "view=ask&ask=failed&bank=demo",
+    "click button.sharing",
+    "see [data-share-one]",
+    "active [data-share-one]",
+    "focus [data-share-one]"
+  ],
+  "ask-failed-shared": [
+    "view=ask&ask=failed&bank=demo",
+    "click button.sharing",
+    "click [data-share-one]",
+    "see span.sharing",
+    "active span.sharing",
+    "see .answer + .answer p"
+  ],
+  "ask-shared-audit": [
+    "view=audit&ask=error&stage=shared&bank=demo",
+    "click .done",
+    "see #detail .sharing time"
+  ],
   "ask-large": ["view=ask&ask=large", "see .grid-slot .tabulator"],
   "ask-five": ["view=ask&ask=five", "see .grid-slot .tabulator"],
   "ask-refunds": ["view=ask&ask=refunds", "see .grid-slot .tabulator"],
@@ -84,6 +167,113 @@
     "see .continue [role=status]:not(:empty) + [data-gesture=ask-resend]"
   ],
   "ask-unavailable": ["view=ask&ask=unavailable", "see .answer"],
+  "ask-looking": ["view=ask&ask=looking", "see .compose.looking"],
+  "ask-agents": ["view=ask&ask=ready&agent=two", "see button.choose-agent"],
+  "ask-agents-first": [
+    "view=ask&ask=generating&agent=two",
+    "see button.choose-agent[data-agent=codex-cli]",
+    "see .questions [role=status]"
+  ],
+  "ask-agents-start": ["view=ask&ask=start&sharing=0&agent=two", "see [data-schema]"],
+  "ask-agents-enable": [
+    "view=ask&ask=start&sharing=0&agent=two",
+    "click [data-schema]",
+    "see dialog.confirm-change[open]"
+  ],
+  "ask-agents-enabled": [
+    "view=ask&ask=generating&sharing=0&agent=two",
+    "click [data-schema]",
+    "click dialog.confirm-change [value=yes]",
+    "see .questions [role=status]"
+  ],
+  "ask-agents-menu": [
+    "view=ask&ask=ready&agent=two",
+    "click .choose-agent",
+    "see .conversation-menu .choices"
+  ],
+  "ask-agents-focus": ["view=ask&ask=ready&agent=two", "focus .choose-agent"],
+  "ask-claude": ["view=ask&ask=chat&agent=claude", "see .grid-slot .tabulator"],
+  "ask-claude-only": [
+    "view=ask&ask=chat&agent=claude-only",
+    "see .grid-slot .tabulator",
+    "see span.choose-agent[data-agent=claude]"
+  ],
+  "ask-claude-ready": [
+    "view=ask&ask=ready&agent=claude&bank=demo",
+    "see .questions .suggest",
+    "see button.choose-agent[data-agent=claude]"
+  ],
+  "ask-claude-generating": [
+    "view=ask&ask=generating&agent=claude-only",
+    "see .questions [role=status]",
+    "see .choose-agent[data-agent=claude]"
+  ],
+  "ask-claude-start": ["view=ask&ask=start&sharing=0&agent=claude-only", "see [data-schema]"],
+  "ask-claude-enable": [
+    "view=ask&ask=start&sharing=0&agent=claude-only",
+    "click [data-schema]",
+    "see dialog.confirm-change[open]"
+  ],
+  "ask-claude-enabled": [
+    "view=ask&ask=generating&sharing=0&agent=claude-only",
+    "click [data-schema]",
+    "click dialog.confirm-change [value=yes]",
+    "see .questions [role=status]"
+  ],
+  "ask-claude-share-menu": [
+    "view=ask&ask=private&agent=claude&bank=demo",
+    "click .turn:last-child button.sharing",
+    "see [data-share-one]"
+  ],
+  "ask-claude-shared": [
+    "view=ask&ask=private&agent=claude&bank=demo",
+    "click .turn:last-child button.sharing",
+    "click [data-share-one]",
+    "see .turn:last-child span.sharing",
+    "active .turn:last-child span.sharing",
+    "see .turn:first-child button.sharing"
+  ],
+  "ask-claude-away": [
+    "view=ask&ask=chat&agent=claude&queue=3&arrive=650&away=return&bank=demo",
+    "see #detailBody[data-away] [data-approve]"
+  ],
+  "ask-claude-own": [
+    "view=ask&ask=double&agent=claude&queue=3&arrive=650&away=own",
+    "see #detailBody[data-away] .messages"
+  ],
+  "ask-claude-menu": [
+    "view=ask&ask=chat&agent=claude",
+    "see .grid-slot .tabulator",
+    "click .choose-agent",
+    "see .conversation-menu .choices"
+  ],
+  "ask-claude-private": ["view=ask&ask=private&agent=claude", "see .grid-slot .tabulator"],
+  "ask-claude-audit": [
+    "view=audit&ask=private&agent=claude",
+    "click .done",
+    "see #detail .sharing"
+  ],
+  "ask-claude-queue": ["view=pending&ask=review&agent=claude", "see .pd-who"],
+  "ask-claude-signed-out": [
+    "view=ask&ask=signedOut&agent=claude",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-claude-unsupported": [
+    "view=ask&ask=unsupported&agent=claude",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-claude-not-closed": [
+    "view=ask&ask=notClosed&agent=claude",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-claude-limit": [
+    "view=ask&ask=limit&agent=claude",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-claude-busy": [
+    "view=ask&ask=busy&stage=status&agent=claude",
+    "see .continue [role=status]:not(:empty) + [data-gesture=ask-resend]"
+  ],
   "ask-schema": [
     "view=ask&ask=start&sharing=0",
     "click [data-schema]",
@@ -105,6 +295,53 @@
   "ask-audit": ["view=audit&ask=refunds", "click .done", "see #detail .tabulator"],
   "ask-arrival": ["view=ask&ask=arrival&queue=3&arrive=650", "see .messages .user"],
   "ask-menu": ["view=ask&ask=list", "click .row-menu", "see .conversation-menu [data-delete]"],
+  "ask-hidden": [
+    "view=ask&ask=chat&queue=3&arrive=650&away=hidden",
+    "see #queue .card",
+    "see #detailBody[data-away] [data-approve]"
+  ],
+  "ask-next": [
+    "view=ask&ask=chat&queue=3&arrive=650&away=next",
+    "see #detailBody[data-away] [data-approve]"
+  ],
+  "ask-order": [
+    "view=ask&ask=chat&queue=3&arrive=650&away=order",
+    "see #detailBody[data-away] .messages"
+  ],
+  "ask-away": [
+    "view=ask&ask=chat&queue=3&arrive=650&away=return&bank=demo",
+    "see #detailBody[data-away] [data-approve]"
+  ],
+  "ask-prepared": [
+    "view=ask&ask=chat&queue=3&arrive=650&away=prepared",
+    "see #detailBody[data-away] [data-approve]"
+  ],
+  "ask-recipient": [
+    "view=ask&ask=generating&agent=two&away=recipient",
+    "see #detailBody[data-away] .questions [role=status]",
+    "see .choose-agent[data-agent=claude]"
+  ],
+  "ask-stays": [
+    "view=ask&ask=chat&queue=3&arrive=650&away=stays",
+    "see #detailBody[data-away] [data-approve]"
+  ],
+  "ask-reply-first": [
+    "view=ask&ask=stream&queue=3&arrive=650&away=reply",
+    "see #detailBody[data-away] [data-approve]"
+  ],
+  "ask-own": [
+    "view=ask&ask=double&queue=3&arrive=650&away=own",
+    "see #detailBody[data-away] .messages"
+  ],
+  "ask-notification": [
+    "view=ask&ask=chat&queue=3&arrive=650&away=notification",
+    "see #detailBody[data-away] [data-approve]"
+  ],
+  "ask-first": ["first=ask&ask=ready&bank=demo", "see .ask-home textarea"],
+  "ask-first-list": [
+    "view=ask&first=ask&ask=list",
+    "see .pane-tab:first-child[aria-selected=true]"
+  ],
   "ask-rename": [
     "view=ask&ask=list",
     "click .row-menu",
@@ -655,6 +892,12 @@
     "focus dialog.confirm-change[open] .typed input"
   ],
   "settings-general": ["open=settings", "see .tabs .service[aria-pressed=true]"],
+  "settings-first-tab": [
+    "open=settings&first=ask",
+    "focus .first-tab select",
+    "see .first-tab select"
+  ],
+  "settings-first-tab-failed": ["view=first&first=error", "see .first-tab[data-kept] [role=alert]"],
   "settings-tab-hover": [
     "open=settings",
     "see .tabs .service[aria-pressed=true]",

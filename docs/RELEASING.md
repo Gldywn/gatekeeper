@@ -80,7 +80,7 @@ read 'identity?Developer ID Application hash: ' && read 'profile?Keychain profil
 
 The script uses the same bundle build as CI. It requires a Developer ID signature.
 `check-bundle.mjs --signed` verifies signatures and entitlements, checks that no test code is
-in the release, then starts the
+in the release, starts Claude’s adapter in the service without any Claude, and starts the
 hardened service to load SQLite and the PostgreSQL grammar together.
 `codesign --verify --strict --deep` must pass on the copy used for submission.
 The script displays and logs `syspolicy_check notary-submission` for diagnosis.

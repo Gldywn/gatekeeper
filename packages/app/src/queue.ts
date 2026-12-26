@@ -19,9 +19,13 @@ import { relief, updateAvailable } from "./appearance";
 import { helpAuto } from "./modes";
 import { identity } from "./rail";
 
-export const codexMark = agentBadge("codex-cli", "Codex", true);
-export const sharing = (shared: boolean) =>
-  `<span class="sharing">${shared ? "Shared" : "Not shared"} with Codex ${codexMark}</span>`;
+/** The agents of Ask by their harness, in the order of the menu. */
+export const askAgents: Record<string, string> = { "codex-cli": "Codex", claude: "Claude" };
+export const askMark = (agent: string) => agentBadge(agent, askAgents[agent], true);
+export const sharingLabel = (shared: boolean, agent: string) =>
+  `${shared ? "Shared" : "Not shared"} with ${askAgents[agent]} ${askMark(agent)}`;
+export const sharing = (shared: boolean, agent: string) =>
+  `<span class="sharing" tabindex="-1">${sharingLabel(shared, agent)}</span>`;
 
 export const tray =
   '<svg viewBox="0 0.9 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 13 6 5H18L21 13V19H3ZM3 13H9L10 15H14L15 13H21"/></svg>';
@@ -86,7 +90,7 @@ function instructions(profile: { name: string }) {
 }
 
 export function queue(profile?: { name: string; database: string }) {
-  const marks = ["claude", "codex", "opencode"]
+  const marks = ["claude-code", "codex", "opencode"]
     .map((client) => `<span class="ae-tile">${harnessIcon(client)}</span>`)
     .join("");
   return `
