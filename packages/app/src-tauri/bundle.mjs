@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire, isBuiltin } from "node:module";
 import { dirname, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "vite";
@@ -46,6 +46,34 @@ const addon = `${native}/Frameworks/better_sqlite3.node`;
 copyFileSync(binding, addon);
 execFileSync("/usr/bin/codesign", ["--force", "-s", "-", addon]);
 
+// The adapter Ask uses to speak to the person's own Claude, sealed in the service as one script.
+async function adapter() {
+  const { output } = await build({
+    logLevel: "silent",
+    configFile: false,
+    publicDir: false,
+    ssr: { noExternal: true },
+    build: {
+      ssr: resolve(service, "src/ask/claude-adapter.mjs"),
+      target: "node26",
+      outDir: out,
+      emptyOutDir: false,
+      rollupOptions: {
+        output: {
+          format: "cjs",
+          entryFileNames: "claude-adapter.cjs",
+          inlineDynamicImports: true,
+          dynamicImportInCjs: false,
+        },
+      },
+    },
+  });
+  // Nothing outside the executable can be loaded.
+  const outside = output[0].imports.filter((name) => !isBuiltin(name));
+  if (output.length !== 1 || outside.length) throw Error(`Adapter needs ${outside.join(", ")}`);
+}
+await adapter();
+
 async function bundle(proof) {
   const name = proof ? "test-service" : "gatekeeper-service";
   await build({
@@ -70,6 +98,9 @@ async function bundle(proof) {
         load(id) {
           if (id === resolve(service, "src/version.ts"))
             return `export const SERVER_IDENTITY = ${JSON.stringify({ version })};`;
+          if (id === resolve(service, "src/ask/adapter.ts"))
+            return `export const ROLE = "claude-adapter";
+export const adapter = [process.execPath, ROLE];`;
         },
       },
     ],
@@ -97,7 +128,10 @@ async function bundle(proof) {
       main: relative(".", resolve(out, `${name}.mjs`)),
       mainFormat: "module",
       useCodeCache: true,
-      assets: { "libpg-query.wasm": sql.resolve("libpg-query/wasm/libpg-query.wasm") },
+      assets: {
+        "libpg-query.wasm": sql.resolve("libpg-query/wasm/libpg-query.wasm"),
+        "claude-adapter.cjs": resolve(out, "claude-adapter.cjs"),
+      },
       execArgv: ["--disable-sigusr1"],
       execArgvExtension: "none",
       disableExperimentalSEAWarning: true,
