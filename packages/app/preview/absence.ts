@@ -240,7 +240,42 @@ export async function recipient() {
     await sleep(300);
   }
   expect(!asked.length, `The names went to ${asked} before a choice`);
-  // The first is the one the field already shows. To choose it is a choice too.
+  // Codex was last used on this connection and Claude on the next: each keeps to its own.
+  const [here, next] = (await invoke("shell", { action: "profiles" })) as { profileId: string }[];
+  for (const [agent, profile] of [
+    ["codex-cli", here],
+    ["claude", next],
+  ] as const)
+    await invoke("shell", {
+      action: "ask",
+      input: {
+        action: "send",
+        conversationId: crypto.randomUUID(),
+        profileId: profile!.profileId,
+        agent,
+        text: "Which orders?",
+        share: true,
+        enableSchema: true,
+      },
+    });
+  later(() => {});
+  await until(() => asked.length, "Codex prepares nothing");
+  await sleep(300);
+  expect(
+    asked.every((agent) => agent === "codex-cli"),
+    `The first names went to ${asked}`,
+  );
+  asked.length = 0;
+  $(".cell:nth-child(2) button")!.click();
+  await until(() => $(".bar .conn-chip")?.textContent?.includes("Analytics"), "No switch");
+  tab()!.click();
+  await until(() => asked.length, "The next connection asks nobody");
+  await sleep(300);
+  expect(
+    asked.every((agent) => agent === "claude"),
+    `The next names went to ${asked}`,
+  );
+  // The menu wins over both.
   for (const [id, name] of [
     ["codex-cli", "Codex"],
     ["claude", "Claude"],

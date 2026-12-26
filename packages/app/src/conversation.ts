@@ -37,7 +37,7 @@ const install = (agent: string) =>
   `Install ${agent} and reopen Gatekeeper to start a conversation.`;
 const readSuggestions = catalogReader<{ preparing?: string; questions?: string[] }>("suggest");
 const failed = "Changes couldn’t be saved. Try again.";
-// The agent a new conversation takes, whatever the connection.
+// The agent the person chose, for every connection. Only their own act sets it.
 let chosen: string | undefined;
 type Conversation = {
   id: string;
@@ -262,8 +262,10 @@ export function conversations(
     listDue = true;
   let states: Page["agents"] = {};
   let active = opened.get(fresh);
+  // Who a new conversation takes here. Another connection can have its own.
+  let usual: string | undefined;
   const found = () => present(states);
-  const agent = () => active?.agent ?? draft.agent ?? chosen ?? found()[0] ?? "codex-cli";
+  const agent = () => active?.agent ?? draft.agent ?? usual ?? found()[0] ?? "codex-cli";
   // A question names its agent, so a new one waits until the host has looked for them.
   const looking = () => !active && !Object.keys(states).length;
   // The host has looked, and this one is not there.
@@ -412,7 +414,7 @@ export function conversations(
     const saved = drafts.get(key);
     draft = saved && (c || !saved.sending) ? saved : { text: "" };
     // Only what is written keeps its agent.
-    if (!c && !draft.text) draft.agent = chosen;
+    if (!c && !draft.text) draft.agent = usual;
     drafts.set(key, draft);
     view = thread(root, profile, agent(), card, read, () => showQueue());
     frame.dataset.show = "detail";
@@ -485,7 +487,7 @@ export function conversations(
     if (
       active ||
       !profile.settings.schemaAccess ||
-      who !== chosen ||
+      who !== usual ||
       missing() ||
       !document.hasFocus()
     )
@@ -527,10 +529,12 @@ export function conversations(
         const look = () => `${agent()} ${missing()} ${looking()} ${found().length > 1}`;
         const before = look();
         states = page.agents;
-        // Kept once set: neither a reply elsewhere nor another connection changes who a draft is for.
-        chosen = nextAgent(states, chosen, items);
-        if (!active)
-          draft.agent = nextAgent(states, draft.agent, chosen ? [{ agent: chosen }] : []);
+        // Kept once set: a reply elsewhere does not change who a draft is for.
+        if (Object.keys(states).length) {
+          usual = nextAgent(states, chosen ?? usual, items);
+          if (!active)
+            draft.agent = nextAgent(states, draft.agent, usual ? [{ agent: usual }] : []);
+        }
         pin();
         if (before !== look()) return open(active, document.activeElement === field);
         preparing = !!page.preparing;
@@ -623,7 +627,7 @@ export function conversations(
       try {
         await saveSettings(profile, { schemaAccess: true });
         // The person has just read its name and agreed.
-        chosen = who;
+        chosen = usual = who;
         controls();
         void refresh();
         changed();
@@ -793,7 +797,7 @@ export function conversations(
       if (!id) return;
       const other = id !== agent();
       d.close();
-      chosen = id;
+      chosen = usual = id;
       if (!other) return void refresh();
       const written = drafts.get(fresh);
       if (written) written.agent = id;
