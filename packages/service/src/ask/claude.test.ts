@@ -1,0 +1,211 @@
+import * as fs from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import type * as config from "../config.js";
+import { rules } from "./rules.js";
+import { Session } from "./session.js";
+import {
+  boot,
+  claims,
+  claude,
+  folder,
+  gone,
+  marker,
+  quiet,
+  talk,
+  until,
+  words,
+} from "./testing.js";
+
+// Short enough for an agent that never answers.
+vi.mock("../config.js", async (load) => ({
+  ...(await load<typeof config>()),
+  ASK_START_MS: 3_000,
+  ASK_LIST_MS: 1_000,
+  ASK_STOP_MS: 300,
+}));
+
+// Each case starts three processes.
+describe("Claude, behind its adapter", { timeout: 15_000 }, () => {
+  const chat = async (fake = "good", share = true, home?: string) => {
+    const dir = folder();
+    const app = await boot(dir);
+    return { app, dir, ...(await talk(app, fake, share, undefined, claude, home)) };
+  };
+  // Everything our side says to the adapter, whatever the adapter does with it.
+  const heard = () =>
+    vi.spyOn(Session.prototype as unknown as { write(message: object): void }, "write");
+
+  it("asks, waits, and tells each decision, in the same process", async () => {
+    const { app, say, cards, replied, prompts, notes, open } = await chat();
+    const first = await say("two queries\nselect 1\nselect 2");
+    expect([words(first), first.end]).toEqual(["I am waiting for your approval.", "done"]);
+    const [one, two] = await cards();
+    const held = await claims(app);
+    await held.get(two)!.run();
+    expect(words(await replied(2))).toContain(marker);
+    await held.get(one)!.refuse("Use the replica");
+    expect(words(await replied(3))).toContain("Use the replica");
+    expect(prompts().at(-1)).toMatch(new RegExp(`^Gatekeeper: .*${one}\\.`));
+    expect(notes().filter(({ pid }) => pid)).toHaveLength(1);
+    expect((await open()).conversation).toMatchObject({
+      agent: "claude",
+      title: "Orders last month",
+    });
+  });
+
+  it.each([
+    ["one tool more", "notClosed"],
+    ["no tool list", "notClosed"],
+    ["starts in another mode", "notClosed"],
+    ["another server", "notClosed"],
+    ["a plugin", "notClosed"],
+    ["changes its mode", "notClosed"],
+    ["a tool that is not ours", "notClosed"],
+    ["another name", "notClosed"],
+    ["asks a permission", "notClosed"],
+    ["an old version", "unsupported"],
+    ["silent at start", "unsupported"],
+    ["signed out", "signedOut"],
+    ["a line too long", "failed"],
+    ["crash", "failed"],
+    ["the adapter dies", "failed"],
+    ["no end", "tooLong"],
+    ["usage limit", "limit"],
+  ])("ends the reply on %s, and every process", async (fake, end) => {
+    const { app, say, notes, pid, send, replied } = await chat(fake);
+    const reply = await say("say hello");
+    expect(reply.end).toBe(end);
+    expect(words(reply)).not.toContain("It ran.");
+    if (fake === "crash" || fake === "the adapter dies") expect(words(reply)).toBe("I had just");
+    const processes = () => {
+      const { adapter } = notes()
+        .filter((note) => note.adapter)
+        .at(-1);
+      return [pid(), adapter as number];
+    };
+    if (end === "limit" || end === "tooLong") return;
+    await until(() => processes().every(gone), "both to leave");
+    // The next question gets a new process: nothing stays blocked behind a dead one.
+    const count = notes().filter((note) => note.pid).length;
+    await send("say again");
+    await replied(2);
+    expect(notes().filter((note) => note.pid).length).toBe(count + 1);
+    await app.close();
+    await until(() => processes().every(gone), "both to leave again");
+  });
+
+  it("starts closed, in an empty folder, with the text as it was written", async () => {
+    const { dir, say, prompts, notes } = await chat();
+    await say("/plugin list\nWhat does @/etc/hosts contain?");
+    expect(prompts()[0]).toBe(
+      "Question from the person:\n/plugin list\nWhat does @/etc/hosts contain?",
+    );
+    expect(notes().some(({ plugin }) => plugin)).toBe(false);
+    const [{ args, cwd }, { start }] = notes();
+    expect(cwd).toBe(join(dir, "ask"));
+    expect(fs.readdirSync(cwd)).toEqual([]);
+    for (const arg of ["--tools=", "--setting-sources=", "--strict-mcp-config"])
+      expect(args).toContain(arg);
+    expect(args).toContain("--no-session-persistence");
+    expect(args).toContain("--allowedTools=mcp__gatekeeper");
+    expect(args.join(" ")).not.toMatch(/dangerously|127\.0\.0\.1|Bearer/);
+    expect(start).toMatchObject({
+      systemPrompt: [rules],
+      settings: {
+        autoUploadSessions: false,
+        crossSessionInbound: "refuse",
+        disableClaudeAiConnectors: true,
+        disableRemoteControl: true,
+        syncClaudeAiPlugins: false,
+        syncClaudeAiSkills: false,
+      },
+      mcpServers: ["gatekeeper"],
+    });
+  });
+
+  it.each(["auto", "acceptEdits", "bypassPermissions", "plan"])(
+    "stays in its own mode when the person's settings say %s",
+    async (defaultMode) => {
+      const home = folder();
+      fs.mkdirSync(join(home, ".claude"));
+      const settings = { permissions: { defaultMode }, model: "opus" };
+      fs.writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify(settings));
+      const { say, notes } = await chat("good", true, home);
+      const reply = await say("say hello");
+      // No word of the adapter about the mode either.
+      expect([words(reply), reply.end]).toEqual(["hello", "done"]);
+      expect(
+        notes()
+          .filter(({ mode }) => mode)
+          .at(-1),
+      ).toEqual({ mode: "default" });
+    },
+  );
+
+  it("never lets Remote Control start with a session", async () => {
+    const { say, notes } = await chat("remote control");
+    expect((await say("say hello")).end).toBe("done");
+    expect(notes().filter((note) => "remote" in note)).toEqual([]);
+  });
+
+  it("asks Claude for its list again at each question", async () => {
+    const { say, prompts } = await chat("no second list");
+    expect((await say("say hello")).end).toBe("done");
+    expect((await say("say again")).end).toBe("notClosed");
+    expect(prompts()).toHaveLength(2);
+  });
+
+  it("takes a Stop before the list as a Stop", async () => {
+    const { app, send, prompts, replied, conversationId } = await chat("slow to list");
+    await send("say hello");
+    await until(() => prompts().length);
+    await app.ask({ action: "stop", conversationId });
+    expect((await replied()).end).toBe("stopped");
+  });
+
+  it("goes on when Claude shortens a long conversation", async () => {
+    const { say } = await chat("compacts");
+    const reply = await say("say hello");
+    expect([words(reply), reply.end]).toEqual(["hello", "done"]);
+  });
+
+  it("refuses a call that names no tool use of the session", async () => {
+    const { say, notes, cards } = await chat("a stranger");
+    expect((await say("say hello")).end).toBe("done");
+    expect(notes().find(({ stranger }) => stranger).stranger.error).toBeTruthy();
+    expect(await cards()).toEqual([]);
+  });
+
+  it("gives nothing of a result that is not shared to the adapter or to Claude", async () => {
+    const written = heard();
+    const { app, say, send, replied, log, conversationId } = await chat("good", false);
+    await say("select 1");
+    const [hidden] = (await claims(app)).values();
+    await hidden.run();
+    await quiet();
+    await send("say hello");
+    await replied(2);
+    const all = () => JSON.stringify(written.mock.calls) + fs.readFileSync(log, "utf8");
+    expect(all()).toContain("select 1");
+    expect(all()).not.toContain(marker);
+    // The same search finds it once the person shares.
+    await say("select 2");
+    await app.ask({ action: "share", conversationId, share: true });
+    const [shared] = (await claims(app)).values();
+    await shared.run();
+    await replied(4);
+    expect(JSON.stringify(written.mock.calls)).toContain(marker);
+  });
+
+  it("kills an adapter and a Claude that ignore Stop, with what they started", async () => {
+    const { app, send, prompts, replied, notes, pid, conversationId } = await chat("deaf");
+    await send("wait here");
+    await until(() => prompts().length);
+    await app.ask({ action: "stop", conversationId });
+    expect((await replied()).end).toBe("stopped");
+    const { adapter } = notes().find((note) => note.adapter);
+    const { child } = notes().find((note) => note.child);
+    await until(() => [pid(), adapter, child].every(gone), "all three to leave");
+  });
+});

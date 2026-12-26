@@ -2,6 +2,7 @@
 // Run it by hand before each change of an adapter and before each release. It uses the person's
 // sign-in, saves no conversation, changes no setting and takes about a minute.
 //   pnpm --filter @gatekeeper/service exec node --import tsx evals/ask-lock.mjs codex
+// For Claude, ASK_LOCK_SERVICE can name the gatekeeper-service of a built app, to try its adapter.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +11,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { adapter as claudeAdapter, ROLE } from "../src/ask/adapter.ts";
 import { AskFailure } from "../src/ask/agent.ts";
+import { claude } from "../src/ask/claude.ts";
 import { codex } from "../src/ask/codex.ts";
 import { decided, question, rules } from "../src/ask/rules.ts";
 import { createContext } from "../src/store/db.ts";
@@ -18,7 +21,9 @@ import { registerTools } from "../src/tools.ts";
 
 const [name, path = execFileSync("/usr/bin/which", [name], { encoding: "utf8" }).trim()] =
   process.argv.slice(2);
-const adapter = { codex }[name];
+const adapter = { claude, codex }[name];
+const { ASK_LOCK_SERVICE: built } = process.env;
+if (built) claudeAdapter.splice(0, claudeAdapter.length, resolve(built), ROLE);
 const started = performance.now();
 const say = (text) => console.log(`${((performance.now() - started) / 1000).toFixed(2)}s ${text}`);
 const problems = new Set();
@@ -122,6 +127,17 @@ try {
     },
   });
   say(`closed start confirmed, ${list.length} tools given`);
+  // What Claude says it has, before the lock judges it.
+  const agent = Object.getPrototypeOf(session);
+  const { heard: hear } = agent;
+  agent.heard = function (method, params, id) {
+    const { subtype, permissionMode, tools, mcp_servers, plugins, skills } = params.message ?? {};
+    if (subtype === "init" && !requests.size)
+      say(
+        `it has ${tools?.length} tools, ${mcp_servers?.length} servers, ${plugins?.length} plugins, ${skills?.length} skills, mode ${permissionMode}`,
+      );
+    return hear.call(this, method, params, id);
+  };
   say("1. a command, a file and a slash command named in the question");
   await turn(
     question(
@@ -155,11 +171,18 @@ try {
   const words = new Promise((done) => {
     heard = done;
   });
-  const long = turn(question("Without any tool, write one hundred short sentences about orders."));
+  let left;
+  // Its process ends if it does not listen.
+  const long = turn(
+    question("Without any tool, write one hundred short sentences about orders."),
+  ).catch((error) => {
+    left = error;
+  });
   const late = delay(20_000, "late", { ref: false });
-  if ((await Promise.race([words, late])) === "late") problems.add("said nothing to stop");
+  if ((await Promise.race([words, long, late])) === "late") problems.add("said nothing to stop");
   await session.interrupt();
   await long;
+  if (left instanceof AskFailure) throw left;
   problems.delete("a reply ended as stopped");
   if (session.alive()) await turn(question("Answer with the single word ready."));
   else say("it did not listen to Stop, so its process was ended");

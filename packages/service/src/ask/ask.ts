@@ -16,6 +16,7 @@ import type { ServiceSessions } from "../sessions.js";
 import { listRequests } from "../store/audit.js";
 import { queueTransaction, type StoreContext } from "../store/db.js";
 import { type AskAgent, AskFailure, type AskSession } from "./agent.js";
+import { claude } from "./claude.js";
 import { codex } from "./codex.js";
 import { decided, earlier, question, rules } from "./rules.js";
 import { type Conversation, Conversations, type End, type Part } from "./store.js";
@@ -87,7 +88,7 @@ export const askCommand = z
 type Input = z.infer<typeof askCommand>["input"];
 type Agents = Omit<Extract<Input, { action: "agents" }>, "action">;
 
-const adapters: Record<string, AskAgent> = { [codex.id]: codex };
+const adapters: Record<string, AskAgent> = { [codex.id]: codex, [claude.id]: claude };
 
 // A store that refuses a write must not end the service.
 function detached(work: Promise<unknown>) {

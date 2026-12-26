@@ -4,6 +4,7 @@
 import { spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { follow } from "./reply.mjs";
 
 const fake = process.env.FAKE ?? "good";
 const note = (value) =>
@@ -45,7 +46,6 @@ async function call(tool, input, fields = {}) {
   return success ? JSON.parse(text) : { error: text };
 }
 
-// The question says what to do, so that a test reads as one conversation.
 async function reply(text) {
   note({ prompt: text });
   if (fake === "a tool that is not ours") {
@@ -93,31 +93,7 @@ async function reply(text) {
     notify("item/agentMessage/delta", { turnId: "turn-1", delta: "ghost" });
     notify("turn/completed", { turn: { id: "turn-1", status: "failed" } });
   }
-  if (fake === "reads nothing" && text.startsWith("Gatekeeper: ")) await new Promise(() => {});
-  const decided = text.match(/^Gatekeeper: th(?:is|ese) requests? (?:is|are) decided: ([^.]+)\./m);
-  if (decided) {
-    for (const request_id of decided[1].split(", ")) {
-      const { terminal, state, error } = await call("get_query_result", { request_id });
-      say(`Read ${JSON.stringify(terminal ?? state ?? error)}`);
-    }
-    return { status: "completed" };
-  }
-  const question = text.split("Question from the person:\n").at(-1);
-  if (question.startsWith("wait") || question.includes("one hundred")) {
-    say("Working");
-    await new Promise(() => {});
-  }
-  if (names.includes("set_session_label"))
-    await call("set_session_label", { label: "Orders last month" });
-  const queries = question.includes("Send both queries")
-    ? ["SELECT count(*) FROM orders", "SELECT name, sum(total) FROM customers GROUP BY name"]
-    : question.split("\n").filter((line) => /^select/i.test(line));
-  for (const sql of queries) {
-    const { requestId } = await call("submit_query", { sql, intent: "Count orders" });
-    if (question.includes("read it"))
-      await call("get_query_result", { request_id: requestId, wait_ms: 5000 });
-  }
-  say(question.startsWith("say ") ? question.slice(4) : "I am waiting for your approval.");
+  await follow(text, { fake, names, call, say });
   return { status: "completed" };
 }
 
