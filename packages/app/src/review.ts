@@ -418,7 +418,7 @@ export function inbox(
   let received = false;
   const invoke = (action: string, args: object) =>
     window.__TAURI__.core.invoke("shell", { action, ...args });
-  const primary = cardView(queue, pane, false);
+  const primary = cardView(queue, pane);
   let chat: ReturnType<typeof conversations> | undefined;
   async function showAsk() {
     const { conversations } = await import("./conversation");
@@ -775,7 +775,8 @@ export function inbox(
     bring(next.id, alone, follow);
     return true;
   }
-  function cardView(queue: HTMLElement, pane: HTMLElement, inline = true) {
+  function cardView(queue: HTMLElement, pane: HTMLElement, statement?: (sql: HTMLElement) => void) {
+    const inline = !!statement;
     const outer = inline ? (pane.closest<HTMLElement>("#detailBody") ?? undefined) : undefined;
     let place: ((scrolled: number) => void) | undefined;
     let hold: (() => void) | undefined;
@@ -838,6 +839,7 @@ export function inbox(
         const focus = document.activeElement?.matches("[data-approve]") ?? false;
         const before = current && {
           ...current,
+          folded: inline && find(".card .sql").hidden,
           held: !!hold,
           focused: focus && queue.contains(document.activeElement),
         };
@@ -877,7 +879,7 @@ export function inbox(
       focused: boolean,
       finding: string,
       evaluation: string,
-      before?: Shown & { held: boolean; focused: boolean },
+      before?: Shown & { held: boolean; focused: boolean; folded: boolean },
     ) {
       const opening = generation;
       const card = proposal(row);
@@ -891,6 +893,11 @@ export function inbox(
       current = display;
       queue.innerHTML = `<div class="pd-who">${sessionHtml(card.session, card.sessionId, "approval")}</div>${reviewCard(card, row, protection, minutes)}`;
       if (!inline) find(".pd-who").append(close);
+      const sql = find(".card .sql");
+      if (statement) {
+        sql.hidden = !!same?.folded;
+        statement(sql);
+      }
       const note = find(".cs-auto");
       const legend = find(".cs-legend");
       // Adjust corrects a mark the person can see, or one they have just changed.
@@ -1032,7 +1039,6 @@ export function inbox(
       const cue = bar.querySelector<HTMLElement>(".nb-msg");
       // Only a statement that can be approved has one.
       const indicator = queue.querySelector<HTMLElement>(".sql-frame");
-      const sql = find(".card .sql");
       card.endSeen = !!indicator && !!same?.card.endSeen;
       if (cue && card.endSeen) cue.hidden = !display.note;
       let restoreFocus = !!same?.focused;

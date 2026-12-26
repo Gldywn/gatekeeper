@@ -156,28 +156,59 @@ async function play(name: string) {
     expect(end > bar, "The end of the statement is in view");
     expect(approve()!.disabled, "Approve came back without the end of the statement");
     await read();
-  } else if (name === "guard") {
+  } else if (name === "guard" || name === "foldGuard") {
     await read();
+    const fold = () => card().querySelector<HTMLButtonElement>(".sql-toggle")!.click();
+    if (name === "foldGuard") {
+      fold();
+      const old = card().querySelector(".sql");
+      later(() => (chat.waiting()!.facts = []));
+      await until(() => !old?.isConnected, "No redraw");
+      expect(card().querySelector(".sql[hidden]"), "The same statement reopened");
+      fold();
+      await read();
+    }
     // From its first line, the request comes back with another statement, taller than the pane.
     pane.scrollTop += top(card());
     await sleep(100);
+    const before = card().querySelector(".sql")!;
     const columns = Array.from({ length: 40 }, (_, i) => `count(*) AS copy_${i}`);
     later(() => {
       const row = chat.waiting()!;
       row.reference += "+";
       row.sql = row.sql.replace("count(*) AS orders", `${columns}, count(*) AS orders`);
     });
-    await until(() => approve()?.disabled, "Another statement kept Approve");
+    await until(() => !before.isConnected && approve()?.disabled, "Another statement kept Approve");
+    if (name === "foldGuard") {
+      expect(card().querySelector(".sql:not([hidden])"), "A new statement stayed folded");
+      fold();
+      await sleep(1100);
+      expect(approve()!.disabled, "Folding unlocked Approve");
+      expect(!card().querySelector(".nb-msg")?.checkVisibility(), "Scroll cue without SQL");
+      fold();
+    }
     pane.scrollTop += top(card());
     await sleep(1200);
     expect(approve()!.disabled, "Approve came before the end of the statement");
     expect($(".turn:last-child .nb-msg")?.checkVisibility(), "No reason beside Approve");
     const { bottom: foot } = approve()!.getBoundingClientRect();
     expect(foot <= pane.getBoundingClientRect().bottom, "Approve is out of reach");
+    const bar = card().querySelector(".dbar")!;
+    expect(top(bar) + bar.clientHeight >= pane.clientHeight - 1, "SQL below the decision bar");
     await read();
     pane.scrollTop += top(card());
     await sleep(300);
     expect(!approve()!.disabled, "Reading it again took Approve back");
+  } else if (name === "jump") {
+    await read();
+    pane.scrollTop = 0;
+    await sleep(150);
+    agent("I can compare the counts once the query runs.");
+    await until(() => $("[data-newtext]:not([hidden])"), "No new text");
+    $("[data-newtext]")!.click();
+    expect(bottom() - pane.scrollTop < 1, "The jump glided past a request");
+    expect(approve()!.disabled, "The jump brought a live Approve");
+    await read();
   } else if (name === "end" || name === "middle") {
     pane.scrollTop = bottom();
     await read();
@@ -204,7 +235,10 @@ async function play(name: string) {
     live = false;
     expect(whole(host()), `The result is at ${top(host())} of ${pane.clientHeight}`);
     // A card taller than the pane has its first line above it, and its result comes back into view.
-    expect(before < 0 || away <= 1, `The request moved by ${Math.round(away)} px`);
+    expect(
+      before < 0 || away <= 1,
+      `The request moved by ${Math.round(away)} px, from ${before} to ${top(host())}`,
+    );
   } else if (name === "fold") {
     const button = $(".turn:nth-child(3) .sql-toggle")!;
     pane.scrollTop += top(button) - pane.clientHeight + 40;
@@ -296,6 +330,28 @@ if (view) {
           observer.observe(document.querySelector("#queue")!, { subtree: true, childList: true });
         }
         row.click();
+        if (scenario.ask === "updates") {
+          const pane = await find<HTMLElement>("#detailBody");
+          await find(".turn:nth-child(2) .grid-slot .tabulator");
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          pane.scrollTop -= 90;
+          await new Promise((resolve) => pane.addEventListener("scroll", resolve, { once: true }));
+          const before = pane.scrollTop;
+          later(() => chat.answer(), 0, "ask");
+          await find("[data-newtext]:not([hidden])");
+          if (Math.abs(before - pane.scrollTop) > 1) throw Error("New text moved the reader");
+          if (scenario.stage === "jump") {
+            await click("[data-newtext]");
+            await new Promise((resolve) => setTimeout(resolve, 1100));
+            const mark = await find(".reading-mark");
+            if (
+              mark.getBoundingClientRect().top < pane.getBoundingClientRect().top ||
+              pane.scrollHeight - pane.clientHeight - pane.scrollTop > 1
+            )
+              throw Error("The new reply is out of view");
+          }
+          pane.dataset.reading = "";
+        }
         if (scenario.ask === "place" && scenario.play) return play(scenario.play);
         if (scenario.away) return (await import("./absence")).play(scenario.away);
         if (scenario.ask === "reveal") {

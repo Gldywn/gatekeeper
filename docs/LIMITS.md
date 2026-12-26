@@ -128,6 +128,9 @@ New connections start in `verify-full` by default. The certificate checks below 
 | You remove a connection | Its conversations are no longer reachable. Their text stays sealed on this Mac. |
 | You hide or cover Gatekeeper just as a minute without mouse or keyboard ends in Ask | A waiting request may open in Queue only when you come back. |
 | You leave a very long conversation while reading its earlier messages | You can come back at another place. Choose **Show earlier messages** again. Requests waiting there stay in Queue. |
+| You fold SQL before seeing the end of the statement | **Approve** stays disabled. Open **SQL** to see how far to scroll. |
+| A check redraws the request while the **SQL** control has keyboard focus | The statement stays open or folded, but the control loses focus. |
+| You leave the conversation or the agent revises the paragraph with the reading mark | The mark can disappear. The reply stays in the conversation. |
 | Your agent stops or reaches its usage limit while it replies about a decision | The result stays in its card. If the agent can no longer read it, asking again may not help. |
 | You share one result and the agent cannot start, needs sign-in, reaches its limit or misses its ten minutes, or the service restarts | The card still says Shared. The result was available to the agent, even if it never read it. You can still see the result but cannot share it again. |
 | You withdraw access and later grant it again | Results from the earlier grant stay private. |

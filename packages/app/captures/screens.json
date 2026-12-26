@@ -33,6 +33,64 @@
   ],
   "ask-suggest-focus": ["view=ask&ask=ready", "focus .questions .suggest"],
   "ask-next-hover": ["view=ask&ask=chat", "hover .continue .suggest"],
+  "ask-thinking": ["view=ask&ask=working&bank=demo&agents=1", "see .working .ask-progress"],
+  "ask-writing-sql": [
+    "view=ask&ask=working&bank=demo&agents=1&stage=sql",
+    "see .working .ask-progress"
+  ],
+  "ask-writing-reply": [
+    "view=ask&ask=working&bank=demo&agents=1&stage=reply",
+    "see .working .ask-progress"
+  ],
+  "ask-proposal": [
+    "view=ask&ask=proposal&bank=demo&agents=1",
+    "see .review-slot .block-bar:has(.sql-toggle[aria-expanded=true]) + .sql",
+    "see .review-slot [data-approve]"
+  ],
+  "ask-receipts": [
+    "view=ask&ask=receipts&bank=demo&agents=1",
+    "see .answer ~ .answer .query-receipt .result-title",
+    "see .grid-slot .tabulator",
+    "scroll .answer ~ .answer .query-receipt"
+  ],
+  "ask-summary": [
+    "view=ask&ask=summary&bank=demo&agents=1",
+    "see .query-receipt.ok .result-title",
+    "see .grid-slot .tabulator"
+  ],
+  "ask-updates": [
+    "view=ask&ask=updates&bank=demo&agents=1",
+    "see #detailBody[data-reading] .reading-mark",
+    "see [data-newtext]:not([hidden])"
+  ],
+  "ask-reading": [
+    "view=ask&ask=updates&bank=demo&agents=1&stage=jump",
+    "see #detailBody[data-reading] .reading-mark",
+    "see .answer + .answer"
+  ],
+  "ask-reason": [
+    "view=ask&ask=declined&stage=reason",
+    "see .query-receipt.no .dt-msg.reason",
+    "see .turn:last-child .answer + .answer"
+  ],
+  "ask-expired": ["view=ask&ask=expired", "see .query-receipt.mut .result-title"],
+  "ask-error-long": ["view=ask&ask=error&stage=longError", "see .query-receipt.fail .dt-msg.err"],
+  "ask-connection": [
+    "view=ask&ask=connection",
+    "see .query-receipt.fail .dt-msg.err",
+    "see .answer + .answer"
+  ],
+  "ask-review-folded": [
+    "view=ask&ask=proposal&bank=demo&agents=1",
+    "click .review-slot .sql-toggle",
+    "see .review-slot .sql-toggle[aria-expanded=false]"
+  ],
+  "ask-review-open": [
+    "view=ask&ask=review",
+    "click .review-slot .sql-toggle",
+    "click .review-slot .sql-toggle",
+    "see .review-slot .block-bar:has(.sql-toggle[aria-expanded=true]) + .sql"
+  ],
   "ask-list": ["view=ask&ask=list", "see .pane-tab[aria-selected=true]"],
   "ask-chat": [
     "view=ask&ask=chat",
@@ -60,6 +118,60 @@
   "ask-returned": ["view=ask&ask=place&play=returned", "see #detailBody[data-placed]"],
   "ask-reopen": ["view=ask&ask=place&play=reopen&turns=1", "see #detailBody[data-placed]"],
   "ask-guard": ["view=ask&ask=place&play=guard", "see #detailBody[data-placed]"],
+  "ask-fold-guard": ["view=ask&ask=place&play=foldGuard", "see #detailBody[data-placed]"],
+  "ask-jump-guard": ["view=ask&ask=place&play=jump", "see #detailBody[data-placed]"],
+  "ask-sql-hover": ["view=ask&ask=proposal&bank=demo&agents=1", "hover .review-slot .sql-toggle"],
+  "ask-result-sql": [
+    "view=ask&ask=summary&bank=demo&agents=1",
+    "click .query-receipt .sql-toggle",
+    "see .res-bar:has(.row-toggle[aria-expanded=true]) + .gk-grid",
+    "see .block-bar:has(.sql-toggle[aria-expanded=true]) + .proof > .sql:first-child"
+  ],
+  "ask-result-folded": [
+    "view=ask&ask=summary&bank=demo&agents=1",
+    "click .query-receipt .row-toggle",
+    "click .query-receipt .sql-toggle",
+    "see .row-toggle[aria-expanded=false]",
+    "see .block-bar:has(.sql-toggle[aria-expanded=true]) + .proof > .sql:first-child"
+  ],
+  "ask-result-closed": [
+    "view=ask&ask=summary&bank=demo&agents=1",
+    "click .query-receipt .row-toggle",
+    "see .row-toggle[aria-expanded=false]",
+    "see .sql-toggle[aria-expanded=false]"
+  ],
+  "ask-result-reopen": [
+    "view=ask&ask=summary&bank=demo&agents=1",
+    "click .query-receipt .row-toggle",
+    "click .query-receipt .row-toggle",
+    "click .query-receipt [data-result-zoom]",
+    "see .results-overlay[open] .tabulator-row",
+    "click .results-overlay [data-results-close]",
+    "see .grid-slot > .res .tabulator-row",
+    "active .grid-slot [data-result-zoom]"
+  ],
+  "ask-message-folded": [
+    "view=ask&ask=error&stage=longError",
+    "click .message-toggle",
+    "see .message-toggle[aria-expanded=false]"
+  ],
+  "ask-error-sql": [
+    "view=ask&ask=error",
+    "click .sql-toggle",
+    "see .message-toggle[aria-expanded=true]",
+    "see .block-bar:has(.sql-toggle[aria-expanded=true]) + .proof > .sql:first-child"
+  ],
+  "ask-message-hover": ["view=ask&ask=error&stage=longError", "hover .message-toggle"],
+  "ask-copy-hover": ["view=ask&ask=proposal&bank=demo&agents=1", "hover .block-bar .copy-sql"],
+  "ask-result-hover": [
+    "view=ask&ask=summary&bank=demo&agents=1",
+    "hover .query-receipt .row-toggle"
+  ],
+  "ask-marker-hover": [
+    "view=ask&ask=updates&bank=demo&agents=1",
+    "see #detailBody[data-reading]",
+    "hover [data-newtext]"
+  ],
   "ask-end": ["view=ask&ask=place&play=end", "see #detailBody[data-placed]"],
   "ask-end-short": ["view=ask&ask=place&play=end&turns=0", "see #detailBody[data-placed]"],
   "ask-end-refusal": ["view=ask&ask=place&play=end&stage=refusal", "see #detailBody[data-placed]"],
