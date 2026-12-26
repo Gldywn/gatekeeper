@@ -75,8 +75,13 @@ New connections start in `verify-full` by default. The certificate checks below 
 | Case | What happens today |
 | --- | --- |
 | Your login can read more than 64,000 tables and views | **Permissions** shows Unavailable instead of the list. |
-| Your login can read more than 5,000 tables and views, or their structure including enum labels exceeds 8 MiB | With **Schema access** on, the agent gets an incomplete list and is told so. |
+| Your login can read more than 5,000 tables and views, or their structure including enum labels and `CHECK` constraints exceeds 8 MiB | With **Schema access** on, the agent gets an incomplete list and is told so. |
 | An enum is wrapped more than once, as in an array of domains over an enum | `get_schema` returns the column type without its labels. |
+| A `CHECK` lists values in another form, such as `status IS NULL OR status IN ('new', 'paid')`, or a column has two lists | `get_schema` returns the column type without the values. |
+| A `CHECK` list is on a partition or a table that inherits from another, on the elements of an array, on a domain under another domain or on the table behind a view | `get_schema` returns the column type without the values. |
+| Another `CHECK` refuses some labels of an enum or some values of a list, such as `n > 1` beside `n IN (1, 2)` | `get_schema` returns the whole list. |
+| A `CHECK` converts a constant to another value, such as `1.6::int` | `get_schema` returns the constant as written. |
+| A table with a `CHECK` stays locked for more than five seconds, as during a migration that rewrites it | `get_schema` answers that the database is unavailable until the lock ends. |
 | You rename a marked table or column in the database | The mark [stays on the old name](APP-READS.md#permissions). Set it again in **Permissions**. |
 
 ## Approving and running
