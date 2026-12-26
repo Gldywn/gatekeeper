@@ -234,7 +234,7 @@
   color: var(--text);
 }
 .user .edit svg,
-.continue svg {
+.continue .retry svg {
   width: 14px;
   height: 14px;
   flex: none;
