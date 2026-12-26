@@ -126,8 +126,14 @@ default, an identity or a generated value. Both flags are omitted when false.
 Default expressions stay in the database.
 
 An enum column lists its type's labels in `enum.values`, in declaration order.
-This includes arrays of enums and domains over enums. A list longer than 100
-labels has `enum.incomplete` set to true. The response omits lists that
+This includes arrays of enums and domains over enums. Any other column lists
+there the values of its `CHECK`, or of its domain's, as text and in the order
+written. The `CHECK` must be validated and list at least two constants for that
+column alone, with `IN`, `= ANY (ARRAY[...])` or `=` joined by `OR`. Otherwise
+the column has no `enum`. A partition, or a table that inherits from another,
+gives only the values of its domains. The host sends the definitions in `checks`, and the
+service keeps only their values. A list longer than 100 values has
+`enum.incomplete` set to true. The response omits lists that
 would displace tables and says how many in `hint`.
 
 `propose_permissions` needs an existing grant to the exact saved
