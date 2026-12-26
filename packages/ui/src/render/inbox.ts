@@ -121,7 +121,7 @@ export function recordedClass({ verdict }: HistItem): RiskClass {
 }
 
 // A change reports the affected count first. The detail keeps the full receipt.
-function rowFact(item: HistItem): string {
+export function rowFact(item: HistItem): string {
   if (item.status === "rejected") return "Declined";
   if (item.status === "failed") return unconfirmed(item) ? "Unconfirmed" : "Failed";
   if (item.status === "expired") return item.note === CANCELLED_NOTE ? "Cancelled" : "Expired";

@@ -79,6 +79,7 @@ export function concernText(
   finding?: Finding | null,
   judging?: Pick<Finding, "model" | "name"> & { automatic?: boolean },
   beat?: "judging" | "approved",
+  evaluation?: string,
 ) {
   const automaticRun = beat === "approved";
   const model = finding ?? judging;
@@ -86,7 +87,7 @@ export function concernText(
   const automatic = !finding && judging?.automatic;
   const source = `<span class="source"${automatic ? ' aria-hidden="true"' : ""}>${artwork(model.model).icon}${escapeName(model.name)}</span>`;
   if (automaticRun) return source + approved;
-  if (automatic) return source + evaluating(model.name, beat === "judging");
+  if (automatic) return source + evaluating(model.name, beat === "judging", evaluation);
   if (!finding) return source + checkingRead;
   const { concerns, reason } = finding;
   if (!concerns?.length) {

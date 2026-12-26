@@ -1,4 +1,147 @@
 {
+  "ask-start": ["view=ask&ask=start&sharing=0", "see .schema-request"],
+  "ask-ready": ["view=ask&ask=ready", "see .ask-home textarea"],
+  "ask-list": ["view=ask&ask=list", "see .pane-tab[aria-selected=true]"],
+  "ask-chat": ["view=ask&ask=chat", "see .grid-slot .tabulator"],
+  "ask-review": ["view=ask&ask=review", "see .review-slot [data-approve]"],
+  "ask-running": ["view=ask&ask=running", "see .review-slot [data-stop]"],
+  "ask-long": ["view=ask&ask=long", "see .review-slot [data-approve]"],
+  "ask-double": ["view=ask&ask=double", "see .turn:nth-child(2) .review-slot [data-approve]"],
+  "ask-settle": [
+    "view=ask&ask=double&stage=settle",
+    "see #detailBody[data-settled] [data-approve]:enabled"
+  ],
+  "ask-clamp": [
+    "view=ask&ask=double&stage=clamp",
+    "see #detailBody[data-settled] [data-approve]:enabled"
+  ],
+  "ask-finish": [
+    "view=ask&ask=review&stage=finish",
+    "see #detailBody[data-settled] [data-approve]:enabled"
+  ],
+  "ask-unconfirmed": ["view=ask&ask=unconfirmed", "see .line strong.err", "see .dt-msg"],
+  "ask-reveal": [
+    "view=ask&ask=reveal",
+    "see .query-receipt",
+    "see .review-slot [data-approve]:enabled"
+  ],
+  "ask-changed": [
+    "view=ask&ask=changed",
+    "click .query-receipt .sql-toggle",
+    "see .query-source",
+    "see .compose textarea:disabled"
+  ],
+  "ask-truncated": ["view=ask&ask=truncated", "see .query-receipt .notice"],
+  "ask-held": ["view=ask&ask=held&auto=1", "see .review-slot [data-approve]"],
+  "ask-auto": ["view=ask&ask=auto&auto=1", "see .ask-home textarea"],
+  "ask-declined": ["view=ask&ask=declined", "see .query-receipt strong"],
+  "ask-error": ["view=ask&ask=error", "see .dt-msg.err"],
+  "ask-failed": ["view=ask&ask=failed", "see .dt-msg.err"],
+  "ask-private": ["view=ask&ask=private", "see .grid-slot .tabulator"],
+  "ask-large": ["view=ask&ask=large", "see .grid-slot .tabulator"],
+  "ask-five": ["view=ask&ask=five", "see .grid-slot .tabulator"],
+  "ask-refunds": ["view=ask&ask=refunds", "see .grid-slot .tabulator"],
+  "ask-old": ["view=ask&ask=old", "see .grid-slot .tabulator"],
+  "ask-stopped": ["view=ask&ask=stopped", "see .edit-note:not([hidden])"],
+  "ask-interrupted": [
+    "view=ask&ask=interrupted",
+    "see .query-receipt",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-busy-first": [
+    "view=ask&ask=ready&stage=status",
+    "see .ask-home .continue [role=status]:not(:empty) + [data-gesture=ask-resend]"
+  ],
+  "ask-write": ["view=ask&ask=write", "see .review-slot [data-approve]"],
+  "ask-plain": ["view=ask&ask=plain", "see .answer"],
+  "ask-twenty": ["view=ask&ask=twenty", "see .turn:nth-child(20) .review-slot [data-approve]"],
+  "ask-many-messages": ["view=ask&ask=manyMessages", "see .turn:nth-child(100)"],
+  "ask-cell": ["view=ask&ask=cell", "see .grid-slot .tabulator"],
+  "ask-none": ["view=ask&ask=none&agents=0", "see .ask-home p"],
+  "ask-signed-out": [
+    "view=ask&ask=signedOut",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-unsupported": [
+    "view=ask&ask=unsupported",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-not-closed": [
+    "view=ask&ask=notClosed",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-limit": ["view=ask&ask=limit", "see .continue [role=status]:not(:empty) + [data-ask-retry]"],
+  "ask-reply-failed": [
+    "view=ask&ask=replyFailed",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-too-long": [
+    "view=ask&ask=tooLong",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-busy": [
+    "view=ask&ask=busy&stage=status",
+    "see .continue [role=status]:not(:empty) + [data-gesture=ask-resend]"
+  ],
+  "ask-unavailable": ["view=ask&ask=unavailable", "see .answer"],
+  "ask-schema": [
+    "view=ask&ask=start&sharing=0",
+    "click [data-schema]",
+    "see dialog.confirm-change"
+  ],
+  "ask-sql": [
+    "view=ask&ask=chat",
+    "click .turn:last-child .sql-toggle",
+    "see .turn:last-child .proof pre"
+  ],
+  "ask-enlarge": ["view=ask&ask=large", "click .cut", "see .results-overlay[open]"],
+  "ask-focus": [
+    "view=ask&ask=chat",
+    "see .messages .user",
+    "focus .ask-field textarea",
+    "active .ask-field textarea"
+  ],
+  "ask-fold": ["view=ask&ask=fold", "see .turn .row-toggle[aria-expanded=false]"],
+  "ask-audit": ["view=audit&ask=refunds", "click .done", "see #detail .tabulator"],
+  "ask-arrival": ["view=ask&ask=arrival&queue=3&arrive=650", "see .messages .user"],
+  "ask-menu": ["view=ask&ask=list", "click .row-menu", "see .conversation-menu [data-delete]"],
+  "ask-rename": [
+    "view=ask&ask=list",
+    "click .row-menu",
+    "click [data-rename]",
+    "see .rename input",
+    "active .rename input"
+  ],
+  "ask-blocked": [
+    "view=ask&ask=review&stage=menu",
+    "click .row-menu",
+    "see .conversation-menu [data-delete]:disabled"
+  ],
+  "ask-delete": [
+    "view=ask&ask=list",
+    "click .row-menu",
+    "click [data-delete]",
+    "see dialog.confirm-change"
+  ],
+  "ask-resume": ["view=ask&ask=resume", "see #detailBody[data-resumed]"],
+  "ask-stream": ["view=ask&ask=stream", "see #detailBody[data-resumed] [data-retry-source]"],
+  "ask-parallel": [
+    "view=ask&ask=parallel",
+    "see #inbox:has(#listQueue .pend ~ .pend) .review-slot"
+  ],
+  "ask-switch-focus": ["view=ask&ask=start&sharing=0", "focus .share-control .switch"],
+  "ask-send-hover": ["view=ask&ask=ready", "hover [data-ask-send]"],
+  "ask-actions-focus": ["view=ask&ask=list", "focus .chat-row .row-menu"],
+  "ask-retry-focus": ["view=ask&ask=notClosed", "focus [data-ask-retry]"],
+  "ask-reply-hover": ["view=ask&ask=review", "hover [data-stopreply]"],
+  "ask-closed": [
+    "view=ask&ask=closed",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-restart": [
+    "view=ask&ask=restart",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
   "tags-first": ["bank=first", "click .cell .plain", "click .ct-trigger", "see .ct-pick"],
   "tags-one": ["bank=one", "click .cell .plain", "click .ct-trigger", "see .ct-pencil"],
   "tags-twenty": [

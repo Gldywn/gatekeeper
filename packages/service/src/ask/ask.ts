@@ -168,7 +168,7 @@ export class Ask {
       case "open":
         return this.open(id, input);
       case "requests":
-        return { requests: listRequests(this.ctx, conversation, id, input.ids) };
+        return { requests: listRequests(this.ctx, conversation.profileId, id, input.ids) };
       case "send":
         return this.send(conversation, input);
       case "stop":
@@ -212,7 +212,10 @@ export class Ask {
     const page = this.conversations.list({ profileId, before });
     return {
       agents: this.states,
-      conversations: page.slice(0, 100).map((row) => this.summary(row)),
+      conversations: page.slice(0, 100).map((row) => ({
+        ...this.summary(row),
+        lastQuestion: this.conversations.question(row.id, true),
+      })),
       more: page.length > 100,
     };
   }

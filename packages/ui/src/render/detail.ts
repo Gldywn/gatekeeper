@@ -40,11 +40,12 @@ export function detailHtml(
   // How many rows the agent was sent, null when the record does not say.
   sentCount: number | null,
   findings = "",
+  shared = true,
 ): string {
   const cls = recordedClass(item);
   return `
       <div class="detail-flat ${cls === "read" ? "" : cls}">
-        ${statusHtml(item, source)}${resultHtml(item, databaseType, cls, sentCount)}
+        ${statusHtml(item, source)}${resultHtml(item, databaseType, cls, sentCount, shared)}
         ${requestFoldHtml(item, requestOpen, databaseType)}
         <div class="rq-body" id="detail-rq"${requestOpen ? "" : " hidden"}>${requestHtml(item, databaseType, cls, findings)}</div>
       </div>`;
@@ -69,7 +70,7 @@ interface Outcome {
   message?: { text: string; tone?: "err" | "reason" };
 }
 
-function outcome(item: HistItem): Outcome {
+export function outcome(item: HistItem): Outcome {
   const approver = item.approval ? approvalLabel(item.approval) : "Approver not recorded";
   if (item.status === "approved") {
     return { cls: "ok", icon: checkIcon, label: "Completed", attr: approver };
@@ -161,6 +162,7 @@ function resultHtml(
   databaseType: string,
   cls: RiskClass,
   sentCount: number | null,
+  shared: boolean,
 ): string {
   if (item.status !== "approved") {
     return "";
@@ -190,34 +192,39 @@ function resultHtml(
   // Whatever kept them from showing (decided before rows were kept, a lost key, a failed read),
   // one sentence: the reader can do nothing different about any.
   const body = rows
-    ? RESULT_GRID
+    ? resultGrid(true)
     : owed
       ? '<p class="dt-fact dt-quiet">These rows are not available.</p>'
       : "";
   // The kept result is what the agent was sent, so a cut says how many rows that was.
   const sent = sentCount ?? rows;
-  const cap = cutByHost
-    ? `<p class="dt-fact dt-quiet">${sent ? `Only the first ${formatCount(sent)} rows were sent to the agent.` : "No rows were sent to the agent."} The total is unknown.</p>`
-    : r?.truncated && sentCount === 0
-      ? '<p class="dt-fact dt-quiet">No rows were sent to the agent.</p>'
-      : sent && r?.truncated
-        ? `<p class="dt-fact dt-quiet">Only the first ${formatCount(sent)} rows were sent to the agent.</p>`
-        : "";
+  const cap = !shared
+    ? r?.truncated
+      ? '<p class="dt-fact dt-quiet">The result was truncated.</p>'
+      : ""
+    : cutByHost
+      ? `<p class="dt-fact dt-quiet">${sent ? `Only the first ${formatCount(sent)} rows were sent to the agent.` : "No rows were sent to the agent."} The total is unknown.</p>`
+      : r?.truncated && sentCount === 0
+        ? '<p class="dt-fact dt-quiet">No rows were sent to the agent.</p>'
+        : sent && r?.truncated
+          ? `<p class="dt-fact dt-quiet">Only the first ${formatCount(sent)} rows were sent to the agent.</p>`
+          : "";
   return `<div class="dt-result">${line}${cap}${body}</div>`;
 }
 
 // The rows: Copy, Export and Enlarge left, Tabulator's pager mounted right (app/src/results.ts),
 // the position written beside it. No footer under the grid.
-const RESULT_GRID = `<div class="res" id="detail-grid"><div class="res-bar"><span class="res-tools">${flyoutMenu(
-  "copy",
-  "result",
-  `<span class="flyout-ico" data-flyout-ico>${copyIcon}</span>`,
-  "Copy",
-  [{ fmt: "md", icon: markdownIcon, name: "Markdown" }],
-)}${flyoutMenu("export", "result", downloadIcon, "Export", [
-  { fmt: "csv", icon: tableIcon, name: "CSV" },
-  { fmt: "json", icon: jsonIcon, name: "JSON" },
-])}<button class="flyout res-zoom" type="button" data-result-zoom aria-label="Enlarge the results" title="Enlarge">${maximizeIcon}</button></span><span class="res-pg"><span class="res-count" data-grid-count></span><span class="res-pager" data-grid-pager></span></span></div><div class="gk-grid" data-result-grid></div></div>`;
+export const resultGrid = (detail = false) =>
+  `<div class="res"${detail ? ' id="detail-grid"' : ""}><div class="res-bar"><span class="res-tools">${flyoutMenu(
+    "copy",
+    "result",
+    `<span class="flyout-ico" data-flyout-ico>${copyIcon}</span>`,
+    "Copy",
+    [{ fmt: "md", icon: markdownIcon, name: "Markdown" }],
+  )}${flyoutMenu("export", "result", downloadIcon, "Export", [
+    { fmt: "csv", icon: tableIcon, name: "CSV" },
+    { fmt: "json", icon: jsonIcon, name: "JSON" },
+  ])}<button class="flyout res-zoom" type="button" data-result-zoom aria-label="Enlarge the results" title="Enlarge">${maximizeIcon}</button></span><span class="res-pg"><span class="res-count" data-grid-count></span><span class="res-pager" data-grid-pager></span></span></div><div class="gk-grid" data-result-grid></div></div>`;
 
 // The held rows over the whole window: the request named as in its fold, the Queue's own count
 // while its tab is out of sight, then the result bar and grid moved in below (app/src/results.ts).

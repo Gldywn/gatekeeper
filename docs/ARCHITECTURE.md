@@ -223,7 +223,9 @@ another proposal. Check the Audit Trail before submitting again.
 
 Ask lets a person question a database through an agent already installed on their Mac. The
 service owns the conversation, its turns and the agent's process (`packages/service/src/ask/`).
-The window has no way in yet: `Host::ask_command` is not wired to it.
+The Ask tab calls `Host::ask_command` to open a conversation or change it. The window
+keeps drafts and reading positions in memory. It uses the same pending requests as Queue
+and reads each outcome and result by request ID, as in Audit Trail.
 
 ```
  window ──ask──► native host ──private channel──► service ──stdio──► agent

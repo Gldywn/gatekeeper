@@ -12,6 +12,7 @@ import { formatted } from "./results";
 import {
   afterDecision,
   approvalCue,
+  approvalMoved,
   autoChecks,
   changeRequests,
   holdApproval,
@@ -245,6 +246,26 @@ it("follows approval below, wrapping past expired and executing requests", () =>
   expect(nextWaiting(rows, a, c.id)).toBeUndefined();
   expect(nextWaiting(rows, a, "")).toBeUndefined();
   expect(nextWaiting(rows, { ...a, reference: "stale" }, a.id)).toBeUndefined();
+});
+
+it("ignores only the movement explained by scrolling when another request settles", () => {
+  const button = { top: 500, left: 80, scrollTop: 100, end: 200 };
+  const next = { ...button, top: 480, scrollTop: 120 };
+  expect(approvalMoved(button, next, true)).toBe(false);
+  expect(approvalMoved(button, { ...next, top: 300 }, true)).toBe(true);
+  expect(approvalMoved(button, next, false)).toBe(true);
+  expect(approvalMoved(button, { ...next, top: 500 }, true)).toBe(false);
+  expect(approvalMoved(button, { ...next, left: 60 }, true)).toBe(true);
+});
+
+it("holds Approve when a shorter scroll range pushes it down, but not during a bounce", () => {
+  const last = { top: 500, left: 80, scrollTop: 200, end: 200 };
+  const next = { ...last, top: 544, scrollTop: 156, end: 156 };
+  expect(approvalMoved(last, next, true)).toBe(true);
+  expect(approvalMoved({ ...last, end: 220 }, next, true)).toBe(true);
+  expect(approvalMoved({ ...last, end: 156 }, next, true)).toBe(false);
+  expect(approvalMoved(last, { ...next, end: 240 }, true)).toBe(false);
+  expect(approvalMoved({ ...last, end: 240 }, { ...next, end: 210 }, true)).toBe(false);
 });
 
 it("holds an arrived request or an advanced change until 800 ms after paint and cancels on redraw", () => {

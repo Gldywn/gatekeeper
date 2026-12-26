@@ -39,7 +39,7 @@ export function showGrid(
   const labels = data.fields.map((field, i) =>
     unnamed.has(i) ? { ...field, name: `Column ${i + 1}`, unnamed: true } : field,
   );
-  const wrapper = pane.querySelector<HTMLElement>("#detail-grid")!;
+  const wrapper = pane.querySelector<HTMLElement>(".res")!;
   const find = (s: string) => wrapper.querySelector<HTMLElement>(s)!;
   let order: RowComponent[] = [];
   let selected: RowComponent | undefined;
@@ -55,7 +55,7 @@ export function showGrid(
   const grid = mountResultGrid(
     find("[data-result-grid]"),
     table,
-    Math.max(150, pane.clientHeight - 225),
+    pane.classList.contains("partial") ? 133 : Math.max(150, pane.clientHeight - 225),
     { pager: find("[data-grid-pager]"), count: find("[data-grid-count]") },
     labels,
     {
@@ -209,6 +209,7 @@ export function showGrid(
     closeMenu();
     removeReader();
     marker.after(wrapper);
+    pane.style.removeProperty("min-height");
     overlay.close();
     overlay.hidden = true;
     overlay.replaceChildren();
@@ -231,6 +232,7 @@ export function showGrid(
   zoom.onclick = enlarge;
   function enlarge() {
     closeMenu();
+    if (pane.classList.contains("grid-slot")) pane.style.minHeight = `${pane.offsetHeight}px`;
     const count = pane.closest("#inbox")!.querySelector("#queueCount")!;
     overlay.innerHTML = resultsDialogHtml(item, Number(count.textContent), "postgresql");
     overlay.querySelector(".panel-head")!.insertAdjacentHTML("afterbegin", relief);
