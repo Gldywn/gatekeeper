@@ -72,7 +72,7 @@ pub(super) struct Access {
     prompt: Option<Prompt>,
     watches: BTreeMap<Uuid, health::Watch>,
     manual: BTreeSet<(Uuid, Uuid)>,
-    // When the window last read the state. It does so only while someone can see it.
+    // When the window last read the state while someone could see it.
     watched: Option<Instant>,
     openings: BTreeMap<(Uuid, Uuid), Opening>,
     pending: BTreeSet<(Uuid, Uuid)>,
@@ -607,6 +607,10 @@ impl Host {
     }
 
     pub(super) fn access_command(&mut self, body: &Value) -> Option<Result<Value, ()>> {
+        // A hidden window reads for itself. Nobody looks at the connections.
+        if body == &json!({"action":"accesses","hidden":true}) {
+            return Some(self.snapshot());
+        }
         if body == &json!({"action":"accesses"}) {
             if !self.access.watched() {
                 // Checks of the connections wait for someone to look.

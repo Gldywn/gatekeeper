@@ -281,7 +281,18 @@ if (view) {
       if (view !== "retry") await click("dialog [value=yes]");
     } else if (view.startsWith("recent")) await click(".ix-row.done, .ix-row:not(.pend)");
     else if (view === "settings") await click(".bar .gear");
-    else {
+    else if (view === "first") {
+      await click(".app-settings");
+      const select = await find<HTMLSelectElement>(".first-tab select");
+      select.value = "Ask";
+      select.dispatchEvent(new Event("change"));
+      await find(".first-tab [role=alert]");
+      const [tab] = document.querySelectorAll(".pane-tab");
+      const saved = document.querySelector<HTMLSelectElement>(".first-tab select")!.value;
+      if (saved !== "Queue" || tab.getAttribute("aria-controls") !== "listQueue")
+        throw Error("A failed save changed the tabs");
+      document.querySelector<HTMLElement>(".first-tab")!.dataset.kept = "";
+    } else {
       await click(".ix-row.pend");
       if (view === "confirm") await click("[data-approve]");
       if (view === "menu") await click(".bar [data-mode-trigger]");

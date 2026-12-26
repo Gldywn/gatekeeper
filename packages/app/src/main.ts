@@ -61,7 +61,9 @@ function mount(version: string, profiles: Profile[]) {
   document.body.replaceChildren(document.querySelector("template")!.content);
   const main = document.querySelector("main")!;
   // Before the guard, which can drop a key the person did press.
-  const away = absence(() => void refresh());
+  const away = absence(() => {
+    if (active?.asking()) void refresh();
+  });
   guardPresses(window);
   guardScreenClicks(main);
   trackVisibility();
@@ -117,6 +119,8 @@ function mount(version: string, profiles: Profile[]) {
     if (!main.querySelector(".gk")) return;
     const state = (await window.__TAURI__.core.invoke("shell", {
       action: "accesses",
+      // The host works more for a window someone can see.
+      ...(document.hidden && { hidden: true }),
     })) as Roster & Snapshot & { drafts?: number };
     drafts.count(state.drafts ?? 0);
     numberSessions(state.agents, state.reviews);
@@ -151,9 +155,15 @@ function mount(version: string, profiles: Profile[]) {
   });
   follow(() => void refresh());
   // A window nobody can see still puts a waiting request in front of Ask, before the person is
-  // back.
+  // back. A reply can tell of a change ten times a second, so it reads every two seconds at most.
+  let preparing = false;
   const prepare = () => {
-    if (document.hidden && away() && active?.asking()) void refresh();
+    if (preparing || !document.hidden || !active?.asking()) return;
+    preparing = true;
+    setTimeout(() => {
+      preparing = false;
+      if (document.hidden && away() && active?.asking()) void refresh();
+    }, 2000);
   };
   window.addEventListener("changed", prepare);
   void window.__TAURI__.event.listen("ask", () => {
@@ -430,16 +440,14 @@ function mount(version: string, profiles: Profile[]) {
       const state = (await window.__TAURI__.core.invoke("shell", {
         action: "accesses",
       })) as Snapshot;
-      if (!leave() || main.querySelector(".flow")) return;
-      const waiting = state.reviews.filter((r) => !r.startedAt);
-      if (request && !waiting.length) return;
-      const next = waiting.find((r) => r.id === request);
-      const profileId = (next ?? waiting[0])?.profileId ?? selected;
+      const next = state.reviews.find((r) => !r.startedAt && (!request || r.id === request));
+      if ((request && !next) || !leave() || main.querySelector(".flow")) return;
+      const profileId = next?.profileId ?? selected;
       if (!active || profileId !== selected) {
         selected = profileId;
         showQueue(false);
       }
-      active?.queue(next?.id);
+      active?.queue(request);
       return;
     }
     if (

@@ -735,12 +735,10 @@ export function inbox(
       getSelection()?.isCollapsed === false
     )
       return;
-    const waiting = rows.filter(needsPerson);
-    const [next] = waiting;
+    const next = rows.find(needsPerson);
     if (!next || offered.has(next.id)) return;
     offered.add(next.id);
     if (chat.reveal(next.id)) return;
-    for (const row of waiting) offered.add(row.id);
     tab(queueTab);
     bring(next.id);
   }

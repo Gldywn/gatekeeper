@@ -116,7 +116,38 @@ export async function play(stage: string) {
       expect(field().value === "What counts as paid?", "Lost the draft");
       desktop(`queue ${second}`);
       await until(() => opened() === second, "The request did not open again");
+      await back();
+      desktop("queue req_settled");
+      await stays("the request of the notification no longer waits");
+      desktop(`queue ${second}`);
+      await until(() => opened() === second, "The request did not open a third time");
+    } else if (stage === "order") {
+      $(".app-settings")!.click();
+      await until(() => $(".first-tab select"), "No setting");
+      const select = $<HTMLSelectElement>(".first-tab select")!;
+      select.value = "Ask";
+      select.dispatchEvent(new Event("change"));
+      const first = () => $(".pane-tab")!.getAttribute("aria-controls");
+      await until(() => first() === "listAsk", "The tabs kept their order");
+      $(".servicebox .close")!.click();
+      await sleep(200);
+      expect(inAsk() && $("#queue")!.getAttribute("aria-label") === talk, "Lost the conversation");
+      expect(pane.scrollTop === top, "Lost the position");
     } else {
+      let reads = 0;
+      if (stage === "hidden") {
+        const { core } = window.__TAURI__;
+        const { invoke } = core;
+        core.invoke = (command, body) => {
+          const { action, hidden } = body as { action: string; hidden?: boolean };
+          if (action === "accesses") {
+            reads++;
+            expect(hidden, "A hidden read passes for a person's");
+          }
+          return invoke(command, body);
+        };
+        Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+      }
       if (stage === "stays") {
         leave(59_000);
         await stays("before the minute");
@@ -144,14 +175,26 @@ export async function play(stage: string) {
         await sleep(50);
       }
       leave();
+      for (let i = 0; stage === "hidden" && i < 20; i++) later(() => {}, i * 10, "ask");
       await until(() => !inAsk(), "Queue did not open");
       expect(opened() === oldest, "Another request opened");
+      if (stage === "hidden") {
+        expect(reads === 1, `${reads} hidden reads`);
+        Reflect.deleteProperty(document, "hidden");
+      }
       await held();
-      if (stage === "stays") {
+      if (stage === "next") {
         await back();
         leave();
-        await stays("the same requests a second time");
-      } else pane.scrollTop = 0;
+        await stays("the same request a second time");
+        const reject = { action: "review", decision: "reject", reference: "ref-1" };
+        await window.__TAURI__.core.invoke("shell", reject);
+        leave();
+        await until(() => opened() === second, "The next request had no turn");
+        await held();
+      }
+      pane = $("#detailBody")!;
+      pane.scrollTop = 0;
     }
   }
   pane.dataset.away = "";

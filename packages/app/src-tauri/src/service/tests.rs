@@ -1199,6 +1199,11 @@ fn a_change_waits_for_a_new_check_after_a_pause() {
     host.refresh().unwrap();
     assert!(!host.can_write(id, revision));
     host.bell.clear();
+    // A hidden window that reads for itself is still gone.
+    let hidden = json!({"action":"accesses","hidden":true});
+    host.handle(&hidden).unwrap();
+    assert!(!host.bell.clear());
+    assert!(!host.can_write(id, revision));
     let state = json!({"action":"accesses"});
     let shown = host.handle(&state).unwrap().finish(|_| panic!());
     let modes = shown["modes"].as_array().unwrap();

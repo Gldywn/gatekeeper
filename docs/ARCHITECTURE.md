@@ -231,7 +231,8 @@ and reads each outcome and result by request ID, as in Audit Trail.
 After a minute without mouse or keyboard in Ask, the window opens the oldest waiting request of
 the open connection in Queue (`packages/app/src/absence.ts`). It decides on a snapshot it has just
 read, and never twice for the same request. A hidden window reads nothing, except in Ask once that
-minute is over. The registry keeps the choice of the first tab.
+minute is over. It then reads every two seconds at most, after a notice, and tells the host that
+nobody is looking, so the host does not check the connections for it. The registry keeps the choice of the first tab.
 
 ```
  window ──ask──► native host ──private channel──► service ──stdio──► agent

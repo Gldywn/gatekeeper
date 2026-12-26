@@ -918,7 +918,7 @@ impl Host {
             return self.change_service(action).map(Response::Done);
         }
         if self.service.is_none() {
-            if body == &json!({"action":"accesses"}) {
+            if body["action"] == "accesses" {
                 return Ok(Response::Done(
                     json!({"agents":[],"ready":[],"lost":[],"reviews":[],"automatic":self.armed.keys().collect::<Vec<_>>()}),
                 ));
