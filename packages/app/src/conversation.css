@@ -434,10 +434,6 @@
 }
 .review-slot {
   margin-top: 10px;
-  max-height: min(398px, 50vh);
-  overflow-y: auto;
-  overflow-x: hidden;
-  position: relative;
   border-block: 1px solid var(--hair);
   padding-top: 12px;
 }
@@ -510,9 +506,6 @@
   }
   .chat-row:is(:hover, :focus-within) .ix-side {
     visibility: visible;
-  }
-  .review-slot {
-    max-height: min(300px, 40vh);
   }
   .messages {
     font-size: 13px;
@@ -594,8 +587,7 @@
 .live-bar:has([data-newtext]:not([hidden])) [data-speaking] {
   display: none;
 }
-.messages,
-.review-slot {
+.messages {
   overflow-anchor: none;
 }
 .messages .answer .query-receipt {
@@ -636,16 +628,11 @@
 .partial > .res .res-bar {
   gap: 4px 8px;
 }
-.partial > .res .res-pg,
-.partial
-  > .res
-  [tabulator-field]:not(
-    [tabulator-field="c0"],
-    [tabulator-field="c1"],
-    [tabulator-field="c2"],
-    [tabulator-field=""]
-  ) {
+.partial > .res .res-pg {
   display: none;
+}
+.grid-slot .tabulator-tableholder {
+  overscroll-behavior-x: contain;
 }
 .partial > .res .tabulator-tableholder {
   overflow-y: hidden;
@@ -760,9 +747,6 @@
 }
 .mac #queue.messages .dbar {
   padding-block: 12px;
-}
-.mac #detailBody > #queue.messages .dbar {
-  margin-bottom: calc(-1 * var(--detail-pad));
 }
 
 @media (max-width: 540px) {

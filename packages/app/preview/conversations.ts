@@ -109,6 +109,51 @@ const samples = {
       [["8417", "1842", "35.00"]],
     ),
   },
+  status: {
+    title: "Orders by status",
+    question: "How many orders are there for each status?",
+    sql: `SELECT CASE WHEN refunded_at IS NOT NULL THEN 'Refunded'
+      WHEN shipped_at IS NOT NULL THEN 'Shipped'
+      WHEN paid_at IS NOT NULL THEN 'Paid'
+      ELSE 'Waiting for payment' END AS status,
+      count(*) AS orders,
+      count(*) FILTER (WHERE created_at >= now() - interval '7 days') AS last_week,
+      count(*) FILTER (WHERE created_at >= now() - interval '30 days') AS last_month,
+      min(created_at) AS first_order, max(created_at) AS last_order
+      FROM public.orders WHERE test_order IS NOT TRUE GROUP BY 1 ORDER BY orders DESC`,
+    data: table(
+      [
+        ["status", 25],
+        ["orders", 20],
+        ["last_week", 20],
+      ],
+      [
+        ["Shipped", "1284", "61"],
+        ["Paid", "37", "22"],
+        ["Refunded", "19", "2"],
+        ["Waiting for payment", "8", "8"],
+      ],
+    ),
+  },
+  wide: {
+    title: "Last order",
+    question: "Show everything about the last order.",
+    sql: "SELECT * FROM public.orders ORDER BY id DESC LIMIT 1",
+    data: table(
+      Array.from({ length: scenario.columns }, (_, i): [string, number] => [
+        ["order_id", "warehouse", "paid_at", "estimated_delivery_window_after_customs_check"][
+          i % 4
+        ]! + (i > 3 ? `_${i + 1}` : ""),
+        25,
+      ]),
+      Array.from({ length: scenario.rows }, (_, row) =>
+        Array.from(
+          { length: scenario.columns },
+          (_, i) => `${["A", "North", "Dec 26", "2 days"][i % 4]} ${row + 1}`,
+        ),
+      ),
+    ),
+  },
   write: {
     title: "Change the shipping date",
     question: "Mark order 1842 as shipped.",
@@ -201,6 +246,7 @@ const explanation: Partial<Record<Key, string>> = {
   payments: "Both payments were €35. The first was refunded.",
   warehouse: "Two orders are in North and one is in West.",
   empty: "No shipped orders matched this filter.",
+  status: "Most orders have shipped. 37 are paid and still waiting.",
   report: "The longest wait was 62 hours.",
 };
 
@@ -323,7 +369,7 @@ export function conversations(
         row.limitMs = 60000;
       }
       if (scene === "held") row.hold = { kind: "relation", name: "orders" };
-      if (scene === "review" || scene === "long" || scene === "running" || scene === "held") {
+      if (["review", "long", "running", "held", "place"].includes(scene!)) {
         reply.end = null;
         chat.replying = true;
         if (scenario.stage === "finish")
@@ -482,6 +528,10 @@ export function conversations(
                 "ask",
               );
           }
+        } else if (scene === "place") {
+          for (let i = 0; i < scenario.turns; i++)
+            query(c, (["count", "late", "warehouse", "net"] as const)[i % 4]);
+          query(c, scenario.stage === "error" ? "failed" : "status", "review");
         } else if (scene === "plain")
           question(c, "What did it say?").parts = [
             {
@@ -493,8 +543,8 @@ export function conversations(
           if (scene !== "list" && scene !== "old")
             query(
               c,
-              scene === "write"
-                ? "write"
+              scene === "write" || scene === "wide"
+                ? scene
                 : scene === "large" || scene === "long"
                   ? "report"
                   : scene === "refunds"
@@ -513,6 +563,15 @@ export function conversations(
   if (scene === "chat" || scene === "busy") chats[0].messages.at(-1)!.next = "What counts as paid?";
   const preparing = new Map<string, string>();
   return {
+    // The request that waits in the conversation on screen, for a play to change it.
+    waiting: () => pending().find((r) => r.sessionId === chats[0].id),
+    // What the agent adds to the conversation on screen.
+    write(text: string) {
+      const parts = chats[0].messages.at(-1)!.parts!;
+      const last = parts.at(-1);
+      if (last && "text" in last) last.text += text;
+      else parts.push({ text });
+    },
     suggestions(profileId: string, agent: string) {
       if (scene === "generating") {
         if (!preparing.has(profileId)) preparing.set(profileId, agent);

@@ -96,6 +96,18 @@ export function showGrid(
     for (const button of wrapper.querySelectorAll<HTMLButtonElement>(".open-row"))
       button.tabIndex = active?.getElement().contains(button) ? 0 : -1;
   }
+  // A column that ends right at the edge would hide that others follow.
+  grid.on("tableBuilt", () => {
+    const { clientWidth, scrollWidth } = find(".tabulator-tableholder");
+    if (!pane.classList.contains("grid-slot") || scrollWidth <= clientWidth + 1) return;
+    const columns = grid.getColumns().filter((column) => column.getField());
+    const ends = columns.map((column) => {
+      const { offsetLeft, offsetWidth } = column.getElement();
+      return offsetLeft + offsetWidth;
+    });
+    if (ends.some((end) => Math.abs(end - clientWidth) < 20))
+      columns[0]!.setWidth(columns[0]!.getWidth() + 40);
+  });
   grid.on("scrollVertical", tabStop);
   grid.on("renderComplete", () => {
     for (const row of grid.getRows("display")) {
@@ -111,6 +123,15 @@ export function showGrid(
       queueMicrotask(() => {
         if (selected && wrapper.isConnected) navigate(row, 0, true);
       });
+  });
+  const inCell = (e: Event) => e.target instanceof Element && e.target.closest(".tabulator-cell");
+  // The second press would select a word. The first still starts a selection by dragging.
+  wrapper.addEventListener("mousedown", (e) => {
+    if (e.detail > 1 && inCell(e)) e.preventDefault();
+  });
+  // Tabulator selects the cell itself, after its own callback. Its parent hears the event last.
+  wrapper.addEventListener("dblclick", (e) => {
+    if (inCell(e)) getSelection()?.removeAllRanges();
   });
   grid.on("cellDblClick", (_, cell) => {
     if (cell.getField()) openRow(cell.getRow(), cell.getField());
@@ -174,7 +195,8 @@ export function showGrid(
   function closeRow() {
     const row = selected;
     if (!row) return;
-    if (expandedHere) close();
+    // With other rows to read, only the detail closes.
+    if (expandedHere && order.length === 1) close();
     else {
       removeReader();
       grid.redraw();

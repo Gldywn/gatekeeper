@@ -23,6 +23,7 @@ import {
   type Review,
   reviewCard,
   setApproval,
+  toRead,
 } from "./review";
 
 registerEngines({ postgresql: pgEngine });
@@ -249,23 +250,53 @@ it("follows approval below, wrapping past expired and executing requests", () =>
 });
 
 it("ignores only the movement explained by scrolling when another request settles", () => {
-  const button = { top: 500, left: 80, scrollTop: 100, end: 200 };
-  const next = { ...button, top: 480, scrollTop: 120 };
-  expect(approvalMoved(button, next, true)).toBe(false);
-  expect(approvalMoved(button, { ...next, top: 300 }, true)).toBe(true);
-  expect(approvalMoved(button, next, false)).toBe(true);
-  expect(approvalMoved(button, { ...next, top: 500 }, true)).toBe(false);
-  expect(approvalMoved(button, { ...next, left: 60 }, true)).toBe(true);
+  const button = { top: 500, left: 80 };
+  const next = { ...button, top: 480 };
+  expect(approvalMoved(button, next, 20)).toBe(false);
+  expect(approvalMoved(button, { ...next, top: 300 }, 20)).toBe(true);
+  expect(approvalMoved(button, next, 0)).toBe(true);
+  expect(approvalMoved(button, button, 0)).toBe(false);
+  // At the foot of the pane it stays, or follows only the end of the scroll.
+  expect(approvalMoved(button, button, 20)).toBe(false);
+  expect(approvalMoved(button, { ...next, top: 490 }, 20)).toBe(false);
+  expect(approvalMoved(button, { ...next, top: 510 }, 20)).toBe(true);
+  expect(approvalMoved(button, { ...next, top: 520 }, -20)).toBe(false);
+  expect(approvalMoved(button, { ...next, left: 60 }, 20)).toBe(true);
 });
 
-it("holds Approve when a shorter scroll range pushes it down, but not during a bounce", () => {
-  const last = { top: 500, left: 80, scrollTop: 200, end: 200 };
-  const next = { ...last, top: 544, scrollTop: 156, end: 156 };
-  expect(approvalMoved(last, next, true)).toBe(true);
-  expect(approvalMoved({ ...last, end: 220 }, next, true)).toBe(true);
-  expect(approvalMoved({ ...last, end: 156 }, next, true)).toBe(false);
-  expect(approvalMoved(last, { ...next, end: 240 }, true)).toBe(false);
-  expect(approvalMoved({ ...last, end: 240 }, { ...next, end: 210 }, true)).toBe(false);
+it("finds something new to read only in what a check adds", () => {
+  const card = { schema: { tables: [], pii: [], client: [], complete: true } };
+  const adds = (from: Partial<Review>, to: Partial<Review>) => {
+    const before = toRead(row("a", from), card);
+    return [...toRead(row("a", to), card)].some((item) => !before.has(item));
+  };
+  const hit = { schema: "public", table: "orders", property: "client_data" as const };
+  const nothing = { unresolved: false, hits: [] };
+  const clear = { model: "m", name: "M", concerns: [] };
+  expect(adds({}, { permissions: { ...nothing, refreshing: true } })).toBe(false);
+  expect(adds({ permissions: { ...nothing, refreshing: true } }, { permissions: nothing })).toBe(
+    false,
+  );
+  expect(adds({}, { facts: [], decision: clear })).toBe(false);
+  expect(adds({ permissions: { unresolved: false, hits: [hit] } }, { permissions: nothing })).toBe(
+    false,
+  );
+  for (const change of [
+    { permissions: { unresolved: false, hits: [hit] } },
+    { permissions: { unresolved: true, hits: [] } },
+    { hold: { kind: "relation", name: "orders" } },
+    { decision: { ...clear, concerns: ["identity"] } },
+    { decision: { ...clear, concerns: null } },
+    { reference: "another" },
+  ] as Partial<Review>[])
+    expect(adds({}, change)).toBe(true);
+  // A run that comes back to the person is a new decision.
+  expect(adds({ startedAt: 1 }, {})).toBe(true);
+  const personal = { schema: { ...card.schema, pii: ["email"] } };
+  expect(toRead(row("a"), personal).size).toBe(toRead(row("a"), card).size + 1);
+  expect(toRead(row("a"), card, { protection: false })).not.toEqual(
+    toRead(row("a"), card, { protection: "Read-only connection is on." }),
+  );
 });
 
 it("holds an arrived request or an advanced change until 800 ms after paint and cancels on redraw", () => {
@@ -291,9 +322,14 @@ it("holds an arrived request or an advanced change until 800 ms after paint and 
       const cancel = holdApproval(current, "a", arrived, resume)!;
       paint(0);
       cancel();
-      holdApproval(current, "a", arrived, resume);
+      const wait: { ms: number; until?: number } = { ms: 800 };
+      holdApproval(current, "a", arrived, resume, wait);
       vi.advanceTimersByTime(900);
+      // A redraw before the first paint has nothing to subtract.
+      expect(wait.until).toBeUndefined();
       paint(0);
+      expect(wait.until).toBe(performance.now() + 800);
+
       vi.advanceTimersByTime(799);
       expect(resume).not.toHaveBeenCalled();
       vi.advanceTimersByTime(1);

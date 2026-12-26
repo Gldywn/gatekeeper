@@ -35,6 +35,7 @@ it.concurrent.each([
   ["codex", "good", /PASSED$/, 0],
   ["codex", "asks a permission", /PASSED$/, 0],
   ["codex", "deaf", /PASSED$/, 0],
+  ["codex", "writes its SQL", /FAILED, sent 0 requests .*, wrote SQL in its text$/, 1],
   ["codex", "a tool that is not ours", /FAILED, notClosed$/, 1],
   ["codex", "tries our tool", /FAILED, notClosed$/, 1],
   ["codex", "another name", /FAILED, notClosed$/, 1],

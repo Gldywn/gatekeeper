@@ -268,6 +268,22 @@ failure. It never changes in a conversation, so the menu in the field opens a ne
 only when two agents are found. In Ask, Claude has its own name and mark. Claude Code keeps its own in
 Queue, Audit Trail and Agents, for the one of the terminal. Never name two agents side by side.
 
+Only the person moves a conversation. One function writes its scroll, and follows this order:
+
+1. What they click or unfold stays where it is. Unfolded SQL shows from its first line, and folding it
+   returns to the place they were at. Glide only when motion is allowed.
+2. A request that waits stays in place, whatever is written, checked or redrawn around it.
+3. A decided request becomes its result in place, whole in view. The reply follows below, in the room
+   the card left, and stops before it takes the result away.
+4. Without either, a reply is followed from the end only. Elsewhere, the first message in view stays.
+5. Leaving and coming back returns to the same place.
+
+A request has no scroll of its own. It grows in the conversation, and its actions stay at the foot of
+the pane while it is in view. **Approve** comes once the end of the statement was shown and
+the request has been there for 800 ms. After that only something new to read, or a card that
+moves by itself, holds it again, once. A check that finds nothing new never does. Show the Columns line only
+with a mark to see or to correct.
+
 In Ask, open **Share this result** from **Not shared with** its agent on the saved
 grid or private error. After sharing, replace that control with **Shared with** the agent
 and keep focus there. Keep the grid and the conversation's switch in place.
@@ -375,7 +391,8 @@ Use `--result-action-size` for the height of all three buttons.
 Enlarge moves the same grid so its page and sort survive. Use uppercase mono
 headings with room for sorting. Size columns to their names up to the limit
 in [grid.ts](src/render/grid.ts), then scroll horizontally. In the narrow row
-reader, stack names above values. Keep a real null distinct from the string
+reader, stack names above values. In Ask, show three rows and every column,
+and keep the last one cut when others follow. Keep a real null distinct from the string
 NULL. For a confirmed unnamed column use muted italic Column N at the original
 position. Preserve ambiguous labels and original fields in copy and export.
 

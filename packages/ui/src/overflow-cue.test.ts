@@ -51,6 +51,7 @@ function fakes(
     rewrap = 0,
     direct = true,
     outer = { top: 0, bottom: 800 },
+    painted = true,
   } = {},
 ) {
   const classes = new Set<string>();
@@ -66,7 +67,7 @@ function fakes(
     activeElement: null as unknown,
     defaultView: { innerHeight: 800 },
   };
-  const inbox = { inert: false };
+  const inbox = { inert: false, dataset: {} as { loading?: string } };
   const thread = {} as HTMLElement;
   const note = { id: "why", hidden: true };
   const request = { sqlPinned: false };
@@ -150,6 +151,8 @@ function fakes(
         }
       : undefined,
   );
+  // A browser reports each observed size once, before the paint.
+  if (painted) resized();
   // Any scroll in the document, the box's or the dialog's.
   const scroll = () => doc.on.get("scroll:true")?.();
   const scrollTo = (top: number) => {
@@ -184,6 +187,14 @@ function fakes(
 
 describe("overflowCue", () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it("does not take the end as shown before the conversation has put its scroll back", () => {
+    // Its last line stands just above the actions.
+    const f = fakes(300, 300, { card: true, rewrap: 0.1, painted: false });
+    expect(f.ended).not.toHaveBeenCalled();
+    f.resize();
+    expect(f.ended).toHaveBeenCalledTimes(1);
+  });
 
   it("waits for the last line to clear both the conversation header and the message field", () => {
     const outer = { top: 100, bottom: 420 };
@@ -276,8 +287,12 @@ describe("overflowCue", () => {
     f.inbox.inert = false;
     f.changed();
     expect(f.ended).not.toHaveBeenCalled();
+    f.inbox.dataset.loading = "true";
     f.doc.hidden = false;
     f.doc.on.get("visibilitychange:false")?.();
+    expect(f.ended).not.toHaveBeenCalled();
+    delete f.inbox.dataset.loading;
+    f.changed();
     expect(f.ended).toHaveBeenCalledOnce();
     f.dispose();
     expect(f.doc.on.size).toBe(0);

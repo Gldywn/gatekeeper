@@ -132,7 +132,7 @@ const decided = new Map<string, Entry[]>(
 );
 const stopNotes = new Map<string, string>();
 const listeners = new Map<string, Handler[]>();
-const chat = conversations(
+export const chat = conversations(
   directory,
   () => pending,
   decided,
@@ -218,7 +218,7 @@ function settle(body: Body) {
               }),
             }
           : undefined,
-      kept: !!rows || stopNotes.has(row.id),
+      kept: !!rows || state === "failed",
       declinedBy: state === "rejected" ? "human" : undefined,
       reasonTyped: reason ? true : undefined,
       ...(shared === false && state !== "rejected" && { shared: false as const }),
@@ -253,7 +253,8 @@ function settle(body: Body) {
     withoutAutoStop.add(row.reference);
   }
   later(() => {
-    if (pending.includes(row)) record("approved");
+    const answer = chat.result(row.id);
+    if (pending.includes(row)) record(answer && "note" in answer ? "failed" : "approved");
   }, scenario.delay);
 }
 
