@@ -10,6 +10,7 @@ import { pgEngine } from "../../sql/src/pg/engine.js";
 import { loadPgParser } from "../../sql/src/pg/parse.js";
 import { AccessRegistry } from "./access.js";
 import { type Launch, nativeHost, serveAdmin } from "./admin.js";
+import { Ask } from "./ask/ask.js";
 import * as config from "./config.js";
 import { requirePrivateDir } from "./private.js";
 import { askTarget, createTemporaryTables, expireMetadata, invalidate } from "./queue.js";
@@ -66,7 +67,16 @@ export function appSessions(
             .get(registrationId)
     )
       return;
-    const sessionId = `sess_${randomUUID()}`;
+    // A conversation keeps its session, so that an agent started again can read the requests of
+    // the one before it.
+    const kept = ask
+      ? (ctx.db
+          .prepare("SELECT session_id FROM sessions WHERE conversation_id=?")
+          .pluck()
+          .get(ask.conversationId) as string | undefined)
+      : undefined;
+    if (kept && sessions.registrationFor(kept)) return;
+    const sessionId = kept ?? `sess_${randomUUID()}`;
     const server = new McpServer(
       { name: "gatekeeper-app", version },
       // Well above the largest valid call, 50 permission changes or about 300 values.
@@ -147,6 +157,8 @@ export async function startAppService(options: {
   version: string;
   control: Duplex;
   launch: Launch;
+  /** Seals the text of the conversations. It opens no result. */
+  askKey: Buffer;
   queueBusy?: () => void;
 }) {
   const { stateDir, socketDir, key, version, control } = options;
@@ -157,6 +169,8 @@ export async function startAppService(options: {
   let listener: Awaited<ReturnType<typeof listenSocket>> | undefined;
   let admin: Promise<void> | undefined;
   let app: ReturnType<typeof appSessions> | undefined;
+  let ask: Ask | undefined;
+  let tick: (() => void) | undefined;
   let timer: NodeJS.Timeout | undefined;
   let unsubscribe: (() => void) | undefined;
   let closing: Promise<void> | undefined;
@@ -165,7 +179,7 @@ export async function startAppService(options: {
   async function stop() {
     lost = true;
     clearInterval(timer);
-    if (app) process.off("SIGCONT", app.resume);
+    if (tick) process.off("SIGCONT", tick);
     unsubscribe?.();
     control.off("end", disconnected);
     control.off("finish", disconnected);
@@ -177,6 +191,7 @@ export async function startAppService(options: {
         closed,
         admin,
         listener?.close(),
+        ask?.close(),
         app?.sessions.disconnect(),
       ]);
       if (ctx) for (const wake of ctx.waiters) wake();
@@ -206,6 +221,7 @@ export async function startAppService(options: {
       key.asymmetricKeyType !== "ed25519"
     )
       throw new Error("Private signing key required.");
+    if (options.askKey.length !== 32) throw new Error("Conversation key required.");
     for (const dir of [stateDir, socketDir]) {
       if (!isAbsolute(dir) || realpathSync(dir) !== dir) throw new Error("Absolute path required.");
       requirePrivateDir(dir);
@@ -263,10 +279,16 @@ export async function startAppService(options: {
     const socketPath = join(socketDir, "relay.sock");
     listener = await listenSocket(sessions, socketPath, accesses, key);
     if (lost || !control.readable || !control.writable) throw new Error("Channel closed.");
-    admin = serveAdmin(host, control, sessions, accesses);
+    const turns = new Ask(store, host.ready, sessions, options.askKey, stateDir);
+    ask = turns;
+    admin = serveAdmin(host, control, sessions, accesses, turns);
     void admin.catch(disconnected);
-    process.on("SIGCONT", resume);
-    timer = setInterval(resume, config.SWEEP_INTERVAL_MS).unref();
+    tick = () => {
+      resume();
+      turns.wake();
+    };
+    process.on("SIGCONT", tick);
+    timer = setInterval(tick, config.SWEEP_INTERVAL_MS).unref();
     return { socketPath, close };
   } catch (error) {
     if (

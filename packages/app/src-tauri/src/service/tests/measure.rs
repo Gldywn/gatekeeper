@@ -136,7 +136,7 @@ impl Window {
         Host::supervise(
             host,
             |_, _, _| (),
-            move || {
+            move |_| {
                 let _ = tell.send(());
             },
         );

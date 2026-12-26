@@ -10,6 +10,8 @@ use bell::Bell;
 
 // Sent between two replies when something changed that the host did not ask for.
 const NOTICE: &[u8] = b"{\"changed\":true}\n";
+// The same for a conversation of Ask, which the window alone reads.
+const ASKED: &[u8] = b"{\"changed\":\"ask\"}\n";
 
 pub(crate) struct Child {
     pub(crate) pid: i32,
@@ -132,6 +134,7 @@ pub(super) struct Process {
     pub key: [u8; 32],
     bell: Arc<Bell>,
     noticed: bool,
+    pub(super) asked: bool,
     renewed: Instant,
     deadline: u64,
 }
@@ -218,12 +221,13 @@ impl Process {
             key: [0; 32],
             bell,
             noticed: false,
+            asked: false,
             renewed: Instant::now(),
             deadline: 0,
         };
         let Ok(ready) = service
             .exchange(json!({"launch":owner,"stateDir":root,"socketDir":sockets,
-            "seed":profiles.registry().seed,"version":env!("CARGO_PKG_VERSION")}))
+            "seed":profiles.registry().seed,"askKey":profiles.registry().ask_key,"version":env!("CARGO_PKG_VERSION")}))
         else {
             let status = service.stop();
             *busy = status == Some(75);
@@ -296,13 +300,13 @@ impl Process {
             1024 * 1024 + 1
         };
         let mut reply = self.line(limit)?;
-        // The service sends one at most until its next command, so a stalled reply still times out.
-        while reply == NOTICE {
-            self.noticed = true;
+        // The service sends one of each at most until its next command, so a stalled reply still
+        // times out.
+        while self.notice(&reply) {
             reply = self.line(limit)?;
         }
         // The supervisor sleeps on the socket and sees nothing of what this thread read from it.
-        if self.noticed || !self.control.buffer().is_empty() {
+        if self.noticed || self.asked || !self.control.buffer().is_empty() {
             self.bell.ring();
         }
         serde_json::from_slice(&reply).map_err(|_| ())
@@ -317,15 +321,21 @@ impl Process {
         (line.last() == Some(&b'\n')).then_some(line).ok_or(())
     }
 
+    fn notice(&mut self, line: &[u8]) -> bool {
+        self.noticed |= line == NOTICE;
+        self.asked |= line == ASKED;
+        line == NOTICE || line == ASKED
+    }
+
     /// Whether the service said that something changed since the last call. Nothing else may
-    /// come unasked.
+    /// come unasked, except the notice of a conversation, kept in `asked`.
     pub(super) fn noticed(&mut self) -> Result<bool, ()> {
         let fd = self.control.get_ref().as_raw_fd();
         while !self.control.buffer().is_empty() || bell::poll(std::iter::once(fd), Duration::ZERO) {
-            if self.line(NOTICE.len() as u64)? != NOTICE {
+            let line = self.line(ASKED.len() as u64)?;
+            if !self.notice(&line) {
                 return Err(());
             }
-            self.noticed = true;
         }
         Ok(std::mem::take(&mut self.noticed))
     }

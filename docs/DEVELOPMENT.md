@@ -239,6 +239,19 @@ The Mac app tests install Kev from a tiny fixture: two small files and an ad hoc
 stand-in for the helper that answers with fixed scores. For the real helper and weights, see
 [Kev helper](#kev-helper).
 
+### The lock of Ask
+
+The service suite judges a stand-in agent that misbehaves in each way we know. Only a real agent
+proves the lock. Run this by hand before a change to an adapter in `packages/service/src/ask/`,
+and before each release:
+
+```bash
+pnpm --filter @gatekeeper/service exec node --import tsx evals/ask-lock.mjs codex
+```
+
+It runs the app's own adapter, rules and tool definitions on invented data, with your sign-in. It
+takes about a minute, saves no conversation, changes no setting and ends with `PASSED` or `FAILED`.
+
 ### Decision model calibration
 
 Run `pnpm --filter @gatekeeper/service exec node --import tsx evals/app-jev.ts`

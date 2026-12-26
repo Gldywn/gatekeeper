@@ -1,0 +1,219 @@
+use super::*;
+use std::os::unix::fs::symlink;
+
+// The same stand-in as the service's own tests, where the person's shell finds it. No folder of
+// this machine is in that PATH, so no real agent can be found.
+fn person(fake: &str) -> (PathBuf, PathBuf) {
+    let root = crate::opening::tests::fixture().0;
+    let home = root.join("fixture home");
+    let bin = home.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let agent = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../service/evals/agents/fake-codex.mjs")
+        .canonicalize()
+        .unwrap();
+    symlink(agent, bin.join("codex")).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let node = std::env::split_paths(&path)
+        .map(|dir| dir.join("node"))
+        .find(|node| node.is_file())
+        .unwrap();
+    symlink(node, bin.join("node")).unwrap();
+    let log = home.join("agent.log");
+    fs::write(
+        home.join(".zshrc"),
+        format!(
+            "echo 'a greeting=1'\nexport PATH=\"$HOME/bin:/usr/bin:/bin\"\nexport FAKE='{fake}' FAKE_LOG=\"$HOME/agent.log\"\n"
+        ),
+    )
+    .unwrap();
+    (root, log)
+}
+
+fn notes(log: &Path, field: &str) -> Vec<Value> {
+    fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter_map(|note| note.get(field).cloned())
+        .collect()
+}
+
+fn turn_until(host: &mut Host, what: &str, mut done: impl FnMut(&mut Host, &Turn) -> bool) {
+    let until = Instant::now() + Duration::from_secs(15);
+    loop {
+        let turn = host.turn();
+        if done(host, &turn) {
+            return;
+        }
+        assert!(Instant::now() < until, "{what}");
+        host.bell
+            .wait(&host.sources(), host.pause().min(Duration::from_millis(50)));
+    }
+}
+
+fn gone(pid: i64) -> bool {
+    unsafe { libc::kill(pid as i32, 0) != 0 }
+}
+
+struct Chat {
+    root: PathBuf,
+    log: PathBuf,
+    host: Host,
+    send: Value,
+}
+
+fn chat(fake: &str) -> Chat {
+    let (root, log) = person(fake);
+    let mut host = start(&root);
+    let saved = host
+        .handle(
+            &json!({"action":"save","fields":{"name":"Billing","host":"127.0.0.1",
+            "port":1,"database":"ledger","user":"analyst","tls":"disable"},
+            "password":Uuid::new_v4(),"readOnly":false,"confirmed":false}),
+        )
+        .unwrap()
+        .finish(|_| panic!());
+    let profile: Uuid = serde_json::from_value(saved["profileId"].clone()).unwrap();
+    let send = json!({"action":"send","agent":"codex-cli","profileId":profile,
+        "destinationRevision":host.profiles.revision(profile).unwrap(),
+        "conversationId":Uuid::new_v4(),"text":"wait here","share":true});
+    Chat {
+        root,
+        log,
+        host,
+        send,
+    }
+}
+
+fn share_schema(host: &mut Host) {
+    let profiles = host.handle(&json!({"action":"profiles"})).unwrap();
+    let profile = profiles.finish(|_| panic!())[0].take();
+    let mut settings = profile["settings"].clone();
+    settings["schemaAccess"] = json!(true);
+    settings.as_object_mut().unwrap().remove("setupStep");
+    host.handle(&json!({"action":"settings","editId":profile["editId"],"settings":settings}))
+        .unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn ask_needs_a_click_and_the_schema_then_finds_the_agent_and_replies() {
+    let Chat {
+        root,
+        log,
+        mut host,
+        send,
+    } = chat("good");
+    let list = json!({"action":"list","profileId":send["profileId"]});
+    // The window has no way in yet.
+    assert!(host.handle(&json!({"action":"ask","input":list})).is_err());
+    assert!(host.ask_command(&send, false).is_err());
+    let share = json!({"action":"share","conversationId":send["conversationId"],"share":true});
+    assert!(host.ask_command(&share, false).is_err());
+    for action in ["agents", "send", "other"] {
+        let input = json!({"action":action,"paths":{},"env":{},"guard":["/bin/sh"]});
+        assert!(host.ask_command(&input, true).is_err(), "{action}");
+    }
+    // A no on Schema access leaves nothing behind, and nobody was asked for an agent.
+    assert_eq!(
+        host.ask_command(&send, true),
+        Ok(json!({"schemaAccess":false}))
+    );
+    assert!(host.grants().unwrap().is_empty() && !host.agents.looking());
+    share_schema(&mut host);
+    let first = host.ask_command(&list, false).unwrap();
+    assert_eq!(first["agents"], json!({}));
+    assert!(host.agents.looking());
+    // Sent before the shell has answered: the reply waits for it.
+    let mut hello = send.clone();
+    hello["text"] = json!("say hello");
+    assert_eq!(host.ask_command(&hello, true), Ok(json!({})));
+    let open = json!({"action":"open","conversationId":send["conversationId"]});
+    let mut asked = false;
+    turn_until(&mut host, "no reply", |host, turn| {
+        asked |= turn.asked;
+        let thread = host.ask_command(&open, false).unwrap();
+        thread["messages"][1]["end"] == "done"
+    });
+    assert!(asked);
+    let agents = host.ask_command(&list, false).unwrap()["agents"].clone();
+    assert_eq!(
+        agents,
+        json!({"codex-cli":"found","claude-code":"notFound"})
+    );
+    assert_eq!(notes(&log, "pid").len(), 1);
+    let pid = notes(&log, "pid")[0].as_i64().unwrap();
+    // The service that starts next is told again, without another shell.
+    fs::remove_file(root.join("fixture home/.zshrc")).unwrap();
+    host.restart().unwrap();
+    assert!(gone(pid));
+    let thread = host.ask_command(&open, false).unwrap();
+    assert_eq!(thread["messages"][1]["parts"][0]["text"], "hello");
+    let mut again = hello.clone();
+    again.as_object_mut().unwrap().remove("share");
+    assert_eq!(host.ask_command(&again, true), Ok(json!({})));
+    turn_until(&mut host, "no second reply", |host, _| {
+        host.ask_command(&open, false).unwrap()["messages"][3]["end"] == "done"
+    });
+    let pid = notes(&log, "pid")[1].as_i64().unwrap();
+    shutdown(host);
+    assert!(gone(pid));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn no_agent_outlives_a_service_that_crashes() {
+    let Chat {
+        root,
+        log,
+        mut host,
+        send,
+    } = chat("deaf");
+    share_schema(&mut host);
+    assert_eq!(host.ask_command(&send, true), Ok(json!({})));
+    turn_until(&mut host, "no question", |_, _| {
+        !notes(&log, "prompt").is_empty()
+    });
+    // It ignores the end of its input, and has a child that knows nothing of us.
+    let pids = [
+        notes(&log, "pid")[0].as_i64().unwrap(),
+        notes(&log, "child")[0].as_i64().unwrap(),
+    ];
+    assert!(pids.iter().all(|&pid| !gone(pid)));
+    let service = host.service.as_ref().unwrap().pid();
+    unsafe { libc::kill(service, libc::SIGKILL) };
+    let until = Instant::now() + Duration::from_secs(5);
+    while !pids.iter().all(|&pid| gone(pid)) {
+        assert!(Instant::now() < until, "an agent is left");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn the_key_of_the_conversations_is_kept_and_an_older_registry_gets_one() {
+    let root = private_root();
+    let host = start(&root);
+    let key = host.profiles.registry().ask_key.unwrap();
+    assert_ne!(key, host.profiles.registry().seed);
+    shutdown(host);
+    let mut host = start(&root);
+    assert_eq!(host.profiles.registry().ask_key, Some(key));
+    let mut older = host.profiles.registry().clone();
+    older.ask_key = None;
+    host.profiles.save_registry(older).unwrap();
+    shutdown(host);
+    let host = start(&root);
+    assert!(
+        host.profiles
+            .registry()
+            .ask_key
+            .is_some_and(|new| new != key)
+    );
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}

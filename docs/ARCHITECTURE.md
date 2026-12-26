@@ -219,6 +219,64 @@ and capabilities before resuming. The new session needs a new label. The old ses
 proposals can still be approved. Reusing an idempotency key in a new session creates
 another proposal. Check the Audit Trail before submitting again.
 
+## Ask
+
+Ask lets a person question a database through an agent already installed on their Mac. The
+service owns the conversation, its turns and the agent's process (`packages/service/src/ask/`).
+The window has no way in yet: `Host::ask_command` is not wired to it.
+
+```
+ window ──ask──► native host ──private channel──► service ──stdio──► agent
+                 checks the click,                 turns, sealed text
+                 finds agents,                     tools ──► one MCP session per conversation
+                 runs approved SQL                 queue and history, as for any agent
+```
+
+**One interface.** `agent.ts` says what Ask needs from an agent: start it closed, send one text,
+read the reply, interrupt, close. `codex.ts` is the only file that knows `codex app-server`.
+The rules every agent gets are in `rules.ts`.
+
+**Finding the agents.** On the first look at Ask, once for each launch, the host starts the
+login shell as for Before connecting and reads its environment between two random marks, in ten
+seconds at most. It looks for `codex` and `claude` in that `PATH` and gives the service the paths
+and the environment. An agent gets that environment whole, since a proxy or a sign-in can live
+there. An agent is `found`, `notFound`, `signedOut` or `unsupported`. The last two come from its
+start: no version number is read.
+
+**The lock.** [Security](../SECURITY.md#desktop-app) describes it. It is checked at each start.
+`evals/ask-lock.mjs` [checks it on a real agent](DEVELOPMENT.md#the-lock-of-ask).
+
+**Tools.** Each conversation has one ordinary MCP session on an in-memory transport. The service
+fills in the connection. The session keeps its ID when the agent or the service starts again, so
+the next process can read the requests of the one before. One delivery holds at most
+40,000 characters of a result, in whole rows, and then says `truncated`.
+
+**Turns.** A conversation runs one reply at a time. A request that waits ends the reply. When a
+decision brings something the agent may read (a shared result, a failure, an unknown outcome or
+the person's words), the service starts a reply that names the request. An expiry, a refusal
+without words and a result that is not shared start nothing. `requests.told` keeps what the agent
+knows: it is set when the agent reads the outcome, or when the reply about it ends. Several
+decisions that wait give one reply. A service that stops in the middle leaves the decision for
+the next one, for ten minutes. After a Stop, only a decision the person takes later starts a
+reply, never Auto mode.
+
+| Bound | What happens past it |
+| --- | --- |
+| One line of 1 MiB from the agent | Its process ends, and the reply as `failed` |
+| 256 KiB in one reply, 20 queries for one question | The reply ends as `tooLong` |
+| Four agents | The one idle for longest leaves. If all reply, a question gets `busy` and a decision waits |
+| Five minutes without a reply or an open request | The agent leaves. The next one gets the end of the conversation as text, 40,000 characters at most |
+| Access withdrawn, revoked or a new destination | The reply stops and the agent leaves |
+
+**Processes.** Each agent leads its own process group, under a small guard: the app's executable
+with `--watch-agent`. The group ends when the agent leaves, or when the service lets go of the
+guard's socket, even by crashing. An agent that ignores the end of its input for a second is killed.
+
+**Conversations.** `conversations` holds the connection, the agent, the title and the sharing
+switch. `messages` holds each text, sealed. Text is saved at each request, once a second while it
+arrives, and at the end. A conversation stays until the person deletes it, and cannot be deleted
+with an open request. Its requests stay in the Audit Trail.
+
 ## Feedback drafts
 
 The MCP tool `propose_feedback` stores a suggestion in `feedback_drafts` in

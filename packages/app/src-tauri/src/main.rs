@@ -698,6 +698,10 @@ fn main() {
         gatekeeper_app::watch_group();
         std::process::exit(1);
     }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--watch-agent")) {
+        gatekeeper_app::watch_agent(std::env::args_os().skip(2));
+        std::process::exit(1);
+    }
     #[cfg(feature = "proof")]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--fixture")) {
         std::process::exit(if proof::commands::helper().is_ok() {

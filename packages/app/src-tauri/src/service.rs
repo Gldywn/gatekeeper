@@ -1,4 +1,5 @@
 mod access;
+mod ask;
 mod audit;
 mod automatic;
 mod bell;
@@ -65,6 +66,9 @@ pub(crate) struct Registry {
     login_requested: bool,
     seed: [u8; 32],
     public: Option<[u8; 32]>,
+    // Seals the text of the conversations of Ask. It opens no result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ask_key: Option<[u8; 32]>,
     registrations: BTreeMap<String, Registration>,
     numbers: BTreeMap<String, u32>,
     revoking: BTreeSet<Uuid>,
@@ -86,6 +90,7 @@ impl Default for Registry {
             login_requested: false,
             seed,
             public: None,
+            ask_key: None,
             registrations: BTreeMap::new(),
             numbers: BTreeMap::new(),
             revoking: BTreeSet::new(),
@@ -127,6 +132,7 @@ pub struct Host {
     quit_waiting: bool,
     login: lifecycle::Login,
     access: access::Access,
+    agents: ask::Agents,
     reviews: review::Reviews,
     armed: BTreeMap<Uuid, automatic::Activation>,
     kev: Arc<Installation>,
@@ -152,6 +158,8 @@ const STEP: Duration = Duration::from_millis(100);
 struct Turn {
     changed: bool,
     looked: bool,
+    // A conversation of Ask has more to read.
+    asked: bool,
     reopen: bool,
     attention: Option<Value>,
 }
@@ -271,6 +279,7 @@ impl Host {
             quit_waiting: false,
             login: Default::default(),
             access: access::Access::default(),
+            agents: Default::default(),
             reviews: Default::default(),
             armed: Default::default(),
             kev,
@@ -309,6 +318,15 @@ impl Host {
             self.listener = Some(HostListener::bind(self.sockets.join("access.sock"))?);
         }
         stale(&self.sockets.join("relay.sock"))?;
+        if self.profiles.registry().ask_key.is_none() {
+            // Saved before the first use: a text sealed with a lost key never opens again.
+            let mut key = [0; 32];
+            unsafe { libc::arc4random_buf(key.as_mut_ptr().cast(), key.len()) };
+            let mut registry = self.profiles.registry().clone();
+            registry.ask_key = Some(key);
+            self.profiles.save_registry(registry)?;
+        }
+        self.agents.forget_service();
         let owner = self.launch.start_child();
         let mut process = Process::spawn(
             &self.entry,
@@ -387,7 +405,7 @@ impl Host {
     pub fn supervise(
         host: &Arc<Mutex<Self>>,
         mut deliver: impl FnMut(bool, u64, bool) + Send + 'static,
-        changed: impl Fn() + Send + 'static,
+        changed: impl Fn(&'static str) + Send + 'static,
     ) {
         let weak = Arc::downgrade(host);
         let bell = {
@@ -417,7 +435,10 @@ impl Host {
                 sources = state.sources();
                 drop(state);
                 if turn.changed {
-                    changed();
+                    changed("changed");
+                }
+                if turn.asked {
+                    changed("ask");
                 }
                 let Some(attention) = turn.attention else {
                     continue;
@@ -496,7 +517,7 @@ impl Host {
         let mut until = self.look;
         // No turn collects a thread or answers the service while it is off.
         if self.serving() {
-            if self.access.unsettled() || self.reviews.unsettled() {
+            if self.access.unsettled() || self.reviews.unsettled() || self.agents.looking() {
                 until = until.min(now + STEP);
             }
             if self.heard {
@@ -549,8 +570,11 @@ impl Host {
             look = true;
         }
         // Read before the state, so that a change during this turn rings again.
-        self.heard |= self.service.as_mut().ok_or(())?.noticed()?;
+        let service = self.service.as_mut().ok_or(())?;
+        self.heard |= service.noticed()?;
+        let asked = std::mem::take(&mut service.asked);
         self.service()?;
+        self.tell_agents()?;
         if !self.profiles.registry().revoking.is_empty()
             || !self.profiles.registry().withdrawing.is_empty()
         {
@@ -568,6 +592,7 @@ impl Host {
         }
         let mut turn = self.update_reviews(look)?;
         turn.looked = look;
+        turn.asked = asked;
         if look {
             turn.changed |= std::mem::take(&mut self.heard) || moving || self.access.moving();
             let pause = if self.access.unsettled() { PASS } else { NET };
@@ -593,6 +618,7 @@ impl Host {
         self.kev.stop_now();
         self.service.take();
         self.access.shutdown();
+        self.agents.shutdown();
         // The worker can report lost files after the last supervision tick.
         // Persist the invalidation while this host still owns the vault.
         let _ = self.check_installation();
@@ -711,12 +737,13 @@ impl Host {
     }
 
     /// Only after native code has consumed Send for this agent and destination.
-    pub fn grant_ask(
+    fn grant_ask(
         &mut self,
         client: &str,
         profile: Uuid,
         revision: Uuid,
         conversation: Uuid,
+        share: Option<bool>,
     ) -> Result<(Uuid, Uuid), ()> {
         let name = access::ask_name(client).ok_or(())?;
         self.profiles.current(profile, revision).ok_or(())?;
@@ -745,10 +772,14 @@ impl Host {
                 id
             }
         };
-        let reply = self.service()?.call(json!({
+        let mut grant = json!({
             "command":"grantAsk","registrationId":id,"profileId":profile,
             "destinationRevision":revision,"conversationId":conversation
-        }))?;
+        });
+        if let Some(share) = share {
+            grant["share"] = json!(share);
+        }
+        let reply = self.service()?.call(grant)?;
         let generation = serde_json::from_value(reply["generation"].clone()).map_err(|_| ())?;
         Ok((id, generation))
     }

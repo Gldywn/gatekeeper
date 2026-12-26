@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_INPUT } from "../protocol.js";
 import type { StoreContext } from "./db.js";
 import { knownCount, outcomeFacts, type RawAudit, toAudit } from "./rows.js";
 import type { ActivityEntry, AuditEntry, Destination, RequestState } from "./types.js";
@@ -180,6 +181,49 @@ export function listActivity(
       ...(before ? { beforeAt: before.decidedAt, beforeId: before.id } : {}),
     }) as ActivityRow[];
   return rows.map(activity);
+}
+
+/** An entry as the window shows it, with what the agent received. */
+export function historyItem(ctx: StoreContext, destination: Destination, entry: ActivityEntry) {
+  const meta = ctx.db
+    .prepare(`SELECT json_extract(policy_json,'$.sentCount') AS sentCount,
+      withheld IS NOT NULL AND decided_at IS NOT NULL AND result_json IS NULL AS unshared,
+      json_extract(policy_json,'$.truncated') AS truncated, destination_revision != ? AS previous
+      FROM requests WHERE id=? AND released=1 AND profile_id=?`)
+    .get(destination.destinationRevision, entry.id, destination.profileId) as
+    | { sentCount: number | null; truncated: number | null; previous: number; unshared: number }
+    | undefined;
+  if (!meta) throw Error();
+  return {
+    ...entry,
+    sentCount: meta.sentCount,
+    ...(meta.unshared && { shared: false }),
+    truncated: meta.truncated === 1,
+    ...(meta.previous && { previousDestination: true }),
+  };
+}
+
+/** Requests of one conversation, open ones included. What does not fit is left to ask again. */
+export function listRequests(
+  ctx: StoreContext,
+  destination: Destination,
+  conversation: string,
+  ids: string[],
+) {
+  const read =
+    ctx.db.prepare(`${ACTIVITY_COLUMNS} FROM requests r JOIN sessions s USING (session_id)
+    WHERE r.id=? AND s.conversation_id=?`);
+  let room = MAX_INPUT - 256;
+  const items = [];
+  for (const id of ids) {
+    const row = read.get(id, conversation) as ActivityRow | undefined;
+    if (!row) continue;
+    const item = historyItem(ctx, destination, activity(row));
+    room -= Buffer.byteLength(JSON.stringify(item)) + 1;
+    if (room < 0) break;
+    items.push(item);
+  }
+  return items;
 }
 
 // Exports share the list's scalar outcome projection. A model decision in the stored

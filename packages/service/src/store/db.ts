@@ -16,6 +16,8 @@ export interface StoreContext {
   labelRevision?: string;
   now: () => number;
   beforeLeaseSweep?: (now: number) => void;
+  /** Lets Ask look for a decision its agents do not know. */
+  decided?: () => void;
   /** Tells the host to read again. It never says what changed. */
   ring?: () => void;
   /** Rows written when the host last looked or was last told. */
@@ -63,6 +65,7 @@ export function notifyDecision(ctx: StoreContext): void {
   ctx.decisionPending = ctx.db.inTransaction;
   if (ctx.decisionPending) return;
   for (const wake of ctx.waiters) wake();
+  ctx.decided?.();
 }
 
 /** Call it after any write the host did not ask for. Its own commands only settle the count. */
@@ -272,6 +275,21 @@ const MIGRATIONS = [
   ALTER TABLE requests ADD COLUMN withheld INTEGER CHECK(withheld IN (0,1));
   CREATE INDEX idx_ask_errors ON requests(state, decided_at)
     WHERE state='failed' AND withheld=0 AND result_json GLOB '{"databaseMessage":*';`,
+  `ALTER TABLE conversations ADD COLUMN title TEXT;
+  ALTER TABLE conversations ADD COLUMN active_at INTEGER NOT NULL DEFAULT 0;
+  -- The text is sealed with a key the host keeps. A reply without an end is still running.
+  CREATE TABLE messages (
+    id INTEGER PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    author TEXT NOT NULL CHECK (author IN ('person','agent')),
+    created_at INTEGER NOT NULL, payload BLOB NOT NULL, end TEXT
+  );
+  CREATE INDEX idx_messages ON messages(conversation_id, id);
+  CREATE INDEX idx_ask_sessions ON sessions(conversation_id) WHERE conversation_id IS NOT NULL;
+  -- Whether the agent knows the outcome. 0: not yet, 1: yes, or no longer, 2: tell it only
+  -- what the person decides. Null on a request that no conversation sent.
+  ALTER TABLE requests ADD COLUMN told INTEGER CHECK (told IN (0,1,2));
+  CREATE INDEX idx_ask_told ON requests(decided_at) WHERE told!=1;`,
 ];
 
 export class UnsupportedSchema extends Error {
