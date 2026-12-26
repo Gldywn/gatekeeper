@@ -132,6 +132,8 @@ int main(int argc,char **argv) {
         drag(200,200,0,3);
         check(NSEqualRanges(line().selectedRange,NSMakeRange(0,end)),@"triple click");
 
+        line().selectedRanges = @[[NSValue valueWithRange:NSMakeRange(0,2)],[NSValue valueWithRange:NSMakeRange(4,2)]];
+        check(line().selectedRanges.count == 1,@"one selection");
         swipe();
         check(wait_for(^{ return (BOOL)(left() > 0); }),@"two fingers");
 

@@ -70,6 +70,11 @@ static const CGFloat CURSOR_ROOM = 2;
         [self scrollRangeToVisible:NSMakeRange(before.location == after.location ? NSMaxRange(after) : after.location,0)];
 }
 
+// One selection, as in the other fields: a cut could not give several parts back.
+- (void)setSelectedRanges:(NSArray<NSValue *> *)ranges affinity:(NSSelectionAffinity)affinity stillSelecting:(BOOL)selecting {
+    [super setSelectedRanges:@[ranges.firstObject] affinity:affinity stillSelecting:selecting];
+}
+
 // A copy takes the command itself, not the marks that stand for its hidden characters.
 - (BOOL)writeSelectionToPasteboard:(NSPasteboard *)board type:(NSPasteboardType)type {
     NSUInteger start = [self position:self.selectedRange.location display:NO];
