@@ -37,6 +37,8 @@ New connections start in `verify-full` by default. The certificate checks below 
 | You go back to an older version, use it, then update again | A signer you trusted shows as a chosen file. |
 | Your login shell is neither zsh nor bash | A connection with **Before connecting** commands does not open. |
 | A connection test fails after its **Before connecting** commands, you open their output, then scroll it partly out of view | The text closes and leaves an empty frame. Choose **Show output** again. |
+| You paste several **Before connecting** commands above a list that already fills the form | The form shows the end of the list. Scroll back to the pasted commands. |
+| You copy a part of a **Before connecting** command that cuts a mark such as `[U+0009]` in two | The clipboard is empty. Select the whole mark. |
 | The database stops answering while nobody looks at Gatekeeper | For the first few seconds after you come back, the countdown beside the connection is too long. |
 | You restore Keychain without the matching Gatekeeper history | A saved Ask agent can no longer get access. Choose **Revoke access…** for that agent before asking again. |
 
