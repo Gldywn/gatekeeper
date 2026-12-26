@@ -192,8 +192,9 @@ export async function controls() {
   await window.__TAURI__.event.listen("controls", ({ payload }) => {
     const value = JSON.parse(payload);
     if (value.clear) {
-      // The host erased the output. Nothing refreshes the bar of a test that already failed.
-      document.querySelector(".before .opening")?.remove();
+      // The host erased the output, and nothing refreshes the bar of a test that already failed.
+      for (const gone of document.querySelectorAll(".opening .show, .before .opening"))
+        gone.remove();
       return clear();
     }
     if (value.choices) {

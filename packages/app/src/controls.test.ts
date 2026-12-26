@@ -33,12 +33,13 @@ it("releases the native form when a draft cannot be read and allows another pres
   );
   try {
     await controls();
-    // A lock erases the output in the host, so a failed test has nothing left to show.
-    const failed = { remove: vi.fn() };
-    vi.mocked(document.querySelector).mockReturnValueOnce(failed as unknown as Element);
+    // A lock erases the output in the host, so no bar has anything left to show.
+    const show = { remove: vi.fn() };
+    const all = vi.spyOn(document, "querySelectorAll");
+    all.mockReturnValueOnce([show] as unknown as NodeListOf<Element>);
     desktop.__TAURI__.event.listen.mock.calls[0][1]({ payload: '{"clear":true}' });
-    expect(document.querySelector).toHaveBeenLastCalledWith(".before .opening");
-    expect(failed.remove).toHaveBeenCalledOnce();
+    expect(all).toHaveBeenNthCalledWith(1, ".opening .show, .before .opening");
+    expect(show.remove).toHaveBeenCalledOnce();
     const read = vi
       .fn()
       .mockResolvedValueOnce({ invalid: "ca" })
