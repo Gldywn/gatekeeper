@@ -632,16 +632,11 @@
 .partial > .res .res-bar {
   gap: 4px 8px;
 }
-.partial > .res .res-pg,
-.partial
-  > .res
-  [tabulator-field]:not(
-    [tabulator-field="c0"],
-    [tabulator-field="c1"],
-    [tabulator-field="c2"],
-    [tabulator-field=""]
-  ) {
+.partial > .res .res-pg {
   display: none;
+}
+.grid-slot .tabulator-tableholder {
+  overscroll-behavior-x: contain;
 }
 .partial > .res .tabulator-tableholder {
   overflow-y: hidden;

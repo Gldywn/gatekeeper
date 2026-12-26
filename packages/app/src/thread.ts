@@ -328,19 +328,18 @@ export function thread(
     receipt(host, entry, item, profile, shareable, around);
     if (!data || !grid || !table?.rows.length) return drawn();
     const pane = document.createElement("div");
-    const n = data.rows.length,
-      cols = data.fields.length;
+    const n = data.rows.length;
     pane.className = "grid-slot";
     pane.dataset.preview = String(Math.min(n, 3));
     pane.innerHTML = resultGrid();
     host.append(pane);
-    if (n > 3 || cols > 3) {
+    if (n > 3) {
       pane.classList.add("partial");
       pane
         .querySelector(".res-bar")!
         .insertAdjacentHTML(
           "beforeend",
-          `<button class="plain cut"><span>Showing <b>${Math.min(3, n)}${data.rowCount == null ? "" : ` of ${data.rowCount}`}</b> rows and <b>${Math.min(3, cols)} of ${cols}</b> columns</span>${chevronRight}</button>`,
+          `<button class="plain cut"><span>Showing <b>3${data.rowCount == null ? "" : ` of ${data.rowCount}`}</b> rows</span>${chevronRight}</button>`,
         );
       pane.querySelector<HTMLButtonElement>(".cut")!.onclick = () =>
         pane.querySelector<HTMLButtonElement>("[data-result-zoom]")!.click();

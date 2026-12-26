@@ -135,6 +135,25 @@ const samples = {
       ],
     ),
   },
+  wide: {
+    title: "Last order",
+    question: "Show everything about the last order.",
+    sql: "SELECT * FROM public.orders ORDER BY id DESC LIMIT 1",
+    data: table(
+      Array.from({ length: scenario.columns }, (_, i): [string, number] => [
+        ["order_id", "warehouse", "paid_at", "estimated_delivery_window_after_customs_check"][
+          i % 4
+        ]! + (i > 3 ? `_${i + 1}` : ""),
+        25,
+      ]),
+      Array.from({ length: scenario.rows }, (_, row) =>
+        Array.from(
+          { length: scenario.columns },
+          (_, i) => `${["A", "North", "Dec 26", "2 days"][i % 4]} ${row + 1}`,
+        ),
+      ),
+    ),
+  },
   write: {
     title: "Change the shipping date",
     question: "Mark order 1842 as shipped.",
@@ -524,8 +543,8 @@ export function conversations(
           if (scene !== "list" && scene !== "old")
             query(
               c,
-              scene === "write"
-                ? "write"
+              scene === "write" || scene === "wide"
+                ? scene
                 : scene === "large" || scene === "long"
                   ? "report"
                   : scene === "refunds"

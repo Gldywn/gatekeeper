@@ -96,6 +96,18 @@ export function showGrid(
     for (const button of wrapper.querySelectorAll<HTMLButtonElement>(".open-row"))
       button.tabIndex = active?.getElement().contains(button) ? 0 : -1;
   }
+  // A column that ends right at the edge would hide that others follow.
+  grid.on("tableBuilt", () => {
+    const { clientWidth, scrollWidth } = find(".tabulator-tableholder");
+    if (!pane.classList.contains("grid-slot") || scrollWidth <= clientWidth + 1) return;
+    const columns = grid.getColumns().filter((column) => column.getField());
+    const ends = columns.map((column) => {
+      const { offsetLeft, offsetWidth } = column.getElement();
+      return offsetLeft + offsetWidth;
+    });
+    if (ends.some((end) => Math.abs(end - clientWidth) < 20))
+      columns[0]!.setWidth(columns[0]!.getWidth() + 40);
+  });
   grid.on("scrollVertical", tabStop);
   grid.on("renderComplete", () => {
     for (const row of grid.getRows("display")) {

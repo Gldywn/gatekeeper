@@ -51,7 +51,6 @@
   ],
   "ask-steady": ["view=ask&ask=place&play=steady", "see #detailBody[data-placed]"],
   "ask-steady-short": ["view=ask&ask=place&play=steady&turns=0", "see #detailBody[data-placed]"],
-  "ask-again": ["view=ask&ask=place&play=again", "see #detailBody[data-placed]"],
   "ask-guard": ["view=ask&ask=place&play=guard", "see #detailBody[data-placed]"],
   "ask-end": ["view=ask&ask=place&play=end", "see #detailBody[data-placed]"],
   "ask-end-short": ["view=ask&ask=place&play=end&turns=0", "see #detailBody[data-placed]"],
@@ -141,6 +140,18 @@
     "see #detail .sharing time"
   ],
   "ask-large": ["view=ask&ask=large", "see .grid-slot .tabulator"],
+  "ask-columns-1": ["view=ask&ask=wide&columns=1", "see .turn:last-child .grid-slot .tabulator"],
+  "ask-columns-3": [
+    "view=ask&ask=wide&columns=3&rows=120",
+    "see .turn:last-child .cut",
+    "see .turn:last-child .grid-slot .tabulator"
+  ],
+  "ask-columns-8": ["view=ask&ask=wide", "see .turn:last-child .grid-slot .tabulator"],
+  "ask-columns-40": [
+    "view=ask&ask=wide&columns=40&rows=120",
+    "see .turn:last-child .cut",
+    "see .turn:last-child .grid-slot .tabulator"
+  ],
   "ask-five": ["view=ask&ask=five", "see .grid-slot .tabulator"],
   "ask-refunds": ["view=ask&ask=refunds", "see .grid-slot .tabulator"],
   "ask-old": ["view=ask&ask=old", "see .grid-slot .tabulator"],

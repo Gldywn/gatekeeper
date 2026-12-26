@@ -386,7 +386,8 @@ Use `--result-action-size` for the height of all three buttons.
 Enlarge moves the same grid so its page and sort survive. Use uppercase mono
 headings with room for sorting. Size columns to their names up to the limit
 in [grid.ts](src/render/grid.ts), then scroll horizontally. In the narrow row
-reader, stack names above values. Keep a real null distinct from the string
+reader, stack names above values. In Ask, show three rows and every column,
+and keep the last one cut when others follow. Keep a real null distinct from the string
 NULL. For a confirmed unnamed column use muted italic Column N at the original
 position. Preserve ambiguous labels and original fields in copy and export.
 
