@@ -25,7 +25,7 @@ globalThis.fetch = async (url, options) => {
     const answers = Object.fromEntries(
       Object.keys(questions).map((id) => [
         id,
-        { type: "noul", noul: state.sql.includes("email") && id === "personal_disclosure" ? 1 : 0 },
+        { type: "noul", noul: state.sql.includes("email") && id === "identity" ? 1 : 0 },
       ]),
     );
     res.end(JSON.stringify({ model, answers }));

@@ -475,8 +475,7 @@ dialog.results-overlay {
 .pane-list .pane-body[hidden] {
   display: none;
 }
-.sharing,
-.line .plain.sharing {
+.sharing {
   display: flex;
   align-items: center;
   gap: 6px;

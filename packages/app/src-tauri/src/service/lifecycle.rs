@@ -100,13 +100,7 @@ impl Host {
 
     fn running(&self) -> Option<(Uuid, String)> {
         let profile = self.reviews.running()?;
-        let targets = self.profiles.targets();
-        let name = targets
-            .as_array()?
-            .iter()
-            .find(|p| p["profileId"] == json!(profile))?["name"]
-            .as_str()?;
-        Some((profile, name.to_string()))
+        Some((profile, self.profiles.label(profile)?))
     }
 
     // A running read keeps the service as it is, and the reply names its connection. So do
@@ -131,14 +125,19 @@ impl Host {
             let profile = preparing.map(|(id, _)| id).or_else(|| {
                 let id = serde_json::from_value(reply["profileId"].clone()).ok()?;
                 let revision = serde_json::from_value(reply["destinationRevision"].clone()).ok()?;
-                let connection = self.profiles.current(id, revision)?;
-                (connection.fields.name == name).then_some(id)
+                self.profiles.current(id, revision)?;
+                Some(id)
             });
-            let mut active = json!({"running":name});
-            if let Some(color) = profile.and_then(|id| self.profiles.color(id)) {
-                active["color"] = json!(color);
+            if let Some(id) = profile {
+                let current = self
+                    .profiles
+                    .current(id, self.profiles.revision(id).ok_or(())?)
+                    .ok_or(())?;
+                return Ok(Some(
+                    json!({"running":current.fields.name,"tag":self.profiles.tag(id),"readOnly":self.profiles.read_only(id)}),
+                ));
             }
-            return Ok(Some(active));
+            return Ok(Some(json!({"running":name})));
         }
         if reply["pending"].is_u64() {
             return Ok(Some(reply));

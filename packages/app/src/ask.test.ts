@@ -188,3 +188,14 @@ it("shows code spans in the agent's reason as code without letting the agent wri
   expect(quoted("one ` tick\nand `two\nlines`")).toBe("one ` tick\nand `two\nlines`");
   expect(quoted("`")).toBe("`");
 });
+
+it("copies the exact target in both prompts, including protection once", () => {
+  const p = { name: "Billing", tag: { name: "Prod", color: "Rose" }, readOnly: true };
+  const link = { reference: "fixture", relay: "relay" };
+  for (const prompt of [permissionPrompt(p), instructions("other", link, p)[0]]) {
+    expect(prompt.text).toContain('"Billing (Prod, read-only)"');
+    expect(prompt.html).toContain('data-color="Rose"');
+    expect(prompt.html).not.toContain("Read-only connection");
+    expect(prompt.html.replace(/<[^>]+>/g, "").replaceAll("&quot;", '"')).toBe(prompt.text);
+  }
+});

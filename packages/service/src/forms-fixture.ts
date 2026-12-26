@@ -32,7 +32,7 @@ export const passes = [
   "SELECT ARRAY[id, 1], (ARRAY[id])[1], (ARRAY[id])[1:2], ARRAY(SELECT id FROM products), ROW(id, status), (id, status) = (1, 'a'), o FROM orders o",
   "SELECT '{\"a\":1}'::jsonb -> 'a', '{\"a\":1}'::jsonb @> '{}', ('{\"a\":1}'::jsonb)['a']",
   // Calls, aggregates and windows.
-  "SELECT round(total, 1), make_interval(days => 1), concat(VARIADIC ARRAY['a', 'b']) FROM orders",
+  "SELECT round(total, 1), make_interval(days => 1), concat(VARIADIC ARRAY[status, 'b']) FROM orders",
   "SELECT count(*), count(DISTINCT status), string_agg(status, ',' ORDER BY id), sum(total) FILTER (WHERE id > 1) FROM orders",
   "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY id), mode() WITHIN GROUP (ORDER BY status) FROM orders",
   "SELECT row_number() OVER (), sum(total) OVER w, avg(total) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM orders WINDOW w AS (PARTITION BY status ORDER BY id)",

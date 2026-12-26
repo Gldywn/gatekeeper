@@ -240,6 +240,7 @@ export function conversations(
   const chats: Chat[] = [];
   const requests = new Map<string, { chat: Chat; key: Key; shared?: boolean }>();
   const scene = scenario.ask;
+  let busy = scene === "busy" || scenario.stage === "busy";
   let restarting = false;
   let serial = 0;
   function create(
@@ -400,6 +401,11 @@ export function conversations(
         } else if (scene === "stopped") {
           query(c, "count", "done", 9);
           question(c, samples.late.question, "stopped");
+        } else if (scene === "interrupted") {
+          const reply = question(c, samples.count.question);
+          query(c, "count", "done", 0, reply);
+          reply.parts!.pop();
+          reply.end = "stopped";
         } else if (endings.includes(scene)) {
           const reply = question(
             c,
@@ -556,10 +562,13 @@ export function conversations(
           more: false,
         };
       let c = chats.find((c) => c.id === conversationId);
+      if (action === "send" && input.enableSchema)
+        profiles.find((p) => p.profileId === profileId)!.settings.schemaAccess = true;
+      if ((action === "send" || action === "shareResult") && (busy || c?.replying)) {
+        busy = false;
+        return { busy: true };
+      }
       if (action === "send") {
-        if (input.enableSchema)
-          profiles.find((p) => p.profileId === profileId)!.settings.schemaAccess = true;
-        if (c?.replying || scene === "busy") return { busy: true };
         c ??= create(text, profileId, conversationId, share);
         const chat = c,
           reply = question(c, text, null);
@@ -592,7 +601,6 @@ export function conversations(
         const info = requests.get(input.requestId);
         const entry = decided.get(c.profileId)?.find((e) => e.id === input.requestId);
         if (info?.chat !== c || entry?.shared !== false) throw Error();
-        if (c.replying) return { busy: true };
         delete entry.shared;
         entry.sharedAt = Date.now();
         const text = explanation[info.key]!;

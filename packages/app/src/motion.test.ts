@@ -57,7 +57,7 @@ it("only signals new pending requests, independent of order and status changes",
       [],
       [
         { ...a, hold: { kind: "view", name: null } },
-        { ...a, decision: { ...model, concerns: ["insufficient_context"] } },
+        { ...a, decision: { ...model, concerns: ["unknown"] } },
         { ...b, decision: { ...model, concerns: null } },
       ],
     ),

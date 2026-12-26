@@ -213,7 +213,13 @@
   white-space: pre-wrap;
 }
 .pane-detail:has(.messages) #detailBody {
+  display: flex;
+  flex-direction: column;
   padding-bottom: 10px;
+}
+.pane-detail #detailBody > .messages {
+  flex: none;
+  margin-top: auto;
 }
 .user {
   display: flex;
@@ -238,7 +244,7 @@
   color: var(--text);
 }
 .user .edit svg,
-.messages .continue svg {
+.continue .retry svg {
   width: 14px;
   height: 14px;
   flex: none;
@@ -275,10 +281,12 @@
   font-weight: 550;
 }
 .line .plain.sharing {
+  display: flex;
+  gap: 6px;
+  font: 500 12px / 1.4 var(--font-ui);
   padding: 4px;
   margin-left: -4px;
   color: var(--text);
-  font-weight: 500;
   white-space: normal;
 }
 .line .sharing > svg {
@@ -327,6 +335,7 @@
   color: var(--honey);
 }
 .continue {
+  align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
   margin-top: 18px;
@@ -334,11 +343,16 @@
   border-top: 1px solid var(--hair);
   flex-wrap: nowrap;
 }
-.retry {
+.continue .retry {
+  flex: none;
+  white-space: nowrap;
   margin-left: auto;
   color: var(--sub);
   font-size: 12px;
   gap: 8px;
+}
+.continue [role="status"] {
+  text-wrap: pretty;
 }
 .foot {
   flex: none;
@@ -514,10 +528,12 @@
 .messages .turn + .turn {
   margin-top: 16px;
 }
-.messages .continue .plain {
-  min-height: 32px;
+.continue [role="status"],
+.continue .retry {
+  line-height: 18px;
+  padding-block: 7px;
 }
-.messages .continue .plain:hover {
+.continue .plain:hover {
   color: var(--ink);
 }
 .res-bar .cut {
@@ -583,8 +599,6 @@
     grid-column: 2 / 3;
   }
   .continue .retry {
-    white-space: nowrap;
-    flex: none;
     gap: 5px;
   }
 }
@@ -686,7 +700,7 @@
 }
 
 @media (max-width: 540px) {
-  .messages .continue {
+  .continue {
     margin-top: 15px;
     padding-block: 10px 6px;
     gap: 12px;
@@ -741,8 +755,12 @@
     align-items: flex-start;
   }
 }
-.ask-home .schema-request {
+.ask-home .schema-request,
+.ask-home .continue {
   align-self: stretch;
+}
+.ask-home .continue + .compose {
+  margin-top: 8px;
 }
 .messages .notice,
 .compose .notice {

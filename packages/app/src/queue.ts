@@ -3,7 +3,6 @@ import {
   arrowUpCircleIcon,
   botIcon,
   checkIcon,
-  chevronDown,
   chevronLeft,
   downloadIcon,
   harnessIcon,
@@ -21,12 +20,10 @@ import { helpAuto } from "./modes";
 import { identity } from "./rail";
 
 export const codexMark = agentBadge("codex-cli", "Codex", true);
-export function sharing(shared: boolean, offer = false) {
-  const label = `${shared ? "Shared" : "Not shared"} with Codex ${codexMark}`;
-  return !shared && offer
-    ? `<button type="button" class="plain sharing" aria-haspopup="dialog">${label}${chevronDown}</button>`
-    : `<span class="sharing" tabindex="-1">${label}</span>`;
-}
+export const sharingLabel = (shared: boolean) =>
+  `${shared ? "Shared" : "Not shared"} with Codex ${codexMark}`;
+export const sharing = (shared: boolean) =>
+  `<span class="sharing" tabindex="-1">${sharingLabel(shared)}</span>`;
 
 export const tray =
   '<svg viewBox="0 0.9 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 13 6 5H18L21 13V19H3ZM3 13H9L10 15H14L15 13H21"/></svg>';
@@ -71,8 +68,8 @@ export const sidebar = `<aside aria-labelledby="connections"><strong id="connect
     </button></div>
   </aside>`;
 
-function instructions(profile: { name: string }) {
-  const help = stepsHtml("Nothing to review yet", [
+export function reviewSteps(profile: { name: string }) {
+  return stepsHtml("Nothing to review yet", [
     [botIcon, "An agent proposes SQL", "through the Gatekeeper MCP server it is configured with."],
     [checkIcon, "You review it here", "then approve it, ask for changes, or decline it."],
     [
@@ -81,10 +78,13 @@ function instructions(profile: { name: string }) {
       `on${mention(profile, " ")}and the result goes back to the agent.`,
     ],
   ]);
+}
+
+function instructions(profile: { name: string }) {
   return `<section class="pane pane-detail" aria-label="Selected"><div class="pane-body" id="detailBody">
     <button class="detail-close pane-close" type="button" aria-label="Close details" title="Close details" hidden>${xIcon}</button>
     <button class="pane-back" type="button">${chevronLeft}Back to the list</button>
-    <div class="pane-empty-host">${help}</div><div class="queue" id="queue"></div><div class="detail-host" id="detail" hidden></div></div></section>`;
+    <div class="pane-empty-host">${reviewSteps(profile)}</div><div class="queue" id="queue"></div><div class="detail-host" id="detail" hidden></div></div></section>`;
 }
 
 export function queue(profile?: { name: string; database: string }) {

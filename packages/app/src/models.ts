@@ -16,7 +16,7 @@ import {
   pencilIcon,
   shieldCheckIcon,
 } from "../../ui/src/icons";
-import { alerts, dataMarks, reviewIcon } from "../../ui/src/render/findings";
+import { alerts, allAlerts, dataMarks, reviewIcon } from "../../ui/src/render/findings";
 import { reviewName } from "../../ui/src/render/queue";
 import release from "../kev/release.json";
 import {
@@ -66,10 +66,9 @@ export type Finding = {
 export const checkingRead = `<span class="checking-read">${spinner}<span class="sr-only">Checking…</span></span>`;
 
 function concernLines(concerns: string[]) {
-  return ids
-    .filter((id) => concerns.includes(id))
-    .map((id) => {
-      const alert = alerts[id];
+  return Object.entries(allAlerts)
+    .filter(([id]) => concerns.includes(id))
+    .map(([, alert]) => {
       return `<span><span class="review-icons">${reviewIcon(alert)}</span>${alert.sentence}</span>`;
     })
     .join("\n");
@@ -185,10 +184,11 @@ const privacy = (title: string, text: string) =>
   `<p class="privacy">${info}<span><b>${title}</b>${text}</span></p>`;
 const mark = (icon: string, kind: string) =>
   `<span class="model-mark ${kind}" aria-hidden="true">${icon}</span>`;
-const description = (id: string) => Object.values(clouds).find((item) => item.id === id);
+const { policy: _policy, ...providers } = clouds;
+const description = (id: string) => Object.values(providers).find((item) => item.id === id);
 const marks: Record<string, string> = { typesafe: jev, gem };
 function artwork(id: string) {
-  const kind = description(id)?.mark ?? "";
+  const kind = description(id === clouds.jev.previous ? clouds.jev.id : id)?.mark ?? "";
   return { icon: marks[kind] ?? cube, kind };
 }
 function modelMark(model: Model) {
@@ -665,7 +665,7 @@ export async function models(
         status.className = ok ? "passed" : "danger";
         status.innerHTML = ok
           ? `${checkIcon}Connected`
-          : `${alerts.action_danger.icon}Connection failed`;
+          : `${allAlerts.action_danger.icon}Connection failed`;
         if (ok) traceCheck(status);
       };
       if (connected) result(true);

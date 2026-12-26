@@ -149,16 +149,24 @@ if (view) {
             pane.dataset.resumed = "";
         }
         if (scenario.ask === "stopped") await click("[data-edit]");
-        if (scenario.ask === "busy" || scenario.ask === "arrival") {
-          const field = await find<HTMLTextAreaElement>(".compose textarea");
-          field.value = "What counts as paid?";
-          field.dispatchEvent(new Event("input"));
-          if (scenario.ask === "arrival") return;
-          const note = await find(".compose .notice");
-          note.textContent = (await import("../src/conversation")).busy;
-          note.hidden = false;
+      }
+      if (scenario.stage === "status" || scenario.ask === "busy" || scenario.ask === "arrival") {
+        const field = await find<HTMLTextAreaElement>(".compose textarea");
+        field.value = "What counts as paid?";
+        field.dispatchEvent(new Event("input"));
+        if (scenario.stage === "status") {
+          // A capture can't send. Render the same refusal as a foreground Send.
+          const { busy, statusLine } = await import("../src/thread");
+          const button = await find(".ask-home, .turn:last-child [data-ask-retry]");
+          statusLine(button.closest(".turn") ?? button, busy, "draft");
         }
       }
+    } else if (view === "create-tag") {
+      await click(".cell .plain");
+      await click(".ct-trigger");
+      const input = await find<HTMLInputElement>(".ct-search input");
+      input.value = "production";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
     } else if (view === "url") {
       await click("main .btn");
       (await find<HTMLInputElement>(".profile [name=url]")).value =
@@ -174,7 +182,7 @@ if (view) {
       if (!scenario.model) return;
       const model = scenario.model === "jev" ? clouds.jev : clouds.gemini;
       await click(`[data-open="${model.id}"]`);
-      if (!scenario.stage) return;
+      if (!scenario.stage || scenario.stage === "saved") return;
       const field = await find("#model-key");
       field.value = crypto.randomUUID();
       field.dispatchEvent(new Event("input"));

@@ -42,7 +42,7 @@ import { type ConnectionMode, confirmRun, protection as connectionProtection } f
 import { canHighlight, signal, signalChoice, signalQueue, traceCheck } from "./motion";
 import { flyout, type PermissionFinding, permissionFinding } from "./permissions";
 import type { Profile } from "./profile";
-import { sharing, tray, vignette } from "./queue";
+import { reviewSteps, sharing, tray, vignette } from "./queue";
 import { delay, sendKey } from "./readiness";
 import { positional, type Result } from "./result-row";
 import { invitation } from "./usage";
@@ -347,8 +347,7 @@ export function inbox(
 
   const detail = find("#detail");
   const empty = find(".pane-empty-host");
-  const initial = empty.innerHTML;
-  let placeholder = initial;
+  let placeholder = empty.innerHTML;
   const back = find("button.pane-back");
   const close = find("button.pane-close");
   let selected = "",
@@ -633,7 +632,7 @@ export function inbox(
             })
           : agents
             ? `<div class="waiting em-waiting">${vignette(terminalIcon)}<span>Waiting for a query proposal</span></div>`
-            : initial;
+            : reviewSteps(profile);
       if (placeholder !== waiting) {
         placeholder = waiting;
         empty.innerHTML = waiting;
@@ -1154,7 +1153,7 @@ export function inbox(
         connectionProtection(
           profile,
           snapshot.modes?.find((mode) => mode.profileId === profile.profileId),
-        )?.text ?? false;
+        ) ?? false;
       const before = received ? rows : undefined;
       received = true;
       // The host captured the label when it claimed this request. A later rename

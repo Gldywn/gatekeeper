@@ -36,22 +36,29 @@
   "ask-auto": ["view=ask&ask=auto&auto=1", "see .ask-home textarea"],
   "ask-declined": ["view=ask&ask=declined", "see .query-receipt strong"],
   "ask-error": ["view=ask&ask=error", "see .dt-msg.err"],
-  "ask-failed": ["view=ask&ask=failed", "see .dt-msg.err"],
-  "ask-private": ["view=ask&ask=private", "see .grid-slot .tabulator"],
+  "ask-failed": ["view=ask&ask=failed&bank=demo", "see .dt-msg.err"],
+  "ask-private": ["view=ask&ask=private&bank=demo", "see .grid-slot .tabulator"],
   "ask-share-menu": [
-    "view=ask&ask=private",
+    "view=ask&ask=private&bank=demo",
     "click .turn:last-child button.sharing",
     "see [data-share-one]"
   ],
   "ask-share-focus": [
-    "view=ask&ask=private",
+    "view=ask&ask=private&bank=demo",
     "click .turn:last-child button.sharing",
     "see [data-share-one]",
     "active [data-share-one]",
     "focus [data-share-one]"
   ],
+  "ask-share-busy": [
+    "view=ask&ask=private&bank=demo&stage=busy",
+    "click .turn:last-child button.sharing",
+    "click [data-share-one]",
+    "see .turn:last-child .share-error",
+    "active .turn:last-child button.sharing"
+  ],
   "ask-shared": [
-    "view=ask&ask=private",
+    "view=ask&ask=private&bank=demo",
     "click .turn:last-child button.sharing",
     "click [data-share-one]",
     "see .turn:last-child span.sharing",
@@ -59,16 +66,20 @@
     "see .turn:first-child button.sharing",
     "see .turn:last-child .answer + .answer p"
   ],
-  "ask-failed-menu": ["view=ask&ask=failed", "click button.sharing", "see [data-share-one]"],
+  "ask-failed-menu": [
+    "view=ask&ask=failed&bank=demo",
+    "click button.sharing",
+    "see [data-share-one]"
+  ],
   "ask-failed-focus": [
-    "view=ask&ask=failed",
+    "view=ask&ask=failed&bank=demo",
     "click button.sharing",
     "see [data-share-one]",
     "active [data-share-one]",
     "focus [data-share-one]"
   ],
   "ask-failed-shared": [
-    "view=ask&ask=failed",
+    "view=ask&ask=failed&bank=demo",
     "click button.sharing",
     "click [data-share-one]",
     "see span.sharing",
@@ -76,7 +87,7 @@
     "see .answer + .answer p"
   ],
   "ask-shared-audit": [
-    "view=audit&ask=error&stage=shared",
+    "view=audit&ask=error&stage=shared&bank=demo",
     "click .done",
     "see #detail .sharing time"
   ],
@@ -85,19 +96,46 @@
   "ask-refunds": ["view=ask&ask=refunds", "see .grid-slot .tabulator"],
   "ask-old": ["view=ask&ask=old", "see .grid-slot .tabulator"],
   "ask-stopped": ["view=ask&ask=stopped", "see .edit-note:not([hidden])"],
+  "ask-interrupted": [
+    "view=ask&ask=interrupted",
+    "see .query-receipt",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-busy-first": [
+    "view=ask&ask=ready&stage=status",
+    "see .ask-home .continue [role=status]:not(:empty) + [data-gesture=ask-resend]"
+  ],
   "ask-write": ["view=ask&ask=write", "see .review-slot [data-approve]"],
   "ask-plain": ["view=ask&ask=plain", "see .answer"],
   "ask-twenty": ["view=ask&ask=twenty", "see .turn:nth-child(20) .review-slot [data-approve]"],
   "ask-many-messages": ["view=ask&ask=manyMessages", "see .turn:nth-child(100)"],
   "ask-cell": ["view=ask&ask=cell", "see .grid-slot .tabulator"],
   "ask-none": ["view=ask&ask=none&agents=0", "see .ask-home p"],
-  "ask-signed-out": ["view=ask&ask=signedOut", "see .answer .notice"],
-  "ask-unsupported": ["view=ask&ask=unsupported", "see .answer .notice"],
-  "ask-not-closed": ["view=ask&ask=notClosed", "see .answer .notice"],
-  "ask-limit": ["view=ask&ask=limit", "see .answer .notice"],
-  "ask-reply-failed": ["view=ask&ask=replyFailed", "see .answer .notice"],
-  "ask-too-long": ["view=ask&ask=tooLong", "see .answer .notice"],
-  "ask-busy": ["view=ask&ask=busy", "see .compose .notice:not([hidden])"],
+  "ask-signed-out": [
+    "view=ask&ask=signedOut",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-unsupported": [
+    "view=ask&ask=unsupported",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-not-closed": [
+    "view=ask&ask=notClosed",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-limit": ["view=ask&ask=limit", "see .continue [role=status]:not(:empty) + [data-ask-retry]"],
+  "ask-reply-failed": [
+    "view=ask&ask=replyFailed",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-too-long": [
+    "view=ask&ask=tooLong",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-busy": [
+    "view=ask&ask=busy&stage=status",
+    "see .continue [role=status]:not(:empty) + [data-gesture=ask-resend]"
+  ],
   "ask-unavailable": ["view=ask&ask=unavailable", "see .answer"],
   "ask-schema": [
     "view=ask&ask=start&sharing=0",
@@ -149,8 +187,73 @@
   "ask-actions-focus": ["view=ask&ask=list", "focus .chat-row .row-menu"],
   "ask-retry-focus": ["view=ask&ask=notClosed", "focus [data-ask-retry]"],
   "ask-reply-hover": ["view=ask&ask=review", "hover [data-stopreply]"],
-  "ask-closed": ["view=ask&ask=closed", "see .answer .notice"],
-  "ask-restart": ["view=ask&ask=restart", "see .answer .notice"],
+  "ask-closed": [
+    "view=ask&ask=closed",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-restart": [
+    "view=ask&ask=restart",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "tags-first": ["bank=first", "click .cell .plain", "click .ct-trigger", "see .ct-pick"],
+  "tags-one": ["bank=one", "click .cell .plain", "click .ct-trigger", "see .ct-pencil"],
+  "tags-twenty": [
+    "bank=twenty",
+    "click .cell .plain",
+    "click .ct-trigger",
+    "see .ct-option:nth-child(21)",
+    "hover .ct-option:nth-child(3)"
+  ],
+  "tags-add": ["bank=first&view=create-tag", "see .ct-config .ct-tag"],
+  "tags-edit": [
+    "bank=shared",
+    "click .cell .plain",
+    "click .ct-trigger",
+    "click .ct-pencil",
+    "see .ct-delete"
+  ],
+  "tags-delete": [
+    "bank=shared",
+    "click .cell .plain",
+    "click .ct-trigger",
+    "click .ct-pencil",
+    "click .ct-delete",
+    "see dialog.confirm-change[open]"
+  ],
+  "tags-conflict": [
+    "bank=demo",
+    "click .cell .plain",
+    "click .ct-trigger",
+    "click .ct-option:nth-child(3) .ct-pick",
+    "see #name-conflict"
+  ],
+  "tags-bar": ["bank=demo&agents=1&queue=1&view=pending&mode=write&changes=1", "see .bar .ct-tag"],
+  "tags-long": ["bank=demo&longNames&view=pending&mode=write&changes=1", "see .bar .ct-tag"],
+  "tags-rail": ["bank=demo&mode=write", "hover aside"],
+  "tags-lock-tag": ["bank=demo&lock=profile", "see .bar .ct-mini-lock", "see .bar .ct-tag"],
+  "tags-lock": ["bank=demo", "click .cell:last-child .select", "see .bar .ct-mini-lock"],
+  "tags-audit": ["bank=demo&view=audit", "see [aria-controls=listAudit][aria-selected=true]"],
+  "tags-audit-edit": [
+    "bank=demo&view=audit",
+    "click .done",
+    "click [data-request-toggle]",
+    "click .cell .plain",
+    "click .ct-trigger",
+    "click .ct-pencil",
+    "click .ct-colors [data-color=Mint]",
+    "click .ct-submit",
+    "click .profile .cancel",
+    "see .bar .ct-tag[data-color=Mint]",
+    "see #detail .mention[data-color=Mint]"
+  ],
+  "tags-remove-conflict": [
+    "bank=one",
+    "click .cell .plain",
+    "click .ct-trigger",
+    "click .ct-pencil",
+    "click .ct-delete",
+    "see .ct-error:not(:empty)"
+  ],
   "session-queue": [
     "agents=1&sessions=3&history=3",
     "see .pend .ix-who[title='Quarterly revenue']",
@@ -408,6 +511,46 @@
   "main-empty": ["agents=0&queue=0&history=0"],
   "main-modes": ["mode=write&auto=1&profiles=3"],
   "main-review": ["view=pending", "see [data-approve]"],
+  "review-identity": [
+    "view=pending&auto=1&queue=1&finding=identity",
+    "hover .concerns [aria-label='Identity']"
+  ],
+  "review-previous-identity": [
+    "view=pending&auto=1&queue=1&finding=identity&previous",
+    "hover .concerns [aria-label='Personal data']"
+  ],
+  "review-money": [
+    "view=pending&auto=1&queue=1&finding=money",
+    "hover .concerns [aria-label='Finances and ID']"
+  ],
+  "review-previous-money": [
+    "view=pending&auto=1&queue=1&finding=money&previous",
+    "hover .concerns [aria-label='Personal data']"
+  ],
+  "review-company": [
+    "view=pending&auto=1&queue=1&finding=company",
+    "hover .concerns [aria-label='Company data']"
+  ],
+  "review-previous-company": [
+    "view=pending&auto=1&queue=1&finding=company&previous",
+    "hover .concerns [aria-label='Company data']"
+  ],
+  "review-secret": [
+    "view=pending&auto=1&queue=1&finding=secret",
+    "hover .concerns [aria-label='Secrets']"
+  ],
+  "review-previous-secret": [
+    "view=pending&auto=1&queue=1&finding=secret&previous",
+    "hover .concerns [aria-label='Secrets']"
+  ],
+  "review-unknown": [
+    "view=pending&auto=1&queue=1&finding=unknown",
+    "hover .concerns [aria-label='Unknown content']"
+  ],
+  "review-previous-unknown": [
+    "view=pending&auto=1&queue=1&finding=unknown&previous",
+    "hover .concerns [aria-label='Unclear context']"
+  ],
   "review-marks": ["story=flags&view=pending", "see .cs-auto .concerns"],
   "review-alerts": ["story=flags&view=pending&all", "hover .concerns [aria-label='Secrets']"],
   "review-adjust": ["story=flags&view=pending", "click .correct", "see .choices button"],
@@ -426,6 +569,13 @@
   ],
   "audit-icons": ["story=flags&view=audit", "hover .done .act-flags .m3"],
   "audit-five": ["story=flags&view=audit&all", "see .done .act-flags :nth-child(5)"],
+  "audit-five-detail": ["story=flags&view=audit&all", "click .done", "see #detail .review-lines"],
+  "recent-five": ["story=flags&queue=0&all", "hover .done .act-flags :nth-child(5)"],
+  "audit-previous": [
+    "story=flags&view=audit&previous",
+    "click .done",
+    "see #detail [aria-label='Risky actions']"
+  ],
   "audit-decision": ["story=flags&view=audit", "click .done", "see #detail .review-lines"],
   "recent-decision": ["story=flags&view=recent", "see #detail .review-lines"],
   "audit-icons-focus": ["story=flags&view=audit", "focus .done:has(.act-flags)"],
@@ -449,11 +599,12 @@
     "click .library .lined:has(.current)",
     "click .model .edit",
     "see .cutoffs input",
-    "focus .cutoffs [data-score='secret_disclosure']"
+    "focus .cutoffs [data-score='secret']"
   ],
   "main-write": ["view=pending&changes=1&mode=write", "see [data-approve]"],
   "held-view": ["story=review&queue=4", "click .ix-row.pend:nth-child(3)", "see .cs-auto.fn"],
   "held-table": ["story=review&queue=4", "click .ix-row.pend:nth-child(5)", "see .cs-auto.fn"],
+  "held-function": ["story=review&queue=5", "click .ix-row.pend:nth-child(6)", "see .cs-auto.fn"],
   "timed-approval": ["view=pending&queue=1&autoStopMinutes=5", "see .approve-more"],
   "approval-menu": [
     "view=pending&queue=1&autoStopMinutes=5&story=count",
@@ -526,6 +677,16 @@
   "rail-open-modes": ["profiles=3&mode=write&auto=1", "hover aside"],
   "rail-pencil-hover": ["profiles=3", "hover .cell:nth-child(1) .plain"],
   "mode-menu": ["view=menu", "see .bar [data-mode-trigger][aria-expanded=true]"],
+  "mode-lock-profile": [
+    "lock=profile",
+    "click .bar [data-mode-trigger][aria-label='Read. Read-only connection is on.']",
+    "see .bar .mode-help.locked:not([hidden]):not(:has(strong)) p i svg"
+  ],
+  "mode-lock-database": [
+    "lock=database",
+    "click .bar [data-mode-trigger][aria-label='Read. This database only allows reads.']",
+    "see .bar .mode-help.locked:not([hidden]):not(:has(strong)) p i svg"
+  ],
   "auto-help": ["view=help", "see .bar .help-auto[aria-expanded=true]"],
   "status-menu": ["view=status", "see .bar .inspect[aria-expanded=true]"],
   "conn-settings": ["", "click .bar .gear", "see .settings-card"],
@@ -608,6 +769,14 @@
     "active .model .use"
   ],
   "gemini-use": ["open=settings&view=model&model=gemini&stage=use", "see .model .using"],
+  "gemini-reset": ["open=settings&view=model&model=gemini&stage=saved", "see .model .use"],
+  "jev-reset": ["open=settings&view=model&model=jev&stage=saved", "see .model .use"],
+  "gemini-edit": [
+    "open=settings&view=model&model=gemini&stage=use",
+    "click .model .edit",
+    "see .cutoffs input",
+    "focus .cutoffs [data-score='money']"
+  ],
   "gemini-replace": [
     "open=settings&view=model&model=gemini&stage=replace",
     "see .model .cancel",
@@ -851,13 +1020,6 @@
     "click .cell .plain",
     "click .profile .remove",
     "see dialog.confirm-change[open]"
-  ],
-  "edit-color": [
-    "",
-    "click .cell .plain",
-    "click .tone-selector",
-    "see #palette[open]",
-    "focus #palette button"
   ],
   "edit-commands": [
     "commands=1",
@@ -1280,6 +1442,7 @@
   "audit": ["view=audit", "see [aria-controls=listAudit][aria-selected=true]"],
   "audit-empty": ["view=audit&history=0", "see [aria-controls=listAudit][aria-selected=true]"],
   "audit-export": ["view=export", "see dialog.audit-export[open]"],
+  "audit-export-flags": ["story=flags&view=export&all", "see dialog.audit-export[open]"],
   "about": ["open=about", "see dialog.about[open]"],
   "licenses": ["open=about", "click button.licenses", "see dialog.about pre:not([hidden])"],
   "update-available": ["open=checkUpdate&update=available", "see dialog[open] .notes"],

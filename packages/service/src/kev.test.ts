@@ -34,7 +34,7 @@ it("measures before scoring, skips overflow and ignores stale native answers", a
       expect(questions).toEqual(checks(ids as typeof concerns));
       states.add(JSON.stringify(state));
       received.push({ score, ids });
-      const value = score ? answer : ids.includes("insufficient_context") ? length : kevLimit;
+      const value = score ? answer : ids.includes("unknown") ? length : kevLimit;
       const send = () => socket.write(`${JSON.stringify({ id, value })}\n`);
       if (pause) release = send;
       else send();
@@ -92,8 +92,8 @@ it("measures before scoring, skips overflow and ignores stale native answers", a
 
     answer = "overflow";
     expect(await check(24)).toEqual({ status: "unavailable", reason: "size" });
-    const { action_danger: _, ...missing } = low;
-    for (const bad of [null, 0.4, missing, { ...low, other: 0 }, { ...low, action_danger: 2 }]) {
+    const { money: _, ...missing } = low;
+    for (const bad of [null, 0.4, missing, { ...low, other: 0 }, { ...low, money: 2 }]) {
       answer = bad;
       expect(await check(25)).toEqual({ status: "unavailable", reason: "provider" });
     }

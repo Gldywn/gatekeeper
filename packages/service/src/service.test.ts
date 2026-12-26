@@ -99,12 +99,12 @@ async function start(dir: string, profiles: Profile[] | null = [], installation 
   return { ...app, ...config, ctx, sessions, accesses, send, grants, answer, claim, told };
 }
 
-const billing = { name: "Billing", profileId: "a", destinationRevision: "1" };
+const billing = { name: "Billing", readOnly: false, profileId: "a", destinationRevision: "1" };
 const scopeOf = ({ profileId, destinationRevision }: Profile) => ({
   profileId,
   destinationRevision,
 });
-const warehouse = { name: "Warehouse", profileId: "b", destinationRevision: "1" };
+const warehouse = { name: "Warehouse", readOnly: false, profileId: "b", destinationRevision: "1" };
 const proposal = {
   target: billing.name,
   sql: "SELECT 1",
@@ -144,6 +144,8 @@ it("keeps the staged app instructions separate from the plugin route", () => {
   expect(route(submit(["sql"]))).toContain("Beekeeper");
   expect(route(submit(["target", "sql"]))).toBe(appSkill);
   expect(route([])).toBeNull();
+  expect(appSkill).toContain("Billing (Prod, read-only)");
+  expect(appSkill).toContain("Ask which connection to use before trying a suggested label.");
   expect(appSkill).toContain("Never switch tools, servers or targets");
   expect(appSkill).toContain("never resubmit");
   expect(appSkill).not.toMatch(/Beekeeper|plugin|pairing|run_query|_targeted_/);
@@ -445,7 +447,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       connectionName: "Billing",
       schema: "public",
       databaseName: "ledger",
-      readOnly: true,
+      readOnly: false,
       mode: "read",
     });
     const answer = await schema;
@@ -521,7 +523,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       { target: billing.name },
       { ...proposal, target: " " },
       { ...proposal, target: "Billing\0" },
-      { ...proposal, target: "a".repeat(201) },
+      { ...proposal, target: "a".repeat(257) },
       { ...proposal, sql: " " },
       { ...proposal, sql: "SELECT 1; SELECT 2" },
       { ...proposal, sql: "SELECT '\ud800'" },
@@ -628,6 +630,109 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await client.callTool(label);
     return { ...app, client, registrationId };
   }
+
+  it("binds exact labels once and only suggests connections already granted", async () => {
+    const prod = { ...billing, tag: "Prod" };
+    const dev = { ...warehouse, name: "Billing", tag: "Dev" };
+    const app = await labeled(root(), [prod, dev]);
+    const client = app.client;
+    const miss = () => client.callTool({ name: propose, arguments: proposal });
+    const unknown = await call(client, propose, { ...proposal, idempotency_key: "unknown" });
+    expect(
+      (await call(client, read, { request_id: unknown.requestId })).terminal.gatekeeperWarnings,
+    ).toEqual(["Database unavailable."]);
+    expect(await app.grants()).toEqual([]);
+    const exact = { ...proposal, target: "Billing (Prod)", idempotency_key: "first" };
+    const first = await call(client, propose, exact);
+    await app.answer("allow");
+    const refusal = await miss();
+    expect(refusal.isError).toBe(true);
+    expect(JSON.stringify(refusal.content)).toContain("Billing (Prod)");
+    expect(JSON.stringify(refusal.content)).not.toContain("Dev");
+    const second = await call(client, propose, { ...proposal, target: "Billing (Dev)" });
+    await app.answer("allow", (await app.grants()).find((g) => g.profileId === "b")!.generation);
+    for (const name of ["get_connection_info", "get_schema"]) {
+      const result = await client.callTool({ name, arguments: { target: "Billing" } });
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("Billing (Prod)");
+      expect(JSON.stringify(result.content)).toContain("Billing (Dev)");
+    }
+    await app.send({
+      command: "setProfiles",
+      profiles: [
+        { ...prod, tag: null, readOnly: true },
+        { ...dev, tag: "Prod" },
+      ],
+    });
+    expect(await call(client, propose, exact)).toMatchObject({ requestId: first.requestId });
+    expect(await app.claim(prod)).toMatchObject({ requestId: first.requestId });
+    expect(await app.claim(dev)).toMatchObject({ requestId: second.requestId });
+    expect(get(app.ctx, first.requestId)?.profileId).toBe(prod.profileId);
+    expect(get(app.ctx, second.requestId)?.profileId).toBe(dev.profileId);
+  });
+
+  it("keeps a legacy grant when protection adds a suffix and refuses ambiguous labels", async () => {
+    const app = await labeled();
+    await call(app.client, propose, { ...proposal, idempotency_key: "before" });
+    await app.answer("allow");
+    const grant = await app.grants();
+    const locked = { ...billing, readOnly: undefined };
+    await app.send({ command: "setProfiles", profiles: [locked] });
+    const miss = await app.client.callTool({ name: propose, arguments: proposal });
+    expect(JSON.stringify(miss.content)).toContain("Billing (read-only)");
+    const target = "Billing (read-only)";
+    const ticket = await call(app.client, propose, { ...proposal, target });
+    expect(get(app.ctx, ticket.requestId)?.profileId).toBe(billing.profileId);
+    expect(await app.grants()).toEqual(grant);
+    await app.send({ command: "setProfiles", profiles: [locked, { ...warehouse, name: target }] });
+    const denied = await call(app.client, propose, {
+      ...proposal,
+      target,
+      idempotency_key: "conflict",
+    });
+    expect(get(app.ctx, denied.requestId)?.profileId).toBeNull();
+    expect(await app.grants()).toEqual(grant);
+  });
+
+  it("refuses a generated label that used to name another protected connection in all four tools", async () => {
+    const locked = { ...billing, readOnly: true };
+    const target = "Billing (read-only)";
+    const app = await labeled(root(), [locked]);
+    await call(app.client, propose, { ...proposal, target, idempotency_key: "granted" });
+    await app.answer("allow");
+    const grant = await app.grants();
+    const literal = { ...warehouse, name: target, readOnly: true };
+    await app.send({ command: "setProfiles", profiles: [locked, literal] });
+    const ticket = await call(app.client, propose, { ...proposal, target });
+    expect(get(app.ctx, ticket.requestId)?.profileId).toBeNull();
+    expect(
+      (await call(app.client, read, { request_id: ticket.requestId })).terminal.gatekeeperWarnings,
+    ).toEqual(["Database unavailable."]);
+    for (const name of ["get_connection_info", "get_schema", "propose_permissions"]) {
+      const changes = [
+        { schema: "public", table: "contacts", property: "always_ask", value: true },
+      ];
+      const args =
+        name === "propose_permissions" ? { target, changes, reason: "Confirm reads" } : { target };
+      const rejected = await app.client.callTool({ name, arguments: args });
+      expect(rejected.isError).toBe(true);
+      expect(rejected.content).toEqual([{ type: "text", text: "Database unavailable." }]);
+    }
+    expect(await app.grants()).toEqual(grant);
+    await app.send({ command: "setProfiles", profiles: [locked, { ...literal, name: "Archive" }] });
+    const retry = await call(app.client, propose, {
+      ...proposal,
+      target,
+      idempotency_key: "fixed",
+    });
+    expect(get(app.ctx, retry.requestId)?.profileId).toBe(locked.profileId);
+    await app.send({
+      command: "setProfiles",
+      profiles: [locked, { ...warehouse, name: billing.name }],
+    });
+    const bare = await call(app.client, propose, { ...proposal, idempotency_key: "bare" });
+    expect(get(app.ctx, bare.requestId)?.profileId).toBe(warehouse.profileId);
+  });
 
   async function askSession(app: App) {
     const agent = { harness: "codex-cli", project: "Codex in Ask" };
@@ -746,10 +851,16 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await app.send({
       command: "setProfiles",
       profiles: [
-        { ...billing, name: "Renamed", schemaAccess: true },
+        { ...billing, name: "Renamed", tag: "Prod", schemaAccess: true },
         { ...warehouse, name: billing.name },
       ],
     });
+    const renamed = await call(client, propose, { sql: proposal.sql });
+    expect(
+      app.ctx.db
+        .prepare("SELECT profile_id, target FROM request_targets WHERE request_id=?")
+        .get(renamed.requestId),
+    ).toEqual({ profile_id: billing.profileId, target: "Renamed (Prod)" });
     const schema = client.callTool({ name: "get_schema", arguments: {} });
     await vi.waitFor(async () =>
       expect(await app.send({ command: "collect" })).toMatchObject(target),
@@ -1685,7 +1796,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const check = async (text = sql) => {
       const { requestId, leaseId, generation, registrationId, automatic, planned } = await claim();
       expect(automatic).toEqual({ revision, activation });
-      expect(planned).toEqual({ model: "jev-1.13.0", name: "TypeSafe Jev" });
+      expect(planned).toEqual({ model: "jev-1.16.0", name: "TypeSafe Jev" });
       const evaluation = {
         requestId,
         leaseId,
@@ -2459,7 +2570,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     };
     expect(await act(result)).toBeNull();
     expect(await act({ ...bound, kind: "withdraw" })).toEqual({});
-    const check = { model: jevId, concerns: ["personal_disclosure"] };
+    const check = { model: jevId, concerns: ["identity"] };
     expect(await act({ ...approve, check: { ...check, access: "read" } })).toBeNull();
     const next = await act({ ...approve, check, heavy: true });
     expect(next.bound).not.toHaveProperty("check");
@@ -2703,7 +2814,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
 
   it("binds each class to the armed mode, its generation and the saved protection", async () => {
     const open = { ...billing, readOnly: false };
-    const app = await labeled(root(), [open, warehouse]);
+    const app = await labeled(root(), [open, { ...warehouse, readOnly: undefined }]);
     const { send, ctx, client } = app;
     const act = (action: object) => send({ command: "review", action });
     const arm = (mode: string, profile: Profile = open) =>
@@ -2983,13 +3094,14 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
   it("binds every unknown statement to the generation it was confirmed under", async () => {
     const open = { ...billing, readOnly: false };
     const dir = root();
-    const app = await labeled(dir, [open, warehouse]);
+    const protectedWarehouse = { ...warehouse, readOnly: true };
+    const app = await labeled(dir, [open, protectedWarehouse]);
     const { send, ctx, client } = app;
     const act = (action: object) => send({ command: "review", action });
     const arm = (mode: string) => send({ command: "mode", ...scopeOf(open), mode });
     const allowed = new Set<string>();
     const card = async (sql: string, profile: Profile = open) => {
-      const target = profile.name;
+      const target = profile.readOnly ? `${profile.name} (read-only)` : profile.name;
       await call(client, propose, { ...proposal, target, sql, idempotency_key: randomUUID() });
       if (!allowed.has(target)) {
         const prompt = (await app.grants()).find((g) => !g.allowed)!;
@@ -3039,7 +3151,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(again.bound).toMatchObject({ access: "read", modeGeneration: reread });
     expect(await act({ ...again.bound, kind: "dispatch" })).toBeTruthy();
     // A protected connection has a Read generation too, and protection changes rotate it.
-    const locked = await card("SELEKT 3", warehouse);
+    const locked = await card("SELEKT 3", protectedWarehouse);
     expect(locked).toMatchObject({ mode: "read", modeGeneration: expect.any(String) });
     expect(await act({ ...locked.approve, confirmed: true })).toBeNull();
     const confirmed = { ...locked.approve, confirmed: true, modeGeneration: locked.modeGeneration };
@@ -3146,8 +3258,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const app = await start(root(), [open]);
     const { client } = await connect(app, app.accesses.register().secret);
     const scope = { profileId: "a", destinationRevision: "1" };
-    const ask = async () => {
-      const info = call(client, "get_connection_info", { target: billing.name });
+    const ask = async (target = billing.name) => {
+      const info = call(client, "get_connection_info", { target });
       await vi.waitFor(() =>
         expect(app.ctx.db.prepare("SELECT count(*) FROM metadata").pluck().get()).toBe(1),
       );
@@ -3160,8 +3272,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await ask()).toMatchObject({ readOnly: false, mode: "read" });
     await app.send({ command: "mode", ...scope, mode: "destructive" });
     expect(await ask()).toMatchObject({ readOnly: false, mode: "destructive" });
-    await app.send({ command: "setProfiles", profiles: [billing] });
-    expect(await ask()).toMatchObject({ readOnly: true, mode: "read" });
+    await app.send({ command: "setProfiles", profiles: [{ ...billing, readOnly: undefined }] });
+    expect(await ask("Billing (read-only)")).toMatchObject({ readOnly: true, mode: "read" });
   });
 
   const interruptions = ["sleep", "swept", "abandoned", "withdrawn", "disconnect"];

@@ -4,10 +4,10 @@ import { outcome, resultGrid } from "../../ui/src/render/detail";
 import { auditItem, rowFact } from "../../ui/src/render/inbox";
 import { sqlBlockHtml } from "../../ui/src/render/queue";
 import type { HistItem } from "../../ui/src/types";
-import { refreshIcon } from "./appearance";
+import { refreshIcon, setText } from "./appearance";
 import type { Entry } from "./history";
 import type { Profile } from "./profile";
-import { sharing } from "./queue";
+import { sharing, sharingLabel } from "./queue";
 import type { positional, Result } from "./result-row";
 import type { Review } from "./review";
 
@@ -21,13 +21,36 @@ export const dayTime = (at: number) =>
 export const unavailable = "This message is unavailable.";
 const endings = {
   stopped: "Reply stopped.",
-  signedOut: "Sign in to Codex and try again.",
-  unsupported: "Codex couldn’t start. Update it and try again.",
+  signedOut: "Sign in to Codex.",
+  unsupported: "Codex couldn’t start. Try updating it.",
   notClosed: "Codex couldn’t run safely.",
-  limit: "Codex reached its usage limit. Try again later.",
+  limit: "Codex reached its usage limit.",
   failed: "Reply failed.",
   tooLong: "The reply was too long. Ask a simpler question.",
 };
+type Retry = "question" | "draft";
+export const busy = "Codex is busy.";
+export function statusLine(parent: Element, message: string, retry?: Retry) {
+  let line = parent.querySelector(".continue");
+  if (!message && !retry) return line?.remove();
+  if (!line) {
+    line = document.createElement("div");
+    line.className = "continue";
+    line.innerHTML = '<span role="status"></span>';
+    parent.insertBefore(line, parent.querySelector(":scope > .compose"));
+  }
+  setText(line.firstElementChild, message);
+  let button = line.querySelector("button");
+  if (!retry) return button?.remove();
+  if (!button) {
+    line.insertAdjacentHTML(
+      "beforeend",
+      `<button class="plain retry" data-ask-retry title="Try again">${refreshIcon}Try again</button>`,
+    );
+    button = line.querySelector("button")!;
+  }
+  button.dataset.gesture = retry === "draft" ? "ask-resend" : "ask-retry";
+}
 export type Message = {
   id: number;
   author: "person" | "agent";
@@ -69,10 +92,13 @@ function receipt(
   const fact = rows
     ? `<button class="plain row-toggle" aria-expanded="true">${chevronDown}${amount}</button>`
     : `<strong class="${done ? "row-total" : item.note === EXECUTION_UNKNOWN ? "err" : ""}">${amount}</strong>`;
-  const shared = done || (failed && item.note !== EXECUTION_UNKNOWN);
+  const offer = entry.shared === false && shareable && !entry.previousDestination;
+  const status = offer
+    ? `<button type="button" class="plain sharing" aria-haspopup="dialog">${sharingLabel(false)}${chevronDown}</button>`
+    : sharing(entry.shared !== false);
   const id = `proof-${escapeHtml(item.id)}`;
   host.className = "query-receipt";
-  host.innerHTML = `<div class="line">${fact}<time>${dayTime(item.resolvedAt)}</time>${shared ? sharing(entry.shared !== false, shareable && !entry.previousDestination) : ""}
+  host.innerHTML = `<div class="line">${fact}<time>${dayTime(item.resolvedAt)}</time>${done || (failed && item.note !== EXECUTION_UNKNOWN) ? status : ""}
     <button class="plain sql-toggle" aria-expanded="false" aria-controls="${id}">${chevronDown}SQL</button></div>
     <div class="proof" id="${id}" hidden><div class="query-source">${escapeHtml(item.id)}
     ${entry.previousDestination ? "" : `<span>${escapeHtml(profile.database)}</span>`}<span>${escapeHtml(attr || label)}</span></div></div>`;
@@ -134,13 +160,31 @@ export function thread(
   let turn: HTMLElement | undefined;
   let last: Message | undefined;
   let retry = false;
+  let refusal: Retry | undefined;
   let before: Element | null = null;
   let pending: HTMLElement[] = [];
+  function ending() {
+    if (!last?.parts || !last.end || last.end === "done") return "";
+    if (
+      last.end === "stopped" &&
+      !last.parts.length &&
+      turn?.querySelector(".user") &&
+      !turn.querySelector("[data-request]")
+    )
+      return "Stopped. No query ran.";
+    return endings[last.end];
+  }
+  function status() {
+    statusLine(
+      turn ?? root,
+      refusal ? busy : ending(),
+      refusal === "draft" ? "draft" : retry ? "question" : undefined,
+    );
+  }
   function append(m: Message) {
     const person = m.author === "person";
     if (!turn || person) {
       turn?.querySelector(".edit")?.remove();
-      turn?.querySelector(".continue")?.remove();
       turn?.querySelector("[data-retry-source]")?.removeAttribute("data-retry-source");
       turn = document.createElement("article");
       turn.className = "turn";
@@ -156,8 +200,10 @@ export function thread(
   }
   function update(batch: Message[], writable: boolean) {
     let grew = false;
+    const previous = last;
     for (const m of batch) {
       if (messages.has(m.id) && (m.id !== last?.id || last.end)) continue;
+      if (turn && m.author === "person") statusLine(turn, ending());
       last = m;
       const block = messages.get(m.id) ?? append(m);
       if (!m.parts) {
@@ -185,19 +231,11 @@ export function thread(
           slots.set(part.request, { host });
         }
       }
-      if (m.end && m.end !== "done") {
-        const stopped =
-          m.end === "stopped" &&
-          !m.parts.length &&
-          turn?.querySelector(".user") &&
-          !turn.querySelector("[data-request]");
-        block.insertAdjacentHTML(
-          "beforeend",
-          `<p class="notice">${stopped ? "Stopped. No query ran." : endings[m.end]}</p>`,
-        );
-      }
     }
-    if (before) return;
+    if (before) {
+      if (turn) statusLine(turn, ending());
+      return;
+    }
     const source = turn?.querySelector("[data-retry-source]");
     const edit = turn?.querySelector(".edit");
     if (!writable || !last?.end || !source) edit?.remove();
@@ -206,20 +244,19 @@ export function thread(
         "beforebegin",
         `<button class="plain edit" data-edit aria-label="Edit message" title="Edit message">${pencilIcon}</button>`,
       );
-    const safe =
+    const safe = !!(
       writable &&
       last?.end &&
       source &&
       [...(turn?.querySelectorAll<HTMLElement>("[data-request]") ?? [])].every((el) =>
         repeatable(slots.get(el.dataset.request!)?.decided),
-      );
-    if (!safe) turn?.querySelector(".continue")?.remove();
-    else if (!turn?.querySelector(".continue"))
-      turn?.insertAdjacentHTML(
-        "beforeend",
-        `<div class="continue"><button class="plain retry" data-ask-retry data-gesture="ask-retry" title="Try again">${refreshIcon}Try again</button></div>`,
-      );
-    retry = !!safe;
+      )
+    );
+    if (previous !== last || retry !== safe) {
+      if (previous && previous.id !== last?.id) refusal = undefined;
+      retry = safe;
+      status();
+    }
     return grew;
   }
   function connecting(slot: Slot) {
@@ -298,6 +335,11 @@ export function thread(
   }
   return {
     update,
+    refused(source?: Retry) {
+      if (refusal === source) return;
+      refusal = source;
+      status();
+    },
     paint,
     resolve,
     place(scrolled = false) {

@@ -2,11 +2,11 @@
 -- scope that accepts the call's argument count must pass the catalog checks,
 -- except one that takes an added type no value in the read can have.
 WITH RECURSIVE refs AS (
-  SELECT q.kind, q.name, q.schema, q.args, q.typed
+  SELECT q.kind, q.name, q.schema, q.args, q.typed, q.hidden
   FROM jsonb_to_recordset($1::jsonb->'refs')
-    q(kind text, name text, schema text, args int, typed int[])
+    q(kind text, name text, schema text, args int, typed int[], hidden boolean)
 ), scope AS (
-  SELECT q.kind, q.name, q.args, q.typed, n.oid AS ns
+  SELECT q.kind, q.name, q.args, q.typed, q.hidden, n.oid AS ns
   FROM refs q JOIN pg_namespace n ON
     n.nspname = q.schema OR (q.schema IS NULL AND ($1::jsonb->'path') ? n.nspname::text)
 ), used AS (
@@ -88,7 +88,9 @@ WITH RECURSIVE refs AS (
     -- keeps a literal bare.
     (c.kind<>'field' OR c.args IS NOT NULL) AND
       (p.proparallel IS DISTINCT FROM 's' OR p.provolatile='v' OR p.proretset
-       OR p.prorettype='unknown'::regtype) AS opaque
+       OR p.prorettype='unknown'::regtype
+       -- A stable function can look up server data by a name hidden from the model.
+       OR c.hidden AND c.is_proc AND p.prokind='f' AND p.provolatile='s') AS opaque
   FROM candidates c LEFT JOIN pg_proc p ON p.oid=c.implementation
 ), rejected AS (
   SELECT * FROM judged WHERE added OR opaque

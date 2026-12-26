@@ -122,10 +122,10 @@ export function proposePermissions(
     const { db } = ctx;
     const grant = db
       .prepare(
-        "SELECT generation,profile_id AS profileId,destination_revision AS destinationRevision FROM current_grants WHERE allowed AND registration_id=? AND name=? AND (SELECT count(*) FROM profiles WHERE name=?)=1",
+        "SELECT generation,profile_id AS profileId,destination_revision AS destinationRevision FROM current_grants WHERE allowed AND registration_id=? AND label=? AND label IN (SELECT label FROM targets)",
       )
-      .get(registration, target, target) as (Destination & { generation: string }) | undefined;
-    if (!grant) return "Database unavailable.";
+      .get(registration, target) as (Destination & { generation: string }) | undefined;
+    if (!grant) return { _meta: { unmatched: target } };
     // The displayed differences can shrink when the person saves a setting.
     const fingerprint = createHash("sha256")
       .update(JSON.stringify([reason, changes]))

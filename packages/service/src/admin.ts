@@ -37,10 +37,12 @@ const registrationId = z.string().uuid().toLowerCase();
 const id = z.string().uuid();
 const owner = z.object({ installationId: id, launchNonce: id, childGeneration: id }).strict();
 export type Launch = z.infer<typeof owner>;
-const value = z
-  .string()
-  .max(200)
-  .refine((s) => !!s.trim() && !s.includes("\0") && toUSVString(s) === s);
+const valueOfLength = (max: number) =>
+  z
+    .string()
+    .max(max)
+    .refine((s) => !!s.trim() && !s.includes("\0") && toUSVString(s) === s);
+const value = valueOfLength(200);
 const destination = { profileId: value, destinationRevision: value };
 const agent = z.object({ harness: value, project: value }).strict();
 const profiles = z.array(
@@ -48,6 +50,7 @@ const profiles = z.array(
     .object({
       ...destination,
       name: value,
+      tag: valueOfLength(32).nullish(),
       schemaAccess: z.boolean().optional(),
       readOnly: z.boolean().optional(),
     })
@@ -84,7 +87,7 @@ const command = z.discriminatedUnion("command", [
   z
     .object({
       command: z.literal("drain"),
-      preparing: value.optional(),
+      preparing: valueOfLength(256).optional(),
       keepPending: z.literal(true).optional(),
     })
     .strict(),

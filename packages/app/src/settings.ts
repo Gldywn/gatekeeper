@@ -1,6 +1,6 @@
 import { chevronRight, historyIcon, keyIcon, schemaIcon, xIcon } from "../../ui/src/icons";
 import { switchInput } from "../../ui/src/render/controls";
-import { type Color, failure, heading, setText } from "./appearance";
+import { failure, heading, setText } from "./appearance";
 import { getModels, recipient } from "./models";
 import { connectionControls, explain, helpAuto, modeDescription } from "./modes";
 import { canSignal } from "./motion";
@@ -10,7 +10,6 @@ import type { Snapshot } from "./review";
 import { showSheet } from "./sheet";
 
 export type Settings = {
-  color?: Color;
   schemaAccess: boolean;
   recentlyResolved: number;
   autoStopMinutes?: number;

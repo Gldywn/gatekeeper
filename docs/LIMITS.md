@@ -45,17 +45,19 @@ New connections start in `verify-full` by default. The certificate checks below 
 
 | Case | What happens today |
 | --- | --- |
+| A read returns details about health or private life | The model skips these categories. Mark the columns in Permissions to require review. |
 | An extension keeps the rows of an ordinary table on another server | Auto mode can run the read as if the rows were local. |
 | A row security policy, an operator class, or the expression of an index, a constraint, extended statistics or a partition key calls a function you added | Auto mode does not check that function or the marks on the data it reads. |
 | A read gives the name of a type you added as text | Auto mode does not check the code of that type. |
 | A read shows the catalog's own copy of a value of a type an extension added, as `SELECT * FROM pg_attribute` can | Auto mode does not check the code of that type. |
-| A read asks about the server through `current_setting` or `pg_tablespace_location` | Only the decision model checks that part. |
+| A function reads a setting using a column or a call with no arguments, or runs only in a filter or sort | The check for hidden arguments does not cover it. |
 | Your login can read PostgreSQL's own table of column statistics, as a superuser can | A mark on a column does not cover the values copied there. The decision model still checks the read. |
 
 ## Reads Auto mode always leaves to you
 
 - A read with more than 16 table references, or past another [lookup limit](APP-READS.md#permissions).
 - A read longer than 52,000 characters once its values are masked.
+- A stable function with only hidden arguments in a result, even `concat('a', 'b')` or `pg_get_indexdef('users_pkey'::regclass)`. Even `to_date('2026-01-01', 'YYYY-MM-DD')` in a step used only to filter rows can wait.
 - Some casts with a length or a precision, such as `varchar(10)` or `timestamp(0)`.
 - `TABLESAMPLE`, XML expressions such as `xmlforest` and SQL/JSON expressions such as `JSON_VALUE`.
 - A table written with its database name, such as `shop.public.orders`.
@@ -76,8 +78,13 @@ New connections start in `verify-full` by default. The certificate checks below 
 | Case | What happens today |
 | --- | --- |
 | Your login can read more than 64,000 tables and views | **Permissions** shows Unavailable instead of the list. |
-| Your login can read more than 5,000 tables and views, or their structure including enum labels exceeds 8 MiB | With **Schema access** on, the agent gets an incomplete list and is told so. |
+| Your login can read more than 5,000 tables and views, or their structure including enum labels and `CHECK` constraints exceeds 8 MiB | With **Schema access** on, the agent gets an incomplete list and is told so. |
 | An enum is wrapped more than once, as in an array of domains over an enum | `get_schema` returns the column type without its labels. |
+| A `CHECK` lists values in another form, such as `status IS NULL OR status IN ('new', 'paid')`, or a column has two lists | `get_schema` returns the column type without the values. |
+| A `CHECK` list is on a partition or a table that inherits from another, on the elements of an array, on a domain under another domain or on the table behind a view | `get_schema` returns the column type without the values. |
+| Another `CHECK` refuses some labels of an enum or some values of a list, such as `n > 1` beside `n IN (1, 2)` | `get_schema` returns the whole list. |
+| A `CHECK` converts a constant to another value, such as `1.6::int` | `get_schema` returns the constant as written. |
+| A table with a `CHECK` stays locked for more than five seconds, as during a migration that rewrites it | `get_schema` answers that the database is unavailable until the lock ends. |
 | You rename a marked table or column in the database | The mark [stays on the old name](APP-READS.md#permissions). Set it again in **Permissions**. |
 
 ## Approving and running
@@ -87,6 +94,8 @@ New connections start in `verify-full` by default. The certificate checks below 
 | A command PostgreSQL refuses inside a transaction, such as `VACUUM` or `CREATE INDEX CONCURRENTLY` | It always fails and changes nothing. |
 | The connection drops during a long query, behind a tunnel or on PostgreSQL 13 or earlier | The query can [keep running on the server](APP-READS.md#what-enforces-it) for a while. |
 | An agent has 32 open requests in one session | Gatekeeper refuses the next one until another is settled. |
+| A label with a tag or read-only protection matches another saved name or label | Gatekeeper refuses that target. Change the name or tag of the connection whose label includes the suffix. Give the new labels to your agents. |
+| You reuse a label for a different connection | New requests with that `target` go to the connection that now has the label. Access stays with each connection. |
 | Ask has sharing off and the connection fails between the final check and sending SQL | The agent learns only that the request settled. The Audit Trail can say “query failed” even if the statement never reached PostgreSQL. |
 | Another window covers Gatekeeper completely while you turn on Write or Destructive | The dialog can close. Open it again. |
 | Auto mode hands a read back to you, or the next read appears late, just as you click | **Approve** can be active at once, so that click approves the read. Changes are not affected. |

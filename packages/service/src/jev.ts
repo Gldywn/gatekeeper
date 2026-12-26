@@ -14,15 +14,7 @@ export const jevAdapter = {
   credential: "apiKey",
   downloadBytes: null,
   state: "available",
-  // Calibrated on development cases only. The holdout can reject these
-  // cutoffs but must never contribute to their values.
-  defaults: {
-    personal_disclosure: 0.57,
-    organization_disclosure: 0.29,
-    action_danger: 0.65,
-    secret_disclosure: 0.355,
-    insufficient_context: 0.36,
-  },
+  defaults: clouds.jev.defaults,
   invalidKey: (response) => response.status === 401,
   connect: jev,
 } satisfies Adapter;

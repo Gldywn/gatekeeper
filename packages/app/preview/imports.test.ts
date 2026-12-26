@@ -48,7 +48,7 @@ it("escapes the list and form and leaves a rejected port blank", () => {
   const draft = { ...row, name: "<script>", user: 'user" autofocus' };
   const { html } = importRow(draft, []);
   expect(html).toContain("&lt;script&gt;");
-  expect(html).toContain('data-color="Sky"');
+  expect(html).toContain('data-color="Graphite"');
   expect(html).not.toMatch(/<script>|:null|:5432/);
   const form = sheet(undefined, draft);
   expect(form).toContain('name="port" value=""');

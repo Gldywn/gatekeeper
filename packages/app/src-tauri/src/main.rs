@@ -129,6 +129,8 @@ fn decides(body: &Value) -> bool {
                 | "openIssue"
                 | "openModelKeys"
                 | "settings"
+                | "saveTag"
+                | "deleteTag"
                 | "save"
                 | "trust"
                 | "setUsage"
@@ -465,7 +467,7 @@ fn key_pages_accept_only_the_model_and_its_own_gesture() {
     use serde_json::json;
     let page = |model: &str| json!({"action":"openModelKeys","model":model});
     let gemini = page("gemini-decision-2");
-    let jev = page("jev-1.13.0");
+    let jev = page("jev-1.16.0");
     assert_eq!(
         key_page(&gemini).unwrap().as_str(),
         "https://aistudio.google.com/apikey"
@@ -480,7 +482,7 @@ fn key_pages_accept_only_the_model_and_its_own_gesture() {
         page("unknown"),
         page("kev"),
         extra,
-        json!({"model":"jev-1.13.0"}),
+        json!({"model":"jev-1.16.0"}),
     ] {
         assert!(key_page(&action).is_err());
     }
@@ -507,6 +509,8 @@ fn a_hidden_or_unfocused_window_decides_nothing() {
         "testModel",
         "saveModel",
         "settings",
+        "saveTag",
+        "deleteTag",
         "permissions",
         "serviceAction",
         "installUpdate",
