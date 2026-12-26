@@ -85,19 +85,17 @@ function popup(trigger: HTMLButtonElement, pop: HTMLElement, position: () => voi
   return close;
 }
 
-const reasons = {
-  Gatekeeper: "Read-only connection is on.",
-  Database: "This database only allows reads.",
-};
 export function protection(profile: Pick<Profile, "readOnly">, current?: ConnectionMode) {
-  if (profile.readOnly !== false) return { source: "Gatekeeper", text: reasons.Gatekeeper };
-  if (current?.databaseReadOnly) return { source: "Database", text: reasons.Database };
+  if (profile.readOnly !== false) return "Read-only connection is on.";
+  if (current?.databaseReadOnly) return "This database only allows reads.";
 }
 export function explain(trigger: HTMLButtonElement, reason?: ReturnType<typeof protection>) {
   const pop = document.createElement("span");
   pop.className = `mode-help ${reason ? "locked" : "explain"}`;
   pop.hidden = true;
-  pop.innerHTML = `<strong><i>${reason ? lock : autoIcon}</i>${reason?.source ?? "Auto mode"}</strong><p>${reason?.text ?? "Auto mode only approves reads. Write and Destructive always need your approval."}</p>`;
+  pop.innerHTML = reason
+    ? `<p><i>${lock}</i>${reason}</p>`
+    : `<strong><i>${autoIcon}</i>Auto mode</strong><p>Auto mode only approves reads. Write and Destructive always need your approval.</p>`;
   trigger.after(pop);
   popup(trigger, pop, () => {
     const r = trigger.getBoundingClientRect(),
@@ -213,10 +211,11 @@ export function connectionControls(
       const inline = group.classList.contains("inline");
       if (inline)
         group.closest(".execution")!.querySelector(".set-desc")!.textContent =
-          reason?.text ?? modeDescription;
+          reason ?? modeDescription;
       if (reason) {
         group.innerHTML = `<button data-mode-trigger><span>Read</span>${lock}</button>`;
         const trigger = group.querySelector("button")!;
+        trigger.setAttribute("aria-label", `Read. ${reason}`);
         explain(trigger, reason);
         if (focused) trigger.focus({ preventScroll: true });
         continue;

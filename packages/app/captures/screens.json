@@ -433,6 +433,16 @@
   "rail-open-modes": ["profiles=3&mode=write&auto=1", "hover aside"],
   "rail-pencil-hover": ["profiles=3", "hover .cell:nth-child(1) .plain"],
   "mode-menu": ["view=menu", "see .bar [data-mode-trigger][aria-expanded=true]"],
+  "mode-lock-profile": [
+    "lock=profile",
+    "click .bar [data-mode-trigger][aria-label='Read. Read-only connection is on.']",
+    "see .bar .mode-help.locked:not([hidden]):not(:has(strong)) p i svg"
+  ],
+  "mode-lock-database": [
+    "lock=database",
+    "click .bar [data-mode-trigger][aria-label='Read. This database only allows reads.']",
+    "see .bar .mode-help.locked:not([hidden]):not(:has(strong)) p i svg"
+  ],
   "auto-help": ["view=help", "see .bar .help-auto[aria-expanded=true]"],
   "status-menu": ["view=status", "see .bar .inspect[aria-expanded=true]"],
   "conn-settings": ["", "click .bar .gear", "see .settings-card"],

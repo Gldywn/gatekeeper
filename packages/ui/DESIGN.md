@@ -240,7 +240,8 @@ pending. Only then show the green arrow, which opens General.
   If the proof fails, remove the server names. Keep the CA certificate to look for.
 - The header menu and the single sliding marker in connection settings use
   the same Read, Write and Destructive tones. Keep the bin red before selection.
-  Explain a locked Read. Lower immediately. Confirm a raise before moving the
+  Explain a locked Read with a lock and one sentence on one line. Keep the title
+  for Auto mode help. Lower immediately. Confirm a raise before moving the
   marker. Require the exact database name for Destructive.
 - Keep Auto-stop long queries under Execution mode. Keep Auto mode a single
   switch with its bolt and help. In a narrow window put the label above it.

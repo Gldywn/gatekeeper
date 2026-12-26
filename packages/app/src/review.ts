@@ -997,7 +997,7 @@ export function inbox(panel: HTMLElement, profile: Profile, refresh: () => void)
         connectionProtection(
           profile,
           snapshot.modes?.find((mode) => mode.profileId === profile.profileId),
-        )?.text ?? false;
+        ) ?? false;
       const before = received ? rows : undefined;
       received = true;
       // The host captured the label when it claimed this request. A later rename
