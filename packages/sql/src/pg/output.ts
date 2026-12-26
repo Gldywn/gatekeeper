@@ -15,19 +15,21 @@ import {
   type Slot,
   slotValue,
   summary,
+  UNTRACED,
   type Value,
   type Written,
   whole,
-} from "../output-model";
+} from "../output-model.js";
 import {
   type Columns,
   JSON_FUNCTION,
   JSON_OPERATORS,
   jsonKeyNames,
   type QueryOutput,
-} from "../schema";
-import { readPg } from "./parse";
-import { list, type Node, node } from "./scope";
+} from "../schema.js";
+import { tablesPg } from "./inspect.js";
+import { readPg } from "./parse.js";
+import { list, type Node, node } from "./scope.js";
 
 type Link = Pick<Relation, "joined" | "using" | "natural">;
 
@@ -311,7 +313,8 @@ class Resolver extends OutputModel {
           unknown: true,
           docs: unpacked,
         });
-        const slots = fields.length ? fields.map(field) : [field(name), rest("opaque")];
+        const others = { ...rest("opaque"), from: undefined };
+        const slots = fields.length ? fields.map(field) : [field(name), others];
         return [{ alias: name, slots, ...link }];
       }
     }
@@ -354,12 +357,13 @@ class Resolver extends OutputModel {
       if (!target) continue;
       const star = starOf(target.val);
       if (star !== undefined) {
-        out.push(...this.star(star, scope, []));
+        out.push(...this.star(star, scope, []).map((s) => ({ ...s, renamed: otherNames(s.from) })));
         continue;
       }
       const value = this.value(target.val, scope);
       const label = typeof target.name === "string" ? target.name : this.label(target.val, scope);
-      out.push({ label, names: new Set(value.names), unknown: value.unknown, docs: value.docs });
+      const renamed = otherNames(value.from, target.val);
+      out.push({ ...value, label, names: new Set(value.names), renamed });
     }
     return out;
   }
@@ -510,12 +514,14 @@ class Resolver extends OutputModel {
       const left = this.value(body.lexpr, scope);
       // A key a column or a parameter supplies (`profile->>k.name`) may be any key.
       const keys = fixedKeys(body.rexpr, SEVERAL.has(op));
-      return keys ? join(left, named(keys)) : { ...whole(left), unknown: true };
+      const value = keys ? join(left, named(keys)) : { ...whole(left), unknown: true };
+      const part = (key: string) => (key === UNTRACED || key.endsWith(PART) ? key : key + PART);
+      return { ...value, from: new Set([...(left.from ?? [])].map(part)) };
     }
     if (PREDICATES.has(op)) return NOTHING;
     const sides = [this.value(body.lexpr, scope), this.value(body.rexpr, scope)];
     // `profile - 'email'` and `#-` remove a key: the document is no longer the one returned.
-    return op === "-" || op === "#-" ? join(...sides) : whole(...sides);
+    return computed(op === "-" || op === "#-" ? join(...sides) : whole(...sides));
   }
 
   private call(body: Node, scope: Scope): Value {
@@ -531,7 +537,7 @@ class Resolver extends OutputModel {
     );
     // Every argument may reach the result, documents included. A JSON function's literals may be
     // paths, keys or values, which only its semantics tell apart: its result is untraced.
-    return isJsonFunction(body) ? { ...args, unknown: true } : args;
+    return computed(isJsonFunction(body) ? { ...args, unknown: true } : args);
   }
 
   // A subscript (`profile['email']`) or a field (`(p).email`) reads a key out of the value it hangs
@@ -665,7 +671,7 @@ class Resolver extends OutputModel {
       for (const child of Object.values(v)) visit(child);
     };
     visit(value);
-    const out = join(...parts);
+    const out = computed(join(...parts));
     return opaque ? { ...out, unknown: true } : out;
   }
 
@@ -790,4 +796,93 @@ export function outputPg(sql: string, columns?: Columns): QueryOutput | null {
     // instead of breaking the card, the decision or the trail.
     return { names: [], complete: false };
   }
+}
+
+// Marks a column read by a JSON key: only a part of it is handed over.
+const PART = "\u0001";
+
+// What a function or an operator makes of a column is no longer that column: the statement alone
+// tells a length from a password, a sum from a salary. The same goes for a function in FROM.
+function computed(value: Value): Value {
+  return { ...value, from: undefined };
+}
+
+// The sources whose own name is not written in the expression that hands them over. A star over a
+// step writes none of them, and a star on a table is already all the statement says.
+function otherNames(from: Set<string> | undefined, expression?: unknown): Set<string> {
+  const written = new Set<string>();
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) for (const child of value) visit(child);
+    if (!node(value)) return;
+    const [kind, body] = only(value) ?? ["", value];
+    if (kind === "ColumnRef") for (const name of strings(body.fields).slice(-1)) written.add(name);
+    else for (const child of Object.values(body)) visit(child);
+  };
+  visit(expression);
+  return new Set(
+    [...(from ?? [])].filter((key) => {
+      const column = key.slice(key.lastIndexOf("\0") + 1).replace(PART, "");
+      return key === UNTRACED || (column !== "" && !written.has(column));
+    }),
+  );
+}
+
+// A name with a dot or a space in it would read as two.
+function quoted(name: string): string {
+  return /^[\w$\u0080-\uffff]+$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`;
+}
+
+type Renamed = { schema: string; table: string; column: string; part: boolean };
+
+// The columns a read hands over under another name, as the statement itself names them. Null stands
+// for one nobody can name. Meant for the masked copy: a name is all it can return.
+function renamedColumns(sql: string, columns?: Columns): (Renamed | null)[] | null {
+  const read = readPg(sql);
+  if (!read || read === "ambiguous") return null;
+  try {
+    const resolver = new Resolver(columns);
+    const slots = (read.tree.stmts ?? []).flatMap((s) =>
+      resolver.statement(s.stmt, { relations: [], ctes: new Map() }),
+    );
+    return [...new Set(slots.flatMap((s) => [...(s.renamed ?? [])]))].map((key) => {
+      if (key === UNTRACED) return null;
+      const [schema, table, column] = key.replace(PART, "").split("\0");
+      return { schema, table, column, part: key.endsWith(PART) };
+    });
+  } catch {
+    return null;
+  }
+}
+
+export function renamedPg(sql: string, columns?: Columns): string[] | null {
+  const found = renamedColumns(sql, columns);
+  const name = (c: Renamed) => [c.schema, c.table, c.column].filter(Boolean).map(quoted).join(".");
+  return found && [...new Set(found.map((c) => (c ? name(c) : "?")))];
+}
+
+// A name as a statement writes it, in quotes only where PostgreSQL would read something else.
+function spelled(name: string): string {
+  const read = quoted(name) === name ? readPg(`SELECT ${name} FROM ${name}`) : null;
+  const same =
+    read && read !== "ambiguous" && JSON.stringify(read.tree).split(`"${name}"`).length > 2;
+  return same ? name : `"${name.replaceAll('"', '""')}"`;
+}
+
+// The same columns as the plain read that shows them under their own names, null when there is
+// nothing to ask. A column that several tables could hold stands without a table, beside them all.
+export function plainPg(sql: string): string | null {
+  const found = (renamedColumns(sql) ?? []).filter((c) => c !== null);
+  if (!found.length) return null;
+  const table = (schema: string | null, name: string) =>
+    (schema ? [schema, name] : [name]).map(spelled).join(" . ");
+  const owned = found.filter((c) => c.table).map((c) => table(c.schema, c.table));
+  const any = found.some((c) => !c.table) ? (tablesPg(sql) ?? []) : [];
+  const from = [...new Set([...owned, ...any.map((t) => table(t.schema, t.name))])];
+  let key = 0;
+  const shown = found.map((c) => {
+    const owner = c.table && from.length > 1 ? `${table(c.schema, c.table)} . ` : "";
+    return `${owner}${spelled(c.column)}${c.part ? ` ->> $${++key}` : ""}`;
+  });
+  const plain = `SELECT ${shown.join(" , ")} FROM ${from.join(" , ")}`;
+  return readPg(plain) ? plain : null;
 }

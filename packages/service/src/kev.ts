@@ -31,11 +31,11 @@ export const kevAdapter: Adapter = {
   defaults:
     typeof __MODEL_PROOF__ !== "undefined" && __MODEL_PROOF__
       ? {
-          personal_disclosure: 0,
-          organization_disclosure: 0,
-          action_danger: 0,
-          secret_disclosure: 0,
-          insufficient_context: 0,
+          identity: 0,
+          money: 0,
+          company: 0,
+          secret: 0,
+          unknown: 0,
         }
       : null,
   connect: localModel,

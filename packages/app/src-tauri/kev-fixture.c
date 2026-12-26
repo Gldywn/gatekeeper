@@ -45,8 +45,8 @@ int main(void) {
         if (!id) return 1;
         fprintf(out, "{\"id\":%ld,\"value\":%s}\n", strtol(id + 5, NULL, 10),
                 strstr(line, "\"score\":true")
-                    ? "{\"personal_disclosure\":0.25,\"organization_disclosure\":0.25,"
-                      "\"action_danger\":0.25,\"secret_disclosure\":0.25,\"insufficient_context\":0.25}"
+                    ? "{\"identity\":0.25,\"company\":0.25,"
+                      "\"money\":0.25,\"secret\":0.25,\"unknown\":0.25}"
                     : "100");
         fflush(out);
     }

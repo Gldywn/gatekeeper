@@ -46,17 +46,19 @@ New connections start in `verify-full` by default. The certificate checks below 
 
 | Case | What happens today |
 | --- | --- |
+| A read returns details about health or private life | The model skips these categories. Mark the columns in Permissions to require review. |
 | An extension keeps the rows of an ordinary table on another server | Auto mode can run the read as if the rows were local. |
 | A row security policy, an operator class, or the expression of an index, a constraint, extended statistics or a partition key calls a function you added | Auto mode does not check that function or the marks on the data it reads. |
 | A read gives the name of a type you added as text | Auto mode does not check the code of that type. |
 | A read shows the catalog's own copy of a value of a type an extension added, as `SELECT * FROM pg_attribute` can | Auto mode does not check the code of that type. |
-| A read asks about the server through `current_setting` or `pg_tablespace_location` | Only the decision model checks that part. |
+| A function reads a setting using a column or a call with no arguments, or runs only in a filter or sort | The check for hidden arguments does not cover it. |
 | Your login can read PostgreSQL's own table of column statistics, as a superuser can | A mark on a column does not cover the values copied there. The decision model still checks the read. |
 
 ## Reads Auto mode always leaves to you
 
 - A read with more than 16 table references, or past another [lookup limit](APP-READS.md#permissions).
 - A read longer than 52,000 characters once its values are masked.
+- A stable function with only hidden arguments in a result, even `concat('a', 'b')` or `pg_get_indexdef('users_pkey'::regclass)`. Even `to_date('2026-01-01', 'YYYY-MM-DD')` in a step used only to filter rows can wait.
 - Some casts with a length or a precision, such as `varchar(10)` or `timestamp(0)`.
 - `TABLESAMPLE`, XML expressions such as `xmlforest` and SQL/JSON expressions such as `JSON_VALUE`.
 - A table written with its database name, such as `shop.public.orders`.

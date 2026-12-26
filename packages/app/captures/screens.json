@@ -458,6 +458,46 @@
   "main-empty": ["agents=0&queue=0&history=0"],
   "main-modes": ["mode=write&auto=1&profiles=3"],
   "main-review": ["view=pending", "see [data-approve]"],
+  "review-identity": [
+    "view=pending&auto=1&queue=1&finding=identity",
+    "hover .concerns [aria-label='Identity']"
+  ],
+  "review-previous-identity": [
+    "view=pending&auto=1&queue=1&finding=identity&previous",
+    "hover .concerns [aria-label='Personal data']"
+  ],
+  "review-money": [
+    "view=pending&auto=1&queue=1&finding=money",
+    "hover .concerns [aria-label='Finances and ID']"
+  ],
+  "review-previous-money": [
+    "view=pending&auto=1&queue=1&finding=money&previous",
+    "hover .concerns [aria-label='Personal data']"
+  ],
+  "review-company": [
+    "view=pending&auto=1&queue=1&finding=company",
+    "hover .concerns [aria-label='Company data']"
+  ],
+  "review-previous-company": [
+    "view=pending&auto=1&queue=1&finding=company&previous",
+    "hover .concerns [aria-label='Company data']"
+  ],
+  "review-secret": [
+    "view=pending&auto=1&queue=1&finding=secret",
+    "hover .concerns [aria-label='Secrets']"
+  ],
+  "review-previous-secret": [
+    "view=pending&auto=1&queue=1&finding=secret&previous",
+    "hover .concerns [aria-label='Secrets']"
+  ],
+  "review-unknown": [
+    "view=pending&auto=1&queue=1&finding=unknown",
+    "hover .concerns [aria-label='Unknown content']"
+  ],
+  "review-previous-unknown": [
+    "view=pending&auto=1&queue=1&finding=unknown&previous",
+    "hover .concerns [aria-label='Unclear context']"
+  ],
   "review-marks": ["story=flags&view=pending", "see .cs-auto .concerns"],
   "review-alerts": ["story=flags&view=pending&all", "hover .concerns [aria-label='Secrets']"],
   "review-adjust": ["story=flags&view=pending", "click .correct", "see .choices button"],
@@ -476,6 +516,13 @@
   ],
   "audit-icons": ["story=flags&view=audit", "hover .done .act-flags .m3"],
   "audit-five": ["story=flags&view=audit&all", "see .done .act-flags :nth-child(5)"],
+  "audit-five-detail": ["story=flags&view=audit&all", "click .done", "see #detail .review-lines"],
+  "recent-five": ["story=flags&queue=0&all", "hover .done .act-flags :nth-child(5)"],
+  "audit-previous": [
+    "story=flags&view=audit&previous",
+    "click .done",
+    "see #detail [aria-label='Risky actions']"
+  ],
   "audit-decision": ["story=flags&view=audit", "click .done", "see #detail .review-lines"],
   "recent-decision": ["story=flags&view=recent", "see #detail .review-lines"],
   "audit-icons-focus": ["story=flags&view=audit", "focus .done:has(.act-flags)"],
@@ -499,11 +546,12 @@
     "click .library .lined:has(.current)",
     "click .model .edit",
     "see .cutoffs input",
-    "focus .cutoffs [data-score='secret_disclosure']"
+    "focus .cutoffs [data-score='secret']"
   ],
   "main-write": ["view=pending&changes=1&mode=write", "see [data-approve]"],
   "held-view": ["story=review&queue=4", "click .ix-row.pend:nth-child(3)", "see .cs-auto.fn"],
   "held-table": ["story=review&queue=4", "click .ix-row.pend:nth-child(5)", "see .cs-auto.fn"],
+  "held-function": ["story=review&queue=5", "click .ix-row.pend:nth-child(6)", "see .cs-auto.fn"],
   "timed-approval": ["view=pending&queue=1&autoStopMinutes=5", "see .approve-more"],
   "approval-menu": [
     "view=pending&queue=1&autoStopMinutes=5&story=count",
@@ -668,6 +716,14 @@
     "active .model .use"
   ],
   "gemini-use": ["open=settings&view=model&model=gemini&stage=use", "see .model .using"],
+  "gemini-reset": ["open=settings&view=model&model=gemini&stage=saved", "see .model .use"],
+  "jev-reset": ["open=settings&view=model&model=jev&stage=saved", "see .model .use"],
+  "gemini-edit": [
+    "open=settings&view=model&model=gemini&stage=use",
+    "click .model .edit",
+    "see .cutoffs input",
+    "focus .cutoffs [data-score='money']"
+  ],
   "gemini-replace": [
     "open=settings&view=model&model=gemini&stage=replace",
     "see .model .cancel",
@@ -1339,6 +1395,7 @@
   "audit": ["view=audit", "see [aria-controls=listAudit][aria-selected=true]"],
   "audit-empty": ["view=audit&history=0", "see [aria-controls=listAudit][aria-selected=true]"],
   "audit-export": ["view=export", "see dialog.audit-export[open]"],
+  "audit-export-flags": ["story=flags&view=export&all", "see dialog.audit-export[open]"],
   "about": ["open=about", "see dialog.about[open]"],
   "licenses": ["open=about", "click button.licenses", "see dialog.about pre:not([hidden])"],
   "update-available": ["open=checkUpdate&update=available", "see dialog[open] .notes"],

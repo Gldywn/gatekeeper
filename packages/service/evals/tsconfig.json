@@ -10,5 +10,5 @@
     "esModuleInterop": true
   },
   "include": ["*.ts"],
-  "exclude": ["*.test.ts"]
+  "exclude": ["*.test.ts", "app-holdout.ts", "app-model-cases.ts", "app-gemini-holdout.ts"]
 }
