@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { loadPgParser } from "../../sql/src/pg/parse.js";
 import { type Schema, sanitizeSchema } from "./schema.js";
 import { type ConnectionInfo, type SchemaFilter, schemaPayload } from "./schema-payload.js";
 
@@ -62,6 +63,36 @@ describe("sanitizeSchema", () => {
       undefined,
       { values: [], incomplete: true },
     ]);
+  });
+
+  it("lists the values of one CHECK like enum labels, and never its text", async () => {
+    expect(await loadPgParser()).toBe(true);
+    const check = (values: string[]) =>
+      `CHECK ((c = ANY (ARRAY[${values.map((v) => `'${v}'::text`).join(", ")}])))`;
+    const many = Array.from({ length: 101 }, (_, i) => String(i));
+    const short = check(["new", "paid"]);
+    const range = "CHECK ((c > 0))";
+    const checks = [
+      { checks: [range, short, 7] },
+      { checks: [check(many)] },
+      { checks: [check(["a", "x".repeat(513)])] },
+      { checks: [short, check(["paid", "sent"])] },
+      { checks: [range] },
+      { checks: "invalid" },
+      { checks: [short], enum: { values: ["label"] } },
+    ];
+    const schema = sanitizeSchema({ tables: [{ columns: checks }], complete: true });
+    expect(schema.complete).toBe(true);
+    expect(schema.tables[0].columns.map((c) => c.enum)).toEqual([
+      { values: ["new", "paid"] },
+      { values: many.slice(0, 100), incomplete: true },
+      { values: ["a"], incomplete: true },
+      undefined,
+      undefined,
+      undefined,
+      { values: ["label"] },
+    ]);
+    expect(JSON.stringify(schema)).not.toMatch(/check/i);
   });
 
   it("reads the host's silence about completeness as unknown", () => {
