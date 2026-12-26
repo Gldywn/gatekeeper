@@ -1,6 +1,8 @@
-// Schema access shares tables, columns, types, enum labels and keys, never a
-// row, a default expression, a view or function body, or a comment. It comes from the database
-// through the host, so each field is read defensively and every list is capped.
+import { checkValuesPg } from "../../sql/src/pg/checks.js";
+
+// Schema access shares tables, columns, types, enum labels, the values a CHECK lists and keys,
+// never a row, a default expression, a view or function body, or a comment. It comes from the
+// database through the host, so each field is read defensively and every list is capped.
 
 export interface SchemaColumn {
   name: string;
@@ -58,9 +60,18 @@ function enumeration(input: unknown): SchemaColumn["enum"] {
   return { values, ...(incomplete && { incomplete: true }) };
 }
 
+// Of two lists only the values in both are accepted, and their texts cannot tell: 1 is 1.0.
+function checked(checks: unknown) {
+  const lists = arr(checks).flatMap((check) => {
+    const values = typeof check === "string" ? checkValuesPg(check) : null;
+    return values ? [{ values }] : [];
+  });
+  return lists.length === 1 ? lists[0] : undefined;
+}
+
 function column(input: unknown): SchemaColumn {
   const c = (input ?? {}) as Record<string, unknown>;
-  const labels = enumeration(c.enum);
+  const labels = enumeration(c.enum ?? checked(c.checks));
   return {
     name: str(c.name),
     type: str(c.type),

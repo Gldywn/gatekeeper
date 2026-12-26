@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { connected, identifier, type Profile, readCertificate, sheet } from "./profile";
+import { connected, identifier, nameInUse, type Profile, readCertificate, sheet } from "./profile";
 import { cells, labeled } from "./rail";
 import { settingsHtml } from "./settings";
 
@@ -28,7 +28,7 @@ it("tolerates non-UTF-8 comments but stops on an oversized or unreadable certifi
   expect(await readCertificate(new File([new Uint8Array(262145)], file.name))).toBeNull();
 });
 
-it("keeps the color picker in the connection forms and the saved color on the rail", () => {
+it("shows the tag picker in the connection forms and the tag color on the rail", () => {
   const profile: Profile = {
     profileId: "a",
     editId: "edit",
@@ -42,8 +42,17 @@ it("keeps the color picker in the connection forms and the saved color on the ra
     readOnly: true,
     hasPassword: false,
     caName: null,
-    settings: { color: "Sky", schemaAccess: false, recentlyResolved: 10 },
+    tag: { id: "t", name: "Prod", color: "Sky" },
+    settings: { schemaAccess: false, recentlyResolved: 10 },
   };
+  expect(nameInUse("Billing", [profile], undefined, profile.tag, true)).toBe(true);
+  expect(nameInUse("Billing", [profile], undefined, profile.tag, false)).toBe(false);
+  expect(nameInUse("Billing (Prod, read-only)", [profile], undefined, null, false)).toBe(true);
+  expect(nameInUse("Billing (Prod, read-only)", [profile], undefined, null, true)).toBe(true);
+  const literal = { ...profile, name: "Billing (Prod, read-only)" };
+  expect(nameInUse("Billing", [literal], undefined, profile.tag, true)).toBe(true);
+  expect(nameInUse("Billing", [{ ...profile, tag: null }], undefined, null, false)).toBe(false);
+  expect(nameInUse("Billing", [profile], undefined, null, false)).toBe(false);
   const [selected] = labeled([profile, { ...profile, name: "Broker" }]);
   expect(settingsHtml(selected)).toContain(`data-color="Sky"`);
   expect(settingsHtml(selected)).toContain('<option value="0" selected>Never</option>');
@@ -79,7 +88,8 @@ it("keeps the color picker in the connection forms and the saved color on the ra
   expect(settingsHtml(selected)).toContain(`data-label="${selected.label}"`);
   expect(settingsHtml(selected)).toContain(">ledger</code>");
   for (const form of [sheet(), sheet(profile)]) {
-    expect(form).toContain("tone-selector");
+    expect(form).not.toContain("tone-selector");
+    expect(form).toContain("ct-trigger");
     expect(form).toContain('<small class="panel-context">PostgreSQL</small>');
     expect(form).toContain('aria-label="Close"');
   }

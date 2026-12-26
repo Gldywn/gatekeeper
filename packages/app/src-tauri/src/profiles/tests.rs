@@ -103,6 +103,164 @@ fn no_test(_: Connection) -> Result<(), Cause> {
     panic!("unexpected connection")
 }
 
+#[test]
+fn an_untagged_directory_reopens_without_rewriting_old_profiles() {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let installation = Uuid::new_v4();
+    let mut store = Profiles::open(&dir, installation).unwrap();
+    let key = store.archive_key(true).unwrap();
+    let saved = store.handle(&draft(), no_test).unwrap();
+    let id = serde_json::from_value(saved["profileId"].clone()).unwrap();
+    let bytes = store.vault.read().unwrap().unwrap();
+    let mut legacy: Value = serde_json::from_slice(&bytes).unwrap();
+    // The previous directory format always wrote a connection color.
+    legacy["preferences"][0]["settings"]["color"] = json!("Rose");
+    let bytes = serde_json::to_vec(&legacy).unwrap();
+    store.vault.write(&bytes).unwrap();
+    assert!(legacy.get("tags").is_none());
+    assert!(legacy["preferences"][0].get("tag_id").is_none());
+    let mut reopened = Profiles::open(&dir, installation).unwrap();
+    assert_eq!(reopened.archive_key(false), Some(key));
+    assert_eq!(reopened.label(id).as_deref(), Some("Billing (read-only)"));
+    assert_eq!(json!(reopened.color(id)), "Graphite");
+    assert!(
+        json!(reopened.directory)["preferences"][0]["settings"]
+            .get("color")
+            .is_none()
+    );
+    assert_eq!(
+        reopened.directory.summaries().unwrap()[0],
+        saved["profiles"][0]
+    );
+    assert_eq!(reopened.vault.read().unwrap().unwrap(), bytes);
+}
+
+#[test]
+fn an_existing_label_collision_can_be_repaired_without_blocking_other_saves() {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let installation = Uuid::new_v4();
+    let mut store = Profiles::open(&dir, installation).unwrap();
+    store.handle(&draft(), no_test).unwrap();
+    let mut other = draft();
+    other["fields"]["name"] = json!("Billing (read-only)");
+    assert!(store.handle(&other, no_test).is_err());
+    other["fields"]["name"] = json!("Atlas");
+    let saved = store.handle(&other, no_test).unwrap();
+    let id = serde_json::from_value(saved["profileId"].clone()).unwrap();
+    let mut old = store.directory.clone();
+    old.profiles.get_mut(&id).unwrap().connection.fields.name = "Billing (read-only)".into();
+    store
+        .vault
+        .write(&serde_json::to_vec(&old).unwrap())
+        .unwrap();
+
+    let mut reopened = Profiles::open(&dir, installation).unwrap();
+    assert_eq!(
+        reopened.label(id).as_deref(),
+        Some("Billing (read-only) (read-only)")
+    );
+    other["fields"]["name"] = json!("Reports");
+    reopened.handle(&other, no_test).unwrap();
+    reopened
+        .handle(
+            &json!({"action":"saveTag","color":"Rose","name":"Dev"}),
+            no_test,
+        )
+        .unwrap();
+    other["editId"] = saved["profiles"][1]["editId"].clone();
+    other["fields"]["name"] = json!("Atlas");
+    reopened.handle(&other, no_test).unwrap();
+    assert_eq!(reopened.label(id).as_deref(), Some("Atlas (read-only)"));
+    let mut writable = draft();
+    writable["readOnly"] = json!(false);
+    reopened.handle(&writable, no_test).unwrap();
+}
+
+#[test]
+fn a_new_name_is_checked_even_if_protection_keeps_the_same_label() {
+    let mut store = store();
+    let mut literal = draft();
+    literal["fields"]["name"] = json!("Billing (read-only)");
+    literal["readOnly"] = json!(false);
+    let bare = store.handle(&literal, no_test).unwrap();
+    literal["readOnly"] = json!(true);
+    store.handle(&literal, no_test).unwrap();
+    let before = store.vault.read().unwrap();
+    let mut changed = draft();
+    changed["editId"] = bare["profiles"][0]["editId"].clone();
+    assert!(store.handle(&changed, no_test).is_err());
+    assert_eq!(store.vault.read().unwrap(), before);
+}
+
+#[test]
+fn tags_are_shared_and_label_conflicts_roll_back_the_whole_directory() {
+    let mut store = store();
+    let tag = |name: &str| json!({"action":"saveTag","color":"Rose","name":name});
+    for invalid in ["", "a,b", "(x", "x)", "a\nb", "12345678901234567"] {
+        assert!(store.handle(&tag(invalid), no_test).is_err());
+    }
+    let mut save = draft();
+    let successful = checked(&mut store, &save, "analyst");
+    let prod = store.handle(&tag(" prod "), no_test).unwrap()["id"].clone();
+    assert!(store.handle(&tag("Prod"), no_test).is_err());
+    save["testId"] = successful["testId"].clone();
+    save["tagId"] = prod.clone();
+    let saved = store.handle(&save, no_test).unwrap();
+    let id = serde_json::from_value(saved["profileId"].clone()).unwrap();
+    assert_eq!(
+        store.label(id).as_deref(),
+        Some("Billing (Prod, read-only)")
+    );
+    let mut other = draft();
+    other["tagId"] = prod.clone();
+    other["fields"]["name"] = json!("Atlas");
+    store.handle(&other, no_test).unwrap();
+    let rename = |name: &str| json!({"action":"saveTag","id":prod,"name":name,"color":"Mint"});
+    let updated = store.handle(&rename("Test"), no_test).unwrap();
+    assert_eq!(
+        updated["profiles"][0]["editId"],
+        saved["profiles"][0]["editId"]
+    );
+    assert_eq!(
+        updated["profiles"][0]["destinationRevision"],
+        saved["profiles"][0]["destinationRevision"]
+    );
+    assert_eq!(updated["profiles"][1]["tag"], updated["profiles"][0]["tag"]);
+    let mut literal = draft();
+    literal["fields"]["name"] = json!("Billing (Prod, read-only)");
+    store.handle(&literal, no_test).unwrap();
+    let plain = store.handle(&draft(), no_test).unwrap();
+    let before = store.vault.read().unwrap();
+    let delete = json!({"action":"deleteTag","id":prod});
+    assert_eq!(
+        store.handle(&delete, no_test).unwrap()["conflict"],
+        "Billing (read-only)"
+    );
+    assert_eq!(
+        store.handle(&rename("Prod"), no_test).unwrap()["conflict"],
+        "Billing (Prod, read-only)"
+    );
+    assert_eq!(store.vault.read().unwrap(), before);
+    store
+        .handle(
+            &json!({"action":"remove","editId":plain["profiles"][3]["editId"]}),
+            no_test,
+        )
+        .unwrap();
+    let clear = store.handle(&delete, no_test).unwrap();
+    assert_eq!(clear["tags"], json!([]));
+    assert!(
+        clear["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p.get("tag") == Some(&Value::Null))
+    );
+    assert_eq!(store.label(id).as_deref(), Some("Billing (read-only)"));
+}
+
 fn checked(store: &mut Profiles, draft: &Value, user: &str) -> Value {
     let mut test = draft.clone();
     test["action"] = json!("test");
@@ -142,7 +300,13 @@ fn only_the_user_shown_for_this_test_can_be_saved() {
     save["editId"] = saved["profiles"][0]["editId"].clone();
     save["testId"] = Value::Null;
     save["readOnly"] = json!(false);
-    save["color"] = json!("Rose");
+    save["tagId"] = store
+        .handle(
+            &json!({"action":"saveTag","name":"Dev","color":"Rose"}),
+            no_test,
+        )
+        .unwrap()["id"]
+        .clone();
     let saved = store.handle(&save, no_test).unwrap();
     assert_eq!(
         store.current(id, rev).unwrap().change_user.as_deref(),
@@ -273,31 +437,36 @@ fn capitalize_before_uniqueness_and_keep_color_out_of_the_destination() {
     let mut store = store();
     let mut request = draft();
     request["fields"]["name"] = json!("équipe EU");
-    request["color"] = json!("Sky");
     let first = store.handle(&request, no_test).unwrap();
     let prior = &first["profiles"][0];
     assert_eq!(prior["name"], "Équipe EU");
     assert_eq!(prior["database"], "ledger");
-    assert_eq!(prior["settings"]["color"], "Sky");
+    assert!(prior["settings"].get("color").is_none());
     request["fields"]["name"] = json!("Équipe EU");
     assert!(store.prepare(&request, |_| false).is_err());
     request["editId"] = prior["editId"].clone();
-    request["color"] = json!("Blue");
+    request["tagId"] = json!(Uuid::new_v4());
     assert!(store.prepare(&request, |_| false).is_err());
-    request["color"] = json!("Honey");
+    request["tagId"] = store
+        .handle(
+            &json!({"action":"saveTag","name":"Test","color":"Honey"}),
+            no_test,
+        )
+        .unwrap()["id"]
+        .clone();
     let next = store.handle(&request, no_test).unwrap();
     let next = &next["profiles"][0];
     assert_eq!(prior["destinationRevision"], next["destinationRevision"]);
-    assert_eq!(next["settings"]["color"], "Honey");
+    assert_eq!(next["tag"]["color"], "Honey");
     let mut settings = next["settings"].clone();
-    settings["color"] = json!("Rose");
+    settings["schemaAccess"] = json!(true);
     let updated = store
         .handle(
             &json!({"action":"settings","editId":next["editId"],"settings":settings}),
             no_test,
         )
         .unwrap();
-    assert_eq!(updated["profiles"][0]["settings"]["color"], "Rose");
+    assert_eq!(updated["profiles"][0]["tag"]["color"], "Honey");
     assert_eq!(
         updated["profiles"][0]["destinationRevision"],
         prior["destinationRevision"]

@@ -95,7 +95,7 @@ async function proveRead(mode: unknown) {
     await click(`#listQueue .ix-row.pend[data-row="${request}"]:enabled`);
     await wait(`#queue [data-card="${request}"]`);
   };
-  const entry = '.library [data-open="jev-1.13.0"]';
+  const entry = '.library [data-open="jev-1.16.0"]';
   const selectModel = async () => {
     await click(".bar .gear");
     await click(".preferences [data-model]");
@@ -1029,15 +1029,15 @@ export async function prove() {
     await snapshot(`capture${id}`);
   }
   set("name", "accounts");
-  await click(".tone-selector");
-  await click('#palette [data-color="Sky"]');
+  await click(".ct-trigger", ".ct-pick");
+  await click(".ct-pick");
   await click(".switch");
   // The first connection opens the default permissions step once.
   await click(".profile footer .btn", ".first-step .keep");
   await click(".first-step .keep", ".auto-stop .keep");
   await click(".auto-stop .keep", ".setup .keep");
   await click(".setup .keep", ".cell");
-  if (get(".cell").dataset.color !== "Sky" || get(".chip-name").textContent !== "Accounts")
+  if (get(".cell").dataset.color !== "Graphite" || get(".chip-name").textContent !== "Accounts")
     return fail("snapshot");
   const id = get(".cell").dataset.profile;
   await click(".cell .plain");

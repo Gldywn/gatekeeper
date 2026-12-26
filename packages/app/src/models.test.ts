@@ -28,7 +28,7 @@ it("keeps the catalog hold separate from the model and escapes identifiers", () 
   );
   const finding = concernText({
     ...model,
-    concerns: ["personal_disclosure", "organization_disclosure", "secret_disclosure"],
+    concerns: ["identity", "company", "secret"],
   });
   expect(finding).toContain("May identify people.");
   expect(finding).toContain("May expose company data.");
@@ -52,7 +52,7 @@ it("keeps the catalog hold separate from the model and escapes identifiers", () 
 });
 
 it("keeps one icon and sentence per alert in all 31 combinations", () => {
-  const words = ["people", "company data", "risky actions", "credentials", "context"];
+  const words = ["people", "financial data", "company data", "credentials", "fields"];
   expect(concerns).toHaveLength(5);
   for (let mask = 1; mask < 32; mask++) {
     const selected = concerns.filter((_, i) => mask & (1 << i));
@@ -72,10 +72,40 @@ it("keeps one icon and sentence per alert in all 31 combinations", () => {
   }
 });
 
+it("keeps the previous questions in old entries and distinguishes pay from identity", () => {
+  const check = {
+    model: "jev-1.13.0",
+    name: "TypeSafe Jev",
+    policy: "sql-v6",
+    concerns: [
+      "personal_disclosure",
+      "organization_disclosure",
+      "action_danger",
+      "secret_disclosure",
+      "insufficient_context",
+    ],
+  };
+  const previous = recordedFindings({ marks: [], check });
+  for (const name of [
+    "Personal data",
+    "Company data",
+    "Risky actions",
+    "Secrets",
+    "Unclear context",
+  ])
+    expect(previous).toContain(name);
+  expect(previous).toEqual(
+    recordedFindings({ marks: [], check: { ...check, model: "jev-1.16.0" } }),
+  );
+  const pay = concernText({ ...check, concerns: ["money"] });
+  expect(pay).toContain("Finances and ID");
+  expect(pay).not.toContain("May identify people.");
+});
+
 it("shows recorded sources without turning unknown answers into a clear check", () => {
   const check = { model: "test", name: "Test", policy: "v1", concerns: ["later"] };
   expect(recordedFindings({ marks: [], check })).toBe("");
-  check.concerns.push("organization_disclosure");
+  check.concerns.push("company");
   const detail = recordedFindings({ marks: ["client_data"], check });
   expect(detail).toContain("Permissions");
   expect(detail).toContain("Company data");
@@ -110,11 +140,11 @@ const cloud = {
   downloadBytes: null,
   state: "available",
   defaults: {
-    personal_disclosure: 0.1,
-    organization_disclosure: 0.2,
-    secret_disclosure: 0.3,
-    action_danger: 0.4,
-    insufficient_context: 0.5,
+    identity: 0.1,
+    company: 0.2,
+    secret: 0.3,
+    money: 0.4,
+    unknown: 0.5,
   },
 } satisfies Model;
 const local: Model = {
@@ -136,7 +166,7 @@ const catalog: Catalog = {
     inUse: true,
     hasKey: true,
     needsUpdate: false,
-    thresholds: { ...cloud.defaults, action_danger: 0.25 },
+    thresholds: { ...cloud.defaults, money: 0.25 },
   },
 };
 
@@ -214,7 +244,7 @@ it("shows only the opened model's saved key and cutoffs", () => {
   const saved = {
     ...catalog.selected!,
     model: second.id,
-    thresholds: { ...second.defaults, action_danger: 0.73 },
+    thresholds: { ...second.defaults, money: 0.73 },
     inUse: false,
   };
   const both = { ...other, saved: [saved] };

@@ -15,10 +15,5 @@ reconciliation page of 1,000 rows with six fields. Jev's input budget
 excluded the longest pairs. These results do not guarantee that another
 read of the same length will be classified correctly.
 
-Run `pnpm --filter @gatekeeper/service exec node --import tsx evals/app-long-reads.ts`
-offline for the original pairs or append `--extended` for the table above.
-Both commands show the planned calls. Use `--sizes` alone to compare raw and
-masked lengths. For a live run, follow the [calibration instructions](../../../docs/DEVELOPMENT.md#decision-model-calibration)
-and append a model (`--jev` or `--gemini`), a split (`--development` or
-`--holdout`) and `--live`, in that order. Rerunning the same command resumes
-from the last completed pass in `.scratch/decisions/`.
+Commit `f6afe783` contains the measurement command
+`packages/service/evals/app-long-reads.ts` and its original questions.

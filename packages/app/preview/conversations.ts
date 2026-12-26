@@ -238,6 +238,7 @@ export function conversations(
   const chats: Chat[] = [];
   const requests = new Map<string, { chat: Chat; key: Key; shared?: boolean }>();
   const scene = scenario.ask;
+  let busy = scene === "busy" || scenario.stage === "busy";
   let restarting = false;
   let serial = 0;
   function create(
@@ -399,6 +400,11 @@ export function conversations(
         } else if (scene === "stopped") {
           query(c, "count", "done", 9);
           question(c, samples.late.question, "stopped");
+        } else if (scene === "interrupted") {
+          const reply = question(c, samples.count.question);
+          query(c, "count", "done", 0, reply);
+          reply.parts!.pop();
+          reply.end = "stopped";
         } else if (endings.includes(scene)) {
           const reply = question(
             c,
@@ -557,7 +563,11 @@ export function conversations(
       if (action === "send") {
         if (input.enableSchema)
           profiles.find((p) => p.profileId === profileId)!.settings.schemaAccess = true;
-        if (c?.replying || scene === "busy") return { busy: true };
+        if (busy) {
+          busy = false;
+          return { busy: true };
+        }
+        if (c?.replying) return { busy: true };
         c ??= create(text, profileId, conversationId, share);
         const chat = c,
           reply = question(c, text, null);

@@ -5,13 +5,6 @@ import type { Adapter, DecisionModel, Input } from "./decision.js";
 
 const endpoint = "https://generativelanguage.googleapis.com/v1beta";
 export const geminiId = clouds.gemini.id;
-export const geminiDefaults = {
-  personal_disclosure: 0.108568,
-  organization_disclosure: 0.155109,
-  action_danger: 0.724203,
-  secret_disclosure: 0.107092,
-  insufficient_context: 0.327763,
-};
 const context = 262_144;
 export const geminiAdapter: Adapter = {
   id: geminiId,
@@ -23,7 +16,7 @@ export const geminiAdapter: Adapter = {
   credential: "apiKey",
   downloadBytes: null,
   state: "available",
-  defaults: geminiDefaults,
+  defaults: clouds.gemini.defaults,
   invalidKey,
   connect: gemini,
 };

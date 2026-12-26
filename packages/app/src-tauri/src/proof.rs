@@ -593,11 +593,17 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
                 "hold" => vec!["SELECT pg_sleep(0)"],
                 _ => vec![update, "DELETE FROM public.proof_items"],
             };
+            // The proof turns off protection with the first request still waiting.
+            let target = if client == "create" {
+                "Billing (read-only)"
+            } else {
+                "Billing"
+            };
             for sql in statements {
                 let ticket = call(
                     81 + ids.len() as i32,
                     json!({"name":"submit_query","arguments":{
-                    "target":"Billing","sql":sql,"intent":"Test the connection"}}),
+                    "target":target,"sql":sql,"intent":"Test the connection"}}),
                 )?;
                 ids.push(ticket["requestId"].as_str().ok_or(())?.to_owned());
                 std::thread::sleep(Duration::from_millis(10));
@@ -616,7 +622,8 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
                 .ok_or(());
         }
         if client == "metadata" {
-            let request = json!({"name":"get_connection_info","arguments":{"target":"Billing"}});
+            let request =
+                json!({"name":"get_connection_info","arguments":{"target":"Billing (read-only)"}});
             let start = std::time::Instant::now();
             if !call(8, request.clone())?.is_null()
                 || start.elapsed() < Duration::from_millis(24900)
@@ -635,7 +642,7 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
         if client == "targets" {
             let info = call(
                 20,
-                json!({"name":"get_connection_info","arguments":{"target":"Warehouse"}}),
+                json!({"name":"get_connection_info","arguments":{"target":"Warehouse (read-only)"}}),
             )?;
             if info["databaseName"] != "gatekeeper_warehouse"
                 || info["schema"] != "public"
@@ -648,7 +655,7 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             println!("verified first contact through connection info");
             let schema = call(
                 21,
-                json!({"name":"get_schema","arguments":{"target":"Billing","schema":"public"}}),
+                json!({"name":"get_schema","arguments":{"target":"Billing (read-only)","schema":"public"}}),
             )?;
             if schema["databaseName"] != "gatekeeper_test"
                 || schema["tables"][0]["name"] != "invoices"
@@ -661,10 +668,14 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             for (id, target, sql) in [
                 (
                     22,
-                    "Billing",
+                    "Billing (read-only)",
                     "SELECT marker, pg_sleep(5) FROM public.invoices",
                 ),
-                (23, "Warehouse", "SELECT marker FROM public.stock"),
+                (
+                    23,
+                    "Warehouse (read-only)",
+                    "SELECT marker FROM public.stock",
+                ),
             ] {
                 let ticket = call(
                     id,
@@ -709,7 +720,7 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
                 let ticket = call(
                     id,
                     json!({"name":"submit_query","arguments":{
-                    "target":"Billing","sql":sql,"intent":"Test the connection"}}),
+                    "target":"Billing (read-only)","sql":sql,"intent":"Test the connection"}}),
                 )?;
                 if ticket["requestId"].as_str().is_none() {
                     return Err(());
@@ -820,7 +831,7 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
                 call(
                     id,
                     "tools/call",
-                    json!({"name":"submit_query","arguments":{"target":if warehouse{"Warehouse"}else{"Billing"},"sql":sql,"intent":"Test the connection"}}),
+                    json!({"name":"submit_query","arguments":{"target":if warehouse{"Warehouse (read-only)"}else{"Billing (read-only)"},"sql":sql,"intent":"Test the connection"}}),
                 )?;
                 std::thread::sleep(Duration::from_millis(10));
             }

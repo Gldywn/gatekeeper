@@ -25,7 +25,8 @@ app's private files and sockets.
 
 The app stores connection details, profile identities, destination revisions,
 passwords, custom roots and Before connecting commands in Keychain.
-Renaming preserves access. Changing the destination or any command, its
+Renaming, changing a tag and switching read-only protection preserve access.
+They change the label agents must send. A pending query stays on its original profile. Changing the destination or any command, its
 position or its wait choice rotates the revision and withdraws access. An
 older build cannot open a directory with setup, a separate TLS identity,
 `require` or an underscore in Host or Server name.
@@ -118,7 +119,7 @@ connection accepts. An older build shows the signer as a chosen file.
 Add connection checks whether Beekeeper Studio's `app.db` exists on this Mac and
 opens nothing. If the person asks for the list, the app opens that file
 read-only and closes it before showing anything. It takes the name, address,
-user, color and protection of each saved connection. Settings that can hold a
+user and protection of each saved connection. Settings that can hold a
 certificate path or a cloud key only give a yes or no.
 If Beekeeper Studio changes how it writes the file at that very moment, SQLite
 can still update a temporary file beside it.
@@ -160,8 +161,8 @@ document. Native code checks the visible, focused window and consumes the matchi
 action once within one second. The script also accepts Enter in the Request
 changes field, in the Ask message field or on the sharing switch, outside
 composition. It reads the note, question or sharing choice from the controls
-at that gesture. Try again reads
-the last question from the conversation. The page supplies
+at that gesture. Try again reads the last question from the conversation
+or, after a refused Send, the draft still in the field. The page supplies
 the conversation and destination identifiers. The host checks the current
 destination and the service checks the conversation and agent. Neither can
 prove which connection the page showed. The script ignores activations during
@@ -212,8 +213,10 @@ classes and the expressions of indexes, constraints, extended statistics and
 partition keys can still conceal calls, and a read they hide can escape Always
 ask or a data mark. A policy can also read a view or a foreign table. A type
 named in a masked argument can also run user code during
-conversion. Some stable built-ins that read server settings or file metadata,
-such as `current_setting` and `pg_tablespace_location`, still depend on the model.
+conversion. A projected stable ordinary function with at least one argument
+requires review if every argument is a hidden value, even through casts.
+This covers server settings and file metadata looked up by a literal name.
+An argument supplied by a column falls outside this check.
 For direct references the driver checks names in the same session
 before automatic dispatch. A matching permission, unknown relation or
 unsupported statement requires human review. If only column resolution
@@ -231,6 +234,14 @@ including the agent's reason. The app reads table and column names for the
 person even with Schema access off. It sends neither that catalog nor the
 settings to agents through the proposal tool. Only the focused local view
 can accept a batch. Withdrawing the grant removes its pending proposals.
+
+With Schema access on, an agent allowed on the connection gets the structure
+the login can read: tables, columns, types, keys, the labels of an enum and the
+values a `CHECK` lists for one column. None of them is read from a row. Whoever
+designed the database wrote these labels and values, so they can still be
+private. The app leaves out a `CHECK` with a single value, and those of a
+partition or a table that inherits from another. Both can name the customers
+whose rows a table holds.
 
 Remember mode keeps local destination and column identifiers, the setting
 and its count or mute state. A marker on the request prevents repeat
@@ -254,9 +265,16 @@ off. A cloud provider receives SQL structure and identifiers, including
 aliases, routine names and unknown names. Identifiers themselves can be
 sensitive, including text mistakenly written in double quotes. The app
 withholds literals, comments, intent, catalog metadata and result rows.
+For a renamed output column, the provider can also receive a shorter SELECT
+using the same names. It makes the source of the renamed column clearer.
+Both requests must fit before either is sent. They share a deadline and
+cancellation. Each question takes the higher score. Either failure requires review.
 If an identifier uses Unicode escape syntax, exceeds 63 bytes or contains
 control or invisible characters, the app sends nothing to the model.
-The read requires human approval.
+The read requires human approval. A change of question policy keeps saved
+keys but requires the person to select the model again with new cutoffs.
+The model can miss sensitive data. It excludes health and private life.
+Mark those columns in Permissions to require approval.
 
 Gemini Decision uses Google's Decisions endpoint at
 `generativelanguage.googleapis.com`. It authenticates with a request header

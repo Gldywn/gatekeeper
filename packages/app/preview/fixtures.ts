@@ -9,6 +9,7 @@ import type { Candidate, Profile } from "../src/profile";
 import type { Result } from "../src/result-row";
 import type { Review } from "../src/review";
 import { clients } from "../src/setup";
+import type { Tag } from "../src/tags";
 import type { Signer } from "../src/trust";
 
 // The homepage runs story=invoices, so changes to its fixtures affect the public demo.
@@ -22,7 +23,6 @@ const params = new URLSearchParams(
 );
 const invoices = params.get("story") === "invoices";
 const flags = params.get("story") === "flags";
-const pay = "SELECT salary, company_name FROM public.customers WHERE id = 42";
 const company = {
   schema: "public",
   table: "customers",
@@ -32,12 +32,20 @@ const company = {
 const payCheck = {
   model: clouds.gemini.id,
   name: clouds.gemini.name,
-  concerns: [
-    "personal_disclosure",
-    "organization_disclosure",
-    ...(params.has("all") ? ["action_danger", "secret_disclosure", "insufficient_context"] : []),
-  ],
+  concerns: params.has("all") ? Object.keys(clouds.gemini.defaults) : ["money", "company"],
 };
+const singleFindings = {
+  identity: ["email", "Check the contact address", "personal_disclosure"],
+  money: ["salary", "Review pay", "personal_disclosure"],
+  company: ["company_name", "Check the company name", "organization_disclosure"],
+  secret: ["access_token", "Check the access token", "secret_disclosure"],
+  unknown: ["notes", "Read the notes", "insufficient_context"],
+} as const;
+const payColumns =
+  params.has("all") || params.has("previous")
+    ? Object.values(singleFindings).map(([column]) => column)
+    : ["salary", "company_name"];
+const pay = `SELECT ${payColumns.join(", ")} FROM public.customers WHERE id = 42`;
 const num = (key: string, fallback: number) => {
   const raw = params.get(key);
   return raw === null || Number.isNaN(Number(raw)) ? fallback : Number(raw);
@@ -54,7 +62,8 @@ export const scenario = {
   imports: params.get("imports") ?? (params.get("view") === "import" ? "standard" : null),
   invoices,
   // 0 opens on the first connection screen.
-  profiles: Math.min(num("profiles", 2), 3),
+  bank: params.get("bank"),
+  profiles: params.has("bank") ? 4 : Math.min(num("profiles", 2), 3),
   agents: num("agents", 2),
   sessions: num("sessions", 1),
   tables: num("tables", 4),
@@ -133,15 +142,10 @@ export function importList(view: string): ImportList {
 }
 
 function candidates(view: string): Candidate[] {
-  const row = (
-    name: string,
-    color: Candidate["color"],
-    changes?: Partial<Candidate>,
-  ): Candidate => {
+  const row = (name: string, changes?: Partial<Candidate>): Candidate => {
     const database = name.toLowerCase().replaceAll(" ", "_");
     return {
       name,
-      color,
       host: `${database.replaceAll("_", "-")}.example.com`,
       port: 5432,
       database,
@@ -153,36 +157,32 @@ function candidates(view: string): Candidate[] {
       ...changes,
     };
   };
-  const first = row("Atlas", "Sky");
+  const first = row("Atlas");
   if (view === "one") return [first];
   if (view === "many" || view === "limited" || view === "partial") {
-    const colors = ["Sky", "Mint", "Honey", "Iris", "Rose", "Graphite"] as const;
     if (view !== "many")
       return Array.from({ length: view === "limited" ? 500 : 493 }, (_, i) =>
-        row(`Store ${i + 1}`, colors[i % colors.length]),
+        row(`Store ${i + 1}`),
       );
     return ["Atlas", "Books", "Catalog", "Events", "Ledger", "Orders", "Search", "Store"].flatMap(
-      (name, i) =>
-        ["", "Dev", "QA", "Stage", "Test"].map((env, j) =>
-          row(`${name} ${env}`.trim(), colors[(i + j) % colors.length]),
-        ),
+      (name) => ["", "Dev", "QA", "Stage", "Test"].map((env) => row(`${name} ${env}`.trim())),
     );
   }
   if (view === "mixed")
     return [
       first,
-      row("Orders", "Mint", { database: "", readOnly: false }),
-      row("Billing", "Honey", { host: "billing.db.example.com", user: "gatekeeper_test" }),
-      row("Archive", "Iris", {
+      row("Orders", { database: "", readOnly: false }),
+      row("Billing", { host: "billing.db.example.com", user: "gatekeeper_test" }),
+      row("Archive", {
         tls: "verify-full",
         caCertificate: true,
         clientCertificate: true,
       }),
-      row("Local", "Graphite", { host: "localhost", tls: "disable" }),
+      row("Local", { host: "localhost", tls: "disable" }),
     ];
   if (view === "empty" || view === "blank") return [];
-  if (view === "incomplete") return [row("Atlas", "Sky", { port: null }), row("Atlas", "Iris")];
-  return [first, row("Orders", "Mint", { readOnly: false }), row("Ledger", "Honey")];
+  if (view === "incomplete") return [row("Atlas", { port: null }), row("Atlas")];
+  return [first, row("Orders", { readOnly: false }), row("Ledger")];
 }
 
 export function feedbackDrafts(): FeedbackDraft[] {
@@ -232,9 +232,9 @@ export const MIN = 60_000;
 const DAY = 86_400_000;
 
 const CONNECTIONS = [
-  { name: "Billing", database: "billing", color: "Honey" },
-  { name: "Analytics", database: "analytics", color: "Sky" },
-  { name: "Warehouse", database: "warehouse", color: "Mint" },
+  { name: "Billing", database: "billing" },
+  { name: "Analytics", database: "analytics" },
+  { name: "Warehouse", database: "warehouse" },
 ] as const;
 
 const signer = (name: string, digest: string, selfSigned = false): Signer => ({
@@ -260,16 +260,78 @@ export const signers = {
   self: signer("", first, true),
 };
 
+export function tagBank(): Tag[] {
+  if (typeof document !== "undefined" && document.body.dataset.fixtures === invoiceDemo) {
+    return [
+      { id: "tag-0", name: "Prod", color: "Honey" },
+      { id: "tag-1", name: "Dev", color: "Sky" },
+    ];
+  }
+  const names = [
+    "Prod",
+    "Dev",
+    "Recette",
+    "Archives",
+    "Formation",
+    "Interne",
+    "Europe",
+    "Tests",
+    "Aperçu",
+    "Nord",
+    "Sud",
+    "Ouest",
+    "Est",
+    "Factures",
+    "Rapports",
+    "Comptabilité",
+    "Migration",
+    "Support",
+    "Équipe A",
+    "Équipe B",
+  ];
+  const colors = ["Rose", "Mint", "Honey", "Iris", "Sky", "Graphite"] as const;
+  const count =
+    scenario.bank === "twenty"
+      ? 20
+      : scenario.bank === "one"
+        ? 1
+        : scenario.bank === "first" || !scenario.bank
+          ? 0
+          : 4;
+  return names.slice(0, count).map((name, i) => ({
+    name: scenario.longNames && i < 2 ? `Europe Ouest 00${i + 1}` : name,
+    color: colors[i % 6],
+    id: `tag-${i}`,
+  }));
+}
+
 export function profiles(): Profile[] {
-  return CONNECTIONS.slice(0, scenario.profiles).map((c, i) => ({
-    name: (scenario.longNames && !i) || (scenario.peers && i === 1) ? "Billing Operations" : c.name,
+  const tags = tagBank();
+  const connections = scenario.bank
+    ? [0, 1, 2, 3].map((i) => ({
+        name:
+          i >= 2
+            ? "Atlas"
+            : i === 1 && !tags.length
+              ? "Billing (Dev)"
+              : scenario.longNames
+                ? "Billing International Europe"
+                : "Billing",
+        database: i >= 2 ? "atlas" : "billing",
+      }))
+    : CONNECTIONS.slice(0, scenario.profiles);
+  return connections.map((c, i) => ({
+    tag: i < 2 ? tags[i] : i === 2 && scenario.bank === "shared" ? tags[0] : undefined,
+    name:
+      (!scenario.bank && scenario.longNames && !i) || (scenario.peers && i === 1)
+        ? "Billing Operations"
+        : c.name,
     host: `${c.database}.db.example.com`,
     port: 5432,
     database: c.database,
     user: "gatekeeper_test",
     tls: scenario.requireTls ? "require" : "verify-full",
     settings: {
-      color: scenario.peers ? "Honey" : c.color,
       schemaAccess: i === 0 && !!scenario.sharing,
       recentlyResolved: 20,
       autoStopMinutes: scenario.autoStopMinutes,
@@ -277,7 +339,7 @@ export function profiles(): Profile[] {
     profileId: `profile-${i + 1}`,
     destinationRevision: `rev-${i + 1}`,
     editId: `edit-${i + 1}-0`,
-    readOnly: scenario.lock === "profile",
+    readOnly: scenario.lock === "profile" || i === 3,
     hasPassword: !scenario.requireTls,
     ...(!i && scenario.trust === "name-default"
       ? { host: "localhost", serverName: "db.example.com" }
@@ -540,8 +602,22 @@ export function reviews(list: Profile[]): Review[] {
       decision: null,
     };
   });
+  const single = Object.entries(singleFindings).find(([id]) => id === scenario.finding);
+  if (single && rows[0]) {
+    const [id, [column, intent, previous]] = single;
+    Object.assign(rows[0], {
+      sql: `SELECT ${column} FROM public.customers WHERE id = 42`,
+      intent,
+      permissions: {
+        unresolved: false,
+        columns: [{ schema: "public", table: "customers", column }],
+        hits: [],
+      },
+      decision: { ...payCheck, concerns: [params.has("previous") ? previous : id] },
+    });
+  }
   if (flags && rows[0]) {
-    const columns = ["salary", "company_name"].map((column) => ({
+    const columns = payColumns.map((column) => ({
       schema: "public",
       table: "customers",
       column,
@@ -591,11 +667,7 @@ export function reviews(list: Profile[]): Review[] {
       },
       decision: {
         ...model,
-        concerns: [
-          "personal_disclosure",
-          "organization_disclosure",
-          ...(long ? ["secret_disclosure", "action_danger", "insufficient_context"] : []),
-        ],
+        concerns: long ? Object.keys(clouds.gemini.defaults) : ["identity", "company"],
       },
     });
     if (rows[1])
@@ -617,6 +689,13 @@ export function reviews(list: Profile[]): Review[] {
         intent: "Add up the 2019 orders",
         sql: "SELECT sum(total) FROM public.orders WHERE year = 2019",
         hold: { kind: "foreign", name: "archive.orders_2019" },
+        decision: { ...model, concerns: [] },
+      });
+    if (rows[4])
+      Object.assign(rows[4], {
+        intent: "Check the time zone",
+        sql: "SELECT current_setting('TimeZone') AS tz",
+        hold: { kind: "function", name: "current_setting" },
         decision: { ...model, concerns: [] },
       });
   }
@@ -706,7 +785,20 @@ export function history(list: Profile[]): Entry[] {
         i === 0 && {
           sensitivity: {
             marks: ["client_data" as const],
-            check: { ...payCheck, policy: "sql-v6" },
+            check: params.has("previous")
+              ? {
+                  model: clouds.jev.previous,
+                  name: clouds.jev.name,
+                  policy: "sql-v6",
+                  concerns: [
+                    "personal_disclosure",
+                    "organization_disclosure",
+                    "action_danger",
+                    "secret_disclosure",
+                    "insufficient_context",
+                  ],
+                }
+              : { ...payCheck, policy: clouds.policy },
           },
         }),
       ...(flags && i === 1 && { sensitivity: { pii: true, client: true, value: true } }),
@@ -805,14 +897,13 @@ function duplicates() {
 }
 
 export function result(sql: string): Result {
-  if (sql === pay)
+  if (sql === pay) {
+    const values: Record<string, string> = { salary: "42000", company_name: "Example Co." };
     return table(
-      [
-        ["salary", NUMERIC],
-        ["company_name", TEXT],
-      ],
-      [["42000", "Example Co."]],
+      payColumns.map((column) => [column, column === "salary" ? NUMERIC : TEXT]),
+      [payColumns.map((column) => values[column] ?? null)],
     );
+  }
   if (sql === SQL.check)
     return table(
       [
@@ -924,14 +1015,6 @@ const cloud = {
   state: "available",
 } as const;
 
-const jevCutoffs = {
-  personal_disclosure: 0.57,
-  organization_disclosure: 0.29,
-  action_danger: 0.65,
-  secret_disclosure: 0.355,
-  insufficient_context: 0.36,
-};
-
 // What the host reports about the local files. A build without a published helper says unavailable.
 const kevStates: Record<string, Partial<Model>> = {
   unavailable: { state: "unavailable", downloadBytes: null },
@@ -943,46 +1026,47 @@ const kevStates: Record<string, Partial<Model>> = {
   failed: { state: "unavailable", failed: true },
   ready: {},
   // With cutoffs, as after the calibration: Use checks the model, and a failed start recovers.
-  installed: { defaults: jevCutoffs },
-  stalled: { defaults: jevCutoffs, failed: true },
+  installed: { defaults: clouds.jev.defaults },
+  stalled: { defaults: clouds.jev.defaults, failed: true },
 };
 
 const kevId = "kev-4b-139fdd94-1001bb4d-mlx-bf16-r1";
 
 export function catalog(): Catalog {
   return {
-    policy: "sql-v6",
+    policy: clouds.policy,
     selected:
-      scenario.view === "model"
-        ? undefined
-        : {
-            model:
-              scenario.kev === "stalled" || (scenario.judging && scenario.kev === "installed")
-                ? kevId
-                : clouds.jev.id,
+      scenario.stage === "saved"
+        ? {
+            model: scenario.model === "jev" ? clouds.jev.id : clouds.gemini.id,
             revision: "example",
-            inUse: true,
-            hasKey: scenario.kev !== "stalled",
+            inUse: false,
+            hasKey: true,
             thresholds: null,
-            needsUpdate: false,
-          },
+            needsUpdate: true,
+          }
+        : scenario.view === "model"
+          ? undefined
+          : {
+              model:
+                scenario.kev === "stalled" || (scenario.judging && scenario.kev === "installed")
+                  ? kevId
+                  : clouds.jev.id,
+              revision: "example",
+              inUse: true,
+              hasKey: scenario.kev !== "stalled",
+              thresholds: null,
+              needsUpdate: false,
+            },
     available: [
       {
         ...cloud,
         ...clouds.jev,
-        defaults: jevCutoffs,
       },
       {
         ...cloud,
         ...clouds.gemini,
         recommended: true,
-        defaults: {
-          personal_disclosure: 0.108568,
-          organization_disclosure: 0.155109,
-          action_danger: 0.724203,
-          secret_disclosure: 0.107092,
-          insufficient_context: 0.327763,
-        },
       },
       {
         id: kevId,

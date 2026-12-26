@@ -87,7 +87,7 @@ it("keeps screen 48 when a read runs, even one that starts before the confirmati
   const running = fake([{ running: "Billing" }]);
   await installUpdate(running.ui);
   expect(running.calls).toEqual(["accesses", "updating", "installUpdate:false", "hidden", ...wait]);
-  const known = fake([{ running: "Sales <EU>", color: "Sky" }]);
+  const known = fake([{ running: "Sales <EU>", tag: { id: "test", name: "Prod", color: "Sky" } }]);
   await installUpdate(known.ui);
   expect(known.calls.at(-2)).toContain('data-color="Sky"');
   expect(known.calls.at(-2)).toContain("Sales &lt;EU&gt;");

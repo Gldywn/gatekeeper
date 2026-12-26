@@ -181,7 +181,7 @@ impl State {
         }
         self.month = month.to_owned();
         let choice = selected
-            .filter(|id| matches!(*id, "jev-1.13.0" | "gemini-decision-2"))
+            .filter(|id| matches!(*id, "jev-1.16.0" | "gemini-decision-2"))
             .unwrap_or("none");
         let mode = if auto { "on" } else { "off" };
         events.push(json!({"name":"model","props":{"choice":choice,"auto_mode":mode}}));

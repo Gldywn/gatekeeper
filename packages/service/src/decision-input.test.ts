@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { beforeAll, expect, it } from "vitest";
 import { loadPgParser, readPg } from "../../sql/src/pg/parse.js";
-import { fits } from "./decision-input.js";
+import { fits, plainInput } from "./decision-input.js";
 import { passes, waits } from "./forms-fixture.js";
 import {
   postgresInput,
@@ -189,6 +189,45 @@ it("collects direct dependencies without interpreting values or guessing unknown
   );
 });
 
+it("keeps a second projection inside the masked vocabulary", () => {
+  for (const key of ["'private'", "k"]) {
+    const masked = postgresInput(
+      `WITH s AS (SELECT props ->> ${key} AS x FROM door) SELECT x FROM s`,
+    )!;
+    expect(plainInput(masked)).toBe("SELECT props ->> $1 FROM door");
+  }
+});
+
+it("marks calls with only hidden arguments on the way to the output", () => {
+  const hidden = (sql: string) =>
+    postgresRoutines(sql)
+      ?.filter((r) => r.hidden)
+      .map((r) => r.name);
+  expect(
+    hidden(
+      "SELECT f('x') AS tz, 1 + g('y'::text, CAST(8 AS int)), q.a FROM (SELECT h('x') AS a) q",
+    ),
+  ).toEqual(["f", "g", "h"]);
+  expect(hidden("SELECT b.x FROM a CROSS JOIN (SELECT f('x') AS x) b")).toEqual(["f"]);
+  expect(hidden("SELECT f(coalesce(NULL, 'x')), g(coalesce(col, 'x')) FROM t")).toEqual(["f"]);
+  expect(hidden("SELECT f(current_date), g(1 + length(now()::text))")).toEqual([]);
+  expect(hidden("SELECT 1 UNION ALL SELECT f('x') WHERE g('y')")).toEqual(["f"]);
+  expect(hidden("VALUES (f('x'))")).toEqual(["f"]);
+  expect(hidden("SELECT * FROM f('x')")).toEqual(["f"]);
+  expect(hidden("SELECT f(CASE WHEN true THEN 'x' END), g((SELECT 'y'))")).toEqual(["f", "g"]);
+  expect(hidden("SELECT count(*) FILTER (WHERE f('x')) FROM a JOIN b ON g('y')")).toEqual([]);
+  expect(hidden("WITH v AS (SELECT lookup('a' || 'b') AS val) SELECT * FROM v")).toEqual([
+    "lookup",
+  ]);
+  expect(
+    hidden(
+      "SELECT to_char(now(), 'd'), count(*), now(), date_trunc('day', created_at) FROM t WHERE d > to_date('1','d')",
+    ),
+  ).toEqual([]);
+  expect(hidden("SELECT 1 WHERE EXISTS (SELECT f('x'))")).toEqual([]);
+  expect(hidden("SELECT f(col) FROM t WHERE f('x') = 'y'")).toEqual([]);
+});
+
 it("counts call arguments from the grammar and leaves VARIADIC and WITHIN GROUP open", () => {
   const calls = (sql: string) =>
     postgresRoutines(sql)
@@ -201,7 +240,7 @@ it("counts call arguments from the grammar and leaves VARIADIC and WITHIN GROUP 
     { kind: "call", name: "age", args: 2 },
   ]);
   expect(calls("SELECT make_interval(days => 1), string_agg(x, ',' ORDER BY y) FROM t")).toEqual([
-    { kind: "call", name: "make_interval", args: 1 },
+    { kind: "call", name: "make_interval", args: 1, hidden: true },
     { kind: "call", name: "string_agg", args: 2 },
   ]);
   expect(
@@ -209,8 +248,8 @@ it("counts call arguments from the grammar and leaves VARIADIC and WITHIN GROUP 
       "SELECT concat(VARIADIC ARRAY['a']), percentile_cont(0.5) WITHIN GROUP (ORDER BY x) FROM t",
     ),
   ).toEqual([
-    { kind: "call", name: "concat" },
-    { kind: "call", name: "percentile_cont" },
+    { kind: "call", name: "concat", hidden: true },
+    { kind: "call", name: "percentile_cont", hidden: true },
   ]);
 });
 
@@ -221,7 +260,7 @@ it("treats field notation as a one-argument call unless its base is a table row"
       .map(({ typed: _, ...ref }) => ref);
   expect(fields("SELECT t.age FROM people t")).toEqual([{ kind: "field", name: "age" }]);
   expect(fields("SELECT ('x').ts_stat, (t.c).f FROM people t")).toEqual([
-    { kind: "field", name: "ts_stat", args: 1 },
+    { kind: "field", name: "ts_stat", args: 1, hidden: true },
     { kind: "field", name: "f", args: 1 },
     { kind: "field", name: "c" },
   ]);

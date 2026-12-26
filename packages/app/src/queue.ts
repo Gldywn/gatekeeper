@@ -66,8 +66,8 @@ export const sidebar = `<aside aria-labelledby="connections"><strong id="connect
     </button></div>
   </aside>`;
 
-function instructions(profile: { name: string }) {
-  const help = stepsHtml("Nothing to review yet", [
+export function reviewSteps(profile: { name: string }) {
+  return stepsHtml("Nothing to review yet", [
     [botIcon, "An agent proposes SQL", "through the Gatekeeper MCP server it is configured with."],
     [checkIcon, "You review it here", "then approve it, ask for changes, or decline it."],
     [
@@ -76,10 +76,13 @@ function instructions(profile: { name: string }) {
       `on${mention(profile, " ")}and the result goes back to the agent.`,
     ],
   ]);
+}
+
+function instructions(profile: { name: string }) {
   return `<section class="pane pane-detail" aria-label="Selected"><div class="pane-body" id="detailBody">
     <button class="detail-close pane-close" type="button" aria-label="Close details" title="Close details" hidden>${xIcon}</button>
     <button class="pane-back" type="button">${chevronLeft}Back to the list</button>
-    <div class="pane-empty-host">${help}</div><div class="queue" id="queue"></div><div class="detail-host" id="detail" hidden></div></div></section>`;
+    <div class="pane-empty-host">${reviewSteps(profile)}</div><div class="queue" id="queue"></div><div class="detail-host" id="detail" hidden></div></div></section>`;
 }
 
 export function queue(profile?: { name: string; database: string }) {
