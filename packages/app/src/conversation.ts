@@ -37,7 +37,7 @@ const install = (agent: string) =>
   `Install ${agent} and reopen Gatekeeper to start a conversation.`;
 const readSuggestions = catalogReader<{ preparing?: string; questions?: string[] }>("suggest");
 const failed = "Changes couldn’t be saved. Try again.";
-// The agent the person chose, for every connection. Only their own act sets it.
+// The agent the person chose in the menu, for every connection. Nothing else sets it.
 let chosen: string | undefined;
 type Conversation = {
   id: string;
@@ -531,7 +531,12 @@ export function conversations(
         states = page.agents;
         // Kept once set: a reply elsewhere does not change who a draft is for.
         if (Object.keys(states).length) {
-          usual = nextAgent(states, chosen ?? usual, items);
+          // A conversation of another database says nothing about this one.
+          usual = nextAgent(
+            states,
+            chosen ?? usual,
+            items.filter((c) => c.current),
+          );
           if (!active)
             draft.agent = nextAgent(states, draft.agent, usual ? [{ agent: usual }] : []);
         }
@@ -626,8 +631,8 @@ export function conversations(
     if (await enable(false)) {
       try {
         await saveSettings(profile, { schemaAccess: true });
-        // The person has just read its name and agreed.
-        chosen = usual = who;
+        // The person has just read its name and agreed, for this connection.
+        usual = who;
         controls();
         void refresh();
         changed();

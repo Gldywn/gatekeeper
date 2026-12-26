@@ -240,42 +240,46 @@ export async function recipient() {
     await sleep(300);
   }
   expect(!asked.length, `The names went to ${asked} before a choice`);
-  // Codex was last used on this connection and Claude on the next: each keeps to its own.
-  const [here, next] = (await invoke("shell", { action: "profiles" })) as { profileId: string }[];
-  for (const [agent, profile] of [
-    ["codex-cli", here],
-    ["claude", next],
-  ] as const)
-    await invoke("shell", {
-      action: "ask",
-      input: {
-        action: "send",
-        conversationId: crypto.randomUUID(),
-        profileId: profile!.profileId,
-        agent,
-        text: "Which orders?",
-        share: true,
-        enableSchema: true,
-      },
-    });
+  // Codex, the default, is accepted by name on the next connection. This one was used with Claude.
+  // Neither decides for the other.
+  const [here] = (await invoke("shell", { action: "profiles" })) as { profileId: string }[];
+  await invoke("shell", {
+    action: "ask",
+    input: {
+      action: "send",
+      conversationId: crypto.randomUUID(),
+      profileId: here!.profileId,
+      agent: "claude",
+      text: "Which orders?",
+      share: true,
+    },
+  });
+  const visit = async (nth: number, name: string) => {
+    $(`.cell:nth-child(${nth}) button`)!.click();
+    await until(() => $(".bar .conn-chip")?.textContent?.includes(name), "No switch");
+    asked.length = 0;
+    tab()!.click();
+    await until(() => $("button.choose-agent"), "No choice of agent");
+  };
+  const only = async (id: string) => {
+    await until(() => asked.length, `${id} prepares nothing`);
+    await sleep(300);
+    expect(
+      asked.every((agent) => agent === id),
+      `The names went to ${asked}, not to ${id}`,
+    );
+  };
+  await visit(2, "Analytics");
+  await until(() => $("[data-schema]"), "No Enable");
+  $("[data-schema]")!.click();
+  await until(() => $("dialog.confirm-change [value=yes]"), "No confirmation");
+  expect($("dialog.confirm-change")!.textContent!.includes("Codex will use"), "Another name");
+  $("dialog.confirm-change [value=yes]")!.click();
+  await only("codex-cli");
+  await visit(1, "Billing");
   later(() => {});
-  await until(() => asked.length, "Codex prepares nothing");
-  await sleep(300);
-  expect(
-    asked.every((agent) => agent === "codex-cli"),
-    `The first names went to ${asked}`,
-  );
-  asked.length = 0;
-  $(".cell:nth-child(2) button")!.click();
-  await until(() => $(".bar .conn-chip")?.textContent?.includes("Analytics"), "No switch");
-  tab()!.click();
-  await until(() => asked.length, "The next connection asks nobody");
-  await sleep(300);
-  expect(
-    asked.every((agent) => agent === "claude"),
-    `The next names went to ${asked}`,
-  );
-  // The menu wins over both.
+  await only("claude");
+  // The menu wins over both, on the next connection too.
   for (const [id, name] of [
     ["codex-cli", "Codex"],
     ["claude", "Claude"],
@@ -290,5 +294,7 @@ export async function recipient() {
     );
     expect(asked.length && asked.every((agent) => agent === id), `The names went to ${asked}`);
   }
+  await visit(2, "Analytics");
+  await only("claude");
   $("#detailBody")!.dataset.away = "";
 }
