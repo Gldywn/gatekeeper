@@ -1,6 +1,7 @@
 // What a program can judge on a drawn screen. Each rule returns what breaks it: add one to
 // `rules` and every screen is checked against it.
 // `by` says how far it is from right, in pixels, for a known fault not to hide a worse one.
+import { inkRatio, measure } from "../src/initials";
 export type Finding = { rule: string; what: string; by: number; detail: string };
 type Broken = Omit<Finding, "rule">;
 
@@ -153,11 +154,15 @@ function cutMark(svg: SVGSVGElement): Broken[] {
 
 // The square or round frame that holds nothing but this icon.
 function frameOf(svg: SVGSVGElement) {
+  const layer = svg.previousElementSibling;
+  if (layer instanceof SVGSVGElement && layer.getBoundingClientRect().width > 80) return layer;
   for (let e = svg.parentElement, i = 0; e && i < 3; e = e.parentElement, i++) {
     const { width, height } = e.getBoundingClientRect();
-    if (e.textContent?.trim() || Math.abs(width - height) > 4 || width > 80) return;
+    if (e.textContent?.trim() || Math.abs(width - height) > 10 || width > 80) return;
     const style = getComputedStyle(e);
     if (
+      e instanceof HTMLButtonElement ||
+      (style.display.includes("grid") && style.placeItems === "center") ||
       style.backgroundImage !== "none" ||
       style.backgroundColor !== "rgba(0, 0, 0, 0)" ||
       px(style.borderTopWidth)
@@ -174,7 +179,16 @@ async function leaning(svg: SVGSVGElement): Promise<Broken[]> {
   const size = 240;
   const copy = svg.cloneNode(true) as SVGSVGElement;
   // The copy leaves the page and its styles, so each shape takes the values it is drawn with.
-  const drawnWith = ["display", "opacity", "fill", "stroke", "stroke-width", "stroke-dasharray"];
+  const drawnWith = [
+    "display",
+    "opacity",
+    "fill",
+    "stroke",
+    "stroke-width",
+    "stroke-dasharray",
+    "stroke-linecap",
+    "stroke-linejoin",
+  ];
   const shapes = [copy, ...copy.querySelectorAll("*")];
   [svg, ...svg.querySelectorAll("*")].forEach((shape, i) => {
     const style = getComputedStyle(shape);
@@ -209,9 +223,44 @@ async function leaning(svg: SVGSVGElement): Promise<Broken[]> {
   const y =
     middle(box.y, box.height) - middle(around.y, around.height) + (down / ink - size / 2) * scale;
   const by = Math.max(Math.abs(x), Math.abs(y));
-  return by >= 0.5
-    ? [{ what: name(frame), by, detail: `${round(x)} right, ${round(y)} down` }]
-    : [];
+  return by > 0.5 ? [{ what: name(frame), by, detail: `${round(x)} right, ${round(y)} down` }] : [];
+}
+
+function initials(): Broken[] {
+  const context = document.createElement("canvas").getContext("2d")!;
+  return visible("gk-initials").flatMap((node) => {
+    const label = node.getAttribute("data-label") ?? node.textContent;
+    if (!label) return [];
+    const frame = node.parentElement!;
+    const box = frame.getBoundingClientRect();
+    const { fontWeight, fontSize, fontFamily, transform, letterSpacing } = getComputedStyle(node);
+    // An empty inline block rests on the same baseline as generated text.
+    const probe = document.createElement("i");
+    probe.style.display = "inline-block";
+    node.prepend(probe);
+    const start = probe.getBoundingClientRect();
+    probe.remove();
+    context.font = `${fontWeight} ${fontSize} ${fontFamily}`;
+    const ink = context.measureText(label);
+    const scale = new DOMMatrix(transform === "none" ? undefined : transform).a;
+    const advance = ink.width + (Array.from(label).length - 1) * px(letterSpacing);
+    const bounds = measure(label);
+    const x = start.x + (advance / 2 - bounds.x * px(fontSize)) * scale - box.x - box.width / 2;
+    const y =
+      start.y + (ink.actualBoundingBoxDescent - ink.actualBoundingBoxAscent) / 2 - middle(box);
+    const width = bounds.width * px(fontSize) * scale;
+    const room = box.width * inkRatio;
+    const by = Math.max(Math.abs(x), Math.abs(y), width - room);
+    return by > 0.5
+      ? [
+          {
+            what: name(frame),
+            by,
+            detail: `${label} ${round(x)} right, ${round(y)} down, ${round(width)} wide in ${round(room)}`,
+          },
+        ]
+      : [];
+  });
 }
 
 const token = (key: string) => px(getComputedStyle(document.documentElement).getPropertyValue(key));
@@ -483,6 +532,7 @@ const rules: Record<string, () => Broken[] | Promise<Broken[]>> = {
   },
   clipped: () => drawn(document.body).flatMap(clipped),
   mark: () => icons().flatMap(cutMark),
+  initials,
   centre: async () => (await Promise.all(icons().map(leaning))).flat(),
   focusRings,
 };

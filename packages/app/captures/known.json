@@ -1,11 +1,5 @@
 [
   {
-    "rule": "centre",
-    "what": "span.gem",
-    "upTo": 0.55,
-    "why": "The check of the status sits low."
-  },
-  {
     "rule": "mark",
     "what": "span.ae-tile",
     "upTo": 0.05,

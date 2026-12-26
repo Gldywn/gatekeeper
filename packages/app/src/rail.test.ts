@@ -9,17 +9,14 @@ it("distinguishes similar connection names and escapes both the name and the mar
     })),
   );
   for (const mark of ["B", "EU", "UK", "US", "L", "&lt;"])
-    expect(html).toContain(`true">${mark}</span>`);
+    expect(html).toContain(`<gk-initials>${mark}</gk-initials>`);
   expect(html).toContain("&lt;tag&gt;");
   expect(html).not.toContain("<tag>");
 });
 
 function marks(...names: string[]) {
   const html = cells(names.map((name, i) => ({ name, profileId: String(i) })));
-  return Array.from(
-    html.matchAll(/class="mark" aria-hidden="true">([^<]+)</g),
-    (match) => match[1],
-  );
+  return Array.from(html.matchAll(/<gk-initials>([^<]+)</g), (match) => match[1]);
 }
 
 it("combines the initial and the distinguishing letter when suffixes collide", () => {

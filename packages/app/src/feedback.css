@@ -19,11 +19,11 @@
 }
 .fb strong {
   min-width: 19px;
-  padding: 0 4px;
+  padding: 1px 4px 0;
   border-radius: 12px;
   background: var(--golden);
   color: #281c0b;
-  line-height: 19px;
+  line-height: 18px;
 }
 .draft-list {
   --pad: var(--compact-pad);

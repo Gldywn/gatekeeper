@@ -40,7 +40,7 @@ export const modeDescription = "Which statements can run once you approve.";
 const modeNames = { read: "Read", write: "Write", destructive: "Destructive" };
 const icons = { read: shieldCheckIcon, write: pencilIcon, destructive: trashIcon };
 const lock =
-  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 018 0v3"/></svg>';
+  '<svg viewBox="0 0.75 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 018 0v3"/></svg>';
 const chevrons =
   '<svg viewBox="0 0 14 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.7 6 3.3-3.3L10.3 6M3.7 10l3.3 3.3 3.3-3.3"/></svg>';
 export const helpAuto =

@@ -184,7 +184,6 @@
   top: 7px;
   min-width: 28px;
   justify-content: center;
-  letter-spacing: 1px;
   color: var(--sub);
   opacity: 0;
 }
@@ -560,9 +559,6 @@
 @media (max-width: 540px) {
   .ask-field .btn {
     padding: 7px 8px;
-  }
-  .ask-field .btn svg {
-    transform: translateY(-1px);
   }
   .choose-agent .harness-badge {
     display: none;

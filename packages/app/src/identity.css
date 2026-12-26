@@ -106,13 +106,18 @@
   height: 40px;
   font-size: 16px;
 }
-.mini-cell span::after {
+.mini-cell,
+.cell .mark {
+  grid-template-columns: 100%;
+}
+gk-initials[data-label]::after {
   content: attr(data-label);
 }
-.mini-cell span {
-  max-width: 90%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+gk-initials {
+  line-height: normal;
+  text-box: trim-both cap alphabetic;
+  white-space: pre;
+  padding-inline-end: 0.03em;
 }
 .access .grantrow .destination {
   flex: 1;
@@ -141,9 +146,6 @@
   width: 28px;
   height: 32px;
   font-size: 13px;
-}
-.connection-token.wide-label .mini-cell {
-  font-size: 10px;
 }
 .connection-token .name-text {
   position: absolute;
@@ -231,10 +233,9 @@
   user-select: none;
   -webkit-user-select: none;
 }
-.mac .mention .mini-cell span {
+.mac .mention .mini-cell gk-initials {
   font-size: max(9px, 0.61em);
   font-weight: 680;
-  line-height: 1;
   letter-spacing: -0.025em;
 }
 .mac .mention .mini-cell svg {
