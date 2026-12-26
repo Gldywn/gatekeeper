@@ -248,11 +248,11 @@ Opening Ask to start a conversation with Schema access on, or enabling
 it there, can send table and column names to the local agent shown in
 the field and its model provider **without clicking Send**. With Ask as
 the first tab, opening the app or choosing a connection opens Ask. The
-agent shown is the one last chosen since the app opened, else the one of
-the latest conversation on this connection, else the only one installed.
-With two and none of these, the field shows one, but no name leaves until
-the person chooses in the menu or enables Schema access under its name.
-Choosing an agent there can send the names at once. This can use the
+field uses the last agent chosen in the menu since the app opened, then
+the last one used on this connection, then the first available in the
+menu (Codex when both are installed).
+A draft keeps its agent. Even with two agents and no previous choice,
+names can leave as soon as Ask opens. This can use the
 person's quota. Schema access alone allows this, even before a first
 conversation or after withdrawing an agent's query access. Turn it off
 to stop automatic suggestions. Names already sent cannot be recalled.

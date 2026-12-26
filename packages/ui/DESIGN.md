@@ -269,9 +269,10 @@ and keep focus there. Keep the grid and the conversation's switch in place.
 Audit Trail shows the sharing time with the decision and offers no action.
 
 Show three suggested questions below the sharing switch when available. Keep the
-field usable while they are prepared. With two agents and neither used yet, show none until
-the person chooses one. With Schema access off, offer Enable in
-their place. A click sends the question and preserves any draft. Put one next
+field usable while the agent shown there prepares them. With Schema access off,
+use the first question's space for a single button with a honey sparkle. Keep
+the preparation message in the same place. Show the banner below Agents only
+outside Ask. A click on a question sends it and preserves any draft. Put one next
 question to the left of Try again. A status message takes its place.
 
 The person who comes back finds a waiting request in front of them. After a minute

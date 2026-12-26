@@ -1,5 +1,24 @@
 {
-  "ask-start": ["view=ask&ask=start&sharing=0", "see .schema-request"],
+  "ask-start": ["view=ask&ask=start&sharing=0", "see [data-schema]"],
+  "ask-start-hover": ["view=ask&ask=start&sharing=0", "hover [data-schema]"],
+  "ask-start-focus": ["view=ask&ask=start&sharing=0", "focus [data-schema]"],
+  "ask-queue-schema": ["sharing=0", "see .schema-tip"],
+  "ask-audit-schema": ["view=audit&sharing=0", "see .schema-tip"],
+  "ask-questions": [
+    "view=ask&ask=start&sharing=0",
+    "click [data-schema]",
+    "click dialog.confirm-change [value=yes]",
+    "see .questions .suggest:nth-child(3)"
+  ],
+  "ask-claude-questions": ["view=ask&ask=start&agent=claude-only", "see .questions .suggest"],
+  "ask-agents-questions": ["view=ask&ask=start&agent=two", "see .questions .suggest"],
+  "ask-enabled": [
+    "view=ask&ask=generating&sharing=0",
+    "click [data-schema]",
+    "click dialog.confirm-change [value=yes]",
+    "see .questions [role=status]",
+    "active .ask-field textarea"
+  ],
   "ask-ready": ["view=ask&ask=ready", "see .questions .suggest:nth-child(3)"],
   "ask-generating": [
     "view=ask&ask=generating",
@@ -152,7 +171,20 @@
   "ask-agents": ["view=ask&ask=ready&agent=two", "see button.choose-agent"],
   "ask-agents-first": [
     "view=ask&ask=generating&agent=two",
-    "see button.choose-agent[data-agent=codex-cli]"
+    "see button.choose-agent[data-agent=codex-cli]",
+    "see .questions [role=status]"
+  ],
+  "ask-agents-start": ["view=ask&ask=start&sharing=0&agent=two", "see [data-schema]"],
+  "ask-agents-enable": [
+    "view=ask&ask=start&sharing=0&agent=two",
+    "click [data-schema]",
+    "see dialog.confirm-change[open]"
+  ],
+  "ask-agents-enabled": [
+    "view=ask&ask=generating&sharing=0&agent=two",
+    "click [data-schema]",
+    "click dialog.confirm-change [value=yes]",
+    "see .questions [role=status]"
   ],
   "ask-agents-menu": [
     "view=ask&ask=ready&agent=two",
@@ -176,10 +208,17 @@
     "see .questions [role=status]",
     "see .choose-agent[data-agent=claude]"
   ],
+  "ask-claude-start": ["view=ask&ask=start&sharing=0&agent=claude-only", "see [data-schema]"],
   "ask-claude-enable": [
     "view=ask&ask=start&sharing=0&agent=claude-only",
     "click [data-schema]",
     "see dialog.confirm-change[open]"
+  ],
+  "ask-claude-enabled": [
+    "view=ask&ask=generating&sharing=0&agent=claude-only",
+    "click [data-schema]",
+    "click dialog.confirm-change [value=yes]",
+    "see .questions [role=status]"
   ],
   "ask-claude-share-menu": [
     "view=ask&ask=private&agent=claude&bank=demo",

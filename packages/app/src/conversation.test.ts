@@ -56,13 +56,15 @@ it("points to a pending card outside the visible conversation, including in the 
 it("gives a new conversation the last agent chosen, and never one that is not there", () => {
   const both = { "codex-cli": "found", claude: "signedOut" };
   const one = { "codex-cli": "notFound", claude: "found" };
-  const latest = [{ agent: "claude" }, { agent: "codex-cli" }];
+  const latest = [
+    { agent: "codex-cli", current: false },
+    { agent: "claude", current: true },
+  ];
   expect(nextAgent(both, "codex-cli", latest)).toBe("codex-cli");
   expect(nextAgent(both, undefined, latest)).toBe("claude");
-  // With two and neither used yet, nobody was chosen: no table name goes to a default.
-  expect(nextAgent(both, undefined, [])).toBeUndefined();
+  expect(nextAgent(both, undefined, [])).toBe("codex-cli");
   expect(nextAgent(one, undefined, [])).toBe("claude");
-  expect(nextAgent(one, "codex-cli", [{ agent: "codex-cli" }])).toBe("claude");
+  expect(nextAgent(one, "codex-cli", [])).toBe("claude");
   // The host has not looked yet, or found none.
   expect(nextAgent({}, undefined, latest)).toBeUndefined();
   expect(nextAgent({ "codex-cli": "notFound", claude: "notFound" }, "claude", [])).toBeUndefined();

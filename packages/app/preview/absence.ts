@@ -221,13 +221,19 @@ export async function play(stage: string) {
   pane.dataset.away = "";
 }
 
-// With two agents and neither used yet, the names of the tables wait for the person's choice.
+// The names go to the agent in the field, only with Schema access.
 export async function recipient() {
   const { core } = window.__TAURI__;
   const { invoke } = core;
   const asked: string[] = [];
-  core.invoke = (command, body) => {
+  let looking = true;
+  core.invoke = async (command, body) => {
     const { action, input } = body as { action: string; input?: Record<string, string> };
+    if (looking && action === "ask" && input?.action === "list") {
+      looking = false;
+      later(() => {});
+      return { agents: {}, conversations: [], more: false };
+    }
     if (action === "permissions" && input?.kind === "suggest") asked.push(input.agent!);
     return invoke(command, body);
   };
@@ -235,11 +241,8 @@ export async function recipient() {
   await until(tab, "No tab");
   tab()!.click();
   await until(() => $("button.choose-agent"), "No choice of agent");
-  for (let i = 0; i < 2; i++) {
-    later(() => {});
-    await sleep(300);
-  }
-  expect(!asked.length, `The names went to ${asked} before a choice`);
+  await until(() => asked.length, "No preparation on first visit");
+  expect(asked.length === 1 && asked[0] === "codex-cli", `The names went to ${asked}`);
   // Codex, the default, is accepted by name on the next connection. This one was used with Claude.
   // Neither decides for the other.
   const [here] = (await invoke("shell", { action: "profiles" })) as { profileId: string }[];
@@ -274,6 +277,7 @@ export async function recipient() {
   $("[data-schema]")!.click();
   await until(() => $("dialog.confirm-change [value=yes]"), "No confirmation");
   expect($("dialog.confirm-change")!.textContent!.includes("Codex will use"), "Another name");
+  expect(!asked.length, `The names went to ${asked} before Enable`);
   $("dialog.confirm-change [value=yes]")!.click();
   await only("codex-cli");
   await visit(1, "Billing");
@@ -286,8 +290,9 @@ export async function recipient() {
   ] as const) {
     asked.length = 0;
     $("button.choose-agent")!.click();
-    await until(() => $(`[data-choice="${id}"]`), "No menu");
-    $(`[data-choice="${id}"]`)!.click();
+    const choice = () => $(`dialog[open] [data-choice="${id}"]`);
+    await until(choice, "No menu");
+    choice()!.click();
     await until(
       () => $(".questions [role=status]")?.textContent?.startsWith(name),
       `${name} prepares nothing`,

@@ -15,6 +15,7 @@ import { groupHeadHtml } from "../../ui/src/render/inbox";
 import { absence, needsPerson } from "./absence";
 import { setText } from "./appearance";
 import type { Entry } from "./history";
+import { glyph } from "./models";
 import { catalogReader } from "./permissions";
 import { confirmChange, type Profile } from "./profile";
 import { askAgents, askMark, sharing as resultLabel, vignette } from "./queue";
@@ -36,6 +37,7 @@ import {
 const install = (agent: string) =>
   `Install ${agent} and reopen Gatekeeper to start a conversation.`;
 const readSuggestions = catalogReader<{ preparing?: string; questions?: string[] }>("suggest");
+const sparkle = glyph("M10 4Q11 12 18 13Q11 14 10 22Q9 14 2 13Q9 12 10 4ZM19 2v6m-3-3h6");
 const failed = "Changes couldn’t be saved. Try again.";
 // The agent the person chose in the menu, for every connection. Nothing else sets it.
 let chosen: string | undefined;
@@ -74,16 +76,14 @@ export function sentDraft(sent: Draft, text: string) {
 }
 const present = (states: Page["agents"]) =>
   Object.keys(askAgents).filter((id) => (states[id] ?? "notFound") !== "notFound");
-/** Who a new conversation takes: the last one chosen, else the one of the latest conversation, else
- * the only one there. With two and neither used yet, nobody was chosen. */
 export function nextAgent(
   states: Page["agents"],
   chosen: string | undefined,
-  latest: Pick<Conversation, "agent">[],
+  latest: Pick<Conversation, "agent" | "current">[],
 ) {
   const there = present(states);
-  const wanted = [chosen, ...latest.map((c) => c.agent), there.length === 1 ? there[0] : undefined];
-  return wanted.find((id) => id && there.includes(id));
+  if (chosen && there.includes(chosen)) return chosen;
+  return latest.find((c) => c.current && there.includes(c.agent))?.agent ?? there[0];
 }
 const title = (c: Conversation) => c.title || c.question || "Conversation";
 const pending = (n: number) => (n === 1 ? "Pending approval" : `${n} pending approval`);
@@ -243,9 +243,11 @@ export function conversations(
   toggle.dataset.gesture = "ask-share";
   const edit = composer.querySelector<HTMLElement>(".edit-note")!;
   const error = composer.querySelector<HTMLElement>(".notice")!;
-  const schema = document.createElement("div");
-  schema.className = "schema-request";
-  schema.innerHTML = 'Schema access is off.<button class="plain" data-schema>Enable</button>';
+  const schema = document.createElement("button");
+  schema.className = "plain";
+  schema.dataset.schema = "";
+  schema.setAttribute("aria-haspopup", "dialog");
+  schema.innerHTML = `${sparkle}Enable Schema access to get suggested questions`;
   const questions = document.createElement("div");
   questions.className = "questions";
   const offers = document.createElement("div");
@@ -262,18 +264,12 @@ export function conversations(
     listDue = true;
   let states: Page["agents"] = {};
   let active = opened.get(fresh);
-  // Who a new conversation takes here. Another connection can have its own.
-  let usual: string | undefined;
   const found = () => present(states);
-  const agent = () => active?.agent ?? draft.agent ?? usual ?? found()[0] ?? "codex-cli";
+  const agent = () => active?.agent ?? draft.agent ?? "codex-cli";
   // A question names its agent, so a new one waits until the host has looked for them.
   const looking = () => !active && !Object.keys(states).length;
   // The host has looked, and this one is not there.
   const missing = () => states[agent()] === "notFound";
-  // What is written stays for the agent the field showed, even one nobody chose.
-  const pin = () => {
-    if (!active && draft.text && !looking()) draft.agent ??= agent();
-  };
   let view: ReturnType<typeof thread> | undefined;
   let draft: Draft = { text: "" };
   let rows: Review[] = [];
@@ -414,7 +410,7 @@ export function conversations(
     const saved = drafts.get(key);
     draft = saved && (c || !saved.sending) ? saved : { text: "" };
     // Only what is written keeps its agent.
-    if (!c && !draft.text) draft.agent = usual;
+    if (!c && !draft.text) draft.agent = nextAgent(states, chosen, items);
     drafts.set(key, draft);
     view = thread(root, profile, agent(), card, read, () => showQueue());
     frame.dataset.show = "detail";
@@ -482,26 +478,18 @@ export function conversations(
     controls();
   }
   async function suggest() {
-    // The names of the tables go to its provider, so nobody gets them by default.
-    const who = agent();
-    if (
-      active ||
-      !profile.settings.schemaAccess ||
-      who !== usual ||
-      missing() ||
-      !document.hasFocus()
-    )
+    if (active || !profile.settings.schemaAccess || looking() || missing() || !document.hasFocus())
       return;
     const checkOnly = suggestions === "preparing";
     if (suggestions && !(checkOnly && !preparing)) return;
     const version = epoch;
     suggestions = "reading";
     // The catalog can be slow. Never make the composer or conversation refresh wait for it.
-    const reply = await readSuggestions(profile, questions, { agent: who, checkOnly });
+    const reply = await readSuggestions(profile, questions, { agent: agent(), checkOnly });
     if (version !== epoch || !profile.settings.schemaAccess || suggestions !== "reading") return;
     suggestions = reply?.preparing ? "preparing" : "done";
     offers.innerHTML = reply?.preparing
-      ? `<p role="status">${askAgents[reply.preparing]} is preparing questions…</p>`
+      ? `<p role="status">${sparkle}${askAgents[reply.preparing]} is preparing questions…</p>`
       : (reply?.questions ?? []).map(suggestion).join("");
     controls();
     // Completion can reach the window ahead of the start reply.
@@ -530,17 +518,7 @@ export function conversations(
         const before = look();
         states = page.agents;
         // Kept once set: a reply elsewhere does not change who a draft is for.
-        if (Object.keys(states).length) {
-          // A conversation of another database says nothing about this one.
-          usual = nextAgent(
-            states,
-            chosen ?? usual,
-            items.filter((c) => c.current),
-          );
-          if (!active)
-            draft.agent = nextAgent(states, draft.agent, usual ? [{ agent: usual }] : []);
-        }
-        pin();
+        if (!active && !looking()) draft.agent = nextAgent(states, draft.agent ?? chosen, items);
         if (before !== look()) return open(active, document.activeElement === field);
         preparing = !!page.preparing;
         void suggest();
@@ -626,15 +604,12 @@ export function conversations(
       "Not now",
       sending ? "ask-enable" : undefined,
     );
-  schema.querySelector("button")!.onclick = async () => {
-    const who = agent();
+  schema.onclick = async () => {
     if (await enable(false)) {
       try {
         await saveSettings(profile, { schemaAccess: true });
-        // The person has just read its name and agreed, for this connection.
-        usual = who;
         controls();
-        void refresh();
+        void suggest();
         changed();
       } catch {
         say(failed);
@@ -774,7 +749,6 @@ export function conversations(
   });
   field.oninput = () => {
     draft.text = field.value;
-    pin();
     if (!draft.text.trim()) view?.refused();
     resize();
     say();
@@ -802,8 +776,8 @@ export function conversations(
       if (!id) return;
       const other = id !== agent();
       d.close();
-      chosen = usual = id;
-      if (!other) return void refresh();
+      chosen = id;
+      if (!other) return;
       const written = drafts.get(fresh);
       if (written) written.agent = id;
       open();
