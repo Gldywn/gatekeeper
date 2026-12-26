@@ -98,6 +98,17 @@ struct Send {
     enable_schema: bool,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ShareResult {
+    #[serde(rename = "action")]
+    _action: String,
+    profile_id: Uuid,
+    destination_revision: Uuid,
+    conversation_id: Uuid,
+    request_id: String,
+}
+
 impl Host {
     /// What the window reads and asks for. `clicked` says that native code has just consumed the
     /// person's own click or Enter for this very body. Without it nothing is sent to an agent and
@@ -105,6 +116,7 @@ impl Host {
     pub fn ask_command(&mut self, input: &Value, clicked: bool) -> Result<Value, ()> {
         match input["action"].as_str().ok_or(())? {
             "send" if clicked => self.send_ask(input),
+            "shareResult" if clicked => self.share_result(input),
             "share" if clicked || input["share"] == false => self.ask_service(input),
             "list" => {
                 self.agents.look(&self.root);
@@ -113,6 +125,31 @@ impl Host {
             "open" | "requests" | "stop" | "rename" | "delete" => self.ask_service(input),
             _ => Err(()),
         }
+    }
+
+    fn share_result(&mut self, input: &Value) -> Result<Value, ()> {
+        let target: ShareResult = Deserialize::deserialize(input).map_err(|_| ())?;
+        self.profiles
+            .current(target.profile_id, target.destination_revision)
+            .ok_or(())?;
+        self.reconcile()?;
+        let saved = self.open_archive(json!({
+            "command":"archive","conversationId":target.conversation_id,"requestId":target.request_id,
+            "profileId":target.profile_id,"destinationRevision":target.destination_revision
+        }))?;
+        let result = if saved["status"] == "approved" {
+            saved
+        } else {
+            let primary = saved["databaseMessage"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or(())?;
+            json!({"status":"failed","error":primary})
+        };
+        self.ask_service(&json!({
+            "action":"shareResult","conversationId":target.conversation_id,"requestId":target.request_id,
+            "profileId":target.profile_id,"destinationRevision":target.destination_revision,"result":result
+        }))
     }
 
     fn send_ask(&mut self, input: &Value) -> Result<Value, ()> {

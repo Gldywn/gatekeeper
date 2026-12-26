@@ -192,6 +192,7 @@ const summary: Partial<Record<Key, string>> = {
   report: "Each delay is measured from payment to shipment, rounded down to whole hours.",
 };
 const explanation: Partial<Record<Key, string>> = {
+  failed: "I used the wrong column. I can check tracking_number instead.",
   count: "Three orders have waited over 24 hours.",
   net: "Two orders are still waiting after excluding refunds.",
   late: "Two are in North. Order 1842 has waited the longest, 39 hours.",
@@ -220,6 +221,7 @@ type Input = {
   action: string;
   profileId: string;
   conversationId: string;
+  requestId: string;
   text: string;
   agent: string;
   share: boolean;
@@ -356,17 +358,16 @@ export function conversations(
       verdict: row.verdict,
       approval: declined ? undefined : { source: "human" },
       declinedBy: declined ? "human" : undefined,
-      kept: !!data,
+      kept: !!data || key === "failed",
       sentCount: count,
       rowCount: count,
       affectedRows: null,
       truncated: false,
       ...(!chat.current && { previousDestination: true }),
       ...(!chat.share && !declined && { shared: false as const }),
+      ...(scenario.stage === "shared" && { sharedAt: NOW }),
     });
     if (chat.share && explanation[key] && !declined) reply.parts.push({ text: explanation[key]! });
-    if (error && error !== EXECUTION_UNKNOWN && chat.share)
-      reply.parts.push({ text: "I used the wrong column. I can check tracking_number instead." });
   }
   if (scene && !["none", "start", "new", "looking"].includes(scene)) {
     query(create("Payments for order 1842"), "payments", "done", 1660);
@@ -541,6 +542,7 @@ export function conversations(
       const info = requests.get(id);
       if (!info) return;
       const sample = samples[info.key];
+      if ("note" in sample) return { note: sample.note, databaseMessage: sample.note };
       if (scene === "truncated" && info.key === "late")
         return { ...orders, truncated: true, rowCount: null };
       if ("data" in sample)
@@ -582,14 +584,13 @@ export function conversations(
           more: false,
         };
       let c = chats.find((c) => c.id === conversationId);
+      if (action === "send" && input.enableSchema)
+        profiles.find((p) => p.profileId === profileId)!.settings.schemaAccess = true;
+      if ((action === "send" || action === "shareResult") && (busy || c?.replying)) {
+        busy = false;
+        return { busy: true };
+      }
       if (action === "send") {
-        if (input.enableSchema)
-          profiles.find((p) => p.profileId === profileId)!.settings.schemaAccess = true;
-        if (busy) {
-          busy = false;
-          return { busy: true };
-        }
-        if (c?.replying) return { busy: true };
         if (!c) {
           c = create(text, profileId, conversationId, share);
           c.agent = input.agent;
@@ -621,6 +622,16 @@ export function conversations(
       }
       if (action === "rename") c.title = input.title;
       if (action === "share") c.share = share;
+      if (action === "shareResult") {
+        const info = requests.get(input.requestId);
+        const entry = decided.get(c.profileId)?.find((e) => e.id === input.requestId);
+        if (info?.chat !== c || entry?.shared !== false) throw Error();
+        delete entry.shared;
+        entry.sharedAt = Date.now();
+        const text = explanation[info.key]!;
+        c.messages.push({ id: ++serial, author: "agent", parts: [{ text }], end: "done" });
+        return { sharedAt: entry.sharedAt };
+      }
       if (action === "delete") {
         if (c.waiting) throw Error("Pending request");
         chats.splice(chats.indexOf(c), 1);

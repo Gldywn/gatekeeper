@@ -133,16 +133,17 @@ function failed(label: string, attr: string, message: Outcome["message"]): Outco
   return { cls: "fail", icon: xCircleIcon, label, attr, message };
 }
 
+export const decisionTime = (at: number) =>
+  new Date(at).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
 function statusHtml(item: HistItem, source: DetailSource): string {
   const o = outcome(item);
-  const when = `${source === "audit" ? "Recorded" : "Resolved"} ${escapeHtml(
-    new Date(item.resolvedAt).toLocaleString(undefined, {
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    }),
-  )}`;
+  const when = `${source === "audit" ? "Recorded" : "Resolved"} ${escapeHtml(decisionTime(item.resolvedAt))}`;
   const sub = [o.attr, when].filter(Boolean);
   const message = o.message
     ? `<div class="dt-msg${o.message.tone ? ` ${o.message.tone}` : ""}"><span class="q">Message</span>${escapeHtml(o.message.text)}</div>`

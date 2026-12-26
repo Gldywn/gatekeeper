@@ -277,6 +277,11 @@ decisions that wait give one reply. A service that stops in the middle leaves th
 the next one, for ten minutes. After a Stop, only a decision the person takes later starts a
 reply, never Auto mode.
 
+**Share this result** starts one reply immediately or returns busy without recording a share.
+The prompt names only the request. The service records the time in `requests.policy_json.sharedAt`
+with the new reply. This records when the result became available, even if the agent never reads it.
+There is no pending delivery to resume after a restart.
+
 | Bound | What happens past it |
 | --- | --- |
 | One line of 1 MiB from the agent | Its process ends, and the reply as `failed` |
@@ -439,7 +444,7 @@ An approved result shared with the agent has two copies.
   in [`SECURITY.md`](../SECURITY.md#desktop-app).
 
 For a failed statement the host seals the database message and detail in the same
-`results` table. Only the window can open this copy. A relay gets fixed failure
+`results` table. Only the host can open this copy. A relay gets fixed failure
 text and SQLSTATE when known. For a shared Ask failure, the primary message
 can also enter `requests.result_json` for the same ten minutes as shared rows.
 The detail stays in the sealed copy.
@@ -448,3 +453,9 @@ At dispatch the service freezes the Ask conversation's sharing choice in
 `requests.withheld`. If sharing is off or uncertain, the host sends only the
 sealed copy, status and counts. No agent copy is created. Reads, retries and
 polls report a settled request. An unknown execution outcome stays explicit.
+
+For a later share the host opens the saved rows or the primary message sealed separately
+from the full note. The service checks the request against the conversation and the original
+grant and revision. It keeps one bounded tool reply in memory for ten minutes from the click.
+Only an authorized `get_query_result` in that conversation can receive it. Polls and submission
+retries still report a settled request. Neither `withheld` nor `result_json` changes.

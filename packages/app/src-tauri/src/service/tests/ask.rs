@@ -178,6 +178,110 @@ fn ask_needs_a_click_and_the_schema_then_finds_the_agent_and_replies() {
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
+fn share_opens_only_the_chosen_copy_and_sends_only_the_primary_error() {
+    let Chat {
+        root,
+        log,
+        mut host,
+        mut send,
+    } = chat("good");
+    share_schema(&mut host);
+    let profile = serde_json::from_value(send["profileId"].clone()).unwrap();
+    host.access
+        .mark_ready((profile, host.profiles.edit_id(profile).unwrap()));
+    send["share"] = json!(false);
+    send["text"] = json!("select 1\nselect 2\nselect 3");
+    host.ask_command(&send, true).unwrap();
+    let open = json!({"action":"open","conversationId":send["conversationId"]});
+    turn_until(&mut host, "three cards", |host, _| {
+        host.reviews.waiting().len() == 3
+            && host.ask_command(&open, false).unwrap()["messages"][1]["end"] == "done"
+    });
+    let mut ids = BTreeMap::new();
+    for (reference, card, _) in host.reviews.waiting() {
+        let sql = card["sql"].as_str().unwrap();
+        ids.insert(sql.to_owned(), card["requestId"].clone());
+        host.review_command(&json!({"action":"review","reference":reference,"decision":"approve"}))
+            .unwrap();
+        let (_, bound, _) = host
+            .reviews
+            .waiting()
+            .into_iter()
+            .find(|c| c.0 == reference)
+            .unwrap();
+        host.dispatch(reference, &bound).unwrap();
+        let value = match sql {
+            "select 3" => json!({"ok":false,"dispatched":true,"kind":"database","code":"23505",
+                "databaseMessage":"only-in-the-private-error\nsecond line","databaseDetail":"only-in-the-detail"}),
+            _ => {
+                let row = if sql == "select 2" {
+                    "only-in-the-private-row"
+                } else {
+                    "another-private-row"
+                };
+                json!({"ok":true,"dispatched":true,"fields":[{"name":"v","typeOid":25}],
+                    "rows":[[row],["v".repeat(1024 * 1024)]],"truncated":false})
+            }
+        };
+        host.reviews.mock_result(reference).send(value).unwrap();
+    }
+    host.update_reviews(true).unwrap();
+    let mut input = json!({"action":"shareResult","conversationId":send["conversationId"],
+        "profileId":profile,"destinationRevision":send["destinationRevision"],"requestId":ids["select 2"]});
+    assert!(host.ask_command(&input, false).is_err());
+    for field in [
+        "conversationId",
+        "profileId",
+        "destinationRevision",
+        "result",
+    ] {
+        let mut wrong = input.clone();
+        wrong[field] = json!(Uuid::new_v4());
+        assert!(host.ask_command(&wrong, true).is_err());
+    }
+    assert!(host.ask_command(&input, true).unwrap()["sharedAt"].is_number());
+    turn_until(&mut host, "shared grid", |host, _| {
+        host.ask_command(&open, false).unwrap()["messages"][2]["end"] == "done"
+    });
+    assert!(host.ask_command(&input, true).is_err());
+    let text = notes(&log, "text");
+    let delivered = text.last().unwrap().as_str().unwrap();
+    assert!(
+        delivered.contains("only-in-the-private-row") && delivered.contains("\"truncated\":true")
+    );
+    assert!(!json!(text).to_string().contains("another-private-row"));
+    assert!(
+        !json!(text)
+            .to_string()
+            .contains("only-in-the-private-error")
+    );
+    assert!(
+        !json!(notes(&log, "prompt"))
+            .to_string()
+            .contains("only-in-the-private-row")
+    );
+    input["requestId"] = ids["select 3"].clone();
+    host.ask_command(&input, true).unwrap();
+    turn_until(&mut host, "shared failure", |host, _| {
+        host.ask_command(&open, false).unwrap()["messages"][3]["end"] == "done"
+    });
+    let text = notes(&log, "text");
+    let answer: Value = serde_json::from_str(text.last().unwrap().as_str().unwrap()).unwrap();
+    assert_eq!(
+        answer["terminal"],
+        json!({"status":"failed","error":"only-in-the-private-error\nsecond line"})
+    );
+    assert!(!json!(text).to_string().contains("only-in-the-detail"));
+    assert_eq!(
+        host.ask_command(&open, false).unwrap()["conversation"]["share"],
+        false
+    );
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
 fn no_agent_outlives_a_service_that_crashes() {
     let Chat {
         root,

@@ -262,6 +262,11 @@ failure. It never changes in a conversation, so the menu in the field opens a ne
 only when two agents are found. In Ask, Claude has its own name and mark. Claude Code keeps its own in
 Queue, Audit Trail and Agents, for the one of the terminal. Never name two agents side by side.
 
+In Ask, open **Share this result** from **Not shared with** its agent on the saved
+grid or private error. After sharing, replace that control with **Shared with** the agent
+and keep focus there. Keep the grid and the conversation's switch in place.
+Audit Trail shows the sharing time with the decision and offers no action.
+
 Keep independent selections. Queue starts with Pending approval and its count,
 then Recently resolved without a count. Audit Trail groups by month, day and
 session. Open the newest day. Export from the tab header, with period, format

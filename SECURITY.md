@@ -395,6 +395,14 @@ also read PostgreSQL's primary error message. It can quote a value from a row.
 The detail and the Stop note stay private. If the host cannot seal a result or
 confirm the sharing choice, it withholds the result from Ask.
 
+**Share this result** requires its own trusted activation, bound to the conversation,
+request, connection and revision. The host opens the sealed copy for that request.
+The window cannot supply the result. The service checks the original grant and destination
+before returning the sealed copy and again before accepting the rows or primary message.
+Only that conversation's `get_query_result` can read the delivery, for ten minutes
+from the click. It stays in memory. Restarting the service ends access to it.
+This changes neither the sharing switch nor any other request.
+
 Ask starts an agent installed on this Mac, with the sign-in and the environment the person's own
 terminal gives it. Whatever reaches that agent, from the person or from the database, it can only
 call Gatekeeper's six tools. Nothing it calls approves, sends or shares anything: a change always
@@ -446,8 +454,8 @@ includes reads Auto mode accepts, 20 at most for one question.
 
 The questions and replies are sealed with AES-256-GCM before they reach the local store, each bound
 to its conversation and its place. The key is random, separate from the one that seals results, and
-kept in the app's Keychain item. The host gives it to the service, which can therefore read the
-conversations but no saved result. Titles, SQL and the goal of a request stay readable in the
+kept in the app's Keychain item. The host gives the service the conversation key.
+Only the host can open saved results. Titles, SQL and the goal of a request stay readable in the
 store, as for every agent. The agent's words, the prompts, its error output and the person's
 environment never go to a log.
 

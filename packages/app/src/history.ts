@@ -13,6 +13,7 @@ import { vignette } from "./queue";
 
 export type Entry = ActivityEntry & {
   shared?: false;
+  sharedAt?: number;
   sentCount: number | null;
   truncated: boolean;
   previousDestination?: true;
@@ -103,6 +104,13 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
   });
   return {
     paint,
+    shared(id: string, at: number) {
+      const entry = entries.find((e) => e.id === id);
+      if (entry) {
+        delete entry.shared;
+        entry.sharedAt = at;
+      }
+    },
     find(id: string) {
       const entry = entries.find((e) => e.id === id);
       return entry && display(entry);

@@ -123,7 +123,7 @@ Dispatch returns `withheld` for Ask. With sharing off the host sends counts
 and status alongside the sealed copy. Reads report `settled` with
 `shared: false` for both success and failure, except for `execution_unknown`.
 With sharing on, the agent can read the primary database error message
-for up to ten minutes. The detail stays sealed.
+for up to ten minutes. The detail stays sealed. A later share of one result is described under [Ask](#ask).
 
 Use the exact connection label as `target` with `get_connection_info`
 or `get_schema`. Each can request access before the first query.
@@ -239,7 +239,7 @@ again. No command, output or driver credential crosses the service channel.
 | `review` | Bound `action` | Evaluation status, reservation (including `routineCheck` and fresh `marks` for automatic reads), dispatch deadline, acknowledgment or `null` |
 | `history` | `profileId`, `destinationRevision`, optional `before` cursor or `labelsFor` (up to 256 request IDs) | `page`, `more`, and optional `labelRevision` after a rename. With `labelsFor`, only session IDs and labels of released decisions on this profile |
 | `audit` | Destination and `input.kind` of `days`, `count`, `file`, `next` or `stop` | Day summaries, totals, a file chunk, completion or `null` |
-| `archive` | `profileId`, `destinationRevision`, `requestId` | Base64 sealed rows or database message, or `null` |
+| `archive` | `profileId`, `destinationRevision`, `requestId`, optional `conversationId` to check eligibility for `shareResult` | Base64 sealed rows or database message, or `null` |
 
 These three commands require the current destination and include released
 decisions from earlier revisions of the saved profile. History marks those
@@ -257,7 +257,8 @@ optional 9 MiB sealed copy encoded as base64. Only the archive reply allows
 12 MiB of base64. Other control replies stay within 1 MiB. The service records
 the number of rows the host retained after applying the cap (`sentCount`) and
 any cut alongside the decision. History marks an unshared Ask outcome with
-`shared: false`, even when sharing was on but sealing failed. An unknown total
+`shared: false`, even when sharing was on but sealing failed. After a later share
+of one result, history returns `sharedAt` in milliseconds instead. An unknown total
 stays unknown after the retained rows expire.
 
 If the permission plan would take a claim over the reply limit, the
@@ -393,7 +394,7 @@ grants and rejects unsent requests.
 ### Ask
 
 `agents` comes from the host alone, never from the window. The host checks the person's click
-before `send`, and before `share` turns sharing on.
+before `send`, before `share` turns sharing on and before `shareResult`.
 
 | `input.input.action` | Other fields | Reply |
 | --- | --- | --- |
@@ -405,7 +406,14 @@ before `send`, and before `share` turns sharing on.
 | `stop` | `conversationId` | `{}`. The reply ends as `stopped` |
 | `rename` | `conversationId`, `title` | `{}` |
 | `share` | `conversationId`, `share` | `{}`. It applies to every query not yet sent |
+| `shareResult` | `conversationId`, `requestId`, `profileId`, `destinationRevision`, `result` supplied by the host | `{sharedAt}`, `{busy: true}` as for `send`, or `null` on refusal |
 | `delete` | `conversationId` | `{}`, or `null` with an open request |
+
+For a withheld request with its original grant and destination, the host sends the approved
+result or `{status: "failed", error}` with only the primary database message. A new reply
+names the request. Only that conversation can read it through `get_query_result`, for ten
+minutes from `sharedAt`. The service keeps at most 40,000 characters in memory and marks
+a cut with `truncated`. No copy goes to `result_json`.
 
 A conversation has `agent`, `title` (or `question`, its first words, until it has one), `share`, `at`,
 `waiting` (open requests), `replying` and `current` (false once the connection leads elsewhere).

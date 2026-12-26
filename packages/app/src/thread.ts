@@ -7,7 +7,7 @@ import type { HistItem } from "../../ui/src/types";
 import { refreshIcon, setText } from "./appearance";
 import type { Entry } from "./history";
 import type { Profile } from "./profile";
-import { askAgents, sharing } from "./queue";
+import { askAgents, sharing, sharingLabel } from "./queue";
 import type { positional, Result } from "./result-row";
 import type { Review } from "./review";
 
@@ -67,6 +67,7 @@ export type ReadResult = (
   data: Result | null;
   table: ReturnType<typeof positional> | null;
   grid: typeof import("./results") | null;
+  shareable: boolean;
 }>;
 
 function fold(button: HTMLButtonElement, content: HTMLElement) {
@@ -76,7 +77,13 @@ function fold(button: HTMLButtonElement, content: HTMLElement) {
   };
 }
 
-function receipt(host: HTMLElement, entry: Entry, item: HistItem, profile: Profile) {
+function receipt(
+  host: HTMLElement,
+  entry: Entry,
+  item: HistItem,
+  profile: Profile,
+  shareable: boolean,
+) {
   const { label, attr, message, line } = outcome(item);
   const done = item.status === "approved";
   const failed = item.status === "failed";
@@ -85,10 +92,13 @@ function receipt(host: HTMLElement, entry: Entry, item: HistItem, profile: Profi
   const fact = rows
     ? `<button class="plain row-toggle" aria-expanded="true">${chevronDown}${amount}</button>`
     : `<strong class="${done ? "row-total" : item.note === EXECUTION_UNKNOWN ? "err" : ""}">${amount}</strong>`;
-  const shared = done || (failed && item.note !== EXECUTION_UNKNOWN);
+  const offer = entry.shared === false && shareable && !entry.previousDestination;
+  const status = offer
+    ? `<button type="button" class="plain sharing" aria-haspopup="dialog">${sharingLabel(false, entry.harness!)}${chevronDown}</button>`
+    : sharing(entry.shared !== false, entry.harness!);
   const id = `proof-${escapeHtml(item.id)}`;
   host.className = "query-receipt";
-  host.innerHTML = `<div class="line">${fact}<time>${dayTime(item.resolvedAt)}</time>${shared ? sharing(entry.shared !== false, entry.harness!) : ""}
+  host.innerHTML = `<div class="line">${fact}<time>${dayTime(item.resolvedAt)}</time>${done || (failed && item.note !== EXECUTION_UNKNOWN) ? status : ""}
     <button class="plain sql-toggle" aria-expanded="false" aria-controls="${id}">${chevronDown}SQL</button></div>
     <div class="proof" id="${id}" hidden><div class="query-source">${escapeHtml(item.id)}
     ${entry.previousDestination ? "" : `<span>${escapeHtml(profile.database)}</span>`}<span>${escapeHtml(attr || label)}</span></div></div>`;
@@ -268,12 +278,12 @@ export function thread(
     slot.decided = entry;
     const { host } = slot;
     const item = auditItem(entry, entry.previousDestination ? null : profile);
-    const { data, table, grid } = await read(item, entry);
+    const { data, table, grid, shareable } = await read(item, entry);
     if (!host.isConnected) return;
     slot.card?.destroy();
     slot.card = undefined;
     host.inert = false;
-    receipt(host, entry, item, profile);
+    receipt(host, entry, item, profile, shareable);
     if (!data || !grid || !table?.rows.length) return placeCards();
     const pane = document.createElement("div");
     const n = data.rows.length,

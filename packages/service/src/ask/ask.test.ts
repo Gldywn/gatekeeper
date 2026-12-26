@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import * as config from "../config.js";
 import * as requests from "../store/requests.js";
-import { rules } from "./rules.js";
+import { decided, rules } from "./rules.js";
 import { Conversations, type Message } from "./store.js";
 import {
   agent,
@@ -262,6 +262,128 @@ describe("the life of a reply", () => {
     expect(cards[1]).not.toHaveProperty("shared");
   });
 
+  it("offers only the chosen result to its own conversation for ten minutes from the click", async () => {
+    const app = await boot(folder());
+    const chat = await talk(app, "good", false);
+    const { conversationId } = chat;
+    await chat.say("select 1\nselect 2\nselect 3");
+    const ids = await chat.cards();
+    const [, requestId] = ids;
+    for (const claim of (await claims(app)).values()) await claim.run();
+    const { db, resultTtl } = app.ctx;
+    db.prepare("UPDATE requests SET decided_at=decided_at-?").run(resultTtl + 1);
+    const selected = { ...target, conversationId, requestId };
+    const archive = { command: "archive", ...selected };
+    const result = {
+      status: "approved",
+      fields: [{ name: "v", typeOid: 25 }],
+      rows: [[marker]],
+      rowCount: 1,
+      truncated: false,
+    };
+    const share = { action: "shareResult", ...selected, result };
+    const other = await talk(app, "good", false, chat);
+    await other.say("say hello");
+    for (const wrong of [
+      { conversationId: other.conversationId },
+      { profileId: "b" },
+      { destinationRevision: "2" },
+    ]) {
+      expect(await app.send({ ...archive, ...wrong })).toBeNull();
+      expect(await app.ask({ ...share, ...wrong })).toBeNull();
+    }
+    expect(await app.ask({ ...share, result: { status: "failed", error: marker } })).toBeNull();
+    await chat.send("wait here");
+    expect(await app.ask(share)).toEqual({ busy: true });
+    expect(await app.send(archive)).toEqual(expect.any(String));
+    await app.ask({ action: "stop", conversationId });
+    await chat.replied(2);
+    const { sharedAt } = await app.ask(share);
+    expect(words(await chat.replied(3))).toContain(marker);
+    expect(chat.prompts().join("")).not.toContain(marker);
+    expect(await app.ask(share)).toBeNull();
+    expect(await app.send(archive)).toBeNull();
+    const { requests } = await app.ask({ action: "requests", conversationId, ids });
+    expect(requests.map((r: { sharedAt?: number }) => r.sharedAt)).toEqual([
+      undefined,
+      sharedAt,
+      undefined,
+    ]);
+    expect((await chat.open()).conversation.share).toBe(false);
+    expect(words(await other.say(decided(ids)))).not.toContain(marker);
+    expect(words(await chat.say(decided(ids))).split(marker)).toHaveLength(2);
+    vi.spyOn(app.ctx, "now").mockReturnValue(sharedAt + resultTtl);
+    await app.send({
+      command: "attach",
+      profiles: [billing],
+      agents: { [chat.registrationId]: agent },
+    });
+    expect(words(await chat.say(decided([requestId])))).not.toContain(marker);
+  });
+
+  it("withdraws a shared result before its first read even if access returns", async () => {
+    const app = await boot(folder());
+    const chat = await talk(app, "reads nothing", false);
+    await chat.say("select 1");
+    const [[requestId, claim]] = await claims(app);
+    await claim.run({ status: "failed" });
+    const { conversationId } = chat;
+    const result = { status: "failed", error: marker };
+    const input = { action: "shareResult", ...target, conversationId, requestId, result };
+    expect(await app.ask(input)).toEqual({ sharedAt: expect.any(Number) });
+    await until(() => chat.prompts().length === 2);
+    const [{ generation }] = (await app.send({ command: "grants" })).grants;
+    expect(await app.send({ command: "decide", generation, decision: "withdraw" })).toEqual({});
+    expect((await chat.replied(2)).end).toBe("stopped");
+    await talk(app, "good", false, chat);
+    expect(words(await chat.say(decided([requestId])))).toContain('"status":"rejected"');
+  });
+
+  it("forgets the delivery on restart and refuses earlier grants even after access returns", async () => {
+    const dir = folder();
+    const app = await boot(dir);
+    const chat = await talk(app, "good", false);
+    await chat.say("select 1\nselect 2");
+    const [one, two] = await chat.cards();
+    for (const claim of (await claims(app)).values()) await claim.run({ status: "failed" });
+    const { conversationId, registrationId } = chat;
+    const share = {
+      ...target,
+      conversationId,
+      action: "shareResult",
+      requestId: one,
+      result: { status: "failed", error: marker },
+    };
+    const { sharedAt } = await app.ask(share);
+    expect(words(await chat.replied(2))).toContain(marker);
+    await app.close();
+    const next = await boot(dir, { [registrationId]: agent });
+    await talk(next, "good", false, chat);
+    const { generation } = await next.send(chat.grant);
+    expect(
+      await next.ask({
+        action: "send",
+        conversationId,
+        registrationId,
+        generation,
+        text: decided([one]),
+      }),
+    ).toEqual({});
+    const last = await until(async () => {
+      const { messages } = await next.ask({ action: "open", conversationId });
+      return messages[4]?.end && messages[4];
+    });
+    expect(words(last)).toContain('"shared":false');
+    const { page } = await next.send({ command: "history", ...target });
+    expect(page).toContainEqual(expect.objectContaining({ id: one, sharedAt }));
+    expect(await next.ask(share)).toBeNull();
+    await next.send({ command: "decide", generation, decision: "withdraw" });
+    const old = { ...share, requestId: two };
+    expect(await next.ask(old)).toBeNull();
+    expect((await next.send(chat.grant)).generation).not.toBe(generation);
+    expect(await next.ask(old)).toBeNull();
+  });
+
   it("still tells an unknown outcome with sharing off", async () => {
     const app = await boot(folder());
     const chat = await talk(app, "good", false);
@@ -502,6 +624,9 @@ describe("the limits", () => {
   });
 
   it("cuts a result at 40,000 characters, on whole rows, and says so", () => {
+    const message = cut({ terminal: { error: "\u0001".repeat(12_000) } });
+    expect(message.length).toBeLessThanOrEqual(config.ASK_MAX_TEXT);
+    expect(JSON.parse(message).terminal.truncated).toBe(true);
     const rows = Array.from({ length: 3000 }, (_, i) => [i, "x".repeat(20)]);
     const reply = {
       requestId: "r",

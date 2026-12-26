@@ -36,8 +36,61 @@
   "ask-auto": ["view=ask&ask=auto&auto=1", "see .ask-home textarea"],
   "ask-declined": ["view=ask&ask=declined", "see .query-receipt strong"],
   "ask-error": ["view=ask&ask=error", "see .dt-msg.err"],
-  "ask-failed": ["view=ask&ask=failed", "see .dt-msg.err"],
-  "ask-private": ["view=ask&ask=private", "see .grid-slot .tabulator"],
+  "ask-failed": ["view=ask&ask=failed&bank=demo", "see .dt-msg.err"],
+  "ask-private": ["view=ask&ask=private&bank=demo", "see .grid-slot .tabulator"],
+  "ask-share-menu": [
+    "view=ask&ask=private&bank=demo",
+    "click .turn:last-child button.sharing",
+    "see [data-share-one]"
+  ],
+  "ask-share-focus": [
+    "view=ask&ask=private&bank=demo",
+    "click .turn:last-child button.sharing",
+    "see [data-share-one]",
+    "active [data-share-one]",
+    "focus [data-share-one]"
+  ],
+  "ask-share-busy": [
+    "view=ask&ask=private&bank=demo&stage=busy",
+    "click .turn:last-child button.sharing",
+    "click [data-share-one]",
+    "see .turn:last-child .share-error",
+    "active .turn:last-child button.sharing"
+  ],
+  "ask-shared": [
+    "view=ask&ask=private&bank=demo",
+    "click .turn:last-child button.sharing",
+    "click [data-share-one]",
+    "see .turn:last-child span.sharing",
+    "active .turn:last-child span.sharing",
+    "see .turn:first-child button.sharing",
+    "see .turn:last-child .answer + .answer p"
+  ],
+  "ask-failed-menu": [
+    "view=ask&ask=failed&bank=demo",
+    "click button.sharing",
+    "see [data-share-one]"
+  ],
+  "ask-failed-focus": [
+    "view=ask&ask=failed&bank=demo",
+    "click button.sharing",
+    "see [data-share-one]",
+    "active [data-share-one]",
+    "focus [data-share-one]"
+  ],
+  "ask-failed-shared": [
+    "view=ask&ask=failed&bank=demo",
+    "click button.sharing",
+    "click [data-share-one]",
+    "see span.sharing",
+    "active span.sharing",
+    "see .answer + .answer p"
+  ],
+  "ask-shared-audit": [
+    "view=audit&ask=error&stage=shared&bank=demo",
+    "click .done",
+    "see #detail .sharing time"
+  ],
   "ask-large": ["view=ask&ask=large", "see .grid-slot .tabulator"],
   "ask-five": ["view=ask&ask=five", "see .grid-slot .tabulator"],
   "ask-refunds": ["view=ask&ask=refunds", "see .grid-slot .tabulator"],

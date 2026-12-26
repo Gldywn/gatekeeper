@@ -34,6 +34,25 @@ if (!window.bound) {
     const { conversationId, profileId, destinationRevision } = composer.dataset;
     const agent = composer.querySelector(".choose-agent")?.dataset.agent;
     if (!agent) return;
+    if (target.dataset.gesture === "ask-result") {
+      const { requestId } = target.dataset;
+      if (
+        requestId &&
+        !composer.hasAttribute("data-new") &&
+        target.matches("dialog.conversation-menu[open] [data-share-one]")
+      )
+        post({
+          action: "ask",
+          input: {
+            action: "shareResult",
+            conversationId,
+            profileId,
+            destinationRevision,
+            requestId,
+          },
+        });
+      return;
+    }
     if (target === toggle) {
       // The click has already toggled a checkbox. Enter has not.
       if (!composer.hasAttribute("data-new") && (enter ? !toggle.checked : toggle.checked))

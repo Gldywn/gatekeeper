@@ -897,7 +897,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const { db } = app.ctx;
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const frames = vi.spyOn(app.control, "write");
-    const { client, agent, act, dispatch, share, target } = await askSession(app);
+    const { client, agent, act, dispatch, share, target, grant } = await askSession(app);
     const replies = vi.spyOn(client, "callTool");
     const row = "only-in-the-private-row";
     const message = "only-in-the-private-error";
@@ -916,7 +916,9 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       sqlstate: "23505",
       databaseMessage: message,
     };
+    let chosen = "";
     for (const [key, invalid, outcome] of [
+      ["other", full, counts],
       ["row", full, counts],
       ["error", error, { status: "failed" }],
     ] as const) {
@@ -929,6 +931,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       expect(await act(done)).toEqual({});
       expect(await act(done)).toBeNull();
       const { requestId } = bound;
+      if (key === "row") chosen = requestId;
       const settled = {
         requestId,
         state: "settled",
@@ -951,7 +954,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await client.callTool(label);
     await client.callTool({ name: "get_schema", arguments: {} });
     const { page } = await app.send({ command: "history", ...target });
-    expect(page).toHaveLength(2);
+    expect(page).toHaveLength(3);
     expect(page.find((r: { state: string }) => r.state === "approved")).toMatchObject({
       ...agent,
       rowCount: 2,
@@ -960,47 +963,69 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       truncated: true,
       kept: true,
     });
-    for (const format of ["md", "csv", "json"]) {
-      const token = randomUUID();
-      const audit = (input: object) => app.send({ command: "audit", ...target, input });
-      let chunk = await audit({
-        kind: "file",
-        format,
-        token,
-        ranges: [[0, Date.now() + 1000]],
-        queries: 2,
-        locale: "en",
-        timeZone: "UTC",
-      });
-      let file = "";
-      while (!chunk.done) {
-        file += chunk.data;
-        chunk = await audit({ kind: "next", token });
+    const outside = await connect(app, app.accesses.register().secret);
+    await outside.client.callTool(label);
+    for (const sharing of [false, true]) {
+      if (sharing) {
+        const input = {
+          action: "shareResult",
+          requestId: chosen,
+          conversationId: grant.conversationId,
+          ...target,
+          result: full,
+        };
+        expect(await app.send({ command: "ask", input })).toEqual({ sharedAt: expect.any(Number) });
       }
-      if (format === "md") expect(file).toContain(agent.project);
-      expect(file).not.toContain(archive);
-    }
-    const outputs = [
-      JSON.stringify(await Promise.all(replies.mock.results.map((r) => r.value))),
-      JSON.stringify(frames.mock.calls),
-      JSON.stringify(log.mock.calls),
-    ];
-    for (const schema of ["main", "temp"]) {
-      const tables = db
-        .prepare(`SELECT name FROM ${schema}.sqlite_master WHERE type='table'`)
-        .pluck()
-        .all() as string[];
-      for (const table of tables)
-        outputs.push(JSON.stringify(db.prepare(`SELECT * FROM ${schema}."${table}"`).all()));
-    }
-    for (const suffix of ["", "-wal"]) {
-      const path = join(dir, `app.sqlite${suffix}`);
-      if (fs.existsSync(path)) outputs.push(fs.readFileSync(path).toString("latin1"));
-    }
-    for (const output of outputs) {
-      expect(output).not.toContain(row);
-      expect(output).not.toContain(message);
-      expect(output).not.toContain("sqlstate");
+      const reply = await outside.client.callTool({
+        name: read,
+        arguments: { request_id: chosen },
+      });
+      expect(reply.isError).toBe(true);
+      expect(JSON.stringify(reply)).not.toContain(row);
+      for (const format of ["md", "csv", "json"]) {
+        const token = randomUUID();
+        const audit = (input: object) => app.send({ command: "audit", ...target, input });
+        let chunk = await audit({
+          kind: "file",
+          format,
+          token,
+          ranges: [[0, Date.now() + 1000]],
+          queries: 3,
+          locale: "en",
+          timeZone: "UTC",
+        });
+        let file = "";
+        while (!chunk.done) {
+          file += chunk.data;
+          chunk = await audit({ kind: "next", token });
+        }
+        if (format === "md") expect(file).toContain(agent.project);
+        expect(file).not.toContain(archive);
+        expect(file).not.toContain(row);
+        expect(file).not.toContain(message);
+      }
+      const outputs = [
+        JSON.stringify(await Promise.all(replies.mock.results.map((r) => r.value))),
+        JSON.stringify(frames.mock.calls),
+        JSON.stringify(log.mock.calls),
+      ];
+      for (const schema of ["main", "temp"]) {
+        const tables = db
+          .prepare(`SELECT name FROM ${schema}.sqlite_master WHERE type='table'`)
+          .pluck()
+          .all() as string[];
+        for (const table of tables)
+          outputs.push(JSON.stringify(db.prepare(`SELECT * FROM ${schema}."${table}"`).all()));
+      }
+      for (const suffix of ["", "-wal"]) {
+        const path = join(dir, `app.sqlite${suffix}`);
+        if (fs.existsSync(path)) outputs.push(fs.readFileSync(path).toString("latin1"));
+      }
+      for (const output of outputs) {
+        expect(output).not.toContain(row);
+        expect(output).not.toContain(message);
+        expect(output).not.toContain("sqlstate");
+      }
     }
   });
 

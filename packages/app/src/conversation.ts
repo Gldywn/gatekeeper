@@ -15,12 +15,13 @@ import { groupHeadHtml } from "../../ui/src/render/inbox";
 import { setText } from "./appearance";
 import type { Entry } from "./history";
 import { confirmChange, type Profile } from "./profile";
-import { askAgents, askMark, vignette } from "./queue";
+import { askAgents, askMark, sharing as resultLabel, vignette } from "./queue";
 import { latest, sendKey } from "./readiness";
 import type { Review } from "./review";
 import { saveSettings } from "./settings";
 import { showDialog } from "./sheet";
 import {
+  busy,
   type CardFactory,
   type Message,
   outside,
@@ -111,7 +112,8 @@ function popover(button: HTMLButtonElement, label: string, html: string) {
   };
   showDialog(d);
   const rect = button.getBoundingClientRect();
-  d.style.left = `${Math.max(8, Math.min(innerWidth - d.offsetWidth - 12, rect.right - d.offsetWidth))}px`;
+  const left = button.matches(".sharing") ? rect.left : rect.right - d.offsetWidth;
+  d.style.left = `${Math.max(8, Math.min(innerWidth - d.offsetWidth - 12, left))}px`;
   d.style.top = `${Math.max(
     8,
     rect.bottom + 6 + d.offsetHeight <= innerHeight - 8
@@ -187,7 +189,7 @@ export function conversations(
   card: CardFactory,
   read: ReadResult,
   showQueue: () => void,
-  changed: () => void,
+  changed: (requestId?: string, sharedAt?: number) => void,
 ) {
   const frame = pane.closest<HTMLElement>("#inbox")!;
   const layout = new ResizeObserver(() => {
@@ -720,8 +722,58 @@ export function conversations(
     focus();
   };
   edit.querySelector("button")!.onclick = cancel;
+  function shareResult(button: HTMLButtonElement) {
+    const receipt = button.closest<HTMLElement>("[data-request]");
+    const requestId = receipt?.dataset.request;
+    if (!active?.current || !receipt || !requestId) return;
+    const conversationId = active.id;
+    const title = "Share this result";
+    const d = popover(
+      button,
+      title,
+      `<button class="plain" data-share-one data-gesture="ask-result">${sendIcon}${title}</button>`,
+    );
+    const action = d.querySelector("button")!;
+    action.dataset.requestId = requestId;
+    action.onclick = async () => {
+      d.close();
+      if (!button.isConnected || active?.id !== conversationId) return;
+      button.disabled = true;
+      const notice = receipt.querySelector(".share-error");
+      notice?.remove();
+      let problem = failed;
+      try {
+        const reply = await ask<{ sharedAt?: number; busy?: boolean }>("shareResult", {
+          profileId,
+          destinationRevision,
+          conversationId,
+          requestId,
+        });
+        if (reply.sharedAt) {
+          button.outerHTML = resultLabel(true, agent());
+          receipt.querySelector<HTMLElement>(".sharing")?.focus({ preventScroll: true });
+          changed(requestId, reply.sharedAt);
+          void refresh();
+          return;
+        }
+        if (reply.busy) problem = busy(askAgents[agent()]);
+      } catch {
+        // A lost grant or a copy that no longer opens leaves the result private.
+      }
+      button.disabled = false;
+      button.focus({ preventScroll: true });
+      receipt
+        .querySelector(".line")
+        ?.insertAdjacentHTML(
+          "afterend",
+          `<p class="notice share-error" role="status">${problem}</p>`,
+        );
+    };
+  }
   root.onclick = (e) => {
     if (!(e.target instanceof Element)) return;
+    const shareOne = e.target.closest<HTMLButtonElement>("button.sharing");
+    if (shareOne) return shareResult(shareOne);
     if (e.target.closest("[data-edit]")) {
       view?.refused();
       draft.original ??= draft.text;

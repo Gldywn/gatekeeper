@@ -187,17 +187,24 @@ export function listActivity(
 export function historyItem(ctx: StoreContext, destination: Destination, entry: ActivityEntry) {
   const meta = ctx.db
     .prepare(`SELECT json_extract(policy_json,'$.sentCount') AS sentCount,
+      json_extract(policy_json,'$.sharedAt') AS sharedAt,
       withheld IS NOT NULL AND decided_at IS NOT NULL AND result_json IS NULL AS unshared,
       json_extract(policy_json,'$.truncated') AS truncated, destination_revision != ? AS previous
       FROM requests WHERE id=? AND released=1 AND profile_id=?`)
     .get(destination.destinationRevision, entry.id, destination.profileId) as
-    | { sentCount: number | null; truncated: number | null; previous: number; unshared: number }
+    | {
+        sentCount: number | null;
+        truncated: number | null;
+        previous: number;
+        unshared: number;
+        sharedAt: number | null;
+      }
     | undefined;
   if (!meta) throw Error();
   return {
     ...entry,
     sentCount: meta.sentCount,
-    ...(meta.unshared && { shared: false }),
+    ...(meta.sharedAt !== null ? { sharedAt: meta.sharedAt } : meta.unshared && { shared: false }),
     truncated: meta.truncated === 1,
     ...(meta.previous && { previousDestination: true }),
   };

@@ -122,7 +122,12 @@ const command = z.discriminatedUnion("command", [
   review,
   z.object({ command: z.literal("audit"), ...destination, input: auditInput }).strict(),
   z
-    .object({ command: z.literal("archive"), ...destination, requestId: z.string().max(200) })
+    .object({
+      command: z.literal("archive"),
+      ...destination,
+      requestId: value,
+      conversationId: id.optional(),
+    })
     .strict(),
   z
     .object({
@@ -389,6 +394,11 @@ export async function serveAdmin(
       case "audit":
         return audit(input, input.input);
       case "archive": {
+        if (
+          input.conversationId &&
+          !ask.shareTarget({ ...input, conversationId: input.conversationId })
+        )
+          return null;
         if (
           !ctx.db
             .prepare(`SELECT 1 FROM profiles p JOIN requests r ON r.profile_id=p.profile_id
