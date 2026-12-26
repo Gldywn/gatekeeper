@@ -311,6 +311,7 @@ export function conversations(
     root.className = "queue";
     root.removeAttribute("role");
     root.removeAttribute("aria-label");
+    root.removeAttribute("tabindex");
     root.removeAttribute("aria-busy");
     composer.remove();
     bar.remove();
@@ -428,7 +429,10 @@ export function conversations(
       current.prepend(earlier.messages);
       first = earlier.messages[0]?.id;
       if (!earlier.more) {
-        if (more === document.activeElement) pane.focus({ preventScroll: true });
+        if (more === document.activeElement) {
+          root.tabIndex = -1;
+          root.focus({ preventScroll: true });
+        }
         more.remove();
       }
       older = false;

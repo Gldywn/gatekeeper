@@ -11,6 +11,16 @@
     "view=ask&ask=double&stage=settle",
     "see #detailBody[data-settled] [data-approve]:enabled"
   ],
+  "ask-clamp": [
+    "view=ask&ask=double&stage=clamp",
+    "see #detailBody[data-settled] [data-approve]:enabled"
+  ],
+  "ask-unconfirmed": ["view=ask&ask=unconfirmed", "see .line strong.err", "see .dt-msg"],
+  "ask-reveal": [
+    "view=ask&ask=reveal",
+    "see .query-receipt",
+    "see .review-slot [data-approve]:enabled"
+  ],
   "ask-changed": [
     "view=ask&ask=changed",
     "click .query-receipt .sql-toggle",

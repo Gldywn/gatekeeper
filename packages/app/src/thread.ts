@@ -61,7 +61,7 @@ function receipt(host: HTMLElement, entry: Entry, item: HistItem, profile: Profi
   const amount = done ? rowFact(item) : label;
   const fact = rows
     ? `<button class="plain row-toggle" aria-expanded="true">${chevronDown}${amount}</button>`
-    : `<strong class="${failed ? "err" : "row-total"}">${amount}</strong>`;
+    : `<strong class="${done ? "row-total" : item.note === EXECUTION_UNKNOWN ? "err" : ""}">${amount}</strong>`;
   const shared = done || (failed && item.note !== EXECUTION_UNKNOWN);
   const id = `proof-${escapeHtml(item.id)}`;
   host.className = "query-receipt";
@@ -215,9 +215,20 @@ export function thread(
     retry = !!safe;
     return grew;
   }
+  function connecting(slot: Slot) {
+    if (!slot.card && slot.host.hasChildNodes()) return;
+    slot.card?.destroy();
+    slot.card = undefined;
+    slot.host.inert = false;
+    slot.host.innerHTML = '<p class="notice">Connecting…</p>';
+  }
   async function resolve(entry: Entry) {
     const slot = slots.get(entry.id);
-    if (!slot || slot.decided || entry.decidedAt == null) return;
+    if (!slot || slot.decided) return;
+    if (entry.decidedAt == null) {
+      if (slot.host.inert && entry.state !== "executing") connecting(slot);
+      return;
+    }
     slot.decided = entry;
     const { host } = slot;
     const item = auditItem(entry, entry.previousDestination ? null : profile);
@@ -227,7 +238,7 @@ export function thread(
     slot.card = undefined;
     host.inert = false;
     receipt(host, entry, item, profile);
-    if (!data || !grid || !table?.rows.length) return;
+    if (!data || !grid || !table?.rows.length) return placeCards();
     const pane = document.createElement("div");
     const n = data.rows.length,
       cols = data.fields.length;
@@ -251,16 +262,19 @@ export function thread(
     previews.set(pane, () => {
       slot.release = grid.showGrid(pane, item, data, table, showQueue);
     });
+    placeCards();
+  }
+  function placeCards(scrolled = false) {
+    if (pending.length) for (const slot of slots.values()) slot.card?.place(scrolled);
   }
   function paint(rows: Review[]) {
     pending = [];
     for (const [id, slot] of slots) {
       if (slot.decided) continue;
-      const row = rows.find((r) => r.id === id && !r.waiting);
-      if (!row) {
-        if (slot.card) slot.host.inert = true;
-        else if (!slot.host.hasChildNodes())
-          slot.host.innerHTML = '<p class="notice">Connecting…</p>';
+      const row = rows.find((r) => r.id === id);
+      if (!row || row.waiting) {
+        if (!row && slot.card) slot.host.inert = true;
+        else connecting(slot);
         continue;
       }
       slot.host.inert = false;
@@ -273,19 +287,20 @@ export function thread(
       if (!row.startedAt) pending.push(slot.host.querySelector("section")!);
       slot.card.update(row);
     }
+    placeCards();
   }
   return {
     update,
     paint,
     resolve,
     place(scrolled = false) {
-      for (const slot of slots.values()) slot.card?.place(scrolled);
       for (const [pane, mount] of previews) {
         const rect = pane.getBoundingClientRect();
         if (!rect.height || rect.bottom < -innerHeight || rect.top > innerHeight * 2) continue;
         previews.delete(pane);
         mount();
       }
+      placeCards(scrolled);
     },
     prepend(batch: Message[]) {
       const current = turn,

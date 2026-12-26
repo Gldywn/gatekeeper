@@ -164,8 +164,8 @@ at that gesture. Try again reads
 the last question from the conversation. The page supplies
 the conversation and destination identifiers. The host checks the current
 destination and the service checks the conversation and agent. Neither can
-prove which connection the page showed. A scripted click cannot remove connection
-protection, approve SQL, arm a mode, send a question or enable result sharing.
+prove which connection the page showed. The script ignores activations during
+scripted click and key events that reach the window.
 For its buttons and the Auto mode switches, the view also drops a click whose
 press began on another control, on a disabled one or before the control declared
 another action. The later clicks of a double click and the repeats of a held key

@@ -12,6 +12,7 @@ import { formatted } from "./results";
 import {
   afterDecision,
   approvalCue,
+  approvalMoved,
   autoChecks,
   changeRequests,
   holdApproval,
@@ -245,6 +246,15 @@ it("follows approval below, wrapping past expired and executing requests", () =>
   expect(nextWaiting(rows, a, c.id)).toBeUndefined();
   expect(nextWaiting(rows, a, "")).toBeUndefined();
   expect(nextWaiting(rows, { ...a, reference: "stale" }, a.id)).toBeUndefined();
+});
+
+it("ignores only the movement explained by scrolling when another request settles", () => {
+  const button = { top: 500, left: 80 };
+  expect(approvalMoved(button, { ...button, top: 480 }, 20)).toBe(false);
+  expect(approvalMoved(button, { ...button, top: 300 }, 20)).toBe(true);
+  expect(approvalMoved(button, { ...button, top: 480 }, 0)).toBe(true);
+  expect(approvalMoved(button, button, 20)).toBe(false);
+  expect(approvalMoved(button, { top: 480, left: 60 }, 20)).toBe(true);
 });
 
 it("holds an arrived request or an advanced change until 800 ms after paint and cancels on redraw", () => {

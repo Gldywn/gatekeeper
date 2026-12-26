@@ -64,7 +64,17 @@ if (view) {
           observer.observe(document.querySelector("#queue")!, { subtree: true, childList: true });
         }
         row.click();
-        if (scenario.stage === "settle") {
+        if (scenario.ask === "reveal") {
+          const sql = await find(".turn:nth-child(2) .card .sql");
+          const pane = await find<HTMLElement>("#detailBody");
+          // Leave the end below the pane. Only the shrinking card can reveal it.
+          pane.scrollTop +=
+            sql.getBoundingClientRect().bottom - pane.getBoundingClientRect().bottom - 50;
+          await click(".turn:first-child [data-reject]");
+          await find(".turn:first-child .query-receipt");
+          await find(".turn:nth-child(2) [data-approve]");
+        }
+        if (scenario.stage === "settle" || scenario.stage === "clamp") {
           const sql = await find<HTMLElement>(".turn:nth-child(2) .card .sql");
           const section = sql.closest<HTMLElement>(".review-slot")!;
           section.scrollIntoView({ block: "center" });
@@ -72,11 +82,21 @@ if (view) {
           sql.scrollTop = sql.scrollHeight;
           const button = await find(".turn:nth-child(2) [data-approve]");
           const pane = await find<HTMLElement>("#detailBody");
-          pane.scrollTop = 0;
+          pane.scrollTop =
+            scenario.stage === "clamp" ? pane.scrollHeight - pane.clientHeight - 80 : 0;
           const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
           await frame();
           const top = button.getBoundingClientRect().top;
           if (button.disabled) throw Error("Scrolling held Approve");
+          if (scenario.stage === "settle") {
+            // Make the same scroll event see both the receipt and a manual scroll.
+            const changes = new MutationObserver(() => {
+              if (!pane.querySelector(".query-receipt")) return;
+              changes.disconnect();
+              pane.scrollTop += 8;
+            });
+            changes.observe(pane, { subtree: true, childList: true });
+          }
           await click(".turn:first-child [data-reject]");
           await find(".turn:first-child .query-receipt");
           await frame();

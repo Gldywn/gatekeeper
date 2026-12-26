@@ -1,3 +1,4 @@
+import { EXECUTION_UNKNOWN } from "../../ui/src/html";
 import type { Agent } from "../src/access";
 import type { Entry } from "../src/history";
 import type { Profile } from "../src/profile";
@@ -21,6 +22,12 @@ const orders = table(
 );
 const detailSQL = `SELECT id AS order_id, floor(extract(epoch FROM (now() - paid_at)) / 3600)::int AS hours_waiting, warehouse ${late} ORDER BY paid_at, id`;
 const samples = {
+  sample: {
+    title: "Test query",
+    question: "Can you check the connection?",
+    sql: "SELECT 1",
+    data: table([["value", 23]], [["1"]]),
+  },
   count: {
     title: "Waiting to ship",
     question: "How many paid orders have waited over 24 hours?",
@@ -316,7 +323,8 @@ export function conversations(
     }
     const declined = phase === "declined";
     const data = "data" in sample && !declined ? sample.data : null;
-    const error = "note" in sample ? sample.note : null;
+    const error =
+      phase === "unconfirmed" ? EXECUTION_UNKNOWN : "note" in sample ? sample.note : null;
     const count = data?.rowCount ?? null;
     decided.get(chat.profileId)!.unshift({
       ...session,
@@ -340,7 +348,7 @@ export function conversations(
       ...(!chat.share && !declined && { shared: false as const }),
     });
     if (chat.share && explanation[key] && !declined) reply.parts.push({ text: explanation[key]! });
-    if (error && chat.share)
+    if (error && error !== EXECUTION_UNKNOWN && chat.share)
       reply.parts.push({ text: "I used the wrong column. I can check tracking_number instead." });
   }
   if (scene && !["none", "start", "new"].includes(scene)) {
@@ -365,7 +373,16 @@ export function conversations(
           "tooLong",
           "unavailable",
         ];
-        if (scene === "changed") {
+        if (scene === "reveal") {
+          query(c, "late", "review");
+          later(() => {
+            const reply = question(c, samples.sample.question);
+            query(c, "sample", "review", 0, reply);
+            reply.parts!.shift();
+          }, 600);
+        } else if (scene === "unconfirmed") {
+          query(c, "write", "unconfirmed");
+        } else if (scene === "changed") {
           c.current = false;
           query(c, "count");
         } else if (scene === "manyResults") {

@@ -127,7 +127,12 @@ export function overflowCue(
   doc.addEventListener("visibilitychange", place);
   if (card) {
     resize.observe(card.pane);
-    if (card.outer) resize.observe(card.outer);
+    if (card.outer) {
+      resize.observe(card.outer);
+      // Another card above can move this statement into view without resizing it.
+      const thread = card.pane.closest(".messages");
+      if (thread) resize.observe(thread);
+    }
     resize.observe(card.bar);
     // The table matrix and legend above the SQL arrive independently of the statement.
     if (card.bar.parentElement) resize.observe(card.bar.parentElement);

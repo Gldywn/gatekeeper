@@ -67,6 +67,7 @@ function fakes(
     defaultView: { innerHeight: 800 },
   };
   const inbox = { inert: false };
+  const thread = {} as HTMLElement;
   const note = { id: "why", hidden: true };
   const request = { sqlPinned: false };
   let changed = () => {};
@@ -142,7 +143,7 @@ function fakes(
             get scrollTop() {
               return pane.scrollTop;
             },
-            closest: () => inbox,
+            closest: (selector: string) => (selector === ".messages" ? thread : inbox),
           } as unknown as HTMLElement,
           bar: { getBoundingClientRect: () => bar } as HTMLElement,
           note: note as HTMLElement,
@@ -163,6 +164,7 @@ function fakes(
     rect,
     pane,
     inbox,
+    thread,
     request,
     note,
     changed: () => changed(),
@@ -283,7 +285,8 @@ describe("overflowCue", () => {
 
   it("releases on resize only when both the pane and the actions leave the end visible", () => {
     const f = fakes(300, 300, { card: true });
-    expect(f.observed.size).toBe(4);
+    expect(f.observed.size).toBe(5);
+    expect(f.observed.has(f.thread)).toBe(true);
     f.pane.bottom = 400;
     f.bar.top = 520;
     f.resize();
