@@ -235,18 +235,33 @@ and reads each outcome and result by request ID, as in Audit Trail.
 ```
 
 **One interface.** `agent.ts` says what Ask needs from an agent: start it closed, send one text,
-read the reply, interrupt, close. `codex.ts` is the only file that knows `codex app-server`.
+read the reply, interrupt, close. `session.ts` holds the life of one process, the same for every agent.
+`codex.ts` is the only file that knows `codex app-server`, and `claude.ts` the only one that knows the
+Agent Client Protocol.
 The rules every agent gets are in `rules.ts`.
 
 **Finding the agents.** On the first look at Ask, once for each launch, the host starts the
 login shell as for Before connecting and reads its environment between two random marks, in ten
 seconds at most. It looks for `codex` and `claude` in that `PATH` and gives the service the paths
 and the environment. An agent gets that environment whole, since a proxy or a sign-in can live
-there. An agent is `found`, `notFound`, `signedOut` or `unsupported`. The last two come from its
+there. Claude is `claude` in Ask, and `claude-code` stays the one a person connects from the terminal.
+An agent is `found`, `notFound`, `signedOut` or `unsupported`. The last two come from its
 start: no version number is read.
 
 **The lock.** [Security](../SECURITY.md#desktop-app) describes it. It is checked at each start.
 `evals/ask-lock.mjs` [checks it on a real agent](DEVELOPMENT.md#the-lock-of-ask).
+
+**Claude's adapter.** Claude Code speaks to its own SDK, not a protocol of ours. The published adapter,
+`@agentclientprotocol/claude-agent-acp`, translates. `bundle.mjs` makes one script of it and seals it
+in `gatekeeper-service` as an asset. `child.ts` runs that script, and nothing of the service, when the
+executable gets `claude-adapter` as its argument. The 230 MB copy of Claude Code that the SDK can bring
+is left out for the whole repository (`ignoredOptionalDependencies` in `pnpm-workspace.yaml`).
+
+```
+ service ──stdio──► gatekeeper-service claude-adapter ──stdio──► the person's claude
+    ▲                              ▲ 127.0.0.1, one key a session     │
+    └────── mcp/message ───────────┴──────────── our tools ───────────┘
+```
 
 **Tools.** Each conversation has one ordinary MCP session on an in-memory transport. The service
 fills in the connection. The session keeps its ID when the agent or the service starts again, so

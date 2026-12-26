@@ -381,11 +381,38 @@ Ask starts an agent installed on this Mac, with the sign-in and the environment 
 terminal gives it. Whatever reaches that agent, from the person or from the database, it can only
 call Gatekeeper's six tools. Nothing it calls approves, sends or shares anything: a change always
 needs the person, and only a click or Enter checked by native code can send a question, send a
-change request or start sharing results. At each start the service requires Codex to confirm an isolated session, with no
-environment, no web search and no personal instruction file. It refuses every permission. If the
-agent names a tool that is not ours, even once, its process ends with everything it started. This
-check is the lock, not a version number. It cannot prove what a program under the same account
-does outside that protocol.
+change request or start sharing results. The service refuses every permission. If the agent names a
+tool that is not ours, even once, its process ends with everything it started. This check is the
+lock, not a version number. It cannot prove what a program under the same account does outside that
+protocol.
+
+- **Codex.** At each start the service requires it to confirm an isolated session, with no
+  environment, no web search and no personal instruction file.
+- **Claude.** The service asks for a session with our tools alone, no personal instructions, no saved
+  transcript, and nothing the account or another session can open from outside: Remote Control,
+  mirrored sessions, messages from other sessions, connectors, synced plugins and skills. At each
+  question Claude must say that it has exactly our tools, our server, no plugin, and the mode that
+  approves nothing by itself. Until it does, our tools do not answer. If it says anything else, or
+  changes its mode, its process ends. What an organization imposes on Claude Code or Codex, such as
+  its hooks, still applies and can see what they see.
+
+The service speaks to Claude through
+[Zed's adapter](https://github.com/agentclientprotocol/claude-agent-acp), one script sealed in the
+service's own signed executable, which runs it in a separate process. That process gets the person's
+environment, like Claude, but no key, no connection and no channel to the host. The host accepts
+neither its signature nor its path where it expects the relay or itself. It is third-party code
+under the person's account, reviewed at each update. It does the following beyond carrying messages:
+
+- It starts the person's own `claude`, never a copy of ours. `claude auth status` tells it who is
+  signed in, and Gatekeeper ignores the answer. It opens no sign-in file.
+- It reads the settings of Claude Code (`~/.claude/settings.json`, and those of the organization) for
+  three things: the preferred model, the effort and the starting mode. The service then sets the mode
+  itself. Nothing in them is sent to Gatekeeper or logged.
+- It listens on a random port of `127.0.0.1` while it runs, because Claude Code reaches our tools
+  that way. Each session has its own key, given to Claude on its input, never on a command line. A
+  call must also name a tool use of the conversation, so another program is refused.
+- It asks Claude for a title of the conversation, a second small request with the question to the
+  same provider. Gatekeeper ignores it.
 
 A value in a result can still influence what the agent says or proposes. With Auto mode on, that
 includes reads Auto mode accepts, 20 at most for one question.

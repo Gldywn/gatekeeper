@@ -247,10 +247,17 @@ and before each release:
 
 ```bash
 pnpm --filter @gatekeeper/service exec node --import tsx evals/ask-lock.mjs codex
+pnpm --filter @gatekeeper/service exec node --import tsx evals/ask-lock.mjs claude
 ```
 
 It runs the app's own adapter, rules and tool definitions on invented data, with your sign-in. It
 takes about a minute, saves no conversation, changes no setting and ends with `PASSED` or `FAILED`.
+
+For Claude, set `ASK_LOCK_SERVICE` to the `gatekeeper-service` of a built app to run the adapter sealed
+there instead of the sources. When you change the version of the adapter, read what changed in it,
+run both, and update its lines in `packages/ui/THIRD-PARTY-NOTICES.txt` and in
+[Security](../SECURITY.md#desktop-app). In a test or by hand, give a stand-in of Claude an empty `HOME`:
+the adapter reads the settings there, and the stand-in refuses to run with yours.
 
 ### Decision model calibration
 

@@ -97,9 +97,11 @@ New connections start in `verify-full` by default. The certificate checks below 
 | Case | What happens today |
 | --- | --- |
 | Your login shell is neither zsh nor bash, or its startup files take more than ten seconds | Ask finds no agent. |
-| Your `codex` is only inside another app, not in the `PATH` of your terminal | Ask finds no agent. |
+| Your `codex` or `claude` is only inside another app, or is an alias, not in the `PATH` of your terminal | Ask does not find it. |
 | You install an agent, or change what your terminal gives it, while Gatekeeper is open | Restart Gatekeeper. |
-| Your organization adds its own hooks to Codex, or you turned on its tracing or telemetry | They run in Ask as in your terminal, and can see what you write and what the agent answers. |
+| Your organization adds its own hooks to Codex or Claude Code, or you turned on their tracing or telemetry | They run in Ask as in your terminal, and can see what you write, the results you share and what the agent answers. |
+| Your organization installs a plugin in Claude Code, or allows only the MCP servers it approved | Ask says that Claude couldn’t run safely. Use another agent. |
+| You use a Claude Code older than 2.1.327 | Ask says that Claude couldn’t start. Update it. |
 | You restore the history without the matching Keychain | Earlier questions and replies no longer open. Their requests stay in the Audit Trail. |
 | You remove a connection | Its conversations are no longer reachable. Their text stays sealed on this Mac. |
 | You leave a very long conversation while reading its earlier messages | You can come back at another place. Choose **Show earlier messages** again. Requests waiting there stay in Queue. |
