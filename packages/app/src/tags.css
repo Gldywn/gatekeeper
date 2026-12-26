@@ -1,0 +1,423 @@
+.ct-pair,
+.mac .cell .select b.ct-pair,
+.mac .destination .chip-name.ct-pair {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.ct-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.mac .cell .ct-name {
+  color: var(--tone);
+}
+.ct-tag {
+  display: inline-block;
+  vertical-align: 1px;
+  border-radius: 5px;
+  padding: 1px 6px;
+  background: color-mix(in oklab, var(--tone) 14%, #17181d);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone) 24%, transparent);
+  color: var(--tone);
+  font: 590 12px / 17px var(--font-ui);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  flex: none;
+}
+.ct-pair .ct-tag {
+  max-width: 77%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mac .cell .ct-lock {
+  position: absolute;
+  top: 7px;
+  left: 1px;
+  display: grid;
+  place-items: center;
+  color: #f1f0f3;
+  background: #292a33;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 2px var(--base),
+    inset 0 0 0 1px #ffffff35;
+}
+.ct-pick svg {
+  color: var(--honey);
+}
+.ct-mini-lock svg {
+  width: 11px;
+  height: 11px;
+}
+.mac .ct-trigger svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.mac .ct-picker svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.ct-pick[aria-pressed="false"] svg {
+  visibility: hidden;
+}
+.ct-colors [aria-pressed="false"] svg {
+  display: none;
+}
+.mac .cell .ct-lock svg {
+  display: block;
+  width: 15px;
+  height: 15px;
+}
+.ct-tip {
+  z-index: 100;
+  position: fixed;
+  background: #303138;
+  color: var(--ink);
+  font: 500 12.5px / 1.45 var(--font-ui);
+  box-shadow:
+    inset 0 0 0 1px #ffffff20,
+    0 6px 18px #0007;
+  border-radius: 9px;
+  max-width: min(330px, 100vw - 16px);
+  overflow-wrap: anywhere;
+  padding: 9px 12px;
+  pointer-events: none;
+}
+.mac .mention .ct-tag {
+  margin-inline-start: 6px;
+}
+.mac .destination:has(.ct-mini-lock) {
+  position: relative;
+}
+.ct-mini-lock {
+  position: absolute;
+  left: -6px;
+  top: -4px;
+  background: #292a33;
+  display: grid;
+  place-items: center;
+  color: #f1f0f3;
+  border-radius: 50%;
+  width: 14px;
+  height: 14px;
+  box-shadow:
+    0 0 0 1px #17181d,
+    inset 0 0 0 1px #ffffff38;
+}
+.inspect .ct-mini-lock {
+  left: -7px;
+}
+.mac .mention .ct-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mac .mention .ct-tag {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mac #details .full-name.ct-facts {
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+
+.mac .bar .ct-tag {
+  max-width: none;
+  overflow: visible;
+}
+.mac .bar:has(.ct-wide) {
+  flex-wrap: wrap;
+}
+.mac .bar:has(.ct-wide) .conn-chip {
+  min-width: 100%;
+  justify-content: flex-start;
+}
+@media (max-width: 680px) {
+  .mac .bar .ct-pair {
+    gap: 4px;
+  }
+  .mac .bar .ct-tag {
+    font-size: 11px;
+    padding: 0 4px;
+    line-height: 16px;
+  }
+}
+.mac .ct-tools,
+.mac .ct-trigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mac .panel-head .ct-trigger {
+  height: var(--close-size);
+  background: #ffffff0b;
+  border: 1px solid #ffffff21;
+  border-radius: 9px;
+  color: #ceced8;
+  padding: 0 7px;
+  font: 520 13px var(--font-ui);
+  cursor: pointer;
+}
+.mac .ct-trigger .ct-tag {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mac .panel-head .ct-tools button:is(:hover, [aria-expanded="true"]) {
+  background: #ffffff19;
+  border-color: #ffffff30;
+}
+.mac .sheet-host:has(.ct-tools) > .profile:has(.paste) {
+  height: min(664px, var(--limit));
+}
+@media (max-width: 600px) {
+  .mac .sheet-host:has(.ct-tools) > .profile {
+    height: min(648px, var(--limit));
+  }
+  .mac .profile.flow > .panel-head:has(.ct-tools) {
+    row-gap: 9px;
+    padding-bottom: 10px;
+  }
+  .mac .profile.flow:has(.paste) > .panel-head:has(.ct-tools) {
+    row-gap: 6px;
+    padding-bottom: 8px;
+  }
+  .mac .panel-head:has(.ct-tools) .panel-context {
+    margin-left: auto;
+  }
+  .mac .ct-tools {
+    order: 1;
+    flex: 0 0 100%;
+  }
+  .mac .ct-trigger .ct-tag {
+    max-width: 220px;
+  }
+}
+.mac .ct-picker {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  width: 286px;
+  max-width: calc(100vw - 24px);
+  background: linear-gradient(150deg, #33343d, #27272f);
+  border-radius: 14px;
+  border: 1px solid #ffffff28;
+  box-shadow:
+    0 12px 30px #0009,
+    0 1px 5px #0006;
+  color: #eeeef2;
+  font: 470 13px / 1.35 var(--font-ui);
+}
+.ct-picker::backdrop {
+  background: transparent;
+}
+.ct-picker:has(~ .confirm-change[open]) {
+  filter: var(--veil-covered);
+}
+.ct-menu {
+  padding: 10px;
+}
+.mac .ct-picker button {
+  cursor: pointer;
+  background: transparent;
+  border-radius: 7px;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+}
+.mac .ct-picker [hidden] {
+  display: none;
+}
+.ct-heading,
+.ct-search,
+.ct-preview,
+.ct-actions,
+.ct-colors,
+.ct-option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.ct-heading {
+  font-weight: 590;
+  margin: -3px 2px 9px -2px;
+}
+.ct-heading small {
+  margin-left: auto;
+  font-size: 12px;
+  color: #c4c5d0;
+  font-weight: 450;
+}
+.mac .ct-heading button {
+  width: 28px;
+  padding: 0;
+}
+.ct-search {
+  color: #c4c5d0;
+  background: #191a20;
+  box-shadow: inset 0 0 0 1px #ffffff18;
+  border-radius: 8px;
+  padding: 0 10px;
+}
+.ct-search:focus-within {
+  box-shadow: inset 0 0 0 1px #f6c56fbd;
+}
+.mac .ct-search input {
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  background: none;
+  color: var(--ink);
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  padding: 0;
+  font: inherit;
+}
+.ct-search input::placeholder {
+  color: #aaaab7;
+}
+.ct-options {
+  margin: 8px -2px -2px;
+  max-height: 264px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.ct-option {
+  border-radius: 8px;
+  gap: 2px;
+  padding: 0 2px;
+}
+.mac .ct-picker .ct-pick {
+  padding: 0 7px;
+  gap: 10px;
+  justify-content: flex-start;
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+}
+.mac .ct-picker .ct-pencil {
+  color: #c7c7d2;
+  width: 30px;
+  padding: 0;
+}
+.ct-option:not(:hover, :focus-within, :has([aria-pressed="true"])) .ct-pencil {
+  opacity: 0.55;
+}
+.ct-option:is(:hover, :focus-within) {
+  background: #ffffff0e;
+}
+.mac .ct-picker button:not(.ct-submit, .ct-pick):hover {
+  background: #ffffff17;
+}
+.mac:not([data-pointer]) .ct-picker button:focus-visible,
+.mac .ct-search:has(input:focus-visible) {
+  outline: 2px solid var(--honey);
+  outline-offset: -2px;
+}
+.ct-options:not([hidden]) + .ct-config {
+  border-top: 1px solid #ffffff1a;
+  margin-top: 8px;
+}
+.ct-preview {
+  margin: 12px 2px 8px;
+  justify-content: space-between;
+  color: #d9dae2;
+  font-weight: 500;
+}
+.ct-preview > span:first-child {
+  white-space: nowrap;
+}
+.ct-preview small {
+  color: #bfc0cb;
+  font-size: 12px;
+  font-weight: 440;
+  margin-left: 4px;
+}
+.ct-preview #ct-sample {
+  display: flex;
+  min-width: 0;
+}
+.ct-picker .ct-tag {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  flex: 0 1 auto;
+}
+.ct-colors {
+  justify-content: space-between;
+  gap: 4px;
+}
+.mac .ct-picker .ct-colors button {
+  width: 38px;
+  height: 34px;
+  padding: 4px;
+}
+.ct-colors i {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 24px;
+  background: var(--tone);
+  border-radius: 5px;
+  color: #15161b;
+}
+.ct-error:not(:empty) {
+  margin: 9px 2px 0;
+  color: var(--danger);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.ct-actions {
+  margin-top: 11px;
+  justify-content: flex-end;
+}
+.mac .ct-picker .ct-actions button {
+  padding: 0 12px;
+  font-weight: 550;
+}
+.mac .ct-picker .ct-delete {
+  color: var(--danger);
+  margin-right: auto;
+}
+.mac .ct-picker .ct-submit {
+  background: var(--honey);
+  color: #201910;
+}
+.mac .ct-picker .ct-submit:enabled:hover {
+  filter: brightness(1.09);
+}
+.mac .ct-picker .ct-submit:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.mac .mention .ct-mini-lock {
+  width: 11px;
+  height: 11px;
+  left: -4px;
+  top: calc(0.5lh - 0.7em);
+}
+.mac .mention .ct-mini-lock svg {
+  width: 9px;
+  height: 9px;
+}
+.mac .ct-picker {
+  max-height: calc(100vh - var(--top, 0px) - 12px);
+  overflow: auto;
+}

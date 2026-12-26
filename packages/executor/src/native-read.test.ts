@@ -276,7 +276,7 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
       for (const sql of [
         "SELECT pg_catalog.lower('ABC')",
         "SELECT 2 OPERATOR(pg_catalog.+) 3",
-        "SELECT current_setting('transaction_read_only')",
+        "SELECT 1 WHERE current_setting('transaction_read_only') IS NOT NULL",
         "SELECT count(*), row_number() OVER () FROM items",
         "WITH wanted(id) AS (VALUES (1),(2)) SELECT * FROM wanted WHERE id IN (1,2)",
         "SELECT json_build_object('rows',COALESCE(json_agg(json_build_object('id',id)),'[]'::json)) FROM items",
@@ -509,12 +509,12 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
         "the check of a domain in a row it names",
         `${code("valid", "text", "boolean", "true")} CREATE DOMAIN d AS text CHECK (valid(VALUE));
          CREATE TABLE t (v d)`,
-        `SELECT json_populate_record(NULL::t, '{"v": "x"}')`,
+        "SELECT json_populate_record(NULL::t, json_build_object('v', plain.t)) FROM plain",
       ],
       [
         "a cast of a type it names",
         `${code("convert", "mood", "json", "'1'")} CREATE CAST (mood AS json) WITH FUNCTION convert(mood)`,
-        "SELECT to_json('good'::mood)",
+        "SELECT to_json(CASE WHEN id = 1 THEN 'good'::mood END) FROM plain",
       ],
       ["an operator on two literals", "", "SELECT 'x' |/ 'y'"],
       ["an operator on a literal cast to unknown", "", "SELECT 'x'::unknown |/ 'y'"],

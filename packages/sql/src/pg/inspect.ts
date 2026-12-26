@@ -1,6 +1,6 @@
-import { dedupeRefs, formatRef, type Receipt, type TableOps, type TableRef } from "../schema";
-import { type PgText, readPg } from "./parse";
-import { node as isNode, type Node } from "./scope";
+import { dedupeRefs, formatRef, type Receipt, type TableOps, type TableRef } from "../schema.js";
+import { type PgText, readPg } from "./parse.js";
+import { node as isNode, type Node } from "./scope.js";
 
 interface RangeVar extends Node {
   relname: string;

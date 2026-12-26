@@ -19,6 +19,7 @@ export type ActivityRef = Pick<
   ActivityEntry,
   "id" | "sessionId" | "createdAt" | "decidedAt" | "state" | "error"
 >;
+type Connection = string | { name: string; tag: string | null; readOnly: number };
 type Load = (id: string) => ActivityEntry;
 type Flags = (entry: ActivityEntry) => string[];
 type Clock = { locale: string; timeZone: string };
@@ -26,7 +27,7 @@ type Clock = { locale: string; timeZone: string };
 export function activityFile(
   format: "md" | "csv" | "json",
   entries: ActivityRef[],
-  connection: string,
+  connection: Connection,
   load: Load,
   clock: Clock,
   flags: Flags = activityFlagLabels,
@@ -48,7 +49,7 @@ function codeFence(sql: string): string {
 // each day, each session in the order it first appears that day, and each of its decisions.
 function* activityMarkdownDays(
   entries: ActivityRef[],
-  connectionName: string,
+  connection: Connection,
   load: Load,
   { locale, timeZone }: Clock,
   flags: Flags,
@@ -71,8 +72,14 @@ function* activityMarkdownDays(
   }
   const keys = [...days.keys()];
   const lines: string[] = ["# Gatekeeper Audit Trail", ""];
-  if (connectionName) {
-    lines.push(`- Connection: ${mdText(connectionName)}`);
+  if (connection) {
+    lines.push(
+      `- Connection: ${mdText(typeof connection === "string" ? connection : connection.name)}`,
+    );
+    if (typeof connection !== "string") {
+      if (connection.tag) lines.push(`- Tag: ${mdText(connection.tag)}`);
+      lines.push(`- Read-only connection: ${connection.readOnly ? "Yes" : "No"}`);
+    }
   }
   if (keys.length === 1) {
     lines.push(`- Day: ${keys[0]}`);

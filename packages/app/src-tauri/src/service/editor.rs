@@ -106,12 +106,7 @@ impl Host {
                 };
                 (affected("allowed"), affected("unsent"))
             };
-            let name = &self
-                .profiles
-                .current(id, self.profiles.revision(id).ok_or(())?)
-                .ok_or(())?
-                .fields
-                .name;
+            let name = self.profiles.label(id).ok_or(())?;
             let warning = json!({"name":name,"access":access,"pending":pending});
             if (access || pending) && consent != Some(&warning) {
                 return Ok(Response::Done(json!({"warning":warning})));

@@ -63,7 +63,7 @@ There is no MCP operation to read a draft or check what happened to it.
 
 ## Targeted requests
 
-`submit_query` takes the exact saved name in `target` (up to 200 UTF-16
+`submit_query` takes the exact connection label in `target` (up to 256 UTF-16
 code units), one `sql` statement and optional `intent` and `idempotency_key`.
 When PostgreSQL's grammar is available, the service checks statement
 boundaries at submission. Several statements, or one whose boundaries depend
@@ -72,16 +72,22 @@ Without the grammar, several statements can reach review as one unknown
 request. Even after confirmation, PostgreSQL's extended protocol rejects
 the request before any statement runs.
 
-Each new request returns a pending ticket. Missing, ambiguous and declined
-destinations get the same rejection on follow-up. No tool lists profiles or
-uses the currently displayed database.
+Use the name followed by the tag and protection in parentheses, for example
+`Billing`, `Billing (Prod)`, `Billing (Prod, read-only)` or `Billing (read-only)`.
+Only a complete match selects a connection. A label with a suffix cannot match
+another connection’s name or label. If the supplied name matches no
+label, the service can return labels for that name already granted to this
+registration. This refusal reserves no ticket or idempotency key.
+Otherwise a new request returns a pending ticket. Missing, ambiguous and
+declined destinations get the same rejection on follow-up. No tool uses the
+currently displayed database.
 
 The reservation and its `request_targets` row commit together. The row records
-the installation, registration, original name, profile ID, destination revision
+the installation, registration, original label, profile ID, destination revision
 and generation for a match. The request keeps the same profile ID and revision,
 and whether a grant released it. Only a released request can be claimed, and
 only for its own destination. A retry in the same session must match the SQL,
-name and stored binding. It never looks up the name again.
+label and stored binding. It never looks up the label again.
 Only the user can arm a mode. The agent cannot supply an execution class.
 If a reply is lost or `poll_results` reports failure, look up the original
 ticket with `get_query_result` while authorized. On `execution_unknown`,
@@ -119,7 +125,7 @@ and status alongside the sealed copy. Reads report `settled` with
 With sharing on, the agent can read the primary database error message
 for up to ten minutes. The detail stays sealed.
 
-Use the exact saved name as `target` with `get_connection_info`
+Use the exact connection label as `target` with `get_connection_info`
 or `get_schema`. Each can request access before the first query.
 The first returns the database, engine and default schema, with the saved
 protection (`readOnly`) and the connection's current `mode` as they are at
@@ -127,7 +133,7 @@ delivery. Both describe the app's controls, never database privileges.
 The second also requires Schema access for this destination. Filter with
 an optional schema and up to 100 unqualified table names. Each call times
 out after 25 seconds without stopping an authorized opening, so another
-request can join it. The session, grant generation, name and revision must
+request can join it. The session, grant generation, label and revision must
 still match at delivery. No metadata survives a restart.
 
 For inserts, a `required` column needs a value. An `automatic` column has a
@@ -135,12 +141,18 @@ default, an identity or a generated value. Both flags are omitted when false.
 Default expressions stay in the database.
 
 An enum column lists its type's labels in `enum.values`, in declaration order.
-This includes arrays of enums and domains over enums. A list longer than 100
-labels has `enum.incomplete` set to true. The response omits lists that
+This includes arrays of enums and domains over enums. Any other column lists
+there the values of its `CHECK`, or of its domain's, as text and in the order
+written. The `CHECK` must be validated and list at least two constants for that
+column alone, with `IN`, `= ANY (ARRAY[...])` or `=` joined by `OR`. Otherwise
+the column has no `enum`. A partition, or a table that inherits from another,
+gives only the values of its domains. The host sends the definitions in `checks`, and the
+service keeps only their values. A list longer than 100 values has
+`enum.incomplete` set to true. The response omits lists that
 would displace tables and says how many in `hint`.
 
-`propose_permissions` needs an existing grant to the exact saved
-name. It accepts a reason and up to 50 proposed changes to table or column
+`propose_permissions` needs an existing grant to the exact connection
+label. It accepts a reason and up to 50 proposed changes to table or column
 settings. It never grants access or applies a change. Removing a grant drops
 its pending proposals.
 
@@ -180,8 +192,8 @@ allows one lease interval to reattach. The original grant must still apply.
 The same attempt and SQL can settle once. A second dispatch is always refused.
 
 Each profile supplies `profileId`, `destinationRevision` and `name`
-(nonblank strings up to 200 UTF-16 code units) and optional `schemaAccess`
-(off by default) and `readOnly` (on when omitted). Changing only `readOnly`
+(nonblank strings up to 200 UTF-16 code units) and optional `tag` (up to 16 characters), `schemaAccess`
+(off by default) and `readOnly` (on when omitted). Changing only `tag` or `readOnly`
 keeps the revision. IDs must be unique. The native
 host must preserve both ID and revision across launches and child restarts.
 Omitting a profile or changing its revision deletes its grants, pending
@@ -344,7 +356,7 @@ Roster inactivity, disconnect and registration renewal preserve grants.
 
 Withdrawal, deletion or a changed revision rejects unsent work and prevents
 delivery of metadata for the old grant. `policy_json.targetRejection` keeps the cause of an access
-refusal for local history. Agents get the same refusal for all targets.
+refusal for local history. An agent without access gets the same refusal for all targets.
 A sent attempt can still settle for history. Agent reads,
 polls and retries check the original generation at transport handoff. A new
 grant never restores access to old results. Revoking a registration withdraws

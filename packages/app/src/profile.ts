@@ -1,3 +1,4 @@
+import { connectionLabel } from "../../shared/src/connection";
 import logo from "../../ui/src/assets/gatekeeper-logo.svg?url";
 import { escapeHtml, escapeName } from "../../ui/src/html";
 import {
@@ -11,7 +12,7 @@ import {
 } from "../../ui/src/icons";
 import { mention } from "../../ui/src/render/connection";
 import { switchInput } from "../../ui/src/render/controls";
-import { type Back, type Color, heading, palette, selector } from "./appearance";
+import { type Back, heading } from "./appearance";
 import {
   type ConnectionFailure,
   commandRows,
@@ -27,9 +28,11 @@ import {
   startEditor,
   type TestResult,
 } from "./controls";
+import { labeled } from "./rail";
 import { revealTogether } from "./readiness";
 import type { Settings } from "./settings";
 import { showConfirmation } from "./sheet";
+import { profileLabel, type Tag, tagPicker, tagSelector } from "./tags";
 import { authority, certificateText, concernsCertificate, type Signer } from "./trust";
 
 type Fields = {
@@ -42,6 +45,7 @@ type Fields = {
   tls: "verify-full" | "require" | "disable";
 };
 export type Profile = Fields & {
+  tag?: Tag | null;
   settings: Settings;
   profileId: string;
   destinationRevision: string;
@@ -60,7 +64,6 @@ type ParsedUrl = Fields & {
 };
 export type Candidate = Omit<Fields, "port"> & {
   port: number | null;
-  color: Color;
   readOnly: boolean;
   caCertificate: boolean;
   clientCertificate: boolean;
@@ -120,7 +123,7 @@ export function sheet(profile?: Profile, imported?: Imported, back?: string) {
     (name) => `<option value="${name}"${name === mode ? " selected" : ""}>${name}</option>`,
   );
   return `<section class="sheet profile flow" aria-labelledby="heading">
-    ${heading(profile ? "Edit connection" : "Add connection", { back, actions: selector, context: "PostgreSQL" })}
+    ${heading(profile ? "Edit connection" : "Add connection", { back, actions: `<div class="ct-tools">${tagSelector}</div>`, context: "PostgreSQL" })}
     <div class="formbody" spellcheck="false">
       ${profile || candidate ? "" : `<div class="field"><span>Connection URL</span><div class="paste">${copyIcon}<input type="password" name="url" aria-label="Connection URL" autocomplete="off" placeholder="postgres://••••••••••••••••"><button type="button" class="plain import">Use URL</button></div></div><div class="rule">Or enter details</div>`}
       ${notes.length ? `<div class="warning">${alertTriangleIcon}<span>${notes.join("<br>")}</span></div>` : ""}
@@ -156,10 +159,10 @@ export function connected(user?: string) {
 }
 
 export type Message = string | { html: string };
-export const runningHeading = (name: string, color?: Color): Message =>
-  color
-    ? { html: `A query is running on${mention({ name, settings: { color } })}` }
-    : `A query is running on ${name}`;
+export const runningHeading = (name: string, tag?: Tag | null, readOnly?: boolean): Message =>
+  readOnly === undefined && !tag
+    ? `A query is running on ${name}`
+    : { html: `A query is running on${mention({ name, tag, readOnly })}` };
 const messageHtml = (text: Message) => (typeof text === "string" ? escapeName(text) : text.html);
 
 let nextQuestion = 0;
@@ -212,9 +215,20 @@ export async function readCertificate(file: File) {
   }
 }
 
-export function nameInUse(name: string, profiles: Profile[], profile?: Profile) {
-  const saved = savedName(name);
-  return profiles.some((p) => p.profileId !== profile?.profileId && p.name === saved);
+export function nameInUse(
+  name: string,
+  profiles: Profile[],
+  profile?: Profile,
+  tag = profile?.tag,
+  readOnly = profile?.readOnly,
+) {
+  const literal = savedName(name);
+  const label = connectionLabel(literal, tag?.name, readOnly);
+  return profiles.some((p) => {
+    if (p.profileId === profile?.profileId) return false;
+    const other = profileLabel(p);
+    return other === label || (p.name !== literal && (p.name === label || other === literal));
+  });
 }
 
 const destination = ({ host, port, serverName }: Pick<Fields, "host" | "port" | "serverName">) =>
@@ -235,10 +249,10 @@ export function editProfile(
   close: (state?: Directory) => void,
   profiles: Profile[],
   imported?: Imported,
-  color?: Color,
   back?: Back,
   // Opened from a failed connection, whose next step is another test.
   retest = false,
+  previous?: { tag: Tag | null; readOnly: boolean },
 ) {
   main.innerHTML = sheet(profile, imported, back?.label);
   const form = main.querySelector<HTMLElement>(".profile")!;
@@ -249,9 +263,27 @@ export function editProfile(
     identifier(field(key).value, profile?.[key]);
   const { candidate, url } = sourceOf(imported);
   const token = url?.token;
-  const selectedColor = palette(form, color ?? candidate?.color ?? profile?.settings.color);
   const name = field("name");
-  const conflict = failure("This name is already in use.");
+  const protection = find<HTMLInputElement>(".switch");
+  if (previous) protection.checked = previous.readOnly;
+  const selectedTag = tagPicker(
+    find(".ct-trigger"),
+    previous?.tag ?? profile?.tag ?? null,
+    profiles,
+    (saved) => {
+      if (saved) {
+        const rows = labeled(saved.profiles);
+        for (const row of profiles)
+          Object.assign(
+            row,
+            rows.find((p) => p.profileId === row.profileId),
+          );
+        main.dispatchEvent(new Event("tagschanged", { bubbles: true }));
+      }
+      update(true);
+    },
+  );
+  const conflict = failure("This connection label is already in use.");
   conflict.id = "name-conflict";
   const result = find<HTMLElement>(".result");
   const identity = find<HTMLElement>(".change-user");
@@ -296,7 +328,7 @@ export function editProfile(
   const commands = find<HTMLElement>(".commands");
   function running() {
     if (profile)
-      void confirmChange(runningHeading(profile.name, profile.settings.color), "", "OK", "");
+      void confirmChange(runningHeading(profile.name, profile.tag, profile.readOnly), "", "OK", "");
   }
   const reset = () => {
     testing = undefined;
@@ -354,7 +386,7 @@ export function editProfile(
       else invalid.removeAttribute("aria-describedby");
     }
     password.classList.remove("failed");
-    const duplicate = nameInUse(name.value, profiles, profile);
+    const duplicate = nameInUse(name.value, profiles, profile, selectedTag(), protection.checked);
     if (duplicate && !conflict.isConnected) {
       find(".formrow.port").after(conflict);
       name.setAttribute("aria-invalid", "true");
@@ -516,7 +548,10 @@ export function editProfile(
         if ("invalid" in parsed) return () => failed(parsed);
         if (field("name").value.trim()) parsed.name = field("name").value;
         return () => {
-          editProfile(main, undefined, close, profiles, parsed, selectedColor(), back);
+          editProfile(main, undefined, close, profiles, parsed, back, false, {
+            tag: selectedTag(),
+            readOnly: protection.checked,
+          });
           main.querySelector<HTMLInputElement>('[name="url"]')!.value = url;
         };
       });
@@ -605,7 +640,7 @@ export function editProfile(
         user: identifierValue("user"),
         tls: mode.value,
       },
-      color: selectedColor(),
+      tagId: selectedTag()?.id,
       readOnly: find<HTMLInputElement>(".switch").checked,
       password: field("password")?.value,
       ca,

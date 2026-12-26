@@ -6,7 +6,14 @@ import { scanPg } from "../../sql/src/pg/parse.js";
 import { MAX_WAIT_MS, WAIT_STEP_MS } from "./config.js";
 import { finishMetadata, forget, requestMetadata, waitingMetadata } from "./metadata.js";
 import { proposalFields, proposePermissions } from "./permissions.js";
-import { type AskBinding, pollSession, submitTargeted, visible } from "./queue.js";
+import {
+  type AskBinding,
+  LabelRequired,
+  pollSession,
+  submitTargeted,
+  targetRefusal,
+  visible,
+} from "./queue.js";
 import { schemaOff } from "./schema-payload.js";
 import { announce, OPEN_STATES, queueTransaction, type StoreContext } from "./store/db.js";
 import { feedbackSchema, proposeFeedback } from "./store/feedback.js";
@@ -18,7 +25,7 @@ import { toTicket } from "./ticket.js";
 export const instructions =
   "Call set_session_label to describe your task in a few words. " +
   "A request can stay pending while Gatekeeper opens its connection. Keep waiting. If opening fails before dispatch, tell the user and do not propose it again until they ask. " +
-  "Use submit_query with the exact saved database name as target. If the name is missing or the database is unavailable, ask the user. Never guess. " +
+  "Use the exact connection label as target. If you don't know it, ask. Never guess. Ask which connection to use before trying a suggested label. " +
   "Keep checking with poll_results or get_query_result while a query is pending, leased or executing. " +
   "For a failed poll entry or a lost reply, look up the original request_id with get_query_result while authorized. " +
   "Never repeat a change after uncertainty or reconnect. On execution_unknown, stop and ask the user to check the Audit Trail and the database.";
@@ -33,9 +40,11 @@ const request_id = z.string().min(1).refine(exact);
 const target = z
   .string()
   .min(1)
-  .max(200)
+  .max(256)
   .refine((value) => exact(value) && !!value.trim())
-  .describe("The exact saved database name. Leave out connection details and secrets.");
+  .describe(
+    "The exact connection label. Include the tag and read-only protection when present, as in Billing (Prod, read-only). Leave out connection details and secrets.",
+  );
 const wait_ms = z
   .number()
   .int()
@@ -234,14 +243,19 @@ export function registerTools(
               tokens.slice(0, -1).some(({ v }) => v === ";")))
         )
           return single;
-        const { request, created } = submitTargeted(ctx, registrationId, authorized, {
-          sessionId,
-          target: ask ?? target.parse(name),
-          sql,
-          intent,
-          idempotencyKey: idempotency_key,
-        });
-        return created ? ticket(request) : { _meta: { ticket: request.id } };
+        try {
+          const { request, created } = submitTargeted(ctx, registrationId, authorized, {
+            sessionId,
+            target: ask ?? target.parse(name),
+            sql,
+            intent,
+            idempotencyKey: idempotency_key,
+          });
+          return created ? ticket(request) : { _meta: { ticket: request.id } };
+        } catch (error) {
+          if (error instanceof LabelRequired) return { _meta: { unmatched: name } };
+          throw error;
+        }
       }),
   );
   server.registerTool(
@@ -295,6 +309,8 @@ export function registerTools(
       // Session teardown can race the wait.
     }
     if (id && ctx.db.open) forget(ctx, id);
+    if (!id && typeof name === "string" && authorized())
+      return { content: [], _meta: { unmatched: name } };
     return fail("Database unavailable.");
   }
   if (!ask) {
@@ -322,7 +338,7 @@ export function registerTools(
       "get_connection_info",
       {
         description:
-          "Check the saved database name, engine, database and default schema after access is granted.",
+          "Check the connection label, engine, database and default schema after access is granted.",
         inputSchema: z.object({ target }).strict(),
       },
       ({ target }, { signal }) => metadata(target, signal),
@@ -332,7 +348,7 @@ export function registerTools(
     "get_schema",
     {
       description:
-        "Read tables, columns, types and keys when Schema access is on. Enum columns list their labels in enum.values. Check enum.incomplete for a partial list. On insert, a required column needs a value and the database fills an automatic one. Use exact table names and pass the schema separately.",
+        "Read tables, columns, types and keys when Schema access is on. enum.values holds the labels of an enum column, or the values a CHECK lists for the column. Check enum.incomplete for a partial list. On insert, a required column needs a value and the database fills an automatic one. Use exact table names and pass the schema separately.",
       inputSchema: z
         .object({
           ...destination,
@@ -359,6 +375,8 @@ export function registerTools(
     if (!meta) return result;
     try {
       if (!authorized()) return fail("Session unavailable.");
+      if (typeof meta.unmatched === "string")
+        return fail(targetRefusal(ctx, registrationId, meta.unmatched));
       if (typeof meta.metadata === "string") {
         const answer = finishMetadata(ctx, meta.metadata, sessionId, registrationId);
         if (answer?.end === "schemaOff" && authorized()) return fail(schemaOff);

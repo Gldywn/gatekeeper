@@ -1,8 +1,5 @@
 //! Reads the connections saved in Beekeeper Studio, never their secrets.
-use crate::{
-    connection::{Tls, plain, tcp_host},
-    profiles::Color,
-};
+use crate::connection::{Tls, plain, tcp_host};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -33,7 +30,6 @@ const QUERY: &CStr = c"SELECT
   substr(CAST(host AS BLOB), 1, 1025),
   substr(CAST(defaultDatabase AS BLOB), 1, 1025),
   substr(CAST(username AS BLOB), 1, 1025),
-  substr(CAST(labelColor AS BLOB), 1, 1025),
   CASE WHEN port IS NULL THEN 5432 WHEN typeof(port) = 'integer' THEN port ELSE 0 END,
   sshEnabled IS NOT 0,
   readOnlyMode IS NOT 0,
@@ -97,7 +93,6 @@ struct Candidate {
     database: String,
     user: String,
     tls: Tls,
-    color: Color,
     read_only: bool,
     ca_certificate: bool,
     client_certificate: bool,
@@ -232,10 +227,10 @@ unsafe fn candidate(row: *mut c_void) -> Option<Candidate> {
     let number = |column| unsafe { sqlite3_column_int64(row, column) };
     let flag = |column| number(column) != 0;
     if !matches!(text(0).as_str(), "postgresql" | "postgres" | "psql")
-        || flag(7)
+        || flag(6)
+        || flag(11)
         || flag(12)
         || flag(13)
-        || flag(14)
     {
         return None;
     }
@@ -247,30 +242,22 @@ unsafe fn candidate(row: *mut c_void) -> Option<Candidate> {
     if !tcp_host(&host) {
         host.clear();
     }
-    let tls = flag(9);
+    let tls = flag(8);
     Some(Candidate {
         name,
         host,
-        port: u16::try_from(number(6)).ok().filter(|port| *port > 0),
+        port: u16::try_from(number(5)).ok().filter(|port| *port > 0),
         database: text(3),
         user: text(4),
         // A CA file says that the connection was checking the server.
-        tls: match (tls, flag(10)) {
+        tls: match (tls, flag(9)) {
             (false, _) => Tls::Disable,
             (true, false) => Tls::Require,
             (true, true) => Tls::VerifyFull,
         },
-        color: match text(5).as_str() {
-            "orange" | "yellow" => Color::Honey,
-            "red" | "pink" => Color::Rose,
-            "green" => Color::Mint,
-            "blue" => Color::Sky,
-            "purple" => Color::Iris,
-            _ => Color::Graphite,
-        },
-        read_only: flag(8),
+        read_only: flag(7),
         // Its files count only while TLS is on.
-        ca_certificate: tls && flag(10),
-        client_certificate: tls && flag(11),
+        ca_certificate: tls && flag(9),
+        client_certificate: tls && flag(10),
     })
 }

@@ -86,7 +86,7 @@ export function schemaPayload(schema: Schema, conn: ConnectionInfo, filter: Sche
     }));
     if (omitted) {
       hints.push(
-        `${omitted} enum list(s) did not fit. Request fewer tables or look up the type in the catalog.`,
+        `${omitted} enum list(s) did not fit. Request fewer tables or look them up in the catalog.`,
       );
     }
     return response(head, "detail", tables, hints);

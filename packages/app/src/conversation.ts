@@ -31,7 +31,6 @@ import {
 
 const install = (agent: string) =>
   `Install ${agent} and reopen Gatekeeper to start a conversation.`;
-export const busy = (agent: string) => `${agent} is busy. Try again in a moment.`;
 const failed = "Changes couldn’t be saved. Try again.";
 // The agent a new conversation takes, whatever the connection.
 let chosen: string | undefined;
@@ -311,6 +310,8 @@ export function conversations(
     const choice = slot.querySelector("button");
     if (choice) choice.disabled = !!draft.sending;
     toggle.disabled = sharing || !!draft.sending || active?.current === false;
+    const retry = root.querySelector<HTMLButtonElement>("[data-ask-retry]");
+    if (retry) retry.disabled = send.disabled || sharing;
     if (!sharing) toggle.checked = active?.share ?? draft.share ?? true;
     edit.hidden = draft.original === undefined;
     indicator();
@@ -572,8 +573,15 @@ export function conversations(
         ...(starting && { share }),
         ...(enableSchema && { enableSchema }),
       });
-      if (reply.busy || reply.schemaAccess === false) {
-        if (version === epoch) say(reply.busy ? busy(askAgents[agent()]) : failed);
+      if (reply.busy) {
+        if (version === epoch && (retry || field.value.trim())) {
+          view?.refused(retry ? "question" : "draft");
+          end();
+        }
+        return;
+      }
+      if (reply.schemaAccess === false) {
+        if (version === epoch) say(failed);
         return;
       }
       if (!retry) sentDraft(sent, text);
@@ -596,6 +604,7 @@ export function conversations(
           replying: true,
         });
       else {
+        view?.refused();
         active!.replying = true;
         field.value = sent.text;
         resize();
@@ -664,6 +673,7 @@ export function conversations(
   });
   field.oninput = () => {
     draft.text = field.value;
+    if (!draft.text.trim()) view?.refused();
     resize();
     say();
   };
@@ -701,6 +711,7 @@ export function conversations(
     if (e.isTrusted) void submit();
   };
   const cancel = () => {
+    view?.refused();
     draft.text = draft.original ?? "";
     delete draft.original;
     field.value = draft.text;
@@ -712,13 +723,15 @@ export function conversations(
   root.onclick = (e) => {
     if (!(e.target instanceof Element)) return;
     if (e.target.closest("[data-edit]")) {
+      view?.refused();
       draft.original ??= draft.text;
       field.value = draft.text = root.querySelector("[data-retry-source]")!.textContent ?? "";
       controls();
       resize();
       focus();
     }
-    if (e.isTrusted && e.target.closest("[data-ask-retry]")) void submit(true);
+    const button = e.target.closest<HTMLElement>("[data-ask-retry]");
+    if (e.isTrusted && button) void submit(button.dataset.gesture === "ask-retry");
   };
   below.onclick = end;
   jump.onclick = () => {

@@ -69,7 +69,7 @@ The endpoint checks the same choices and rejects extra fields.
 | `review` | Once per day with requests | `auto` = `off`, `none`, `some`, `most` · `denied` = `none`, `some`, `most` |
 | `setup_step` | Once per step | `step` = `connection`, `agent`, `first_request`, `first_decision` |
 | `agent` | Once per client type | `client` = `claude-code`, `codex-cli`, `opencode`, `other` |
-| `model` | Monthly | `choice` = `jev-1.13.0`, `gemini-decision-2`, `none` · `auto_mode` = `on`, `off` |
+| `model` | Monthly | `choice` = `jev-1.16.0`, `gemini-decision-2`, `none` · `auto_mode` = `on`, `off` |
 | `platform` | Monthly | `app` = major.minor (for example `0.1`) · `macos` = `13`, `14`, `15`, `26`, `other` |
 | `failure` | At most once per step per day | `step` = `service_start`, `update_download`, `update_verify`, `update_install`, `model_download`, `model_check`, `connection_test` |
 

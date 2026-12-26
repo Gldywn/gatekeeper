@@ -74,16 +74,22 @@ const sample = await demoSql(story.map(({ sql }) => sql));
     body.mac .cell .select { padding: 0; width: 76px; }
     body.mac .cell :is(b, .modes, .read-status) { position: absolute; clip-path: inset(50%); }
     body.mac header:has(button) { padding: 0; justify-content: center; }
+    /* Each extra button takes 69px after zoom, so a centered title needs
+       138px more width. A third button leaves no room in this layout. */
+    body.mac:has(.cells > :nth-child(3)) header strong { display: none; }
   }
   @media (max-width: 380px) {
     body.mac .bar .bar-right { display: none; }
   }
   @media (max-width: 335px) {
-    body.mac header:has(button) { justify-content: flex-end; padding-right: 16px; }
+    body.mac:has(.cells > :nth-child(2)) header strong { display: none; }
     body.mac .agent-group { overflow-x: auto; }
   }
   @media (max-width: 315px) {
     body.mac .app-top .bar { flex-wrap: wrap; }
     body.mac .app-top .bar .conn-chip { flex-basis: 110px; }
+  }
+  @media (max-width: 197px) {
+    body.mac header strong { display: none; }
   }
 </style>

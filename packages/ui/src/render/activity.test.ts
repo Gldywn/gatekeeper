@@ -10,7 +10,7 @@ import { activityFile, activityFlagLabels } from "./activity-export";
 function render(
   format: "md" | "csv" | "json",
   entries: ActivityEntry[],
-  connection: string,
+  connection: Parameters<typeof activityFile>[2],
   flags?: Map<string, string[]>,
 ) {
   const byId = new Map(entries.map((e) => [e.id, e]));
@@ -499,6 +499,36 @@ describe("audit flags without the database", () => {
     ]);
   });
 
+  it("names the question that was answered in every export", () => {
+    for (const [policy, concerns, words] of [
+      [
+        "sql-v6",
+        ["personal_disclosure", "action_danger", "insufficient_context"],
+        ["Personal data", "Risky actions", "Unclear context"],
+      ],
+      [
+        "sql-v8",
+        ["identity", "money", "company", "secret", "unknown"],
+        ["Identity", "Finances and ID", "Company data", "Secrets", "Unknown content"],
+      ],
+    ] as const) {
+      const entry: ActivityEntry = {
+        ...approved,
+        sensitivity: {
+          marks: [],
+          check: { model: "demo", name: "Demo", policy, concerns: [...concerns] },
+        },
+      };
+      const labels = activityFlagLabels(entry);
+      expect(labels).toEqual(words.map((word) => `Demo: ${word}`));
+      const flags = new Map([[entry.id, labels]]);
+      for (const format of ["md", "csv", "json"] as const) {
+        const file = render(format, [entry], "", flags);
+        for (const label of labels) expect(file).toContain(label);
+      }
+    }
+  });
+
   it("heads each day with its date tile, Today by name and its totals", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(T);
@@ -521,4 +551,13 @@ describe("audit flags without the database", () => {
     expect(html).not.toContain('data-row="q_old"');
     expect(html).toContain('<div class="act-day-body"></div>');
   });
+});
+
+it("keeps the name, tag and protection separate in the Markdown header", () => {
+  const profile = { name: "Billing", tag: "Prod", readOnly: 1 };
+  expect(render("md", [approved], profile)).toContain(
+    "- Connection: Billing\n- Tag: Prod\n- Read-only connection: Yes",
+  );
+  for (const format of ["json", "csv"] as const)
+    expect(render(format, [approved], profile)).toBe(render(format, [approved], ""));
 });
