@@ -388,13 +388,18 @@ protocol.
 
 - **Codex.** At each start the service requires it to confirm an isolated session, with no
   environment, no web search and no personal instruction file.
-- **Claude.** The service asks for a session with our tools alone, no personal instructions, no saved
-  transcript, and nothing the account or another session can open from outside: Remote Control,
-  mirrored sessions, messages from other sessions, connectors, synced plugins and skills. At each
-  question Claude must say that it has exactly our tools, our server, no plugin, and the mode that
-  approves nothing by itself. Until it does, our tools do not answer. If it says anything else, or
-  changes its mode, its process ends. What an organization imposes on Claude Code or Codex, such as
-  its hooks, still applies and can see what they see.
+- **Claude.** The service asks for a session with our tools alone, no personal settings, memory or
+  instructions, and no saved transcript. A policy that Claude reads before any other settings allows
+  no hook but those of an organization, and turns off Remote Control, the connectors of claude.ai and
+  its synced plugins and skills. It holds even if the `claude` found in the `PATH` is a launcher that
+  adds settings of its own. At each question Claude must say that it has exactly our tools, our
+  server, no plugin, and the mode that approves nothing by itself. Until it does, our tools do not
+  answer. If it says anything else, or changes its mode, its process ends.
+- **Messages from elsewhere.** Another Claude session of the same person can write to this one, and
+  no setting we can impose prevents it. The first such message ends the process and the reply. It
+  can never approve, send or share.
+- **Organizations.** What one imposes on Claude Code or Codex, such as its hooks, still applies and
+  can see what they see. Its own policy replaces ours.
 
 The service speaks to Claude through
 [Zed's adapter](https://github.com/agentclientprotocol/claude-agent-acp), one script sealed in the
@@ -403,14 +408,18 @@ environment, like Claude, but no key, no connection and no channel to the host. 
 neither its signature nor its path where it expects the relay or itself. It is third-party code
 under the person's account, reviewed at each update. It does the following beyond carrying messages:
 
-- It starts the person's own `claude`, never a copy of ours. `claude auth status` tells it who is
-  signed in, and Gatekeeper ignores the answer. It opens no sign-in file.
-- It reads the settings of Claude Code (`~/.claude/settings.json`, and those of the organization) for
-  three things: the preferred model, the effort and the starting mode. The service then sets the mode
-  itself. Nothing in them is sent to Gatekeeper or logged.
+- It starts the person's own `claude`, never a copy of ours, and opens no sign-in file. It asks
+  `claude auth status` who is signed in and passes the e-mail address and the organization to the
+  service, which drops them as it reads them.
+- It reads the whole settings file of Claude Code (`~/.claude/settings.json`, or the folder that
+  `CLAUDE_CONFIG_DIR` names) and the settings of the organization, for which macOS can start
+  `plutil`. What can change a reply is the preferred model, the effort and the starting mode. The
+  service then sets the mode itself. It receives the names of the model and the mode, and ignores
+  them. Nothing in the file is stored or logged.
 - It listens on a random port of `127.0.0.1` while it runs, because Claude Code reaches our tools
-  that way. Each session has its own key, given to Claude on its input, never on a command line. A
-  call must also name a tool use of the conversation, so another program is refused.
+  that way, never through a proxy. Each session has its own key, given to Claude on its input, never
+  on a command line. A call must also name a tool use of the conversation, so another program is
+  refused.
 - It asks Claude for a title of the conversation, a second small request with the question to the
   same provider. Gatekeeper ignores it.
 

@@ -253,7 +253,9 @@ pnpm --filter @gatekeeper/service exec node --import tsx evals/ask-lock.mjs clau
 It runs the app's own adapter, rules and tool definitions on invented data, with your sign-in. It
 takes about a minute, saves no conversation, changes no setting and ends with `PASSED` or `FAILED`.
 
-For Claude, set `ASK_LOCK_SERVICE` to the `gatekeeper-service` of a built app to run the adapter sealed
+For Claude, run it a second time with `ASK_LOCK_LAUNCHER=1`: Claude then starts through a launcher that
+adds hooks, and none may run. The script also looks for a folder of the conversation among the saved
+ones, by name. Set `ASK_LOCK_SERVICE` to the `gatekeeper-service` of a built app to run the adapter sealed
 there instead of the sources. When you change the version of the adapter, read what changed in it,
 run both, and update its lines in `packages/ui/THIRD-PARTY-NOTICES.txt` and in
 [Security](../SECURITY.md#desktop-app). In a test or by hand, give a stand-in of Claude an empty `HOME`:

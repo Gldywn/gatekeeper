@@ -245,7 +245,7 @@ login shell as for Before connecting and reads its environment between two rando
 seconds at most. It looks for `codex` and `claude` in that `PATH` and gives the service the paths
 and the environment. An agent gets that environment whole, since a proxy or a sign-in can live
 there. Claude is `claude` in Ask, and `claude-code` stays the one a person connects from the terminal.
-An agent is `found`, `notFound`, `signedOut` or `unsupported`. The last two come from its
+An agent is `found`, `notFound`, `signedOut` or `unsupported`, which means too old. The last two come from its
 start: no version number is read.
 
 **The lock.** [Security](../SECURITY.md#desktop-app) describes it. It is checked at each start.
