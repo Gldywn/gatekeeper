@@ -51,7 +51,10 @@ if (scenario.arrive) {
   const all = pending;
   pending = [];
   for (let n = 4; n < all.length + 4; n += 4)
-    later(() => (pending = all.slice(0, n)), scenario.arrive + n);
+    later(() => {
+      // Keep what the conversation itself has asked meanwhile.
+      pending = [...pending.filter((r) => !all.includes(r)), ...all.slice(0, n)];
+    }, scenario.arrive + n);
 }
 let followUp: Review | undefined;
 const automatic = new Set(scenario.auto && directory[0] ? [directory[0].profileId] : []);
@@ -137,7 +140,7 @@ const chat = conversations(
   },
 );
 // What the native host says after a change nobody in the window asked for.
-function later(change: () => void, wait?: number, event = "changed") {
+export function later(change: () => void, wait?: number, event = "changed") {
   setTimeout(() => {
     change();
     for (const handler of listeners.get(event) ?? []) handler({ payload: "" });
@@ -145,6 +148,7 @@ function later(change: () => void, wait?: number, event = "changed") {
 }
 const PAGE = 20;
 let sound = scenario.sound !== "off";
+let askFirst = scenario.first === "ask";
 let usage: boolean | undefined = scenario.usage === "on" ? true : undefined;
 
 function page(id: string, before?: { decidedAt: number; id: string }) {
@@ -377,7 +381,12 @@ function shell(body: Body): unknown {
         state: scenario.service,
         usage: !!usage,
         sound: { enabled: sound, blocked: scenario.soundBlocked },
+        askFirst,
       };
+    case "setFirstTab":
+      if (scenario.first === "error") throw Error();
+      askFirst = body.ask === true;
+      return askFirst;
     case "setAlertSound":
       if (scenario.sound === "error") throw Error();
       sound = body.enabled === true;

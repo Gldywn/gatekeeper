@@ -152,6 +152,12 @@
   transform: translateX(14px);
   background: white;
 }
+.mac .servicebox .alerts .first-tab {
+  padding-block: var(--s3);
+}
+.first-tab .set-select {
+  min-width: 94px;
+}
 .mac .alerts .switch:disabled {
   cursor: default;
   opacity: 0.45;

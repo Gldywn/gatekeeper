@@ -80,7 +80,7 @@ drive a screen without building the app. URL parameters set the scenario: `profi
 `sessions` per agent, `labels=same` for duplicate names or `labels=none` for missing names,
 `history` for its decided reads, `running=1` for a read already running, `delay` for how long an
 approved read runs, `arrive` for how long before the waiting requests come, all together,
-`auto=1` for Auto mode, `service` for the service state (`stopped`,
+`first=ask` to open on Ask, `auto=1` for Auto mode, `service` for the service state (`stopped`,
 `permission`, `busy`...) and `open` for a menu command sent once the window is up (`settings`,
 `agents`, `connect`, `about`). `kev` sets the state of the local model (`download`, `progress`,
 `verifying`, `checking`, `ready`, `failed`, `memory`, and with cutoffs `installed` and `stalled`).

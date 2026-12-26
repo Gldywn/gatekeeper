@@ -36,7 +36,7 @@ function claimReminder(ctx: StoreContext, cooldownMs: number, now: number): bool
 
 // Moves every matching request to `stage` and rings at most once for all of them: rows that
 // come due together get one sound, and a window already claimed means one just rang. Returns
-// the session of a moved row when this call rings.
+// the oldest of them when this call rings.
 function advance(
   ctx: StoreContext,
   stage: string,
@@ -47,9 +47,10 @@ function advance(
   const now = ctx.now();
   const run = ctx.db.transaction((): string | null => {
     const moved = ctx.db
-      .prepare(`UPDATE requests SET alert_stage = ${stage} WHERE ${where} RETURNING session_id`)
-      .all({ ...params, now }) as { session_id: string }[];
-    return moved.length && claim(now) ? moved[0].session_id : null;
+      .prepare(`UPDATE requests SET alert_stage = ${stage} WHERE ${where} RETURNING id, created_at`)
+      .all({ ...params, now }) as { id: string; created_at: number }[];
+    if (!moved.length || !claim(now)) return null;
+    return moved.reduce((a, b) => (b.created_at < a.created_at ? b : a)).id;
   });
   return run.immediate();
 }
@@ -71,16 +72,18 @@ export function handOffAlerts(ctx: StoreContext, ids: string[], cooldownMs: numb
 }
 
 /** The one reminder a request a human was alerted to gets, once half its life has passed. */
-export function remindAlerts(ctx: StoreContext, cooldownMs: number): boolean {
+export function remindAlerts(ctx: StoreContext, cooldownMs: number): string | null {
   const due = `alert_stage = 1 AND ${WAITING} AND ${PAST_HALF}`;
   const now = ctx.now();
   // Claimed before any row moves: a reminder kept quiet next to a recent sound is due again on
   // the next sweep, so it comes late rather than never.
-  const run = ctx.db.transaction((): boolean => {
-    if (!ctx.db.prepare(`SELECT 1 FROM requests WHERE ${due} LIMIT 1`).get({ now })) return false;
-    if (!claimReminder(ctx, cooldownMs, now)) return false;
+  const run = ctx.db.transaction((): string | null => {
+    const oldest = ctx.db
+      .prepare(`SELECT id FROM requests WHERE ${due} ORDER BY created_at LIMIT 1`)
+      .get({ now }) as { id: string } | undefined;
+    if (!oldest || !claimReminder(ctx, cooldownMs, now)) return null;
     ctx.db.prepare(`UPDATE requests SET alert_stage = 2 WHERE ${due}`).run({ now });
-    return true;
+    return oldest.id;
   });
   return run.immediate();
 }

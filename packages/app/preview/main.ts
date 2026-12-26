@@ -31,7 +31,7 @@ if (view) {
     }
     if (view === "ask") {
       document.hasFocus = () => true;
-      await click('[aria-controls="listAsk"]');
+      if (scenario.first !== "ask") await click('[aria-controls="listAsk"]');
       if (scenario.ask === "list") {
         await find("#listAsk [data-open]");
         await click(".pane-back");
@@ -65,6 +65,7 @@ if (view) {
           observer.observe(document.querySelector("#queue")!, { subtree: true, childList: true });
         }
         row.click();
+        if (scenario.away) return (await import("./absence")).play(scenario.away);
         if (scenario.ask === "reveal") {
           const sql = await find(".turn:nth-child(2) .card .sql");
           const pane = await find<HTMLElement>("#detailBody");
@@ -290,7 +291,18 @@ if (view) {
       if (view !== "retry") await click("dialog [value=yes]");
     } else if (view.startsWith("recent")) await click(".ix-row.done, .ix-row:not(.pend)");
     else if (view === "settings") await click(".bar .gear");
-    else {
+    else if (view === "first") {
+      await click(".app-settings");
+      const select = await find<HTMLSelectElement>(".first-tab select");
+      select.value = "Ask";
+      select.dispatchEvent(new Event("change"));
+      await find(".first-tab [role=alert]");
+      const [tab] = document.querySelectorAll(".pane-tab");
+      const saved = document.querySelector<HTMLSelectElement>(".first-tab select")!.value;
+      if (saved !== "Queue" || tab.getAttribute("aria-controls") !== "listQueue")
+        throw Error("A failed save changed the tabs");
+      document.querySelector<HTMLElement>(".first-tab")!.dataset.kept = "";
+    } else {
       await click(".ix-row.pend");
       if (view === "confirm") await click("[data-approve]");
       if (view === "menu") await click(".bar [data-mode-trigger]");

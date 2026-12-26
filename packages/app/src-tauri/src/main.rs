@@ -135,6 +135,7 @@ fn decides(body: &Value) -> bool {
                 | "trust"
                 | "setUsage"
                 | "setAlertSound"
+                | "setFirstTab"
                 | "usageCommand"
                 | "serviceAction"
                 | "quit"

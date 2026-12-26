@@ -1,4 +1,7 @@
 use super::*;
+use std::ffi::CStr;
+#[cfg(not(feature = "proof"))]
+use std::ffi::CString;
 use std::sync::OnceLock;
 use tauri::{AppHandle, Emitter, RunEvent, WindowEvent};
 
@@ -15,7 +18,8 @@ fn reveal(app: &AppHandle) {
     }
 }
 
-pub(super) extern "C" fn select(command: i32) {
+/// `request` is the one a notification is about, or null.
+pub(super) extern "C" fn select(command: i32, request: *const libc::c_char) {
     let Some(app) = APP.get() else { return };
     if command == 6 {
         app.exit(0);
@@ -32,25 +36,35 @@ pub(super) extern "C" fn select(command: i32) {
         8 => "checkUpdate",
         _ => return,
     };
+    let request =
+        (!request.is_null()).then(|| unsafe { CStr::from_ptr(request) }.to_string_lossy());
+    let name = request.map_or(name.into(), |id| format!("{name} {id}"));
     let _ = app.emit_to("main", "desktop", name);
 }
 
-fn deliver(reopen: bool, count: u64, alert: bool) {
+fn deliver(reopen: bool, count: u64, alert: Option<&str>) {
     if reopen && let Some(app) = APP.get() {
         let _ = app.run_on_main_thread(move || reveal(app));
     }
     #[cfg(not(feature = "proof"))]
     unsafe {
         unsafe extern "C" {
-            fn review_count(count: u64, alert: bool);
+            fn review_count(count: u64, request: *const libc::c_char);
         }
-        review_count(count, alert);
+        let alert = alert.and_then(|id| CString::new(id).ok());
+        review_count(
+            count,
+            alert.as_ref().map_or(std::ptr::null(), |id| id.as_ptr()),
+        );
     }
     #[cfg(feature = "proof")]
     {
         COUNT.store(count, std::sync::atomic::Ordering::Release);
         if std::env::var_os("GATEKEEPER_TEST_DESKTOP").is_some() {
-            println!("desktop count={count} alert={alert} reopen={reopen}");
+            println!(
+                "desktop count={count} alert={} reopen={reopen}",
+                alert.is_some()
+            );
         }
     }
 }
@@ -65,7 +79,10 @@ pub(super) fn event(app: &AppHandle, event: RunEvent) {
             {
                 use gatekeeper_app::update::{Updates, schedule};
                 unsafe extern "C" {
-                    fn start_desktop(invoke: extern "C" fn(i32), updates: bool);
+                    fn start_desktop(
+                        invoke: extern "C" fn(i32, *const libc::c_char),
+                        updates: bool,
+                    );
                 }
                 unsafe { start_desktop(select, app.state::<Updates>().listed()) };
                 schedule(app.clone());

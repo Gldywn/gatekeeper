@@ -64,6 +64,9 @@ pub(crate) struct Registry {
     offline_grants: Option<BTreeSet<Uuid>>,
     #[serde(default)]
     login_requested: bool,
+    // The window opens on Ask, and its tab comes first.
+    #[serde(default)]
+    pub(crate) ask_first: bool,
     seed: [u8; 32],
     public: Option<[u8; 32]>,
     // Seals the text of the conversations of Ask. It opens no result.
@@ -88,6 +91,7 @@ impl Default for Registry {
             disabled: false,
             offline_grants: None,
             login_requested: false,
+            ask_first: false,
             seed,
             public: None,
             ask_key: None,
@@ -404,7 +408,7 @@ impl Host {
 
     pub fn supervise(
         host: &Arc<Mutex<Self>>,
-        mut deliver: impl FnMut(bool, u64, bool) + Send + 'static,
+        mut deliver: impl FnMut(bool, u64, Option<&str>) + Send + 'static,
         changed: impl Fn(&'static str) + Send + 'static,
     ) {
         let weak = Arc::downgrade(host);
@@ -444,8 +448,8 @@ impl Host {
                     continue;
                 };
                 let count = attention["count"].as_u64().unwrap_or_default();
-                let alert = attention["alert"] == true;
-                if turn.reopen || last != Some(count) || alert {
+                let alert = attention["alert"].as_str();
+                if turn.reopen || last != Some(count) || alert.is_some() {
                     last = Some(count);
                     deliver(turn.reopen, count, alert);
                 }
@@ -877,6 +881,14 @@ impl Host {
             self.usage.choose(enabled)?;
             return Ok(Response::Done(json!(enabled)));
         }
+        if let Some(ask) = body["ask"].as_bool()
+            && body == &json!({"action":"setFirstTab","ask":ask})
+        {
+            let mut registry = self.profiles.registry().clone();
+            registry.ask_first = ask;
+            self.profiles.save_registry(registry)?;
+            return Ok(Response::Done(json!(ask)));
+        }
         if body["action"] == "autoMode" {
             return self.change_mode(body);
         }
@@ -906,7 +918,7 @@ impl Host {
             return self.change_service(action).map(Response::Done);
         }
         if self.service.is_none() {
-            if body == &json!({"action":"accesses"}) {
+            if body["action"] == "accesses" {
                 return Ok(Response::Done(
                     json!({"agents":[],"ready":[],"lost":[],"reviews":[],"automatic":self.armed.keys().collect::<Vec<_>>()}),
                 ));

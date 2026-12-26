@@ -121,6 +121,9 @@ export const scenario = {
   usage: params.get("usage"),
   sound: params.get("sound"),
   soundBlocked: params.get("sound") === "muted" || params.get("soundBlocked") === "1",
+  first: params.get("first"),
+  // With view=ask, plays an absence of a minute: return, stays, reply, hidden, next, own or notification. `order` changes the first tab instead.
+  away: params.get("away"),
   drafts: num("drafts", 0),
   feedback: params.get("feedback"),
   kev: params.get("kev") ?? "unavailable",

@@ -174,10 +174,11 @@ After a forced sleep, the same control stream gets one renewal interval to
 reattach and keep the original dispatched attempt for settlement only.
 Losing the stream or the grant prevents recovery.
 The service stamps alert stages and the halfway reminder in its own queue.
-The native app receives only a count and a flag for notifications. Requests
+The native app receives only a count and, when it must ring, the id of the oldest
+request concerned. The notification carries that id and no detail. Requests
 and reminders use the default macOS notification sound unless Alert sound is
 off in Settings > General. macOS controls permission, volume and Focus. A click opens
-the queue. Quitting ends the app and service, with confirmation if a
+that request in Queue if it still waits, on its own connection. Quitting ends the app and service, with confirmation if a
 read is in progress.
 
 Each authenticated relay stream gets a fresh MCP server. Open sessions share one
@@ -226,6 +227,12 @@ service owns the conversation, its turns and the agent's process (`packages/serv
 The Ask tab calls `Host::ask_command` to open a conversation or change it. The window
 keeps drafts and reading positions in memory. It uses the same pending requests as Queue
 and reads each outcome and result by request ID, as in Audit Trail.
+
+After a minute without mouse or keyboard in Ask, the window opens the oldest waiting request of
+the open connection in Queue (`packages/app/src/absence.ts`). It decides on a snapshot it has just
+read, and never twice for the same request. A hidden window reads nothing, except in Ask once that
+minute is over. It then reads every two seconds at most, after a notice, and tells the host that
+nobody is looking, so the host does not check the connections for it. The registry keeps the choice of the first tab.
 
 ```
  window ──ask──► native host ──private channel──► service ──stdio──► agent

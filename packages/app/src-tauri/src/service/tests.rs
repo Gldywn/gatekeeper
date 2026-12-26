@@ -1195,6 +1195,11 @@ fn a_change_waits_for_a_new_check_after_a_pause() {
     host.refresh().unwrap();
     assert!(!host.can_write(id, revision));
     host.bell.clear();
+    // A hidden window that reads for itself is still gone.
+    let hidden = json!({"action":"accesses","hidden":true});
+    host.handle(&hidden).unwrap();
+    assert!(!host.bell.clear());
+    assert!(!host.can_write(id, revision));
     let state = json!({"action":"accesses"});
     let shown = host.handle(&state).unwrap().finish(|_| panic!());
     let modes = shown["modes"].as_array().unwrap();
@@ -2230,11 +2235,15 @@ fn service_lifecycle() {
     models::check_offline_download(&mut host);
     shutdown(host);
     let mut host = start(&root);
+    assert_eq!(host.status()["askFirst"], false);
+    host.handle(&json!({"action":"setFirstTab","ask":true}))
+        .unwrap();
     assert!(host.service.is_none() && host.listener.is_none());
     assert!(Launch::acquire(&root).is_err());
     assert!(Host::show_existing(&root));
     host.reopen.as_ref().unwrap().socket.accept().unwrap();
     assert_eq!(host.status()["state"], "stopped");
+    assert_eq!(host.status()["askFirst"], true);
     let edit = serde_json::from_value(body["editId"].clone()).unwrap();
     let session = Uuid::new_v4();
     assert_eq!(

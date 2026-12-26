@@ -608,24 +608,25 @@ describe("desktop alerts", () => {
     const handOff = (sql: string) => {
       const { id } = store.submit({ sessionId: "s1", sql });
       store.ctx.db.prepare("UPDATE requests SET alert_stage = 0 WHERE id = ?").run(id);
-      return handOffAlerts(store.ctx, [id], CD) !== null;
+      return handOffAlerts(store.ctx, [id], CD) === id && id;
     };
-    store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    const first = store.submit({ sessionId: "s1", sql: "SELECT 1" });
     clock.t += 30_000;
-    expect(remindAlerts(store.ctx, CD)).toBe(true);
+    expect(remindAlerts(store.ctx, CD)).toBe(first.id);
     clock.t += 3_000;
-    expect(handOff("SELECT fresh")).toBe(true);
+    const fresh = handOff("SELECT fresh");
+    expect(fresh).toBeTruthy();
     // Next to a sound that just rang, a reminder stays quiet, then comes once the window passed.
     store.submit({ sessionId: "s1", sql: "SELECT 2" });
     clock.t += 30_000;
-    expect(handOff("SELECT fresher")).toBe(true);
-    expect(remindAlerts(store.ctx, CD)).toBe(false);
+    expect(handOff("SELECT fresher")).toBeTruthy();
+    expect(remindAlerts(store.ctx, CD)).toBeNull();
     clock.t += CD - 1;
-    expect(remindAlerts(store.ctx, CD)).toBe(false);
+    expect(remindAlerts(store.ctx, CD)).toBeNull();
     clock.t += 1;
-    expect(remindAlerts(store.ctx, CD)).toBe(true);
+    expect(remindAlerts(store.ctx, CD)).toBe(fresh);
     clock.t += CD;
-    expect(remindAlerts(store.ctx, CD)).toBe(false);
+    expect(remindAlerts(store.ctx, CD)).toBeNull();
   });
 });
 
