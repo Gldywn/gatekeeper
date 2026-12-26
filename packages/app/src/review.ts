@@ -219,6 +219,10 @@ export function toRead(
   );
 }
 
+// `until` is known once the card is painted. A redraw then ends the same wait.
+type Wait = { ms: number; until?: number };
+const newWait = (): Wait => ({ ms: 800 });
+
 // Auto-advance can put another Approve under the pointer. After the person's own decision a
 // read can go at once, but one that arrived by itself can land under a click meant for Stop.
 export function holdApproval(
@@ -226,12 +230,13 @@ export function holdApproval(
   advanced: string,
   arrived: boolean,
   resume: () => void,
-  ms = 800,
+  wait = newWait(),
 ) {
   if (row.id !== advanced || (!arrived && row.verdict === "read")) return;
   let timer: ReturnType<typeof setTimeout>;
   const frame = requestAnimationFrame(() => {
-    timer = setTimeout(resume, ms);
+    wait.until = performance.now() + wait.ms;
+    timer = setTimeout(resume, wait.ms);
   });
   return () => {
     cancelAnimationFrame(frame);
@@ -780,7 +785,7 @@ export function inbox(
       items: Set<string>;
       note?: boolean;
       at?: ApprovalPosition;
-      until?: number;
+      wait?: Wait;
     };
     let current: Shown | undefined;
     const find = <T extends HTMLElement = HTMLElement>(s: string) => queue.querySelector<T>(s)!;
@@ -942,8 +947,12 @@ export function inbox(
         if (
           decision === "approve" &&
           (late || approve?.disabled || !card.endSeen || Date.now() >= row.expiresAt)
-        )
-          return late ? paint() : undefined;
+        ) {
+          // Only this press is refused. The next one follows what is on the card.
+          if (late) paint();
+          late = false;
+          return;
+        }
         busy = true;
         const controls = queue.querySelectorAll<HTMLButtonElement>(".dbar button");
         for (const b of controls) b.disabled = true;
@@ -1041,17 +1050,22 @@ export function inbox(
         if (!inline) advanced = "";
         syncApproval();
       };
-      const wait = (ms = 800) => {
+      const wait = (next = newWait()) => {
         hold?.();
         restoreFocus ||= document.activeElement === approve;
-        display.until = performance.now() + ms;
-        hold = holdApproval(row, row.id, true, resume, ms);
+        display.wait = next;
+        hold = holdApproval(row, row.id, true, resume, next);
       };
       const adds = (next: Set<string>) => [...next].some((item) => !display.items.has(item));
       // A redraw with nothing new ends the wait it finds, and does not start another.
-      const left = same?.until ? Math.max(0, same.until - performance.now()) : undefined;
-      if (same ? same.held : inline) wait(left);
-      else if (!same) hold = holdApproval(row, advanced, arrived, resume);
+      const { ms, until } = same?.wait ?? newWait();
+      if (same ? same.held : inline)
+        wait({ ms: until === undefined ? ms : Math.max(0, until - performance.now()) });
+      else if (!same) {
+        display.wait = newWait();
+        hold = holdApproval(row, advanced, arrived, resume, display.wait);
+      }
+
       updateApproval = (next, drawn) => {
         latest = next;
         if (drawn) {

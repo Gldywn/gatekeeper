@@ -403,6 +403,8 @@ export function conversations(
   const endInView = (scroll = pane.scrollTop) =>
     !root.lastElementChild ||
     edge(root.lastElementChild, "bottom") + pane.scrollTop - scroll <= pane.clientHeight + 4;
+  // The room added above does not come back with the conversation.
+  const kept = () => pane.scrollTop - (Number.parseFloat(root.style.marginTop) || 0);
   function rest() {
     clearTimeout(gliding);
     gliding = undefined;
@@ -412,7 +414,7 @@ export function conversations(
     const ended = endInView();
     atEnd = !unfolded && ended;
     if (ended) unread = false;
-    draft.top = atEnd ? undefined : pane.scrollTop;
+    draft.top = atEnd ? undefined : kept();
     lag = 0;
     seen = pane.scrollTop;
     mark();
@@ -505,7 +507,7 @@ export function conversations(
   function hide() {
     epoch++;
     if (view && active && !loading && pane.clientHeight)
-      draft.top = endInView() ? undefined : pane.scrollTop;
+      draft.top = endInView() ? undefined : kept();
     pane.onscroll = null;
     clearTimeout(gliding);
     gliding = decided = unfolded = undefined;

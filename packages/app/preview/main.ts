@@ -132,7 +132,9 @@ async function play(name: string) {
       row.reference += "+";
       row.sql = "SELECT 1";
     });
-    await sleep(300);
+    // Text below the request, for its place to be the same on the way back.
+    for (let i = 0; i < 60; i++) agent("I will compare this with last month once it has run.\n");
+    await until(() => bottom() > 1200, "The agent wrote nothing");
     pane.scrollTop += top(card()) - pane.clientHeight + 170;
     // The results above come late, and the whole request fits in the pane until then.
     const { core } = window.__TAURI__;
@@ -149,7 +151,10 @@ async function play(name: string) {
     $('[aria-controls="listAsk"]')!.click();
     await until(() => $(".grid-slot .tabulator") && approve(), "No conversation");
     await sleep(1500);
-    expect(approve()!.disabled, "Loading the conversation counted as reading the statement");
+    const end = $(".turn:last-child .sql-body")!.getBoundingClientRect().bottom;
+    const bar = $(".turn:last-child .dbar")!.getBoundingClientRect().top;
+    expect(end > bar, "The end of the statement is in view");
+    expect(approve()!.disabled, "Approve came back without the end of the statement");
     await read();
   } else if (name === "guard") {
     await read();

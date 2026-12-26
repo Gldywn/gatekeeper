@@ -322,9 +322,14 @@ it("holds an arrived request or an advanced change until 800 ms after paint and 
       const cancel = holdApproval(current, "a", arrived, resume)!;
       paint(0);
       cancel();
-      holdApproval(current, "a", arrived, resume);
+      const wait: { ms: number; until?: number } = { ms: 800 };
+      holdApproval(current, "a", arrived, resume, wait);
       vi.advanceTimersByTime(900);
+      // A redraw before the first paint has nothing to subtract.
+      expect(wait.until).toBeUndefined();
       paint(0);
+      expect(wait.until).toBe(performance.now() + 800);
+
       vi.advanceTimersByTime(799);
       expect(resume).not.toHaveBeenCalled();
       vi.advanceTimersByTime(1);
