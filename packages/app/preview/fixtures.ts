@@ -22,7 +22,6 @@ const params = new URLSearchParams(
 );
 const invoices = params.get("story") === "invoices";
 const flags = params.get("story") === "flags";
-const pay = "SELECT salary, company_name FROM public.customers WHERE id = 42";
 const company = {
   schema: "public",
   table: "customers",
@@ -34,6 +33,18 @@ const payCheck = {
   name: clouds.gemini.name,
   concerns: params.has("all") ? Object.keys(clouds.gemini.defaults) : ["money", "company"],
 };
+const singleFindings = {
+  identity: ["email", "Check the contact address", "personal_disclosure"],
+  money: ["salary", "Review pay", "personal_disclosure"],
+  company: ["company_name", "Check the company name", "organization_disclosure"],
+  secret: ["access_token", "Check the access token", "secret_disclosure"],
+  unknown: ["notes", "Read the notes", "insufficient_context"],
+} as const;
+const payColumns =
+  params.has("all") || params.has("previous")
+    ? Object.values(singleFindings).map(([column]) => column)
+    : ["salary", "company_name"];
+const pay = `SELECT ${payColumns.join(", ")} FROM public.customers WHERE id = 42`;
 const num = (key: string, fallback: number) => {
   const raw = params.get(key);
   return raw === null || Number.isNaN(Number(raw)) ? fallback : Number(raw);
@@ -532,8 +543,22 @@ export function reviews(list: Profile[]): Review[] {
       decision: null,
     };
   });
+  const single = Object.entries(singleFindings).find(([id]) => id === scenario.finding);
+  if (single && rows[0]) {
+    const [id, [column, intent, previous]] = single;
+    Object.assign(rows[0], {
+      sql: `SELECT ${column} FROM public.customers WHERE id = 42`,
+      intent,
+      permissions: {
+        unresolved: false,
+        columns: [{ schema: "public", table: "customers", column }],
+        hits: [],
+      },
+      decision: { ...payCheck, concerns: [params.has("previous") ? previous : id] },
+    });
+  }
   if (flags && rows[0]) {
-    const columns = ["salary", "company_name"].map((column) => ({
+    const columns = payColumns.map((column) => ({
       schema: "public",
       table: "customers",
       column,
@@ -813,14 +838,13 @@ function duplicates() {
 }
 
 export function result(sql: string): Result {
-  if (sql === pay)
+  if (sql === pay) {
+    const values: Record<string, string> = { salary: "42000", company_name: "Example Co." };
     return table(
-      [
-        ["salary", NUMERIC],
-        ["company_name", TEXT],
-      ],
-      [["42000", "Example Co."]],
+      payColumns.map((column) => [column, column === "salary" ? NUMERIC : TEXT]),
+      [payColumns.map((column) => values[column] ?? null)],
     );
+  }
   if (sql === SQL.check)
     return table(
       [

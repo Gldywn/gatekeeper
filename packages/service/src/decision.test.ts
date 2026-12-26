@@ -91,7 +91,7 @@ it("tests a key with one fixed decision, ignores superseded tests and requires t
     available: [
       expect.objectContaining({
         id: jevId,
-        defaults: { identity: 0.345, money: 0.515, company: 0.305, secret: 0.085, unknown: 0.495 },
+        defaults: { identity: 0.245, money: 0.555, company: 0.315, secret: 0.085, unknown: 0.425 },
         provider: jevAdapter.provider,
         location: "cloud",
         state: "available",
@@ -108,11 +108,11 @@ it("tests a key with one fixed decision, ignores superseded tests and requires t
         credential: "apiKey",
         disclosure: "sql",
         defaults: {
-          identity: 0.336,
-          money: 0.162,
-          company: 0.082,
-          secret: 0.04,
-          unknown: 0.426,
+          identity: 0.294,
+          money: 0.178,
+          company: 0.081,
+          secret: 0.025,
+          unknown: 0.281,
         },
       }),
       expect.objectContaining({

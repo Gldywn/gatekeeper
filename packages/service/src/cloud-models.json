@@ -9,11 +9,11 @@
     "keyPage": "https://console.typesafe.ai/keys",
     "keyLabel": "Get a key in the TypeSafe console",
     "defaults": {
-      "identity": 0.345,
-      "money": 0.515,
-      "company": 0.305,
+      "identity": 0.245,
+      "money": 0.555,
+      "company": 0.315,
       "secret": 0.085,
-      "unknown": 0.495
+      "unknown": 0.425
     }
   },
   "gemini": {
@@ -24,11 +24,11 @@
     "keyPage": "https://aistudio.google.com/apikey",
     "keyLabel": "Get a key in Google AI Studio",
     "defaults": {
-      "identity": 0.336,
-      "money": 0.162,
-      "company": 0.082,
-      "secret": 0.04,
-      "unknown": 0.426
+      "identity": 0.294,
+      "money": 0.178,
+      "company": 0.081,
+      "secret": 0.025,
+      "unknown": 0.281
     }
   }
 }
