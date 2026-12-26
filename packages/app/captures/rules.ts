@@ -253,12 +253,17 @@ function badges(): Broken[] {
     node.append(label);
     const start = baseline(label);
     const single = label.getClientRects().length === 1;
+    const text = label.getBoundingClientRect();
     label.replaceWith(...label.childNodes);
     if (!single) return [];
     context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    // A clipped tag shows an ellipsis in place of its right edge.
+    const x =
+      node.scrollWidth > node.clientWidth ? 0 : text.x + text.width / 2 - frame.x - frame.width / 2;
     const y = start.y - context.measureText("H").actualBoundingBoxAscent / 2 - middle(frame);
-    return Math.abs(y) > 0.5
-      ? [{ what: name(node), by: Math.abs(y), detail: `${round(y)} down` }]
+    const by = Math.max(Math.abs(x), Math.abs(y));
+    return by > 0.5
+      ? [{ what: name(node), by, detail: `${round(x)} right, ${round(y)} down` }]
       : [];
   });
 }
