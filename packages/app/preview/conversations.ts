@@ -336,6 +336,7 @@ export function conversations(
       rowCount: count,
       affectedRows: null,
       truncated: false,
+      ...(!chat.current && { previousDestination: true }),
       ...(!chat.share && !declined && { shared: false as const }),
     });
     if (chat.share && explanation[key] && !declined) reply.parts.push({ text: explanation[key]! });
@@ -364,7 +365,12 @@ export function conversations(
           "tooLong",
           "unavailable",
         ];
-        if (scene === "stopped") {
+        if (scene === "changed") {
+          c.current = false;
+          query(c, "count");
+        } else if (scene === "manyResults") {
+          for (let i = 0; i < 30; i++) query(c, "report");
+        } else if (scene === "stopped") {
           query(c, "count", "done", 9);
           question(c, samples.late.question, "stopped");
         } else if (endings.includes(scene)) {
@@ -488,6 +494,8 @@ export function conversations(
       const info = requests.get(id);
       if (!info) return;
       const sample = samples[info.key];
+      if (scene === "truncated" && info.key === "late")
+        return { ...orders, truncated: true, rowCount: null };
       if ("data" in sample)
         return scene === "cell" ? table([["description", 25]], [["a".repeat(10000)]]) : sample.data;
     },

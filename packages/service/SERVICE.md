@@ -365,7 +365,7 @@ before reporting success.
 | --- | --- | --- |
 | `register` | Optional `agent` with its `harness` and `project` names | `registrationId`, `secret` |
 | `registerAsk` | `agent` | `registrationId` |
-| `grantAsk` | `registrationId`, `conversationId`, destination and, to start a conversation, `share` | `generation` or `null` |
+| `grantAsk` | `registrationId`, `conversationId`, destination and, to start a conversation, `share`. A retry after the first question can turn sharing off but cannot turn it back on. | `generation` or `null` |
 | `ask` | `input` with an `action` | See [Ask](#ask) |
 | `list` | None | `accesses` with each `registrationId` and `channel` |
 | `renew` | `registrationId` | `secret` |

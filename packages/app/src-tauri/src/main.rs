@@ -54,10 +54,11 @@ fn needs_gesture(body: &Value, protected: bool) -> bool {
             input["action"] == "send" || (input["action"] == "share" && input["share"] == true)
         }
         Some("mode" | "autoMode" | "connect" | "trust") => true,
-        Some("review") => matches!(
-            body["decision"].as_str(),
-            Some("approve" | "confirm" | "run")
-        ),
+        Some("review") => match body["decision"].as_str() {
+            Some("approve" | "confirm" | "run") => true,
+            Some("reject") => !body["reason"].is_null(),
+            _ => false,
+        },
         Some("save") => !body["testId"].is_null() || (protected && body["readOnly"] == false),
         _ => false,
     }
@@ -548,6 +549,12 @@ fn gestures_cover_mode_changes_and_each_approval_step() {
             true
         ));
     }
+    let note =
+        json!({"action":"review","decision":"reject","reference":"one","reason":"Count only"});
+    assert!(needs_gesture(&note, false));
+    assert!(consume_gesture(&note, &mut None).is_err());
+    let mut pending = Some((Instant::now(), note.clone()));
+    assert!(consume_gesture(&note, &mut pending).is_ok());
     assert!(!needs_gesture(&json!({"action":"disconnect"}), true));
 }
 

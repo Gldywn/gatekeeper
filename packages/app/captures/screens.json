@@ -7,6 +7,17 @@
   "ask-running": ["view=ask&ask=running", "see .review-slot [data-stop]"],
   "ask-long": ["view=ask&ask=long", "see .review-slot [data-approve]"],
   "ask-double": ["view=ask&ask=double", "see .turn:nth-child(2) .review-slot [data-approve]"],
+  "ask-settle": [
+    "view=ask&ask=double&stage=settle",
+    "see #detailBody[data-settled] [data-approve]:enabled"
+  ],
+  "ask-changed": [
+    "view=ask&ask=changed",
+    "click .query-receipt .sql-toggle",
+    "see .query-source",
+    "see .compose textarea:disabled"
+  ],
+  "ask-truncated": ["view=ask&ask=truncated", "see .query-receipt .notice"],
   "ask-held": ["view=ask&ask=held&auto=1", "see .review-slot [data-approve]"],
   "ask-auto": ["view=ask&ask=auto&auto=1", "see .ask-home textarea"],
   "ask-declined": ["view=ask&ask=declined", "see .query-receipt strong"],
@@ -73,7 +84,15 @@
   ],
   "ask-resume": ["view=ask&ask=resume", "see #detailBody[data-resumed]"],
   "ask-stream": ["view=ask&ask=stream", "see #detailBody[data-resumed] [data-retry-source]"],
-  "ask-parallel": ["view=ask&ask=parallel", "see .review-slot", "see #queueCount"],
+  "ask-parallel": [
+    "view=ask&ask=parallel",
+    "see #inbox:has(#listQueue .pend ~ .pend) .review-slot"
+  ],
+  "ask-switch-focus": ["view=ask&ask=start&sharing=0", "focus .share-control .switch"],
+  "ask-send-hover": ["view=ask&ask=ready", "hover [data-ask-send]"],
+  "ask-actions-focus": ["view=ask&ask=list", "focus .chat-row .row-menu"],
+  "ask-retry-focus": ["view=ask&ask=notClosed", "focus [data-ask-retry]"],
+  "ask-reply-hover": ["view=ask&ask=review", "hover [data-stopreply]"],
   "ask-closed": ["view=ask&ask=closed", "see .answer .notice"],
   "ask-restart": ["view=ask&ask=restart", "see .answer .notice"],
   "session-queue": [

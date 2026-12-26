@@ -261,6 +261,16 @@ describe("the life of a reply", () => {
       { id: two, state: "approved", rowCount: 1, sentCount: 1, kept: true },
     ]);
     expect(app.told).toContain('{"changed":"ask"}');
+    await app.send({
+      command: "setProfiles",
+      profiles: [{ ...billing, destinationRevision: "2" }],
+    });
+    const older = await app.ask({
+      action: "requests",
+      conversationId: chat.conversationId,
+      ids: [two],
+    });
+    expect(older.requests).toMatchObject([{ id: two, previousDestination: true }]);
   });
 
   it("waits for the host to find the agents, unless the person stops", async () => {
@@ -647,6 +657,10 @@ describe("the limits", () => {
     expect(await app.ask(send)).toEqual({});
     expect((await chats[4].replied()).end).toBe("done");
     await app.send({ ...chats[4].grant, share: true });
+    expect((await chats[4].open()).conversation.share).toBe(false);
+    await app.ask({ action: "share", conversationId, share: true });
+    expect((await chats[4].open()).conversation.share).toBe(true);
+    await app.send({ ...chats[4].grant, share: false });
     expect((await chats[4].open()).conversation.share).toBe(false);
     await until(() => gone(chats[0].pid()), "the oldest to leave");
   });

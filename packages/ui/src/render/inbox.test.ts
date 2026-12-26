@@ -6,6 +6,7 @@ import {
   paneEmptyHtml,
   queueRowHtml,
   recentRowHtml,
+  rowFact,
   sessionHtml,
 } from "./inbox";
 import { AUTO_EVALUATING } from "./queue";
@@ -266,6 +267,18 @@ describe("recentRowHtml", () => {
     );
     expect(html).toContain(`data-age="${T}"`);
     expect(html).not.toContain("ix-note");
+  });
+
+  it("never counts a partial result as the total or reports zero for an uncounted change", () => {
+    const read = { ...item, status: "approved", verdict: "read" } as const;
+    const result = { fields: [], rows: [], rowCount: null, truncated: true };
+    expect(rowFact({ ...read, result })).toBe("Completed");
+    const prefix = { ...result, rows: [{ id: 1 }] };
+    expect(rowFact({ ...read, result: prefix })).toBe("Completed");
+    expect(rowFact({ ...read, result: { ...prefix, rowCount: 20 } })).toBe("20 rows");
+    expect(rowFact({ ...read, verdict: "write", result: { ...result, rowCount: 0 } })).toBe(
+      "Completed",
+    );
   });
 
   it("reads two by two: who asked and one fact, with the flags kept from the decision", () => {

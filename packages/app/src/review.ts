@@ -43,7 +43,7 @@ import { canHighlight, signal, signalChoice, signalQueue, traceCheck } from "./m
 import { flyout, type PermissionFinding, permissionFinding } from "./permissions";
 import type { Profile } from "./profile";
 import { sharing, tray, vignette } from "./queue";
-import { delay } from "./readiness";
+import { delay, sendKey } from "./readiness";
 import { positional, type Result } from "./result-row";
 import { invitation } from "./usage";
 
@@ -709,7 +709,7 @@ export function inbox(
   }
   function cardView(queue: HTMLElement, pane: HTMLElement, inline = true) {
     const outer = inline ? (pane.closest<HTMLElement>("#detailBody") ?? undefined) : undefined;
-    let arrivedHere = inline;
+    let place: ((scrolled: boolean) => void) | undefined;
     const find = <T extends HTMLElement = HTMLElement>(s: string) => queue.querySelector<T>(s)!;
     let selected = "",
       shown = "",
@@ -723,7 +723,7 @@ export function inbox(
       generation++;
       shown = "";
       release?.();
-      release = openDraft = updateApproval = confirmation = undefined;
+      release = openDraft = updateApproval = confirmation = place = undefined;
       queue.replaceChildren();
     }
     function update(row: Review) {
@@ -934,17 +934,30 @@ export function inbox(
         current = latest;
         syncApproval();
       };
-      let hold = holdApproval(
-        row,
-        inline ? (arrivedHere ? row.id : "") : advanced,
-        inline || arrived,
-        () => {
-          hold = undefined;
-          arrivedHere = false;
-          if (!inline) advanced = "";
+      let restoreFocus = false;
+      const resume = () => {
+        hold = undefined;
+        if (!inline) advanced = "";
+        syncApproval();
+        if (restoreFocus && document.activeElement === document.body)
+          approve.focus({ preventScroll: true });
+        restoreFocus = false;
+      };
+      let hold = holdApproval(row, inline ? row.id : advanced, inline || arrived, resume);
+      if (inline) {
+        // A grid loading or a card settling above can move Approve under the pointer.
+        let last = approve.getBoundingClientRect();
+        place = (scrolled) => {
+          const next = approve.getBoundingClientRect();
+          const moved = Math.abs(next.top - last.top) > 1 || Math.abs(next.left - last.left) > 1;
+          last = next;
+          if (!moved || scrolled) return;
+          hold?.();
+          restoreFocus ||= document.activeElement === approve;
+          hold = holdApproval(row, row.id, true, resume);
           syncApproval();
-        },
-      );
+        };
+      }
       const releaseCue =
         indicator &&
         overflowCue(
@@ -978,7 +991,7 @@ export function inbox(
           if (e.detail <= 1 && input.value.trim()) void decide("reject", input.value.trim());
         };
         input.onkeydown = (e) => {
-          if (e.key === "Enter" && !e.isComposing) send.click();
+          if (sendKey(e) && input.value.trim()) void decide("reject", input.value.trim());
           if (e.key === "Escape") {
             e.stopPropagation();
             find(".deny-field").replaceWith(revise);
@@ -1021,7 +1034,7 @@ export function inbox(
       };
       if (draft) edit(draft);
     }
-    return { update, destroy };
+    return { update, destroy, place: (scrolled: boolean) => place?.(scrolled) };
   }
   async function readResult(item: HistItem, entry: Entry) {
     const kept = entry.kept

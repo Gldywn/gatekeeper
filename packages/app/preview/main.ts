@@ -41,14 +41,18 @@ if (view) {
         const row = await find(
           scenario.ask === "old" ? ".chat-row:last-child [data-open]" : ".chat-row [data-open]",
         );
-        if (scenario.ask === "manyMessages" && scenario.stage === "measure") {
+        if (scenario.stage === "measure") {
           const heap = () =>
             (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory
               ?.usedJSHeapSize;
           const before = heap();
           const start = performance.now();
           const observer = new MutationObserver(() => {
-            const last = document.querySelector(".turn:nth-child(100) .answer");
+            const last = document.querySelector(
+              scenario.ask === "manyResults"
+                ? ".turn:nth-child(30) .grid-slot .tabulator"
+                : ".turn:nth-child(100) .answer",
+            );
             if (!last?.getBoundingClientRect().height) return;
             observer.disconnect();
             const ms = performance.now() - start;
@@ -60,6 +64,28 @@ if (view) {
           observer.observe(document.querySelector("#queue")!, { subtree: true, childList: true });
         }
         row.click();
+        if (scenario.stage === "settle") {
+          const sql = await find<HTMLElement>(".turn:nth-child(2) .card .sql");
+          const section = sql.closest<HTMLElement>(".review-slot")!;
+          section.scrollIntoView({ block: "center" });
+          section.scrollTop = section.scrollHeight;
+          sql.scrollTop = sql.scrollHeight;
+          const button = await find(".turn:nth-child(2) [data-approve]");
+          const pane = await find<HTMLElement>("#detailBody");
+          pane.scrollTop = 0;
+          const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+          await frame();
+          const top = button.getBoundingClientRect().top;
+          if (button.disabled) throw Error("Scrolling held Approve");
+          await click(".turn:first-child [data-reject]");
+          await find(".turn:first-child .query-receipt");
+          await frame();
+          if (button.getBoundingClientRect().top === top || !button.disabled)
+            throw Error("Missing hold on the next request");
+          await find(".turn:nth-child(2) [data-approve]");
+          button.scrollIntoView({ block: "center" });
+          pane.dataset.settled = "";
+        }
         if (scenario.stage === "menu") await click(".pane-back");
         if (scenario.ask === "fold") {
           await find(".turn:nth-child(5) .grid-slot");

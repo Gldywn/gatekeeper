@@ -514,8 +514,10 @@ export function grantAsk(
   if (share !== undefined)
     db.prepare(`INSERT INTO conversations (id,agent,profile_id,destination_revision,share_results)
       VALUES (?,?,?,?,?)
-      -- A Send that was refused left no question, so the next one still chooses.
-      ON CONFLICT(id) DO UPDATE SET share_results=excluded.share_results WHERE active_at=0`).run(
+      -- A refused first Send leaves the choice open. After a lost reply a retry can
+      -- still withhold results, but only the sharing switch can turn them back on.
+      ON CONFLICT(id) DO UPDATE SET share_results=excluded.share_results
+      WHERE active_at=0 OR excluded.share_results=0`).run(
       conversationId,
       agent,
       profileId,

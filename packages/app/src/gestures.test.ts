@@ -9,17 +9,24 @@ afterEach(() => {
 async function windowEvents() {
   const posted: unknown[] = [];
   const listeners: Record<string, (event: object) => void> = {};
+  const notes = new Map<object, { querySelector(selector: string): object }>();
   const control = (gesture: string) => ({
     dataset: { gesture },
     disabled: false,
     hidden: false,
     checked: false,
     value: "",
+    textContent: "",
     closest(selector: string) {
+      if (selector === ".deny-field") return notes.get(this);
       return selector.startsWith("button") && gesture ? this : null;
     },
     matches(selector: string) {
-      return selector === ":disabled" ? this.disabled : selector.startsWith(".compose");
+      if (selector === ":disabled") return this.disabled;
+      if (selector.startsWith("dialog.")) return gesture === "ask-enable";
+      if (selector.startsWith("#queue")) return gesture === "ask-retry";
+      if (selector === "[data-deny-input]") return notes.has(this);
+      return selector.startsWith(".compose") && !notes.has(this);
     },
     getClientRects() {
       return this.hidden ? [] : [1];
@@ -27,6 +34,7 @@ async function windowEvents() {
   });
   const send = control("ask-send"),
     field = control(""),
+    source = control(""),
     toggle = control("ask-share");
   field.value = " How many?\n";
   const ids = { conversationId: "a", profileId: "p", destinationRevision: "v" };
@@ -46,7 +54,11 @@ async function windowEvents() {
             : send;
     },
   };
-  const dom = { activeElement: field, querySelector: () => composer };
+  const dom = {
+    activeElement: field,
+    querySelector: (selector: string) =>
+      selector === "#queue [data-retry-source]" ? source : composer,
+  };
   vi.stubGlobal("document", dom);
   vi.stubGlobal("getComputedStyle", () => ({ visibility: "visible" }));
   vi.stubGlobal("window", {
@@ -63,7 +75,16 @@ async function windowEvents() {
   await scripts["../src-tauri/gestures.js"]();
   const emit = (type: string, target: typeof field, extra = {}) =>
     listeners[type]({ target, key: "Enter", isTrusted: true, ...extra });
-  return { emit, send, field, toggle, dom, composer, posted, ids };
+  function note(reference: string) {
+    const input = control("");
+    const body = { action: "review", decision: "reject", reference };
+    const button = control(JSON.stringify(body));
+    const group = { querySelector: (s: string) => (s === "[data-deny]" ? button : input) };
+    notes.set(input, group);
+    notes.set(button, group);
+    return { input, button, body };
+  }
+  return { emit, send, field, toggle, dom, composer, posted, ids, control, source, note };
 }
 
 it("binds click and Enter to the live question, agent and first sharing choice", async () => {
@@ -119,6 +140,7 @@ it("only authorizes enabling sharing on this conversation, by click or Enter", a
   emit("click", toggle);
   emit("keydown", toggle, { isTrusted: false });
   expect(posted).toEqual([]);
+  await Promise.resolve();
   emit("keydown", toggle);
   toggle.checked = true;
   emit("click", toggle);
@@ -126,11 +148,55 @@ it("only authorizes enabling sharing on this conversation, by click or Enter", a
   expect(posted).toEqual([expected, expected]);
 });
 
-it("cancels a scripted click on a label before the browser forwards it", async () => {
-  const { emit, toggle, posted } = await windowEvents();
-  const preventDefault = vi.fn();
-  toggle.closest = () => toggle;
-  emit("click", toggle, { isTrusted: false, preventDefault });
-  expect(preventDefault).toHaveBeenCalledOnce();
+it("ignores activations forwarded during scripted dispatch even when not cancelable", async () => {
+  const { emit, toggle, posted, composer, control, send } = await windowEvents();
+  const approve = control(JSON.stringify({ action: "review", decision: "approve" }));
+  composer.first = false;
+  toggle.checked = true;
+  for (const type of ["click", "keydown", "keypress", "keyup"]) {
+    emit(type, toggle, { isTrusted: false, cancelable: false });
+    for (const target of [toggle, send, approve]) emit("click", target);
+    await Promise.resolve();
+  }
   expect(posted).toEqual([]);
+  emit("click", approve);
+  expect(posted).toHaveLength(1);
+});
+
+it("only enables schema from the dialog and retries the visible question, never a draft", async () => {
+  const { emit, field, source, composer, control, posted, ids } = await windowEvents();
+  emit("click", control("ask-enable"));
+  composer.first = false;
+  source.textContent = "Which ones?";
+  emit("click", control("ask-retry"));
+  source.hidden = true;
+  emit("click", control("ask-retry"));
+  emit("click", control(JSON.stringify({ action: "ask" })));
+  const input = { ...ids, action: "send", agent: "codex-cli" };
+  expect(posted).toEqual([
+    { action: "ask", input: { ...input, text: field.value, enableSchema: true, share: false } },
+    { action: "ask", input: { ...input, text: source.textContent } },
+  ]);
+});
+
+it("binds a change request to the note beside its own button on click and Enter", async () => {
+  const { emit, dom, note, posted } = await windowEvents();
+  const one = note("a"),
+    two = note("b");
+  one.input.value = "  Count only  ";
+  two.input.value = "Skip refunds";
+  emit("click", one.button);
+  dom.activeElement = two.input;
+  emit("keydown", two.input);
+  emit("keydown", two.input, { isComposing: true });
+  emit("keydown", two.input, { keyCode: 229 });
+  emit("compositionstart", two.input);
+  emit("click", two.button);
+  emit("compositionend", two.input);
+  two.button.dataset.gesture = JSON.stringify({ ...two.body, reason: "Other" });
+  emit("click", two.button);
+  expect(posted).toEqual([
+    { ...one.body, reason: "Count only" },
+    { ...two.body, reason: "Skip refunds" },
+  ]);
 });

@@ -157,9 +157,10 @@ may be reachable by other local users. Check the expected server with `verify-fu
 The local view is trusted to display the original SQL and label its controls honestly.
 An isolated WebKit script reports trusted clicks on enabled controls in the main
 document. Native code checks the visible, focused window and consumes the matching
-action once within one second. For Ask the script also accepts Enter in the
-message field or on the sharing switch, outside composition. It reads the
-question and sharing choice from the controls at that gesture. Try again reads
+action once within one second. The script also accepts Enter in the Request
+changes field, in the Ask message field or on the sharing switch, outside
+composition. It reads the note, question or sharing choice from the controls
+at that gesture. Try again reads
 the last question from the conversation. The page supplies
 the conversation and destination identifiers. The host checks the current
 destination and the service checks the conversation and agent. Neither can
@@ -379,8 +380,8 @@ confirm the sharing choice, it withholds the result from Ask.
 Ask starts an agent installed on this Mac, with the sign-in and the environment the person's own
 terminal gives it. Whatever reaches that agent, from the person or from the database, it can only
 call Gatekeeper's six tools. Nothing it calls approves, sends or shares anything: a change always
-needs the person, and only a click or Enter checked by native code can send a question or start
-sharing results. At each start the service requires Codex to confirm an isolated session, with no
+needs the person, and only a click or Enter checked by native code can send a question, send a
+change request or start sharing results. At each start the service requires Codex to confirm an isolated session, with no
 environment, no web search and no personal instruction file. It refuses every permission. If the
 agent names a tool that is not ours, even once, its process ends with everything it started. This
 check is the lock, not a version number. It cannot prove what a program under the same account

@@ -1,7 +1,7 @@
 import { EXECUTION_UNKNOWN, escapeHtml } from "../../ui/src/html";
 import { chevronDown, chevronRight, pencilIcon } from "../../ui/src/icons";
 import { outcome, resultGrid } from "../../ui/src/render/detail";
-import { auditItem } from "../../ui/src/render/inbox";
+import { auditItem, rowFact } from "../../ui/src/render/inbox";
 import { sqlBlockHtml } from "../../ui/src/render/queue";
 import type { HistItem } from "../../ui/src/types";
 import { refreshIcon } from "./appearance";
@@ -35,7 +35,7 @@ export type Message = {
   end: keyof typeof endings | "done" | null;
   tool?: string | null;
 };
-type CardView = { update(row: Review): void; destroy(): void };
+type CardView = { update(row: Review): void; place(scrolled: boolean): void; destroy(): void };
 export type CardFactory = (queue: HTMLElement, pane: HTMLElement) => CardView;
 export type ReadResult = (
   item: HistItem,
@@ -55,11 +55,10 @@ function fold(button: HTMLButtonElement, content: HTMLElement) {
 
 function receipt(host: HTMLElement, entry: Entry, item: HistItem, profile: Profile) {
   const { label, attr, message, line } = outcome(item);
-  const count = item.result?.affectedRows ?? item.result?.rowCount ?? item.result?.rows.length;
   const done = item.status === "approved";
   const failed = item.status === "failed";
   const rows = item.result?.rows.length;
-  const amount = done && count != null ? `${count} ${count === 1 ? "row" : "rows"}` : label;
+  const amount = done ? rowFact(item) : label;
   const fact = rows
     ? `<button class="plain row-toggle" aria-expanded="true">${chevronDown}${amount}</button>`
     : `<strong class="${failed ? "err" : "row-total"}">${amount}</strong>`;
@@ -88,11 +87,23 @@ function receipt(host: HTMLElement, entry: Entry, item: HistItem, profile: Profi
       `<div class="dt-msg ${message.tone ?? ""}"><span class="q">Message</span>${escapeHtml(message.text)}</div>`,
     );
   if (!done && !failed) host.insertAdjacentHTML("beforeend", "<p>No query ran.</p>");
+  if (item.result?.truncated || entry.truncated)
+    host.insertAdjacentHTML(
+      "beforeend",
+      `<p class="notice">The result was truncated.${item.result?.rowCount == null ? " The total is unknown." : ""}</p>`,
+    );
   if (done && !rows && (entry.sentCount || entry.rowCount))
     host.insertAdjacentHTML("beforeend", '<p class="notice">These rows are not available.</p>');
 }
 
 type Slot = { host: HTMLElement; card?: CardView; release?: () => void; decided?: Entry };
+
+export function repeatable(entry?: Pick<Entry, "verdict" | "state" | "error">) {
+  return (
+    entry?.verdict === "read" &&
+    (entry.state === "approved" || (entry.state === "failed" && entry.error !== EXECUTION_UNKNOWN))
+  );
+}
 
 export function outside(pane: Pick<DOMRect, "top" | "bottom">, requests: HTMLElement[]) {
   for (const section of requests) {
@@ -111,6 +122,7 @@ export function thread(
   showQueue: () => void,
 ) {
   const slots = new Map<string, Slot>();
+  const previews = new Map<HTMLElement, () => void>();
   const messages = new Map<number, HTMLElement>();
   let turn: HTMLElement | undefined;
   let last: Message | undefined;
@@ -191,14 +203,9 @@ export function thread(
       writable &&
       last?.end &&
       source &&
-      [...(turn?.querySelectorAll<HTMLElement>("[data-request]") ?? [])].every((el) => {
-        const entry = slots.get(el.dataset.request!)?.decided;
-        return (
-          entry?.verdict === "read" &&
-          (entry.state === "approved" ||
-            (entry.state === "failed" && entry.error !== EXECUTION_UNKNOWN))
-        );
-      });
+      [...(turn?.querySelectorAll<HTMLElement>("[data-request]") ?? [])].every((el) =>
+        repeatable(slots.get(el.dataset.request!)?.decided),
+      );
     if (!safe) turn?.querySelector(".continue")?.remove();
     else if (!turn?.querySelector(".continue"))
       turn?.insertAdjacentHTML(
@@ -212,12 +219,13 @@ export function thread(
     const slot = slots.get(entry.id);
     if (!slot || slot.decided || entry.decidedAt == null) return;
     slot.decided = entry;
-    slot.card?.destroy();
-    slot.card = undefined;
     const { host } = slot;
     const item = auditItem(entry, entry.previousDestination ? null : profile);
     const { data, table, grid } = await read(item, entry);
     if (!host.isConnected) return;
+    slot.card?.destroy();
+    slot.card = undefined;
+    host.inert = false;
     receipt(host, entry, item, profile);
     if (!data || !grid || !table?.rows.length) return;
     const pane = document.createElement("div");
@@ -233,13 +241,16 @@ export function thread(
         .querySelector(".res-bar")!
         .insertAdjacentHTML(
           "beforeend",
-          `<button class="plain cut"><span>Showing <b>${Math.min(3, n)} of ${n}</b> rows and <b>${Math.min(3, cols)} of ${cols}</b> columns</span>${chevronRight}</button>`,
+          `<button class="plain cut"><span>Showing <b>${Math.min(3, n)}${data.rowCount == null ? "" : ` of ${data.rowCount}`}</b> rows and <b>${Math.min(3, cols)} of ${cols}</b> columns</span>${chevronRight}</button>`,
         );
       pane.querySelector<HTMLButtonElement>(".cut")!.onclick = () =>
         pane.querySelector<HTMLButtonElement>("[data-result-zoom]")!.click();
     }
     fold(host.querySelector<HTMLButtonElement>(".row-toggle")!, pane);
-    slot.release = grid.showGrid(pane, item, data, table, showQueue);
+    // Reserve the preview height above, but only mount a full grid near the viewport.
+    previews.set(pane, () => {
+      slot.release = grid.showGrid(pane, item, data, table, showQueue);
+    });
   }
   function paint(rows: Review[]) {
     pending = [];
@@ -247,14 +258,12 @@ export function thread(
       if (slot.decided) continue;
       const row = rows.find((r) => r.id === id && !r.waiting);
       if (!row) {
-        if (slot.card) {
-          slot.card.destroy();
-          slot.card = undefined;
-        }
-        if (!slot.host.hasChildNodes() || slot.host.querySelector("section"))
+        if (slot.card) slot.host.inert = true;
+        else if (!slot.host.hasChildNodes())
           slot.host.innerHTML = '<p class="notice">Connecting…</p>';
         continue;
       }
+      slot.host.inert = false;
       if (!slot.card) {
         slot.host.innerHTML =
           '<p class="notice" hidden>Auto mode held this query for review.</p><section class="review-slot" tabindex="0" aria-label="Query"><div class="queue"></div></section>';
@@ -269,6 +278,15 @@ export function thread(
     update,
     paint,
     resolve,
+    place(scrolled = false) {
+      for (const slot of slots.values()) slot.card?.place(scrolled);
+      for (const [pane, mount] of previews) {
+        const rect = pane.getBoundingClientRect();
+        if (!rect.height || rect.bottom < -innerHeight || rect.top > innerHeight * 2) continue;
+        previews.delete(pane);
+        mount();
+      }
+    },
     prepend(batch: Message[]) {
       const current = turn,
         latest = last,
@@ -288,12 +306,15 @@ export function thread(
       return retry;
     },
     get unresolved() {
-      return [...slots].filter(([, s]) => !s.decided && !s.card).map(([id]) => id);
+      return [...slots]
+        .filter(([, s]) => !s.decided && (!s.card || s.host.inert))
+        .map(([id]) => id);
     },
     get pending() {
       return pending;
     },
     destroy() {
+      previews.clear();
       for (const slot of slots.values()) {
         slot.card?.destroy();
         slot.release?.();

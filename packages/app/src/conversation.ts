@@ -15,7 +15,7 @@ import { setText } from "./appearance";
 import type { Entry } from "./history";
 import { confirmChange, type Profile } from "./profile";
 import { codexMark as mark, vignette } from "./queue";
-import { latest } from "./readiness";
+import { latest, sendKey } from "./readiness";
 import type { Review } from "./review";
 import { saveSettings } from "./settings";
 import { showDialog } from "./sheet";
@@ -151,20 +151,6 @@ function menu(
   };
 }
 
-export function sendKey(e: KeyboardEvent) {
-  return (
-    e.isTrusted &&
-    e.key === "Enter" &&
-    !e.shiftKey &&
-    !e.metaKey &&
-    !e.altKey &&
-    !e.ctrlKey &&
-    !e.repeat &&
-    !e.isComposing &&
-    e.keyCode !== 229
-  );
-}
-
 export function conversations(
   profile: Profile,
   list: HTMLElement,
@@ -178,7 +164,9 @@ export function conversations(
 ) {
   const frame = pane.closest<HTMLElement>("#inbox")!;
   const layout = new ResizeObserver(() => {
-    if (!active || loading || !view) return;
+    if (!active || !view) return;
+    view.place();
+    if (loading) return;
     if (!readingAbove && !root.querySelector(".review-slot")) end();
     else indicator();
   });
@@ -250,6 +238,7 @@ export function conversations(
     indicator();
     pane.scrollTop = pane.scrollHeight;
     settled = pane.scrollTop;
+    view?.place();
   }
   const offscreen = () =>
     view?.pending.length ? outside(pane.getBoundingClientRect(), view.pending) : undefined;
@@ -382,6 +371,7 @@ export function conversations(
     pane.onscroll = () => {
       if (loading || !active || !pane.clientHeight) return;
       if (pane.scrollTop === settled) return indicator();
+      view?.place(true);
       settled = -1;
       readingAbove = pane.scrollTop + pane.clientHeight < pane.scrollHeight - 4;
       if (!readingAbove) unread = false;
@@ -437,14 +427,17 @@ export function conversations(
         height = pane.scrollHeight;
       current.prepend(earlier.messages);
       first = earlier.messages[0]?.id;
-      more.hidden = !earlier.more;
+      if (!earlier.more) {
+        if (more === document.activeElement) pane.focus({ preventScroll: true });
+        more.remove();
+      }
       older = false;
       pane.scrollTop = top + pane.scrollHeight - height;
+      current.place();
     }
     if (initial) {
       first = messages[0]?.id;
       if (page.more) {
-        more.hidden = false;
         root.before(more);
       }
     }
@@ -466,6 +459,7 @@ export function conversations(
     current.update([], active.current);
     if (loading && draft.top !== undefined) {
       pane.scrollTop = draft.top;
+      current.place();
       readingAbove = true;
     } else if (follow && !readingAbove) end();
     loading = false;

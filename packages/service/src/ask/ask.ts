@@ -168,7 +168,7 @@ export class Ask {
       case "open":
         return this.open(id, input);
       case "requests":
-        return { requests: listRequests(this.ctx, conversation, id, input.ids) };
+        return { requests: listRequests(this.ctx, conversation.profileId, id, input.ids) };
       case "send":
         return this.send(conversation, input);
       case "stop":

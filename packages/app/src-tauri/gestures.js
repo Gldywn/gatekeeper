@@ -53,10 +53,39 @@ if (!window.bound) {
     if (enableSchema) input.enableSchema = true;
     post({ action: "ask", input });
   }
+  function review(el, field) {
+    if (!enabled(el) || !el.dataset.gesture?.startsWith("{")) return;
+    const body = JSON.parse(el.dataset.gesture);
+    if (body.action === "ask" || "reason" in body) return;
+    if (body.action === "review" && body.decision === "reject") {
+      const input = el.closest(".deny-field")?.querySelector("[data-deny-input]");
+      if (field && field !== input) return;
+      if (input) {
+        if (composing || !enabled(input) || !input.value.trim()) return;
+        body.reason = input.value.trim();
+      }
+    } else if (field) return;
+    post(body);
+  }
+  // WebKit can forward an activation inside a scripted dispatch, even if the
+  // original event cannot be cancelled. Ignore the whole dispatch.
+  let scripted = false;
+  function guard(e) {
+    if (!e.isTrusted && !window.proof) {
+      scripted = true;
+      queueMicrotask(() => {
+        scripted = false;
+      });
+    }
+    return scripted;
+  }
+  addEventListener("keyup", guard, true);
+  addEventListener("keypress", guard, true);
   addEventListener(
     "keydown",
     (e) => {
       if (
+        !guard(e) &&
         e.isTrusted &&
         e.key === "Enter" &&
         e.target === document.activeElement &&
@@ -66,32 +95,26 @@ if (!window.bound) {
         !e.shiftKey &&
         !e.altKey &&
         !e.metaKey &&
-        !e.ctrlKey &&
-        e.target.matches(".compose textarea, .compose .switch")
-      )
-        ask(e.target, true);
+        !e.ctrlKey
+      ) {
+        if (e.target.matches(".compose textarea, .compose .switch")) ask(e.target, true);
+        else if (e.target.matches("[data-deny-input]"))
+          review(e.target.closest(".deny-field")?.querySelector("[data-deny]"), e.target);
+      }
     },
     true,
   );
   addEventListener(
     "click",
     (e) => {
-      // Cancel forwarding at the label, before the page can even choose its control.
-      if (!e.isTrusted && !window.proof) {
-        if (e.target.closest?.("label")) e.preventDefault();
-        return;
-      }
-      if (e.detail > 1) return;
+      if (guard(e) || e.detail > 1) return;
       const el = e.target.closest("button[data-gesture],input[data-gesture]");
       if (!enabled(el)) return;
       if (el.dataset.gesture.startsWith("ask-")) {
         if (e.isTrusted) ask(el);
         return;
       }
-      // Never accept a question or a sharing choice encoded by the page.
-      if (!el.dataset.gesture.startsWith("{")) return;
-      const body = JSON.parse(el.dataset.gesture);
-      if (body.action !== "ask") post(body);
+      review(el);
     },
     true,
   );

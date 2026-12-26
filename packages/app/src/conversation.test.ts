@@ -1,6 +1,18 @@
 import { expect, it } from "vitest";
-import { type Draft, sendKey, sentDraft } from "./conversation";
-import { outside } from "./thread";
+import { EXECUTION_UNKNOWN } from "../../ui/src/html";
+import { type Draft, sentDraft } from "./conversation";
+import { sendKey } from "./readiness";
+import { outside, repeatable } from "./thread";
+
+it("offers Try again only for reads with a known outcome", () => {
+  const entry = { verdict: "read", state: "approved", error: null } as const;
+  expect(repeatable(entry)).toBe(true);
+  expect(repeatable({ ...entry, state: "failed", error: "Missing column" })).toBe(true);
+  expect(repeatable()).toBe(false);
+  expect(repeatable({ ...entry, verdict: "write" })).toBe(false);
+  expect(repeatable({ ...entry, state: "rejected" })).toBe(false);
+  expect(repeatable({ ...entry, state: "failed", error: EXECUTION_UNKNOWN })).toBe(false);
+});
 
 it("restores a draft after editing an earlier question, without losing new input in flight", () => {
   const draft: Draft = { text: "Edited", original: "Which orders?" };
