@@ -67,7 +67,7 @@ function fakes(
     activeElement: null as unknown,
     defaultView: { innerHeight: 800 },
   };
-  const inbox = { inert: false };
+  const inbox = { inert: false, dataset: {} as { loading?: string } };
   const thread = {} as HTMLElement;
   const note = { id: "why", hidden: true };
   const request = { sqlPinned: false };
@@ -287,8 +287,12 @@ describe("overflowCue", () => {
     f.inbox.inert = false;
     f.changed();
     expect(f.ended).not.toHaveBeenCalled();
+    f.inbox.dataset.loading = "true";
     f.doc.hidden = false;
     f.doc.on.get("visibilitychange:false")?.();
+    expect(f.ended).not.toHaveBeenCalled();
+    delete f.inbox.dataset.loading;
+    f.changed();
     expect(f.ended).toHaveBeenCalledOnce();
     f.dispose();
     expect(f.doc.on.size).toBe(0);

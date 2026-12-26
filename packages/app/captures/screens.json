@@ -51,6 +51,8 @@
   ],
   "ask-steady": ["view=ask&ask=place&play=steady", "see #detailBody[data-placed]"],
   "ask-steady-short": ["view=ask&ask=place&play=steady&turns=0", "see #detailBody[data-placed]"],
+  "ask-returned": ["view=ask&ask=place&play=returned", "see #detailBody[data-placed]"],
+  "ask-reopen": ["view=ask&ask=place&play=reopen&turns=1", "see #detailBody[data-placed]"],
   "ask-guard": ["view=ask&ask=place&play=guard", "see #detailBody[data-placed]"],
   "ask-end": ["view=ask&ask=place&play=end", "see #detailBody[data-placed]"],
   "ask-end-short": ["view=ask&ask=place&play=end&turns=0", "see #detailBody[data-placed]"],

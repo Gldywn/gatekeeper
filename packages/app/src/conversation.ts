@@ -511,6 +511,7 @@ export function conversations(
     gliding = decided = unfolded = undefined;
     held = [];
     root.style.minHeight = root.style.marginTop = "";
+    delete frame.dataset.loading;
     layout.disconnect();
     view?.destroy();
     view = undefined;
@@ -534,6 +535,8 @@ export function conversations(
     else opened.delete(fresh);
     first = undefined;
     loading = !!c;
+    // Where a statement stands now is not where the person will read it.
+    if (c) frame.dataset.loading = "true";
     atEnd = true;
     older = unread = composing = sharing = sharingOne = false;
     const key = c?.id ?? fresh;
@@ -719,6 +722,7 @@ export function conversations(
       move(within(draft.top));
     }
     loading = false;
+    delete frame.dataset.loading;
     known = true;
     if (endInView()) unread = false;
     controls();

@@ -103,7 +103,7 @@ export function overflowCue(
       frame.style.setProperty("--sql-gutter", `${box.offsetWidth - box.clientWidth}px`);
     }
     frame?.classList.toggle("more", state.cue);
-    if (ended || inbox?.inert || doc.hidden) return;
+    if (ended || inbox?.inert || inbox?.dataset.loading || doc.hidden) return;
     if (!state.pending) {
       ended = true;
       if (card?.note) box.removeAttribute("aria-describedby");
@@ -121,9 +121,10 @@ export function overflowCue(
   // resize the box itself.
   const resize = new ResizeObserver(place);
   resize.observe(box);
-  // An overlay or a hidden tab can clear without a scroll or a resize.
+  // An overlay, a hidden tab or a conversation that loads can clear without a scroll or a resize.
   const modal = inbox ? new MutationObserver(place) : null;
-  if (inbox) modal?.observe(inbox, { attributes: true, attributeFilter: ["inert"] });
+  if (inbox)
+    modal?.observe(inbox, { attributes: true, attributeFilter: ["inert", "data-loading"] });
   doc.addEventListener("visibilitychange", place);
   if (card) {
     resize.observe(card.pane);

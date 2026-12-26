@@ -221,11 +221,17 @@ export function toRead(
 
 // Auto-advance can put another Approve under the pointer. After the person's own decision a
 // read can go at once, but one that arrived by itself can land under a click meant for Stop.
-export function holdApproval(row: Review, advanced: string, arrived: boolean, resume: () => void) {
+export function holdApproval(
+  row: Review,
+  advanced: string,
+  arrived: boolean,
+  resume: () => void,
+  ms = 800,
+) {
   if (row.id !== advanced || (!arrived && row.verdict === "read")) return;
   let timer: ReturnType<typeof setTimeout>;
   const frame = requestAnimationFrame(() => {
-    timer = setTimeout(resume, 800);
+    timer = setTimeout(resume, ms);
   });
   return () => {
     cancelAnimationFrame(frame);
@@ -774,6 +780,7 @@ export function inbox(
       items: Set<string>;
       note?: boolean;
       at?: ApprovalPosition;
+      until?: number;
     };
     let current: Shown | undefined;
     const find = <T extends HTMLElement = HTMLElement>(s: string) => queue.querySelector<T>(s)!;
@@ -823,7 +830,12 @@ export function inbox(
         // Refresh late findings without taking focus or losing a change request.
         const draft = keep?.draft ?? null;
         const focused = draft === document.activeElement;
-        const before = current && { ...current, held: !!hold, focused: document.activeElement };
+        const focus = document.activeElement?.matches("[data-approve]") ?? false;
+        const before = current && {
+          ...current,
+          held: !!hold,
+          focused: focus && queue.contains(document.activeElement),
+        };
         destroy();
         shown = next;
         showCard(row, draft, focused, finding, evaluation, before);
@@ -860,7 +872,7 @@ export function inbox(
       focused: boolean,
       finding: string,
       evaluation: string,
-      before?: Shown & { held: boolean; focused: Element | null },
+      before?: Shown & { held: boolean; focused: boolean },
     ) {
       const opening = generation;
       const card = proposal(row);
@@ -907,7 +919,8 @@ export function inbox(
       const approve = button("[data-approve]");
       if (approve) approve.dataset.gesture = JSON.stringify(approval);
       const stop = button("[data-stop]", "stop");
-      let busy = false;
+      let busy = false,
+        late = false;
       const fail = () => {
         if (selected !== row.id || !queue.isConnected) return;
         failed = reference;
@@ -928,9 +941,9 @@ export function inbox(
           return;
         if (
           decision === "approve" &&
-          (approve?.disabled || !card.endSeen || Date.now() >= row.expiresAt)
+          (late || approve?.disabled || !card.endSeen || Date.now() >= row.expiresAt)
         )
-          return;
+          return late ? paint() : undefined;
         busy = true;
         const controls = queue.querySelectorAll<HTMLButtonElement>(".dbar button");
         for (const b of controls) b.disabled = true;
@@ -992,7 +1005,12 @@ export function inbox(
         }
       }
       if (stop) stop.onclick = () => void decide("stop");
-      if (!approve) return;
+      // Stop takes the place of Approve. If the read comes back, that is a change.
+      if (!approve) {
+        card.endSeen = same?.card.endSeen;
+        display.items = items(row);
+        return;
+      }
       approve.disabled = true;
       const menu = approvalMenu(
         approve,
@@ -1008,7 +1026,7 @@ export function inbox(
       const sql = find(".card .sql");
       card.endSeen = !!indicator && !!same?.card.endSeen;
       if (cue && card.endSeen) cue.hidden = !display.note;
-      let restoreFocus = !!before?.focused?.matches("[data-approve]");
+      let restoreFocus = !!same?.focused;
       const syncApproval = () => {
         const owned = setApproval(approve, latest, !indicator || !!hold || !card.endSeen || busy);
         if (indicator && cue) approvalCue(approve, sql, cue, owned, !!card.endSeen, evaluation);
@@ -1023,22 +1041,29 @@ export function inbox(
         if (!inline) advanced = "";
         syncApproval();
       };
-      const wait = () => {
+      const wait = (ms = 800) => {
         hold?.();
         restoreFocus ||= document.activeElement === approve;
-        hold = holdApproval(row, row.id, true, resume);
+        display.until = performance.now() + ms;
+        hold = holdApproval(row, row.id, true, resume, ms);
       };
+      const adds = (next: Set<string>) => [...next].some((item) => !display.items.has(item));
+      // A redraw with nothing new ends the wait it finds, and does not start another.
+      const left = same?.until ? Math.max(0, same.until - performance.now()) : undefined;
+      if (same ? same.held : inline) wait(left);
+      else if (!same) hold = holdApproval(row, advanced, arrived, resume);
       updateApproval = (next, drawn) => {
         latest = next;
         if (drawn) {
-          const read = items(next);
-          if ([...read].some((item) => !display.items.has(item))) wait();
-          display.items = read;
+          if (adds(items(next))) wait();
+          display.items = items(next);
+        } else {
+          // The card shows it once the press is over. That press must not approve without it.
+          const found = assessment(card.sql, next.facts);
+          late ||= adds(toRead(next, { ...card, ...found }, { protection, minutes }));
         }
         syncApproval();
       };
-      if (same ? same.held : inline) wait();
-      else if (!same) hold = holdApproval(row, advanced, arrived, resume);
       if (inline && outer) {
         // A grid loading or a card settling above can move Approve under the pointer.
         place = (scrolled) => {

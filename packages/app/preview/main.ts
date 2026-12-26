@@ -104,6 +104,53 @@ async function play(name: string) {
     expect(adjust(), "Nothing to correct the mark with");
     expect(warned === "ready grey ready", `Approve after a warning: ${warned}`);
     expect(drift <= 1, `The warning moved the card by ${drift} px`);
+  } else if (name === "returned") {
+    await read();
+    // Auto mode starts the read, then gives it back without a word. Stop was under the pointer.
+    const run = await watched(async () => {
+      later(() => Object.assign(chat.waiting()!, { startedAt: Date.now(), automatic: true }));
+      await sleep(400);
+      later(() => Object.assign(chat.waiting()!, { startedAt: undefined, automatic: undefined }));
+      await sleep(1500);
+    });
+    expect(run === "ready gone grey ready", `Approve around a run: ${run}`);
+    // A check that ends in the middle of a wait does not start another.
+    later(() => (chat.waiting()!.hold = { kind: "relation", name: "orders" }));
+    await until(() => approve()!.disabled, "A hold did not make Approve wait");
+    const since = performance.now();
+    await sleep(500);
+    later(() => Object.assign(chat.waiting()!, { facts: [] }));
+    await until(() => !approve()!.disabled, "Approve stayed grey");
+    const waited = performance.now() - since;
+    expect(waited < 1150, `Approve waited ${Math.round(waited)} ms`);
+  } else if (name === "reopen") {
+    // Another statement arrives out of view, then only its first lines are read.
+    pane.scrollTop = 0;
+    await sleep(100);
+    later(() => {
+      const row = chat.waiting()!;
+      row.reference += "+";
+      row.sql = "SELECT 1";
+    });
+    await sleep(300);
+    pane.scrollTop += top(card()) - pane.clientHeight + 170;
+    // The results above come late, and the whole request fits in the pane until then.
+    const { core } = window.__TAURI__;
+    const { invoke } = core;
+    core.invoke = async (command, body) => {
+      const { input } = body as { input?: { action: string } };
+      if (input?.action === "requests") await sleep(400);
+      return invoke(command, body);
+    };
+    await sleep(1200);
+    expect(approve()!.disabled, "The end is already in view");
+    $('[aria-controls="listQueue"]')!.click();
+    await sleep(200);
+    $('[aria-controls="listAsk"]')!.click();
+    await until(() => $(".grid-slot .tabulator") && approve(), "No conversation");
+    await sleep(1500);
+    expect(approve()!.disabled, "Loading the conversation counted as reading the statement");
+    await read();
   } else if (name === "guard") {
     await read();
     // From its first line, the request comes back with another statement, taller than the pane.
