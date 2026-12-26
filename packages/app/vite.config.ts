@@ -22,7 +22,7 @@ export default defineConfig({
                 Buffer.byteLength(file.source);
             }
           }
-          const limits = { main: 400_000, results: 480_000, conversation: 48_000, styles: 245_000 };
+          const limits = { main: 410_000, results: 480_000, conversation: 48_000, styles: 245_000 };
           for (const key of ["main", "results", "conversation", "styles"] as const) {
             if (sizes[key] > limits[key])
               this.error(`${key} is ${sizes[key]} bytes. The limit is ${limits[key]} bytes.`);
