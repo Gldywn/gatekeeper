@@ -179,7 +179,7 @@ export function confirmChange(
   const question = `question-${++nextQuestion}`;
   dialog.setAttribute("aria-labelledby", question);
   dialog.innerHTML = `<img alt="" src="${logo}"><h2 id="${question}">${messageHtml(heading)}</h2>
-    ${body && !(body instanceof DocumentFragment) ? `<p>${messageHtml(body)}</p>` : ""}<form method="dialog">${cancel ? `<button autofocus>${cancel}</button>` : ""}<button value="yes" class="${!cancel || action === "Restart" || action === "Save cutoffs" || action === "Install and restart" || action === "Try again" || action.startsWith("Use ") ? "" : cancel === "Cancel" || action === "Quit" ? "danger" : "risk"}">${action}</button></form>`;
+    ${body && !(body instanceof DocumentFragment) ? `<p>${messageHtml(body)}</p>` : ""}<form method="dialog">${cancel ? `<button autofocus>${cancel}</button>` : ""}<button value="yes" class="${!cancel || action === "Restart" || action === "Save cutoffs" || action === "Turn off" || action === "Install and restart" || action === "Try again" || action.startsWith("Use ") ? "" : cancel === "Cancel" || action === "Quit" ? "danger" : "risk"}">${action}</button></form>`;
   if (body instanceof DocumentFragment) dialog.querySelector("form")!.before(body);
   if (gesture) dialog.querySelector<HTMLButtonElement>("[value=yes]")!.dataset.gesture = gesture;
   document.body.append(dialog);

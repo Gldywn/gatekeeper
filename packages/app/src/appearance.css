@@ -178,11 +178,8 @@ body:has(main > .flow) {
   color: var(--ok);
   font-size: 12px;
 }
-.library .lined .needs,
 .library .lined .current {
   margin-right: -7px;
-}
-.library .lined .current {
   color: var(--honey);
   font-weight: 550;
 }
@@ -1047,9 +1044,6 @@ code.name strong {
   .library .lined .recommended {
     display: block;
     margin: 2px 0 0;
-  }
-  .library .lined .needs {
-    font-size: 12px;
   }
   .model .actions button {
     padding-inline: 10px;
