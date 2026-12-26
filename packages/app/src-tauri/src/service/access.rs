@@ -303,13 +303,11 @@ impl Host {
             .values()
             .find(|r| r.id == grant.registration_id)
             .ok_or(())?;
-        let name = self
+        let connection = self
             .profiles
             .current(grant.profile_id, grant.destination_revision)
-            .ok_or(())?
-            .fields
-            .name
-            .clone();
+            .ok_or(())?;
+        let name = self.profiles.label(grant.profile_id).ok_or(())?;
         if name.is_empty() {
             return Err(());
         }
@@ -319,8 +317,11 @@ impl Host {
             "opencode" => include_bytes!("../../target/native/opencode.svg"),
             _ => &[],
         };
-        let color = self.profiles.color(grant.profile_id).ok_or(())?.rgb();
-        let connection = std::ffi::CString::new(name.as_str()).map_err(|_| ())?;
+        let color = self.profiles.color(grant.profile_id).rgb();
+        let connection = std::ffi::CString::new(connection.fields.name.as_str()).map_err(|_| ())?;
+        let tag = self.profiles.tag(grant.profile_id);
+        let tag = std::ffi::CString::new(tag.map_or("", |t| t.name.as_str())).map_err(|_| ())?;
+        let protected = self.profiles.read_only(grant.profile_id);
         let question =
             std::ffi::CString::new(format!("Allow {} to use", access.name())).map_err(|_| ())?;
         let (tx, answer) = mpsc::channel();
@@ -331,7 +332,7 @@ impl Host {
                     "alert-{}.tiff",
                     if access.client == "claude-code" {
                         "14"
-                    } else if name == "Billing" {
+                    } else if connection.as_bytes() == b"Billing" {
                         "08"
                     } else {
                         "13"
@@ -353,6 +354,8 @@ impl Host {
                     question: *const libc::c_char,
                     connection: *const libc::c_char,
                     color: u32,
+                    tag: *const libc::c_char,
+                    protected: bool,
                     icon: *const u8,
                     len: usize,
                     capture: *const libc::c_char,
@@ -367,6 +370,8 @@ impl Host {
                     question.as_ptr(),
                     connection.as_ptr(),
                     color,
+                    tag.as_ptr(),
+                    protected,
                     icon.as_ptr(),
                     icon.len(),
                     path,
@@ -485,9 +490,7 @@ impl Host {
                 Ok(allowed)
                     if prompt.current(
                         &grants,
-                        self.profiles
-                            .current(prompt.grant.profile_id, prompt.grant.destination_revision)
-                            .map(|c| c.fields.name.as_str()),
+                        self.profiles.label(prompt.grant.profile_id).as_deref(),
                     ) =>
                 {
                     let decision = if allowed { "allow" } else { "decline" };

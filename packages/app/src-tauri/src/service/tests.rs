@@ -66,7 +66,7 @@ fn attach(host: &mut Host, reference: &str, accept: bool) {
 }
 
 fn attach_with_grant(host: &mut Host, reference: &str, accept: bool, grant: &[&str]) {
-    submit_to("Billing", host, reference, accept, grant);
+    submit_to("Billing (read-only)", host, reference, accept, grant);
 }
 
 // Submits each statement in `grant` to one connection over the relay, then allows the grant.
@@ -156,7 +156,9 @@ fn submit_to(target: &str, host: &mut Host, reference: &str, accept: bool, grant
     }
     let output = relay.wait_with_output().unwrap();
     if !grant.is_empty() {
-        for current in host.grants().unwrap() {
+        let grants = host.grants().unwrap();
+        assert!(!grants.is_empty());
+        for current in grants {
             if current["allowed"] == 1 {
                 continue;
             }
@@ -1869,7 +1871,11 @@ fn updates_and_destination_changes_wait_for_a_running_read() {
         &json!([{"line":"other","keep":false}]),
         None,
     ));
-    change["color"] = json!("Sky");
+    let reply = host
+        .handle(&json!({"action":"saveTag","color":"Sky","name":"Dev"}))
+        .unwrap()
+        .finish(|_| panic!());
+    change["tagId"] = reply["id"].clone();
     let updated = host.handle(&change).unwrap().finish(|_| panic!());
     assert_eq!(
         updated["profiles"][0]["destinationRevision"],
@@ -1877,7 +1883,7 @@ fn updates_and_destination_changes_wait_for_a_running_read() {
     );
     assert_eq!(
         host.stop_for_update(false).unwrap(),
-        Some(json!({"running":"Billing","color":"Sky"}))
+        Some(json!({"running":"Billing","tag":reply["tags"][0],"readOnly":true}))
     );
     assert!(host.service.is_some() && !host.failed);
     assert_eq!(host.status()["state"], "running");
@@ -2249,7 +2255,7 @@ fn service_lifecycle() {
         .finish(|_| panic!());
     assert_eq!(
         warning["warning"],
-        json!({"access":true,"pending":false,"name":"Billing"})
+        json!({"access":true,"pending":false,"name":"Billing (read-only)"})
     );
     let changed = host
         .local_edit(session, &body, &rows, Some(&warning["warning"]))

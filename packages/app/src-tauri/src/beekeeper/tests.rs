@@ -10,7 +10,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const NEEDED: [&str; 17] = [
+const NEEDED: [&str; 16] = [
     "workspaceId",
     "connectionType",
     "name",
@@ -18,7 +18,6 @@ const NEEDED: [&str; 17] = [
     "port",
     "username",
     "defaultDatabase",
-    "labelColor",
     "readOnlyMode",
     "sshEnabled",
     "socketPathEnabled",
@@ -127,7 +126,7 @@ fn a_normal_list_keeps_what_the_form_needs_and_no_secret() {
     let reply = list(&path);
     assert!(!reply.to_string().contains("sealed"));
     let row = json!({"name":"Billing","host":"db.example.com","port":5432,"database":"ledger",
-        "user":"analyst","tls":"disable","color":"Graphite","readOnly":false,
+        "user":"analyst","tls":"disable","readOnly":false,
         "caCertificate":false,"clientCertificate":false});
     let mut key = row.clone();
     key["tls"] = json!("require");
@@ -137,7 +136,7 @@ fn a_normal_list_keeps_what_the_form_needs_and_no_secret() {
         json!({"connections":[
             row,
             {"name":"équipe EU","host":"10.0.0.1","port":6432,"database":"ledger eu",
-                "user":"a@b","tls":"verify-full","color":"Sky","readOnly":true,
+                "user":"a@b","tls":"verify-full","readOnly":true,
                 "caCertificate":true,"clientCertificate":true},
             key,
             row,
@@ -155,33 +154,16 @@ fn an_imported_row_saves_like_a_typed_one_and_stays_read_only() {
         fields[key] = row[key].clone();
     }
     let mut store = Profiles::open(path.parent().unwrap(), Uuid::new_v4()).unwrap();
-    let draft = json!({"action":"save","fields":fields,"color":row["color"],
+    let draft = json!({"action":"save","fields":fields,
         "readOnly":row["readOnly"],"password":"","confirmed":false});
     let saved = store
         .prepare(&draft, |_| false)
         .unwrap()
         .finish(|_| panic!("unexpected connection"));
     assert_eq!(saved["profiles"][0]["readOnly"], true);
-    assert_eq!(saved["profiles"][0]["settings"]["color"], "Rose");
+    assert!(saved["profiles"][0]["settings"].get("color").is_none());
+    assert!(saved["profiles"][0]["tag"].is_null());
     assert_eq!(saved["profiles"][0]["hasPassword"], false);
-}
-
-#[test]
-fn colors_become_one_of_ours() {
-    for (theirs, ours) in [
-        ("'red'", "Rose"),
-        ("'orange'", "Honey"),
-        ("'yellow'", "Honey"),
-        ("'green'", "Mint"),
-        ("'purple'", "Iris"),
-        ("'#123456'", "Graphite"),
-        ("NULL", "Graphite"),
-    ] {
-        let path = database(&format!(
-            "INSERT INTO saved_connection (labelColor) VALUES ({theirs});"
-        ));
-        assert_eq!(list(&path)["connections"][0]["color"], ours);
-    }
 }
 
 #[test]

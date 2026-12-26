@@ -135,7 +135,7 @@ pub(super) fn exercise(window: &WebviewWindow, stage: &str) -> Result<String, ()
                 (10, "SELECT marker FROM public.invoices WHERE id = 1"),
                 (12, "SELECT email FROM public.invoices WHERE id = 1"),
             ] {
-                ids.push(submit(&mut children[0], id, "Billing", sql)?);
+                ids.push(submit(&mut children[0], id, "Billing (read-only)", sql)?);
             }
         }
         "delivered" if ids.len() == 2 && children.len() == 1 => {
@@ -162,7 +162,7 @@ pub(super) fn exercise(window: &WebviewWindow, stage: &str) -> Result<String, ()
                 } else {
                     "SELECT marker FROM public.invoices"
                 };
-                let id = submit(c, 10, "Billing", sql)?;
+                let id = submit(c, 10, "Billing (read-only)", sql)?;
                 check(!ids.contains(&id))?;
                 ids.push(id);
             }
@@ -196,7 +196,7 @@ pub(super) fn exercise(window: &WebviewWindow, stage: &str) -> Result<String, ()
             ids.push(submit(
                 &mut children[0],
                 30,
-                "Warehouse",
+                "Warehouse (read-only)",
                 "SELECT marker FROM public.stock",
             )?);
             println!("verified two Billing grants for three live sessions");
@@ -250,7 +250,7 @@ pub(super) fn exercise(window: &WebviewWindow, stage: &str) -> Result<String, ()
             ids.push(submit(
                 &mut children[0],
                 60,
-                "Warehouse",
+                "Warehouse (read-only)",
                 "SELECT marker FROM public.stock",
             )?);
             println!("verified scoped withdrawal, rename continuity and destination invalidation");
@@ -267,7 +267,7 @@ pub(super) fn exercise(window: &WebviewWindow, stage: &str) -> Result<String, ()
             ids.push(submit(
                 &mut children[2],
                 80,
-                "Billing",
+                "Billing (read-only)",
                 "SELECT pg_sleep(10)",
             )?);
             println!("verified old grants do not revive on restoring Warehouse");
@@ -286,7 +286,7 @@ pub(super) fn exercise(window: &WebviewWindow, stage: &str) -> Result<String, ()
             ids.push(submit(
                 &mut children[0],
                 90,
-                "Billing",
+                "Billing (read-only)",
                 "SELECT marker FROM public.invoices",
             )?);
         }

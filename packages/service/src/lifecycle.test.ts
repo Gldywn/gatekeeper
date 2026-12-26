@@ -576,7 +576,8 @@ class Run {
     if (!session?.live) return false;
     const ref = this.reqs[cmd.ref as number];
     let kind = cmd.kind as Kind | "blocked";
-    let target = cmd.target === "x" ? "Nowhere" : this.dests[cmd.target as Dest].name;
+    const label = (d: Destination) => (d.readOnly ? `${d.name} (read-only)` : d.name);
+    let target = cmd.target === "x" ? "Nowhere" : label(this.dests[cmd.target as Dest]);
     let key: string | undefined;
     if (cmd.key === "fresh") key = randomUUID();
     else if (cmd.key !== "none") {
@@ -605,6 +606,17 @@ class Run {
     }
     const open = this.reqs.filter((q) => q.session === s && isOpen(this.settled(q, now))).length;
     if (open >= OPEN_CAP) return this.refuse(reply, () => {}, "submission over the cap");
+    // A replay key from another session is a new proposal, possibly under an old bare name.
+    if (
+      this.grants.some(
+        (g) =>
+          g.reg === session.reg &&
+          g.allowed &&
+          this.dests[g.dest].readOnly &&
+          this.dests[g.dest].name === target,
+      )
+    )
+      return this.refuse(reply, () => {}, "incomplete label");
     this.settle();
     same("model", "new ticket", reply, {
       requestId: reply.requestId,
@@ -633,7 +645,7 @@ class Run {
       bounds: [],
     };
     this.reqs.push(q);
-    const dest = Object.values(this.dests).find((d) => d.present && d.name === target);
+    const dest = Object.values(this.dests).find((d) => d.present && label(d) === target);
     if (!dest) {
       this.finish(q, "rejected", UNAVAILABLE);
       return true;

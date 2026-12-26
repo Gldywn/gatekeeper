@@ -120,7 +120,7 @@ Use the connection form’s plain `set-note` for Keychain under the field.
 ### Names and marks
 
 Use [connectionName and mention](src/render/connection.ts) and
-[identity.css](../app/src/identity.css). Pair the saved color and initial with
+[identity.css](../app/src/identity.css). Pair the tag color and initial with
 the name. Keep the database or address in mono. Leave `--connection-gap` before
 a two-line name and `--label-gap` in a sentence or compact label. Use normal
 word spaces around a mention. Quotes enclose the whole name. Punctuation keeps
@@ -200,7 +200,7 @@ pending. Only then show the green arrow, which opens General.
   Use amber for early failures and red for repeated failure. Show retries,
   connecting and disconnected states distinctly. The name opens status and actions.
 - Offer import below Database type only for an available source. Keep imported
-  color and read-only protection. Focus the first detail to fix, otherwise the
+  read-only protection. Focus the first detail to fix, otherwise the
   password. After Save, mark the row Added and focus the next one.
 - New manual connections start with Read-only connection off. Protect older
   profiles with a missing setting. Place a failed test by the fields that
@@ -242,7 +242,8 @@ pending. Only then show the green arrow, which opens General.
   If the proof fails, remove the server names. Keep the CA certificate to look for.
 - The header menu and the single sliding marker in connection settings use
   the same Read, Write and Destructive tones. Keep the bin red before selection.
-  Explain a locked Read. Lower immediately. Confirm a raise before moving the
+  Explain a locked Read with a lock and one sentence on one line. Keep the title
+  for Auto mode help. Lower immediately. Confirm a raise before moving the
   marker. Require the exact database name for Destructive.
 - Keep Auto-stop long queries under Execution mode. Keep Auto mode a single
   switch with its bolt and help. In a narrow window put the label above it.
@@ -404,3 +405,13 @@ while hidden. Put keyframes and their uses inside
 Check both ends in WebKit at 1200, 1000 and 440 px, also with reduced motion.
 Watch two refreshes, cover and uncover, try pointer and keyboard, then check
 `document.getAnimations()` at rest. Test large lists without per-frame layout.
+
+## Connection identity
+
+Keep the tag beside the connection name. Its first letter is uppercase.
+A connection takes its color only from its shared tag. Use Graphite without
+a tag. Offer the six colors in the tag picker in the connection header.
+Take the rail letters from the name and tag together. A lock on the upper
+left corner of the hexagon means Read-only connection, independent of Read
+mode. Keep the whole tag visible in the bar above a request, even if the
+controls need another line. Leave the approval card unchanged.
