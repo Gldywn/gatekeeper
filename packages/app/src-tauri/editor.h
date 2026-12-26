@@ -400,7 +400,6 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
             self.buttons[key] = btn;
             [self addSubview:btn];
         }
-        if ([kind isEqual:@"output"]) btn.accessibilityLabel = self.output ? @"Hide output" : @"Show output";
         [unused removeObject:key];
         btn.enabled = ![item[@"disabled"] boolValue];
         if ([btn isKindOfClass:GKAction.class]) {
@@ -415,6 +414,8 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
         [self.output removeFromSuperview];
         self.output = nil;
     }
+    // Named once the text is gone or stays, or the button would offer to hide what just closed.
+    self.buttons[@"output-0"].accessibilityLabel = self.output ? @"Hide output" : @"Show output";
     for (NSString *key in unused) {
         [self.buttons[key] removeFromSuperview];
         [self.buttons removeObjectForKey:key];

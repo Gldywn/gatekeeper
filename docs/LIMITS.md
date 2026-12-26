@@ -36,6 +36,7 @@ New connections start in `verify-full` by default. The certificate checks below 
 | You trust a signer, then change the **Before connecting** commands so that they lead to another server with the same address and name | The signer stays, like a CA file. The other server must hold a certificate from that signer for the same name. |
 | You go back to an older version, use it, then update again | A signer you trusted shows as a chosen file. |
 | Your login shell is neither zsh nor bash | A connection with **Before connecting** commands does not open. |
+| A connection test fails after its **Before connecting** commands, you open their output, then scroll it partly out of view | The text closes and leaves an empty frame. Choose **Show output** again. |
 | The database stops answering while nobody looks at Gatekeeper | For the first few seconds after you come back, the countdown beside the connection is too long. |
 | You restore Keychain without the matching Gatekeeper history | A saved Ask agent can no longer get access. Choose **Revoke access…** for that agent before asking again. |
 

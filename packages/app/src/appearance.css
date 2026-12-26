@@ -1890,7 +1890,7 @@ code.name strong {
   .mac .opening:has(.edit) [role="status"] > span {
     grid-column: 2 / -1;
   }
-  .mac .opening [role="status"] .show {
+  .mac .opening:has(.edit) [role="status"] .show {
     grid-column: 2;
     margin: 0;
     justify-self: start;

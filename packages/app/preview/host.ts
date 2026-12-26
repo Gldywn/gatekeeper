@@ -60,6 +60,7 @@ let followUp: Review | undefined;
 const automatic = new Set(scenario.auto && directory[0] ? [directory[0].profileId] : []);
 const opening = scenario.health === "opening";
 const rejected = scenario.health === "rejected";
+const failedAttempt = crypto.randomUUID();
 const modes = directory.map(({ profileId, destinationRevision, readOnly }, i) => ({
   profileId,
   destinationRevision,
@@ -67,7 +68,7 @@ const modes = directory.map(({ profileId, destinationRevision, readOnly }, i) =>
   generation: "g",
   offer: 1,
   checking: scenario.health === "start" || opening,
-  opening: opening ? `opening-${profileId}` : undefined,
+  opening: opening ? crypto.randomUUID() : undefined,
   rejected,
   cause: scenario.cause,
   connected: !["off", "lost", "start", "opening"].includes(scenario.health ?? ""),
@@ -355,12 +356,20 @@ function shell(body: Body): unknown {
                 {
                   id: directory[0].profileId,
                   revision: directory[0].destinationRevision,
-                  attempt: "failed",
+                  attempt: failedAttempt,
                   phase: { state: "connection", number: 1, total: 1, cause: scenario.cause },
                   hasOutput: scenario.output,
                 },
               ]
-            : [],
+            : modes
+                .filter((m) => m.opening)
+                .map((m) => ({
+                  id: m.profileId,
+                  revision: m.destinationRevision,
+                  attempt: m.opening,
+                  phase: { state: "running", number: 2, total: 2 },
+                  hasOutput: scenario.output,
+                })),
         reviews: pending.map((row) => ({
           ...row,
           mode: modes.find((m) => m.profileId === row.profileId)?.mode,
@@ -743,6 +752,10 @@ function shell(body: Body): unknown {
       return { profiles: directory, profileId };
     }
     case "layout":
+      // The host refuses a whole layout over one bad identifier, and AppKit keeps the last one.
+      if (body.attempt !== undefined && !/^[\da-f-]{36}$/.test(String(body.attempt)))
+        throw Error("invalid attempt");
+      return true;
     case "repository":
     case "releaseNotes":
     case "quit":
