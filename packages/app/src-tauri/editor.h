@@ -2,6 +2,8 @@
 #import <WebKit/WebKit.h>
 #import <QuartzCore/QuartzCore.h>
 
+static const CGFloat CURSOR_ROOM = 2;
+
 // The WebView supplies layout and ordinary connection fields. Each line and
 // every change to the list stay here, including when a draft is cancelled.
 @interface GKLine : NSTextView
@@ -44,8 +46,28 @@
 
 - (void)drawRect:(NSRect)dirty {
     [super drawRect:dirty];
-    if (!self.string.length) [@"access check" drawAtPoint:NSMakePoint(0,0)
+    if (!self.string.length) [@"access check" drawAtPoint:NSMakePoint(CURSOR_ROOM,0)
         withAttributes:@{NSFontAttributeName:self.font,NSForegroundColorAttributeName:NSColor.placeholderTextColor}];
+}
+
+- (BOOL)resignFirstResponder {
+    if (![super resignFirstResponder]) return NO;
+    self.selectedRange = NSMakeRange(0,0);
+    [self scrollRangeToVisible:self.selectedRange];
+    return YES;
+}
+
+// Home and End would leave the cursor out of sight: these scroll without moving it.
+- (void)scrollToBeginningOfDocument:(id)sender { [self moveToBeginningOfDocument:sender]; }
+- (void)scrollToEndOfDocument:(id)sender { [self moveToEndOfDocument:sender]; }
+
+- (void)doCommandBySelector:(SEL)selector {
+    NSRange before = self.selectedRange;
+    [super doCommandBySelector:selector];
+    NSRange after = self.selectedRange;
+    // AppKit can show the wrong end of a selection wider than the field.
+    if (after.length && !NSEqualRanges(before,after))
+        [self scrollRangeToVisible:NSMakeRange(before.location == after.location ? NSMaxRange(after) : after.location,0)];
 }
 
 - (void)scrollWheel:(NSEvent *)event {
@@ -187,7 +209,7 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
     line.automaticLinkDetectionEnabled = NO;
     line.automaticDataDetectionEnabled = NO;
     line.drawsBackground = NO;
-    line.textContainer.lineFragmentPadding = 0;
+    line.textContainer.lineFragmentPadding = CURSOR_ROOM;
     line.textContainer.widthTracksTextView = NO;
     line.textContainer.containerSize = NSMakeSize(2000000,80);
     line.horizontallyResizable = YES;
@@ -197,6 +219,7 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
     line.insertionPointColor = NSColor.whiteColor;
     line.accessibilityLabel = @"Command line";
     line.raw = raw;
+    line.selectedRange = NSMakeRange(0,0);
     line.delegate = self;
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:line.frame];
     scroll.drawsBackground = NO;
@@ -342,6 +365,8 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
         NSString *kind = item[@"kind"];
         NSInteger i = [item[@"index"] integerValue];
         if ([kind isEqual:@"mask"]) {clip = NSIntersectionRect(rect,self.bounds); continue;}
+        // Room for the cursor at both ends of a line, whose text stays on its box.
+        if ([kind isEqual:@"line"]) rect = NSInsetRect(rect,-CURSOR_ROOM,0);
         if (NSIsEmptyRect(rect) || !NSContainsRect(clip,rect)) continue;
         if ([kind isEqual:@"tail"]) {
             revealed = YES;
@@ -363,7 +388,8 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
             scroll.frame = rect;
             line.minSize = NSMakeSize(rect.size.width,rect.size.height);
             line.maxSize = NSMakeSize(2000000,rect.size.height);
-            [line setFrameSize:NSMakeSize(MAX(line.frame.size.width,rect.size.width),rect.size.height)];
+            [line setFrameSize:NSMakeSize(line.frame.size.width,rect.size.height)];
+            [line sizeToFit];
             [line setFrameOrigin:NSZeroPoint];
             [scroll.contentView scrollToPoint:NSMakePoint(scroll.contentView.bounds.origin.x,NSMinY(line.frame))];
             scroll.hidden = NO;
@@ -371,6 +397,7 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
             [shown addObject:line];
             if (i==self.focus) {
                 [self.window makeFirstResponder:line];
+                [line scrollRangeToVisible:line.selectedRange];
                 self.focus = -1;
             }
             continue;

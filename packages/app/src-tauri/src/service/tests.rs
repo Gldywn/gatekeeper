@@ -2399,6 +2399,59 @@ fn both_command_behaviors_can_be_tested_and_saved_from_the_menu() {
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
+fn a_command_longer_than_its_field_is_edited_from_end_to_end_and_saved_as_typed() {
+    // Two spaces, quotes and a last space: what a trim or a substitution would change.
+    let command = r#"access  forward --note "a  b" --profile example-company --region somewhere-far --target db.example.com:5432 --local 6432 "#;
+    let added = r#"-- "it's" "#;
+    let (root, conn) = crate::opening::tests::fixture();
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let tool = root.join("editor-test");
+    let built = Command::new("xcrun")
+        .args(["clang", "-w", "-fobjc-arc"])
+        .args(["AppKit", "WebKit", "CoreText", "QuartzCore"].map(|f| format!("-Wl,-framework,{f}")))
+        .arg(dir.join("editor-test.m"))
+        .arg("-o")
+        .arg(&tool)
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let used = Command::new(&tool)
+        .arg(dir.join("../../ui/src/assets/fonts/geist-mono-latin-wght-normal.woff2"))
+        .args([command, added])
+        // A key scrolls with an animation, which needs a screen.
+        .args(["-NSScrollAnimationEnabled", "NO"])
+        .output()
+        .unwrap();
+    assert!(
+        used.status.success(),
+        "{}",
+        String::from_utf8_lossy(&used.stderr)
+    );
+    let rows: Value = serde_json::from_slice(&used.stdout).unwrap();
+
+    let mut host = start(&root);
+    let session = Uuid::new_v4();
+    host.editor_steps(Some(session), None).unwrap();
+    let draft = json!({"action":"save","fields":conn.fields,"password":conn.password,
+        "readOnly":true,"confirmed":false});
+    let saved = host
+        .local_edit(session, &draft, &rows, None)
+        .unwrap()
+        .finish(|_| panic!());
+    shutdown(host);
+    let host = start(&root);
+    let id = serde_json::from_value(saved["profileId"].clone()).unwrap();
+    let kept = &host.profiles.setup(id).unwrap().steps;
+    assert_eq!(
+        json!(kept),
+        json!([{"line":format!("{command}{added}"),"keep":false}])
+    );
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
 fn a_test_behind_commands_offers_an_authority_and_keeps_it_after_one_proof() {
     for discover in [false, true] {
         trust_behind_commands(discover);
