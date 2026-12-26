@@ -107,7 +107,7 @@
   "ask-menu": ["view=ask&ask=list", "click .row-menu", "see .conversation-menu [data-delete]"],
   "ask-hidden": [
     "view=ask&ask=chat&queue=3&arrive=650&away=hidden",
-    "see #listQueue .pend[aria-current=true]",
+    "see #queue .card",
     "see #detailBody[data-away] [data-approve]"
   ],
   "ask-next": [

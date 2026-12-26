@@ -182,6 +182,7 @@ export async function play(stage: string) {
         expect(reads === 1, `${reads} hidden reads`);
         core.invoke = invoke;
         Reflect.deleteProperty(document, "hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
       }
       await held();
       if (stage === "next") {
