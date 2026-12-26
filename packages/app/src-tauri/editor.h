@@ -70,6 +70,14 @@ static const CGFloat CURSOR_ROOM = 2;
         [self scrollRangeToVisible:NSMakeRange(before.location == after.location ? NSMaxRange(after) : after.location,0)];
 }
 
+// A copy takes the command itself, not the marks that stand for its hidden characters.
+- (BOOL)writeSelectionToPasteboard:(NSPasteboard *)board type:(NSPasteboardType)type {
+    NSUInteger start = [self position:self.selectedRange.location display:NO];
+    NSUInteger end = [self position:NSMaxRange(self.selectedRange) display:NO];
+    if (start == NSNotFound || end == NSNotFound) return NO;
+    return [board setString:[self.raw substringWithRange:NSMakeRange(start,end-start)] forType:type];
+}
+
 - (void)scrollWheel:(NSEvent *)event {
     [self.nextResponder scrollWheel:event];
 }

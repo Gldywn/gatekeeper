@@ -2400,8 +2400,8 @@ fn both_command_behaviors_can_be_tested_and_saved_from_the_menu() {
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
 fn a_command_longer_than_its_field_is_edited_from_end_to_end_and_saved_as_typed() {
-    // Two spaces, quotes and a last space: what a trim or a substitution would change.
-    let command = r#"access  forward --note "a  b" --profile example-company --region somewhere-far --target db.example.com:5432 --local 6432 "#;
+    // Two spaces, a tab, quotes and a last space: what a trim, a mark or a substitution would change.
+    let command = "access  forward\t--note \"a  b\" --profile example-company --region somewhere-far --target db.example.com:5432 --local 6432 ";
     let added = r#"-- "it's" "#;
     let (root, conn) = crate::opening::tests::fixture();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"));

@@ -99,7 +99,6 @@ int main(int argc,char **argv) {
     @autoreleasepool {
         font = [NSData dataWithContentsOfFile:@(argv[1])];
         NSString *command = @(argv[2]), *added = @(argv[3]);
-        NSUInteger end = command.length;
         [NSApplication sharedApplication];
         NSApp.activationPolicy = NSApplicationActivationPolicyProhibited;
         window = [[TestWindow alloc] initWithContentRect:NSMakeRect(0,0,440,120) styleMask:NSWindowStyleMaskBorderless
@@ -117,6 +116,7 @@ int main(int argc,char **argv) {
             @{@"kind":@"save",@"index":@0,@"disabled":@NO,@"rect":@[@300,@80,@60,@30]}]};
         layout(form);
 
+        NSUInteger end = line().string.length;
         check(wait_for(^{ return (BOOL)!web.loading; }),@"page");
         [window makeFirstResponder:web];
         drag(200,200,0,1);
