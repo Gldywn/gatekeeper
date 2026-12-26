@@ -164,7 +164,7 @@
     align-self: center;
   }
 }
-.mac #queue .dbar:has(.sql-frame.more) {
+.mac #queue:not(.messages) .dbar:has(.sql-frame.more) {
   background: #1b1c21;
   box-shadow:
     0 24px #1b1c21,
@@ -975,16 +975,6 @@
   }
   .mac [data-mark="start"] circle:nth-child(3) {
     animation-delay: 0.3s;
-  }
-  @keyframes wait-dot {
-    0%,
-    55%,
-    100% {
-      opacity: 1;
-    }
-    28% {
-      opacity: 0.27;
-    }
   }
 }
 

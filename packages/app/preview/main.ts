@@ -53,6 +53,38 @@ async function play(name: string) {
     live = false;
     return states.join(" ");
   }
+  if (name === "enlarge" || name === "rows") {
+    await until(() => $(".turn:last-child .tabulator-row"), "No result rows");
+    await sleep(400);
+    const slot = $(".turn:last-child .grid-slot")!;
+    if (name === "rows") {
+      const fold = slot.querySelector<HTMLButtonElement>(".row-toggle")!;
+      fold.click();
+      await sleep(700);
+      pane.scrollTop += top(fold) - pane.clientHeight + 40;
+      await sleep(200);
+      fold.click();
+      await sleep(700);
+      expect(whole(slot), `Rows end at ${top(slot) + slot.clientHeight} of ${pane.clientHeight}`);
+    } else {
+      const before = top(slot);
+      const zoom = slot.querySelector<HTMLButtonElement>(".res-zoom")!;
+      zoom.click();
+      await sleep(300);
+      expect(Math.abs(top(slot) - before) <= 1, "Enlarge moved the result");
+      const rows = slot.querySelector<HTMLElement>(".tabulator-tableholder")!;
+      rows.scrollTop = rows.scrollHeight;
+      await sleep(200);
+      expect(rows.scrollTop > 0, "Large result did not scroll");
+      slot.querySelector<HTMLButtonElement>("[data-results-close]")!.click();
+      await sleep(400);
+      expect(document.activeElement === zoom, "Focus did not return to Enlarge");
+      expect(Math.abs(top(slot) - before) <= 1, "Closing the enlarged table moved the result");
+      expect(rows.scrollTop === 0, `Preview scrolled to ${rows.scrollTop}`);
+    }
+    pane.dataset.placed = "";
+    return;
+  }
   await until(approve, "No request");
   await sleep(400);
   if (name === "steady") {
@@ -156,28 +188,59 @@ async function play(name: string) {
     expect(end > bar, "The end of the statement is in view");
     expect(approve()!.disabled, "Approve came back without the end of the statement");
     await read();
-  } else if (name === "guard") {
+  } else if (name === "guard" || name === "foldGuard") {
     await read();
+    const fold = () => card().querySelector<HTMLButtonElement>(".sql-toggle")!.click();
+    if (name === "foldGuard") {
+      fold();
+      const old = card().querySelector(".sql");
+      later(() => (chat.waiting()!.facts = []));
+      await until(() => !old?.isConnected, "No redraw");
+      expect(card().querySelector(".sql[hidden]"), "The same statement reopened");
+      fold();
+      await read();
+    }
     // From its first line, the request comes back with another statement, taller than the pane.
     pane.scrollTop += top(card());
     await sleep(100);
+    const before = card().querySelector(".sql")!;
     const columns = Array.from({ length: 40 }, (_, i) => `count(*) AS copy_${i}`);
     later(() => {
       const row = chat.waiting()!;
       row.reference += "+";
       row.sql = row.sql.replace("count(*) AS orders", `${columns}, count(*) AS orders`);
     });
-    await until(() => approve()?.disabled, "Another statement kept Approve");
+    await until(() => !before.isConnected && approve()?.disabled, "Another statement kept Approve");
+    if (name === "foldGuard") {
+      expect(card().querySelector(".sql:not([hidden])"), "A new statement stayed folded");
+      fold();
+      await sleep(1100);
+      expect(approve()!.disabled, "Folding unlocked Approve");
+      expect(!card().querySelector(".nb-msg")?.checkVisibility(), "Scroll cue without SQL");
+      fold();
+    }
     pane.scrollTop += top(card());
     await sleep(1200);
     expect(approve()!.disabled, "Approve came before the end of the statement");
     expect($(".turn:last-child .nb-msg")?.checkVisibility(), "No reason beside Approve");
     const { bottom: foot } = approve()!.getBoundingClientRect();
     expect(foot <= pane.getBoundingClientRect().bottom, "Approve is out of reach");
+    const bar = card().querySelector(".dbar")!;
+    expect(top(bar) + bar.clientHeight >= pane.clientHeight - 1, "SQL below the decision bar");
     await read();
     pane.scrollTop += top(card());
     await sleep(300);
     expect(!approve()!.disabled, "Reading it again took Approve back");
+  } else if (name === "jump") {
+    await read();
+    pane.scrollTop = 0;
+    await sleep(150);
+    agent("I can compare the counts once the query runs.");
+    await until(() => $("[data-newtext]:not([hidden])"), "No new text");
+    $("[data-newtext]")!.click();
+    expect(bottom() - pane.scrollTop < 1, "The jump glided past a request");
+    expect(approve()!.disabled, "The jump brought a live Approve");
+    await read();
   } else if (name === "end" || name === "middle") {
     pane.scrollTop = bottom();
     await read();
@@ -204,7 +267,28 @@ async function play(name: string) {
     live = false;
     expect(whole(host()), `The result is at ${top(host())} of ${pane.clientHeight}`);
     // A card taller than the pane has its first line above it, and its result comes back into view.
-    expect(before < 0 || away <= 1, `The request moved by ${Math.round(away)} px`);
+    expect(
+      before < 0 || away <= 1,
+      `The request moved by ${Math.round(away)} px, from ${before} to ${top(host())}`,
+    );
+    if (scenario.stage === "longReply") {
+      const start = "Most orders have shipped.";
+      agent(start);
+      await until(() => host().nextElementSibling?.textContent === start, "No short reply");
+      const jump = () => $("[data-newtext]:not([hidden])");
+      expect(!jump() && !$(".reading-mark"), "Marked a reply in view");
+      const held = top(host());
+      agent(Array.from({ length: 18 }, (_, i) => `\nOrder ${1842 + i} is waiting.`).join(""));
+      await until(jump, "No jump for the long reply");
+      const mark = $(".turn:last-child .reading-mark");
+      expect(mark?.previousSibling?.textContent?.trim() === start, "Missed the first new order");
+      expect(Math.abs(top(host()) - held) <= 1, "The reply moved the result");
+      jump()!.click();
+      await sleep(100);
+      agent("\nI can list the others.");
+      await sleep(1100);
+      expect(mark?.isConnected && !jump(), "The jump lost the mark or stopped following");
+    }
   } else if (name === "fold") {
     const button = $(".turn:nth-child(3) .sql-toggle")!;
     pane.scrollTop += top(button) - pane.clientHeight + 40;
@@ -296,7 +380,53 @@ if (view) {
           observer.observe(document.querySelector("#queue")!, { subtree: true, childList: true });
         }
         row.click();
-        if (scenario.ask === "place" && scenario.play) return play(scenario.play);
+        if (scenario.ask === "updates") {
+          const pane = await find<HTMLElement>("#detailBody");
+          await find(".turn:nth-child(2) .grid-slot .tabulator");
+          const inline = scenario.stage === "inline";
+          const streaming = inline || scenario.stage === "append";
+          if (streaming) {
+            const start = inline ? "North has" : "North has two orders.\nWest has one.";
+            later(() => chat.write(start), 0, "ask");
+            await find(".turn:last-child .answer p:not(:empty)");
+            if (pane.querySelector(".reading-mark")) throw Error("Marked a reply in view");
+          }
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          pane.scrollTop -= 90;
+          await new Promise((resolve) => pane.addEventListener("scroll", resolve, { once: true }));
+          const before = pane.scrollTop;
+          const more = inline ? " two orders." : "\n\nStart with order 1842.";
+          later(() => (streaming ? chat.write(more) : chat.answer()), 0, "ask");
+          await find("[data-newtext]:not([hidden])");
+          if (Math.abs(before - pane.scrollTop) > 1) throw Error("New text moved the reader");
+          if (scenario.stage === "jump" || streaming) {
+            await click("[data-newtext]");
+            await new Promise((resolve) => setTimeout(resolve, 1100));
+            const mark = await find(".reading-mark");
+            if (streaming) {
+              const next = document.createRange();
+              const text = mark.nextSibling as Text;
+              next.selectNodeContents(text);
+              next.setStart(text, text.data.search(/\S/));
+              const line = next.getClientRects()[0]!;
+              const y = mark.getBoundingClientRect().top;
+              const badge = await find(".turn:last-child .speaker");
+              if (mark.getBoundingClientRect().left < badge.getBoundingClientRect().right)
+                throw Error("Mark overlaps the agent");
+              if (y < line.top || y > line.bottom) {
+                document.title = `Mark at ${y}, new line from ${line.top} to ${line.bottom}`;
+                throw Error(document.title);
+              }
+            }
+            if (
+              mark.getBoundingClientRect().top < pane.getBoundingClientRect().top ||
+              pane.scrollHeight - pane.clientHeight - pane.scrollTop > 1
+            )
+              throw Error("The new reply is out of view");
+          }
+          pane.dataset.reading = "";
+        }
+        if (scenario.play) return play(scenario.play);
         if (scenario.away) return (await import("./absence")).play(scenario.away);
         if (scenario.ask === "reveal") {
           const sql = await find(".turn:nth-child(2) .card .sql");

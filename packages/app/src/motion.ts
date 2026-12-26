@@ -50,9 +50,12 @@ export function trackVisibility() {
   const body = document.body;
   const sync = () => {
     body.toggleAttribute("data-hidden", document.hidden);
+    body.toggleAttribute("data-inactive", !document.hasFocus());
     if (document.hidden) finishSignals();
   };
   document.addEventListener("visibilitychange", sync);
+  window.addEventListener("focus", sync);
+  window.addEventListener("blur", sync);
   sync();
 
   const clear = (event: AnimationEvent) => {

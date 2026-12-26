@@ -163,7 +163,16 @@ const samples = {
     title: "Missing tracking numbers",
     question: "Are any shipped orders missing a tracking number?",
     sql: "SELECT id FROM public.orders WHERE shipped_at IS NOT NULL AND tracking_id IS NULL",
-    note: 'column "tracking_id" does not exist',
+    note:
+      scenario.stage === "longError"
+        ? '42703  column "tracking_id" does not exist\nLINE 1: SELECT id FROM public.orders WHERE shipped_at IS NOT NULL AND tracking_id IS NULL\nHINT: Perhaps you meant to reference the column "orders.tracking_number".'
+        : '42703  column "tracking_id" does not exist',
+  },
+  connection: {
+    title: "Orders waiting to ship by warehouse",
+    question: "How many open orders per warehouse?",
+    sql: "SELECT warehouse, count(*) FROM public.orders WHERE shipped_at IS NULL GROUP BY warehouse",
+    note: "The connection check failed or approval authority changed before execution.",
   },
   report: {
     title: "Dispatch report",
@@ -213,6 +222,7 @@ const samples = {
 };
 type Key = keyof typeof samples;
 const intro: Partial<Record<Key, string>> = {
+  connection: "I’ll count orders that haven’t shipped yet.",
   count: "I’ll count orders paid over 24 hours ago that haven’t shipped, including refunds.",
   net: "I’ll exclude orders with a refund date.",
   late: "I’ll measure the wait from payment and list the oldest first.",
@@ -237,6 +247,7 @@ const summary: Partial<Record<Key, string>> = {
   report: "Each delay is measured from payment to shipment, rounded down to whole hours.",
 };
 const explanation: Partial<Record<Key, string>> = {
+  connection: "The query didn’t run. I don’t have the counts yet.",
   failed: "I used the wrong column. I can check tracking_number instead.",
   count: "Three orders have waited over 24 hours.",
   net: "Two orders are still waiting after excluding refunds.",
@@ -348,12 +359,15 @@ export function conversations(
       destinationRevision: profiles.find((p) => p.profileId === chat.profileId)!
         .destinationRevision,
       reference: `ref-${id}`,
-      createdAt: chat.at - 3000,
+      createdAt: chat.at - (phase === "expired" ? 15 * MIN : 3000),
       expiresAt: NOW + 897000,
       sessionId: chat.id,
       session,
       sql: sample.sql,
-      intent: sample.title,
+      intent:
+        scene === "receipts" && key === "warehouse"
+          ? "Paid orders waiting more than 24 hours at each warehouse, including refunded orders that have not shipped"
+          : sample.title,
       verdict: key === "write" ? "write" : "read",
     };
     requests.set(id, { chat, key });
@@ -387,7 +401,9 @@ export function conversations(
       return;
     }
     const declined = phase === "declined";
-    const data = "data" in sample && !declined ? sample.data : null;
+    const expired = phase === "expired";
+    const reason = declined && scenario.stage === "reason" ? "Exclude refunded orders." : null;
+    const data = "data" in sample && !declined && !expired ? sample.data : null;
     const error =
       phase === "unconfirmed" ? EXECUTION_UNKNOWN : "note" in sample ? sample.note : null;
     const count = data?.rowCount ?? null;
@@ -397,12 +413,13 @@ export function conversations(
       createdAt: row.createdAt,
       decidedAt: chat.at,
       sql: sample.sql,
-      intent: sample.title,
-      state: declined ? "rejected" : error ? "failed" : "approved",
+      intent: row.intent ?? null,
+      state: expired ? "expired" : declined ? "rejected" : error ? "failed" : "approved",
       error,
-      reason: null,
+      reason,
+      reasonTyped: !!reason,
       verdict: row.verdict,
-      approval: declined ? undefined : { source: "human" },
+      approval: declined || expired ? undefined : { source: "human" },
       declinedBy: declined ? "human" : undefined,
       kept: !!data || key === "failed",
       sentCount: count,
@@ -413,7 +430,9 @@ export function conversations(
       ...(!chat.share && !declined && { shared: false as const }),
       ...(scenario.stage === "shared" && { sharedAt: NOW }),
     });
-    if (chat.share && explanation[key] && !declined) reply.parts.push({ text: explanation[key]! });
+    const answer = reason ? intro.net : !declined && !expired && chat.share && explanation[key];
+    if (answer)
+      chat.messages.push({ id: ++serial, author: "agent", parts: [{ text: answer }], end: "done" });
   }
   if (scene && !["none", "start", "new", "looking", "generating"].includes(scene)) {
     query(create("Payments for order 1842"), "payments", "done", 1660);
@@ -437,7 +456,26 @@ export function conversations(
           "tooLong",
           "unavailable",
         ];
-        if (scene === "reveal") {
+        if (scene === "working") {
+          const reply = question(c, samples.warehouse.question, null);
+          if (scenario.stage === "sql") reply.tool = "submit_query";
+          if (scenario.stage === "reply") reply.parts = [{ text: intro.warehouse! }];
+        } else if (scene === "updates") {
+          query(c, "count");
+          query(c, "warehouse");
+          question(c, "What should we ship first?", null);
+        } else if (scene === "summary" || scene === "proposal") {
+          query(c, "warehouse", scene === "proposal" ? "review" : "done");
+        } else if (scene === "receipts") {
+          query(c, "count");
+          const next: Message = { id: ++serial, author: "agent", parts: [], end: "done" };
+          c.messages.push(next);
+          query(c, "warehouse", "done", 0, next);
+        } else if (scene === "connection") {
+          query(c, "connection", "error");
+        } else if (scene === "expired") {
+          query(c, "warehouse", "expired");
+        } else if (scene === "reveal") {
           query(c, "late", "review");
           later(() => {
             const reply = question(c, samples.sample.question);
@@ -457,7 +495,7 @@ export function conversations(
         } else if (scene === "interrupted") {
           const reply = question(c, samples.count.question);
           query(c, "count", "done", 0, reply);
-          reply.parts!.pop();
+          c.messages.pop();
           reply.end = "stopped";
         } else if (endings.includes(scene)) {
           const reply = question(
@@ -565,6 +603,19 @@ export function conversations(
   return {
     // The request that waits in the conversation on screen, for a play to change it.
     waiting: () => pending().find((r) => r.sessionId === chats[0].id),
+    answer() {
+      const c = chats[0];
+      const reply = c.messages.at(-1)!;
+      reply.parts = [{ text: "Start with order 1842 in North. It has been waiting for 39 hours." }];
+      reply.end = "done";
+      c.messages.push({
+        id: ++serial,
+        author: "agent",
+        parts: [{ text: "West has one order left, number 1857." }],
+        end: "done",
+      });
+      c.replying = false;
+    },
     // What the agent adds to the conversation on screen.
     write(text: string) {
       const parts = chats[0].messages.at(-1)!.parts!;
@@ -630,7 +681,7 @@ export function conversations(
       const reply = chat.messages.find((m) =>
         m.parts?.some((p) => "request" in p && p.request === id),
       );
-      if (reply) {
+      if (reply && scenario.stage !== "longReply") {
         reply.end = "done";
         chat.replying = false;
         if (approved && shared && explanation[key]) reply.parts!.push({ text: explanation[key]! });

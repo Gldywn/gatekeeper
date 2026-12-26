@@ -268,6 +268,21 @@ failure. It never changes in a conversation, so the menu in the field opens a ne
 only when two agents are found. In Ask, Claude has its own name and mark. Claude Code keeps its own in
 Queue, Audit Trail and Agents, for the one of the terminal. Never name two agents side by side.
 
+In Ask, set the conversation on a darker background. Put the person's questions on the
+right in honey. Leave agent replies on the background with the agent's mark and space
+between messages. Frame a pending request as one block through the decision bar. Start
+each result with a fixed title and outcome. Keep the outcome legible without colour.
+Give rows, messages and SQL the same flat bar directly above what each opens. Put the
+arrow and name on the left, the tools on the right while open. Use honey for SQL and
+ordinary text for rows and Message. Match each arrow to its label. Count the rows in
+their bar and keep the range and pager in the enlarged view. Put SQL last. Start open for
+review and folded for results. Folding never counts as seeing the end.
+
+Mark the first new text when a reply goes out of view, including below a result.
+Put the mark beside the new line when a paragraph continues.
+Keep **New text below** on its own line, clear of the last visible text. Keep the mark
+when jumping to the end. Move instantly while an approval waits.
+
 Only the person moves a conversation. One function writes its scroll, and follows this order:
 
 1. What they click or unfold stays where it is. Unfolded SQL shows from its first line, and folding it
@@ -453,6 +468,8 @@ outline expands around Connect an agent for 1.68 seconds, then rests for
 focus or with reduced motion. Stop motion behind a window and
 while hidden. Put keyframes and their uses inside
 `@media (prefers-reduced-motion: no-preference)`. The resting state stands alone.
+While Ask prepares a reply, SQL or questions, light the six cells around a steady centre
+in turn over 1.68 seconds. Keep the words visible and stop the light behind other windows.
 
 Check both ends in WebKit at 1200, 1000 and 440 px, also with reduced motion.
 Watch two refreshes, cover and uncover, try pointer and keyboard, then check

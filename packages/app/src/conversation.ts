@@ -40,6 +40,10 @@ const install = (agent: string) =>
   `Install ${agent} and reopen Gatekeeper to start a conversation.`;
 const readSuggestions = catalogReader<{ preparing?: string; questions?: string[] }>("suggest");
 const sparkle = glyph("M10 4Q11 12 18 13Q11 14 10 22Q9 14 2 13Q9 12 10 4ZM19 2v6m-3-3h6");
+const honeycomb = `<svg class="ask-progress" viewBox="-54 -54 108 108" aria-hidden="true">
+  <use href="#cell" x="-34"/><use href="#cell" x="-17" y="-29"/><use href="#cell" x="17" y="-29"/>
+  <use href="#cell" x="34"/><use href="#cell" x="17" y="29"/><use href="#cell" x="-17" y="29"/>
+  <use href="#cell"/></svg>`;
 const failed = "Changes couldn’t be saved. Try again.";
 // The agent the person chose in the menu, for every connection. Nothing else sets it.
 let chosen: string | undefined;
@@ -219,8 +223,11 @@ export function conversations(
   foot.className = "foot";
   const bar = document.createElement("div");
   bar.className = "live-bar";
-  bar.innerHTML = `<button class="plain" data-newtext hidden>New text below ${chevronDown}</button><span data-speaking role="status"></span><button class="btn stop" data-stopreply><span class="sq"></span>Stop reply</button>`;
+  bar.innerHTML = `<button class="plain" data-newtext hidden>New text below ${chevronDown}</button><span class="working">${honeycomb}<span data-speaking role="status"></span></span><button class="btn stop" data-stopreply><span class="sq"></span>Stop reply</button>`;
   const below = bar.querySelector<HTMLButtonElement>("[data-newtext]")!;
+  const boundary = document.createElement("span");
+  boundary.className = "reading-mark";
+  boundary.setAttribute("aria-hidden", "true");
   const stop = bar.querySelector<HTMLButtonElement>("[data-stopreply]")!;
   const jump = document.createElement("button");
   jump.className = "plain to-wait";
@@ -305,13 +312,14 @@ export function conversations(
   const inView = (node: Element) => edge(node, "bottom") > 0 && edge(node) < pane.clientHeight;
   function mark() {
     if (!gliding) at = within(pane.scrollTop);
+    pane.toggleAttribute("data-scrolled", pane.scrollTop > 0);
     // By its foot: a finding that arrives above the statement then moves neither it nor Approve.
     const waiting = (view?.pending ?? []).filter(inView);
     const node =
       waiting[0]?.closest("[data-request]") ??
       (decided?.isConnected && inView(decided)
         ? decided
-        : [...root.querySelectorAll(".user, .answer > :not(.sr-only)")].find(inView));
+        : [...root.querySelectorAll(".user, .answer > :not(.speaker)")].find(inView));
     const place = (node: Element, side: Held["side"]) => ({
       node,
       side,
@@ -334,6 +342,7 @@ export function conversations(
     gliding = undefined;
     if (
       smooth &&
+      !view?.pending.length &&
       Math.abs(to - pane.scrollTop) > 1 &&
       matchMedia("(prefers-reduced-motion: no-preference)").matches
     ) {
@@ -367,7 +376,7 @@ export function conversations(
       held.find((h) => h.node.isConnected);
     const shift = lag + (place ? edge(place.node, place.side) + pane.scrollTop - place.at : 0);
     const follow = atEnd && !root.querySelector(".review-slot");
-    if (follow && !decided) return move(limit(), { scrolled });
+    if (follow && !decided) return move(limit(), { scrolled, smooth: !!gliding });
     if (pulled || Math.abs(shift) > 0.5)
       move((gliding || pulled ? at : pane.scrollTop) + shift, { scrolled, smooth: !!gliding });
     else {
@@ -389,21 +398,34 @@ export function conversations(
   }
   const around: Fold = (button, content, toggle) => {
     const opening = content.hidden;
+    const request = button.closest(".review-slot");
     const top = edge(button);
     const back = unfolded?.button === button ? unfolded.top : top;
     decided = undefined;
     toggle();
+    if (request && !opening) {
+      unfolded = undefined;
+      move(within(pane.scrollTop + edge(button) - back), { own: true });
+      reveal(request);
+      atEnd = endInView(at);
+      return;
+    }
     move(pane.scrollTop + edge(button) - top, { own: true });
-    const over = edge(content, "bottom") + 8 - pane.clientHeight;
-    const to = !opening ? back : over > 0 ? Math.max(Math.min(8, top), top - over) : top;
+    const bar = request?.querySelector<HTMLElement>(".dbar")?.offsetHeight ?? 0;
+    const block = content.closest(".grid-slot") ?? content;
+    const over = edge(block, "bottom") + bar + 8 - pane.clientHeight;
+    const to = !opening
+      ? back
+      : over > 0
+        ? Math.max(request ? 8 : Math.min(8, top), top - over)
+        : top;
     unfolded = opening ? { button, top } : undefined;
     move(pane.scrollTop + top - to, { own: true, smooth: true });
     atEnd = !opening && endInView(at);
   };
   // The end of the content, whatever room a card left under it.
-  const endInView = (scroll = pane.scrollTop) =>
-    !root.lastElementChild ||
-    edge(root.lastElementChild, "bottom") + pane.scrollTop - scroll <= pane.clientHeight + 4;
+  const endInView = (scroll = pane.scrollTop, end = root.lastElementChild) =>
+    !end || edge(end, "bottom") + pane.scrollTop - scroll <= pane.clientHeight + 4;
   // The room added above does not come back with the conversation.
   const kept = () => pane.scrollTop - (Number.parseFloat(root.style.marginTop) || 0);
   function rest() {
@@ -421,12 +443,13 @@ export function conversations(
     mark();
     indicator();
   }
-  function end() {
+  function end(fromNewText = false) {
     root.style.minHeight = root.style.marginTop = "";
     decided = unfolded = undefined;
     atEnd = true;
     unread = false;
-    move(limit(), { own: true });
+    // A jump to new text can also bring Approve under the pointer. Let the card hold it.
+    move(limit(), { own: !fromNewText, smooth: fromNewText });
   }
   const resize = () => {
     const top = pane.scrollTop,
@@ -454,6 +477,21 @@ export function conversations(
     );
     const wait = offscreen();
     jump.hidden = !wait;
+    if (unread && !root.querySelector(".review-slot")) {
+      // Cover just the unfinished line above the strip. A full line still belongs to the reader.
+      const { bottom, left, width } = pane.getBoundingClientRect();
+      const p = document
+        .elementFromPoint(left + width / 2, bottom - 2)
+        ?.closest(".answer > p, .user p");
+      let cut = 0;
+      if (p && root.contains(p) && p.getBoundingClientRect().bottom > bottom) {
+        const style = getComputedStyle(p);
+        const height = Number.parseFloat(style.lineHeight);
+        const shown = bottom - p.getBoundingClientRect().top - Number.parseFloat(style.paddingTop);
+        cut = Math.max(0, shown % height);
+      }
+      bar.style.setProperty("--cut", `${cut}px`);
+    }
     jump.classList.toggle("down", !!wait?.below);
     if (wait && jump.dataset.count !== String(wait.count)) {
       jump.dataset.count = String(wait.count);
@@ -510,6 +548,7 @@ export function conversations(
     if (view && active && !loading && pane.clientHeight)
       draft.top = endInView() ? undefined : kept();
     pane.onscroll = null;
+    delete pane.dataset.scrolled;
     clearTimeout(gliding);
     gliding = decided = unfolded = undefined;
     held = [];
@@ -600,8 +639,10 @@ export function conversations(
       if (loading || !active || !pane.clientHeight) return;
       if (pane.scrollTop === seen) return indicator();
       if (at > limit() + 0.5) return settle();
-      placed(pane.scrollTop - seen);
-      if (gliding && Math.abs(pane.scrollTop - at) >= 1) return;
+      const step = pane.scrollTop - seen;
+      const toward = step * (at - seen) > 0;
+      placed(step);
+      if (gliding && toward && Math.abs(pane.scrollTop - at) >= 1) return;
       if (!gliding) decided = unfolded = undefined;
       rest();
     };
@@ -633,7 +674,7 @@ export function conversations(
     if (version !== epoch || !profile.settings.schemaAccess || suggestions !== "reading") return;
     suggestions = reply?.preparing ? "preparing" : "done";
     offers.innerHTML = reply?.preparing
-      ? `<p role="status">${sparkle}${askAgents[reply.preparing]} is preparing questions…</p>`
+      ? `<p role="status">${honeycomb}${askAgents[reply.preparing]} is preparing questions…</p>`
       : (reply?.questions ?? []).map(suggestion).join("");
     controls();
     // Completion can reach the window ahead of the start reply.
@@ -703,8 +744,11 @@ export function conversations(
         root.before(more);
       }
     }
-    if (current.update(messages, active.current) && !loading) unread = true;
+    const grew = current.update(messages, active.current);
     paint(rows);
+    // Reserve the strip before placing the result so it cannot cover the bottom of the card.
+    const arriving = !loading && !unread && grew;
+    if (arriving && !endInView(at)) unread = true;
     const ids = current.unresolved;
     while (ids.length) {
       const { requests } = await ask<{ requests: Entry[] }>("requests", {
@@ -724,10 +768,23 @@ export function conversations(
       atEnd = false;
       move(within(draft.top));
     }
+    // A result can replace a taller request. The retry button alone is not new text.
+    const tail = root.lastElementChild?.lastElementChild;
+    if (endInView(at, tail?.matches(".continue") ? tail.previousElementSibling : tail))
+      unread = false;
+    else if (arriving) {
+      unread = true;
+      const { paragraph, offset } = arriving;
+      const prior = boundary.parentNode;
+      boundary.remove();
+      prior?.normalize();
+      boundary.toggleAttribute("data-start", offset === 0);
+      const text = paragraph.firstChild as Text;
+      paragraph.insertBefore(boundary, offset ? text.splitText(offset) : text);
+    }
     loading = false;
     delete frame.dataset.loading;
     known = true;
-    if (endInView()) unread = false;
     controls();
   });
   function refresh() {
@@ -822,6 +879,7 @@ export function conversations(
         });
       else {
         view?.refused();
+        boundary.remove();
         active!.replying = true;
         field.value = sent.text;
         resize();
@@ -1007,7 +1065,7 @@ export function conversations(
     if (e.isTrusted && offer && !offer.disabled && offer.textContent)
       void submit(false, offer.textContent);
   };
-  below.onclick = end;
+  below.onclick = () => end(true);
   // In the middle, or from its first line if it is too tall.
   const middle = (node: Element) =>
     within(

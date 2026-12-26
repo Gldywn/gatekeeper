@@ -3,6 +3,42 @@ body.mac {
   --beat: calc(2 * var(--dur-long));
 }
 
+.ask-progress use:not(:last-child) {
+  opacity: 0.7;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ask-progress use:not(:last-child) {
+    --dot-rest: 0.34;
+    --dot-peak: 1;
+    animation: wait-dot calc(2 * var(--beat)) ease-in-out infinite;
+  }
+  .ask-progress use:nth-child(2) {
+    animation-delay: -1.54s;
+  }
+  .ask-progress use:nth-child(3) {
+    animation-delay: -1.4s;
+  }
+  .ask-progress use:nth-child(4) {
+    animation-delay: -1.26s;
+  }
+  .ask-progress use:nth-child(5) {
+    animation-delay: -1.12s;
+  }
+  .ask-progress use:nth-child(6) {
+    animation-delay: -0.98s;
+  }
+  @keyframes wait-dot {
+    0%,
+    55%,
+    100% {
+      opacity: var(--dot-rest, 1);
+    }
+    28% {
+      opacity: var(--dot-peak, 0.27);
+    }
+  }
+}
+
 /* The point of origin is the bright cell in appearance.ts. */
 .app-sheet {
   --lit: 153px;
@@ -326,6 +362,7 @@ main[data-welcome]::before {
 /* The results dialog lives inside .gk and stays in the foreground. */
 .mac[data-hidden],
 .mac[data-hidden] *,
+.mac[data-inactive] .ask-progress use,
 .mac :has(> .loading-cover) > :not(.loading-cover) *,
 .mac:has(:is(.app-sheet, .results-overlay)[open]) > header *,
 .mac:has(:is(.app-sheet, .results-overlay)[open]) > main[data-welcome],

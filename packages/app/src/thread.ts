@@ -1,13 +1,13 @@
-import { EXECUTION_UNKNOWN, escapeHtml } from "../../ui/src/html";
+import { EXECUTION_UNKNOWN, escapeHtml, formatCount } from "../../ui/src/html";
 import { arrowUpRight, chevronDown, chevronRight, pencilIcon } from "../../ui/src/icons";
 import { outcome, resultGrid } from "../../ui/src/render/detail";
 import { auditItem, rowFact } from "../../ui/src/render/inbox";
-import { sqlBlockHtml } from "../../ui/src/render/queue";
+import { requestTitle, sqlBlockHtml } from "../../ui/src/render/queue";
 import type { HistItem } from "../../ui/src/types";
 import { refreshIcon, setText } from "./appearance";
 import type { Entry } from "./history";
 import type { Profile } from "./profile";
-import { askAgents, sharing, sharingLabel } from "./queue";
+import { askAgents, askMark, sharing, sharingLabel } from "./queue";
 import type { positional, Result } from "./result-row";
 import type { Review } from "./review";
 
@@ -70,7 +70,11 @@ export type Message = {
 type CardView = { update(row: Review): void; place(scrolled: number): void; destroy(): void };
 /** Shows or folds `content` under `button`, and keeps the person's place around it. */
 export type Fold = (button: HTMLElement, content: HTMLElement, toggle: () => void) => void;
-export type CardFactory = (queue: HTMLElement, pane: HTMLElement) => CardView;
+export type CardFactory = (
+  queue: HTMLElement,
+  pane: HTMLElement,
+  statement: (sql: HTMLElement) => void,
+) => CardView;
 export type ReadResult = (
   item: HistItem,
   entry: Entry,
@@ -81,12 +85,38 @@ export type ReadResult = (
   shareable: boolean;
 }>;
 
-function fold(button: HTMLButtonElement, content: HTMLElement, around: Fold) {
+function fold(bar: HTMLElement, content: HTMLElement, around: Fold, name: string, label: string) {
+  const button = document.createElement("button");
+  button.className = `plain block-toggle ${name}-toggle`;
+  button.setAttribute("aria-controls", content.id);
+  button.setAttribute("aria-expanded", String(!content.hidden));
+  button.innerHTML = `${chevronDown}${escapeHtml(label)}`;
+  bar.prepend(button);
   button.onclick = () =>
     around(button, content, () => {
       content.hidden = !content.hidden;
       button.setAttribute("aria-expanded", String(!content.hidden));
     });
+  return button;
+}
+
+function section(
+  content: HTMLElement,
+  around: Fold,
+  name: "message" | "sql",
+  prepare?: () => void,
+) {
+  const bar = document.createElement("div");
+  bar.className = "block-bar";
+  content.before(bar);
+  const button = fold(bar, content, around, name, name === "sql" ? "SQL" : "Message");
+  const tools = () => {
+    prepare?.();
+    const copy = content.querySelector(".copy-sql");
+    if (copy) bar.append(copy);
+  };
+  if (prepare) button.addEventListener("click", tools, { once: true, capture: true });
+  else if (name === "sql") tools();
 }
 
 function receipt(
@@ -97,49 +127,50 @@ function receipt(
   shareable: boolean,
   around: Fold,
 ) {
-  const { label, attr, message, line } = outcome(item);
+  const { cls, icon, label, attr, message, line } = outcome(item);
   const done = item.status === "approved";
   const failed = item.status === "failed";
   const rows = item.result?.rows.length;
   const amount = done ? rowFact(item) : label;
-  const fact = rows
-    ? `<button class="plain row-toggle" aria-expanded="true">${chevronDown}${amount}</button>`
-    : `<strong class="${done ? "row-total" : item.note === EXECUTION_UNKNOWN ? "err" : ""}">${amount}</strong>`;
+  const fact =
+    rows && item.result?.affectedRows == null
+      ? ""
+      : `<strong class="${done ? "row-total" : item.note === EXECUTION_UNKNOWN ? "err" : ""}">${amount}</strong>`;
   const offer = entry.shared === false && shareable && !entry.previousDestination;
   const status = offer
     ? `<button type="button" class="plain sharing" aria-haspopup="dialog">${sharingLabel(false, entry.harness!)}${chevronDown}</button>`
     : sharing(entry.shared !== false, entry.harness!);
   const id = `proof-${escapeHtml(item.id)}`;
-  host.className = "query-receipt";
-  host.innerHTML = `<div class="line">${fact}<time>${dayTime(item.resolvedAt)}</time>${done || (failed && item.note !== EXECUTION_UNKNOWN) ? status : ""}
-    <button class="plain sql-toggle" aria-expanded="false" aria-controls="${id}">${chevronDown}SQL</button></div>
+  host.className = `query-receipt ${cls}`;
+  host.innerHTML = `<div class="line"><div class="result-title">${icon}<bdi>${requestTitle(item, "postgresql")}</bdi>${fact}</div>
+    <time>${dayTime(item.resolvedAt)}</time>${done || (failed && item.note !== EXECUTION_UNKNOWN) ? status : ""}</div>
     <div class="proof" id="${id}" hidden><div class="query-source">${escapeHtml(item.id)}
     ${entry.previousDestination ? "" : `<span>${escapeHtml(profile.database)}</span>`}<span>${escapeHtml(attr || label)}</span></div></div>`;
   const proof = host.querySelector<HTMLElement>(".proof")!;
-  const button = host.querySelector<HTMLButtonElement>(".sql-toggle")!;
-  button.addEventListener(
-    "click",
-    () => proof.insertAdjacentHTML("beforeend", sqlBlockHtml(item.sql, false, "postgresql")),
-    { once: true },
+  section(proof, around, "sql", () =>
+    proof.insertAdjacentHTML("afterbegin", sqlBlockHtml(item.sql, false, "postgresql")),
   );
-  fold(button, proof, around);
-  if (line) host.insertAdjacentHTML("beforeend", `<p>${escapeHtml(line)}</p>`);
+  const head = host.querySelector(".line")!;
+  if (line) head.insertAdjacentHTML("beforeend", `<p>${escapeHtml(line)}</p>`);
   if (
     message &&
     (failed || item.reason || (item.declinedBy !== "human" && item.status === "rejected"))
-  )
-    host.insertAdjacentHTML(
-      "beforeend",
-      `<div class="dt-msg ${message.tone ?? ""}"><span class="q">Message</span>${escapeHtml(message.text)}</div>`,
-    );
-  if (!done && !failed) host.insertAdjacentHTML("beforeend", "<p>No query ran.</p>");
+  ) {
+    const body = document.createElement("div");
+    body.className = `dt-msg ${message.tone ?? ""}`;
+    body.id = `message-${item.id}`;
+    body.textContent = message.text;
+    head.after(body);
+    section(body, around, "message");
+  }
+  if (!done && !failed) head.insertAdjacentHTML("beforeend", "<p>No query ran.</p>");
   if (item.result?.truncated || entry.truncated)
-    host.insertAdjacentHTML(
-      "beforeend",
+    head.insertAdjacentHTML(
+      "afterend",
       `<p class="notice">The result was truncated.${item.result?.rowCount == null ? " The total is unknown." : ""}</p>`,
     );
   if (done && !rows && (entry.sentCount || entry.rowCount))
-    host.insertAdjacentHTML("beforeend", '<p class="notice">These rows are not available.</p>');
+    head.insertAdjacentHTML("afterend", '<p class="notice">These rows are not available.</p>');
 }
 
 type Slot = { host: HTMLElement; card?: CardView; release?: () => void; decided?: Entry };
@@ -219,13 +250,15 @@ export function thread(
     }
     const block = document.createElement("div");
     block.className = person ? "user" : "answer";
-    block.innerHTML = `<span class="sr-only">${person ? "You" : name}</span>`;
+    block.innerHTML = person
+      ? '<span class="sr-only">You</span>'
+      : `<span class="speaker"><span class="sr-only">${name}</span>${askMark(agent)}</span>`;
     turn.insertBefore(block, turn.querySelector(".continue"));
     messages.set(m.id, block);
     return block;
   }
   function update(batch: Message[], writable: boolean) {
-    let grew = false;
+    let grew: { paragraph: Element; offset: number } | undefined;
     const previous = last;
     for (const m of batch) {
       if (messages.has(m.id) && (m.id !== last?.id || last.end)) continue;
@@ -241,12 +274,18 @@ export function thread(
         if ("text" in part) {
           const p = node ?? document.createElement("p");
           p.setAttribute("dir", "auto");
-          const text = p.firstChild;
-          if (text?.textContent !== part.text) {
-            if (text instanceof Text && part.text.startsWith(text.data))
-              text.appendData(part.text.slice(text.length));
+          // A reading mark may split the paragraph. Only its last text node grows.
+          const text = p.lastChild;
+          const old = p.textContent ?? "";
+          if (old !== part.text) {
+            const append = text instanceof Text && part.text.startsWith(old);
+            const added = append ? part.text.slice(old.length) : part.text;
+            if (append) text.appendData(added);
             else p.textContent = part.text;
-            grew = true;
+            if (!grew && m.author === "agent") {
+              const start = added.search(/\S/);
+              if (start >= 0) grew = { paragraph: p, offset: append ? old.length + start : 0 };
+            }
           }
           if (!node) block.append(p);
           if (!before && m.author === "person") p.setAttribute("data-retry-source", "");
@@ -332,19 +371,21 @@ export function thread(
     pane.className = "grid-slot";
     pane.dataset.preview = String(Math.min(n, 3));
     pane.innerHTML = resultGrid();
-    host.append(pane);
+    host.querySelector(".line")!.after(pane);
+    const bar = pane.querySelector<HTMLElement>(".res-bar")!;
+    const body = pane.querySelector<HTMLElement>("[data-result-grid]")!;
+    body.id = `rows-${entry.id}`;
+    const count = data.rowCount ?? n;
+    fold(bar, body, around, "row", `${formatCount(count)} ${count === 1 ? "row" : "rows"}`);
     if (n > 3) {
       pane.classList.add("partial");
-      pane
-        .querySelector(".res-bar")!
-        .insertAdjacentHTML(
-          "beforeend",
-          `<button class="plain cut"><span>Showing <b>3${data.rowCount == null ? "" : ` of ${data.rowCount}`}</b> rows</span>${chevronRight}</button>`,
-        );
+      bar.insertAdjacentHTML(
+        "beforeend",
+        `<button class="plain cut"><span>Showing <b>3</b> rows</span>${chevronRight}</button>`,
+      );
       pane.querySelector<HTMLButtonElement>(".cut")!.onclick = () =>
         pane.querySelector<HTMLButtonElement>("[data-result-zoom]")!.click();
     }
-    fold(host.querySelector<HTMLButtonElement>(".row-toggle")!, pane, around);
     // Reserve the preview height above, but only mount a full grid near the viewport.
     previews.set(pane, () => {
       slot.release = grid.showGrid(pane, item, data, table, showQueue);
@@ -366,7 +407,14 @@ export function thread(
       if (!slot.card) {
         slot.host.innerHTML =
           '<p class="notice" hidden>Auto mode held this query for review.</p><section class="review-slot" tabindex="0" aria-label="Query"><div class="queue"></div></section>';
-        slot.card = card(slot.host.querySelector(".queue")!, slot.host.querySelector("section")!);
+        slot.card = card(
+          slot.host.querySelector(".queue")!,
+          slot.host.querySelector("section")!,
+          (sql) => {
+            sql.id = `statement-${id}`;
+            section(sql, around, "sql");
+          },
+        );
       }
       slot.host.querySelector("p")!.hidden = !row.hold || !!row.startedAt;
       if (!row.startedAt) pending.push(slot.host.querySelector("section")!);
