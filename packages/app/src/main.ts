@@ -33,6 +33,7 @@ import { controls } from "./controls";
 import type { Draft } from "./conversation";
 import { feedback } from "./feedback";
 import { offerImport } from "./imports";
+import { Initials } from "./initials";
 import { models } from "./models";
 import { observePages, signal, trackVisibility } from "./motion";
 import { permissionSettings } from "./permissions";
@@ -46,6 +47,8 @@ import { preferences } from "./settings";
 import { connectAgent, setup } from "./setup";
 import { allowSetup, screen, updater } from "./update";
 import { welcome } from "./welcome";
+
+customElements.define("gk-initials", Initials);
 
 declare global {
   interface Window {

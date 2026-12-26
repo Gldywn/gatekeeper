@@ -6,6 +6,7 @@ import {
   chevronLeft,
   clockIcon,
   messageIcon,
+  moreIcon,
   pencilIcon,
   sendIcon,
   terminalIcon,
@@ -106,7 +107,7 @@ function row(c: Conversation, active: boolean) {
       : (c.lastQuestion ?? unavailable);
   return `<div class="chat-row"><button type="button" class="ix-row ask-row-item" data-open="${esc(c.id)}" aria-current="${active}">
     <span class="ix-mark">${c.waiting || c.replying ? clockIcon : messageIcon}</span><span class="ix-main"><span class="ix-title">${esc(title(c))}</span><span class="ix-meta">${esc(meta)}</span></span><span class="ix-side">${when}</span></button>
-    <button type="button" class="plain row-menu" data-more="${esc(c.id)}" aria-haspopup="dialog" aria-label="Actions for ${esc(title(c))}">•••</button></div>`;
+    <button type="button" class="plain row-menu" data-more="${esc(c.id)}" aria-haspopup="dialog" aria-label="Actions for ${esc(title(c))}">${moreIcon}</button></div>`;
 }
 
 /** A small dialog that stays near its button. */

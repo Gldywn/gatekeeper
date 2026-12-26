@@ -43,7 +43,7 @@ function mark(name: string, names: string[]) {
 export function connectionContext(profile: Identity) {
   const name = escapeName(description(profile));
   const database = escapeName(profile.database);
-  return `<span class="connection-token${profile.label && Array.from(profile.label).length > 2 ? " wide-label" : ""}" role="img" aria-label="${name}, ${database}" tabindex="0">${identity(profile)}</span>`;
+  return `<span class="connection-token" role="img" aria-label="${name}, ${database}" tabindex="0">${identity(profile)}</span>`;
 }
 
 export function labeled<T extends Connection>(rows: T[]) {
@@ -94,7 +94,7 @@ export function cells(rows: Connection[], selected?: string) {
             : "<span>Read</span>";
       return `<div class="cell" data-color="${escapeName(connectionColor(row))}" data-profile="${escapeName(profileId)}">
       <button class="select" type="button"${tag || readOnly ? ` data-connection-hint="${spoken}"` : ""}${selected === profileId ? ' aria-current="true"' : ""}>
-      <span class="mark" aria-hidden="true">${escapeName(label)}</span>
+      <span class="mark" aria-hidden="true"><gk-initials>${escapeName(label)}</gk-initials></span>
       ${connected ? '<span class="dot" role="img" aria-label="Connected"></span>' : ""}
       ${pending && Number.isSafeInteger(pending) && pending > 0 ? `<span class="count">${pending}</span>` : ""}
       <b id="name-${i}"${tag ? ' class="ct-pair"' : ""}${tag || readOnly ? ` aria-label="${spoken}"` : ""}>${connectionTitle(row)}</b>

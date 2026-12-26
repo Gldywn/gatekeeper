@@ -1,4 +1,10 @@
 {
+  "initials": ["bank=marks&agents=0&queue=0&history=0", "see .bar [data-label=HL]"],
+  "initials-wide": [
+    "bank=marks&agents=0&queue=0&history=0",
+    "click .cell:nth-child(2) .select",
+    "see .bar [data-label=WM]"
+  ],
   "ask-start": ["view=ask&ask=start&sharing=0", "see [data-schema]"],
   "ask-start-hover": ["view=ask&ask=start&sharing=0", "hover [data-schema]"],
   "ask-start-focus": ["view=ask&ask=start&sharing=0", "focus [data-schema]"],

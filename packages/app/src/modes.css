@@ -1030,11 +1030,9 @@
   transform: rotate(180deg);
   color: #fff;
 }
-.mac .bar .mini-cell > span {
-  transform: translateY(-1.5px);
-}
 .mac .mini-cell .emblem {
   position: absolute;
+  translate: 2px 3px;
   bottom: -4px;
   right: -5px;
   padding: 1.75px;

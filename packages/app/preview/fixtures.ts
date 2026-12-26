@@ -270,8 +270,8 @@ export function tagBank(): Tag[] {
     ];
   }
   const names = [
-    "Prod",
-    "Dev",
+    scenario.bank === "marks" ? "Lab" : "Prod",
+    scenario.bank === "marks" ? "Mirror" : "Dev",
     "Recette",
     "Archives",
     "Formation",
@@ -309,19 +309,33 @@ export function tagBank(): Tag[] {
 
 export function profiles(): Profile[] {
   const tags = tagBank();
-  const connections = scenario.bank
-    ? [0, 1, 2, 3].map((i) => ({
-        name:
-          i >= 2
-            ? "Atlas"
-            : i === 1 && !tags.length
-              ? "Billing (Dev)"
-              : scenario.longNames
-                ? "Billing International Europe"
-                : "Billing",
-        database: i >= 2 ? "atlas" : "billing",
-      }))
-    : CONNECTIONS.slice(0, scenario.profiles);
+  const connections =
+    scenario.bank === "marks"
+      ? [
+          "Harbor",
+          "Willow",
+          "Harbor North",
+          "Willow North",
+          "Island II",
+          "Island IN",
+          "Élan",
+          "Étoile",
+          "7",
+          "Atlas",
+        ].map((name) => ({ name, database: "demo" }))
+      : scenario.bank
+        ? [0, 1, 2, 3].map((i) => ({
+            name:
+              i >= 2
+                ? "Atlas"
+                : i === 1 && !tags.length
+                  ? "Billing (Dev)"
+                  : scenario.longNames
+                    ? "Billing International Europe"
+                    : "Billing",
+            database: i >= 2 ? "atlas" : "billing",
+          }))
+        : CONNECTIONS.slice(0, scenario.profiles);
   return connections.map((c, i) => ({
     tag: i < 2 ? tags[i] : i === 2 && scenario.bank === "shared" ? tags[0] : undefined,
     name:

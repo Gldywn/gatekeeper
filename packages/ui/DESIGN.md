@@ -131,8 +131,11 @@ distinct letters as the rail. Show its full name and database on hover and
 focus, and include both in its accessible name. Let long table names wrap.
 Keep names visible when the person is choosing or confirming a connection.
 
-Leave the stroke of the hexagon visible at every size. Center an icon by the
-weight of its drawing within the frame. Correct the shared drawing once.
+Center the ink of the initials, including accents, within half a point on both
+axes. Keep the same cap height across a row. Fit wide initials horizontally
+on one line, clear of the status badge and the hexagon stroke.
+Center a brand logo by its outer edges and an icon by the weight of its
+drawing within the frame. Correct the shared drawing once.
 Use whole pixels for frames and offsets. Keep honeycomb artwork subtle, clipped
 on its own layer and clear of labels and pointer targets.
 

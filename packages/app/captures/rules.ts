@@ -153,11 +153,15 @@ function cutMark(svg: SVGSVGElement): Broken[] {
 
 // The square or round frame that holds nothing but this icon.
 function frameOf(svg: SVGSVGElement) {
+  const layer = svg.previousElementSibling;
+  if (layer instanceof SVGSVGElement && layer.getBoundingClientRect().width > 80) return layer;
   for (let e = svg.parentElement, i = 0; e && i < 3; e = e.parentElement, i++) {
     const { width, height } = e.getBoundingClientRect();
-    if (e.textContent?.trim() || Math.abs(width - height) > 4 || width > 80) return;
+    if (e.textContent?.trim() || Math.abs(width - height) > 10 || width > 80) return;
     const style = getComputedStyle(e);
     if (
+      e instanceof HTMLButtonElement ||
+      (style.display.includes("grid") && style.placeItems === "center") ||
       style.backgroundImage !== "none" ||
       style.backgroundColor !== "rgba(0, 0, 0, 0)" ||
       px(style.borderTopWidth)
@@ -174,7 +178,16 @@ async function leaning(svg: SVGSVGElement): Promise<Broken[]> {
   const size = 240;
   const copy = svg.cloneNode(true) as SVGSVGElement;
   // The copy leaves the page and its styles, so each shape takes the values it is drawn with.
-  const drawnWith = ["display", "opacity", "fill", "stroke", "stroke-width", "stroke-dasharray"];
+  const drawnWith = [
+    "display",
+    "opacity",
+    "fill",
+    "stroke",
+    "stroke-width",
+    "stroke-dasharray",
+    "stroke-linecap",
+    "stroke-linejoin",
+  ];
   const shapes = [copy, ...copy.querySelectorAll("*")];
   [svg, ...svg.querySelectorAll("*")].forEach((shape, i) => {
     const style = getComputedStyle(shape);
@@ -209,9 +222,118 @@ async function leaning(svg: SVGSVGElement): Promise<Broken[]> {
   const y =
     middle(box.y, box.height) - middle(around.y, around.height) + (down / ink - size / 2) * scale;
   const by = Math.max(Math.abs(x), Math.abs(y));
-  return by >= 0.5
-    ? [{ what: name(frame), by, detail: `${round(x)} right, ${round(y)} down` }]
-    : [];
+  return by > 0.5 ? [{ what: name(frame), by, detail: `${round(x)} right, ${round(y)} down` }] : [];
+}
+
+// An empty inline block rests on the same baseline as generated text.
+function baseline(node: Element) {
+  const probe = document.createElement("i");
+  probe.style.display = "inline-block";
+  node.prepend(probe);
+  const start = probe.getBoundingClientRect();
+  probe.remove();
+  return start;
+}
+
+function badges(): Broken[] {
+  const context = document.createElement("canvas").getContext("2d")!;
+  return drawn(document.body).flatMap((node) => {
+    if (node.childElementCount || !node.textContent?.trim() || node instanceof HTMLButtonElement)
+      return [];
+    const style = getComputedStyle(node);
+    if (
+      !px(style.borderTopLeftRadius) ||
+      (style.backgroundColor === "rgba(0, 0, 0, 0)" && style.backgroundImage === "none")
+    )
+      return [];
+    const frame = node.getBoundingClientRect();
+    if (frame.height > 2.4 * px(style.fontSize)) return [];
+    const label = document.createElement("span");
+    label.append(...node.childNodes);
+    node.append(label);
+    const start = baseline(label);
+    const single = label.getClientRects().length === 1;
+    const text = label.getBoundingClientRect();
+    label.replaceWith(...label.childNodes);
+    if (!single) return [];
+    context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    // A clipped tag shows an ellipsis in place of its right edge.
+    const x =
+      node.scrollWidth > node.clientWidth ? 0 : text.x + text.width / 2 - frame.x - frame.width / 2;
+    const y = start.y - context.measureText("H").actualBoundingBoxAscent / 2 - middle(frame);
+    const by = Math.max(Math.abs(x), Math.abs(y));
+    return by > 0.5
+      ? [{ what: name(node), by, detail: `${round(x)} right, ${round(y)} down` }]
+      : [];
+  });
+}
+
+function inkBounds(): Broken[] {
+  const size = 320;
+  const scale = 4;
+  const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+  context.canvas.width = context.canvas.height = size;
+  return visible("gk-initials, img").flatMap((node) => {
+    const image = node instanceof HTMLImageElement;
+    const frame = image ? node : node.parentElement!;
+    const box = frame.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    if (image && (!px(style.paddingLeft) || box.width > 80)) return [];
+    context.clearRect(0, 0, size, size);
+    context.save();
+    context.translate(size / 2, size / 2);
+    context.scale(scale, scale);
+    context.translate(-box.width / 2, -box.height / 2);
+    if (image) {
+      const left = px(style.paddingLeft);
+      const top = px(style.paddingTop);
+      context.drawImage(
+        node,
+        left,
+        top,
+        box.width - left - px(style.paddingRight),
+        box.height - top - px(style.paddingBottom),
+      );
+    } else {
+      const start = baseline(node);
+      context.translate(start.x - box.x, start.y - box.y);
+      if (style.transform !== "none") context.scale(new DOMMatrix(style.transform).a, 1);
+      context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      context.letterSpacing = style.letterSpacing === "normal" ? "0px" : style.letterSpacing;
+      context.fillText(node.getAttribute("data-label") ?? node.textContent ?? "", 0, 0);
+    }
+    context.restore();
+    // Read the painted edges independently of the correction used to position the letters.
+    const { data } = context.getImageData(0, 0, size, size);
+    let left = size,
+      top = size,
+      right = 0,
+      bottom = 0;
+    for (let i = 0; i < size * size; i++) {
+      if (data[i * 4 + 3] < 128) continue;
+      const column = i % size;
+      const row = Math.floor(i / size);
+      left = Math.min(left, column);
+      right = Math.max(right, column + 1);
+      top = Math.min(top, row);
+      bottom = Math.max(bottom, row + 1);
+    }
+    if (!right) return [];
+    const x = (left + right - size) / (2 * scale);
+    const y = (top + bottom - size) / (2 * scale);
+    const width = (right - left) / scale;
+    const room = box.width * (image ? 1 : 0.82);
+    const by = Math.max(Math.abs(x), Math.abs(y), width - room);
+    return by > 0.5
+      ? [
+          {
+            what: name(frame),
+            by,
+            detail: `${round(x)} right, ${round(y)} down, ${round(width)} wide in ${round(room)}`,
+          },
+        ]
+      : [];
+  });
 }
 
 const token = (key: string) => px(getComputedStyle(document.documentElement).getPropertyValue(key));
@@ -483,6 +605,8 @@ const rules: Record<string, () => Broken[] | Promise<Broken[]>> = {
   },
   clipped: () => drawn(document.body).flatMap(clipped),
   mark: () => icons().flatMap(cutMark),
+  badges,
+  inkBounds,
   centre: async () => (await Promise.all(icons().map(leaning))).flat(),
   focusRings,
 };
