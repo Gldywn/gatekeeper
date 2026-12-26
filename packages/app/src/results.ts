@@ -112,6 +112,15 @@ export function showGrid(
         if (selected && wrapper.isConnected) navigate(row, 0, true);
       });
   });
+  const inCell = (e: Event) => e.target instanceof Element && e.target.closest(".tabulator-cell");
+  // The second press would select a word. The first still starts a selection by dragging.
+  wrapper.addEventListener("mousedown", (e) => {
+    if (e.detail > 1 && inCell(e)) e.preventDefault();
+  });
+  // Tabulator selects the cell itself, after its own callback. Its parent hears the event last.
+  wrapper.addEventListener("dblclick", (e) => {
+    if (inCell(e)) getSelection()?.removeAllRanges();
+  });
   grid.on("cellDblClick", (_, cell) => {
     if (cell.getField()) openRow(cell.getRow(), cell.getField());
   });
@@ -174,7 +183,8 @@ export function showGrid(
   function closeRow() {
     const row = selected;
     if (!row) return;
-    if (expandedHere) close();
+    // With other rows to read, only the detail closes.
+    if (expandedHere && order.length === 1) close();
     else {
       removeReader();
       grid.redraw();
