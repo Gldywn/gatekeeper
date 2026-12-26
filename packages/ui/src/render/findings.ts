@@ -4,7 +4,8 @@ import { escapeName } from "../html";
 const symbol = (paths: string) =>
   `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
 
-export const alerts = {
+// Recorded decisions keep the meaning of the question asked at the time.
+export const previousAlerts = {
   personal_disclosure: {
     label: "Personal data",
     icon: symbol(
@@ -47,9 +48,35 @@ export const alerts = {
   },
 };
 
+export const alerts = {
+  identity: {
+    label: "Identity",
+    icon: symbol(
+      '<rect x="4.5" y="5" width="15" height="16.5" rx="2.5"/><path d="M12 2v5M9 18c0-3.1 6-3.1 6 0"/><circle cx="12" cy="11.5" r="1.7"/>',
+    ),
+    tone: "m2",
+    sentence: "May identify people.",
+  },
+  money: {
+    label: "Finances and ID",
+    icon: symbol(
+      '<path d="M20 10.5V8a1 1 0 0 0-1-1H5a2 2 0 0 1-.3-4L17 2.7V7M3 5v13a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-3"/><path d="M21.5 10.8h-5a2.6 2.6 0 0 0 0 5.2h5Z"/>',
+    ),
+    tone: "m2",
+    sentence: "May expose financial data or ID documents.",
+  },
+  company: previousAlerts.organization_disclosure,
+  secret: previousAlerts.secret_disclosure,
+  unknown: {
+    ...previousAlerts.insufficient_context,
+    label: "Unknown content",
+    sentence: "Can’t tell what some fields contain.",
+  },
+};
+export const allAlerts = { ...alerts, ...previousAlerts };
 export const dataMarks = {
-  personal_data: alerts.personal_disclosure,
-  client_data: alerts.organization_disclosure,
+  personal_data: previousAlerts.personal_disclosure,
+  client_data: alerts.company,
 };
 const literal = {
   label: "Sensitive value",
@@ -76,7 +103,7 @@ export function recordedFlags(record?: SensitivityRecord) {
     const { check } = record;
     if (check?.concerns)
       for (const id of check.concerns) {
-        if (Object.hasOwn(alerts, id)) add(alerts[id as keyof typeof alerts], check.name);
+        if (Object.hasOwn(allAlerts, id)) add(allAlerts[id as keyof typeof allAlerts], check.name);
         else flags.push({ source: check.name, label: id });
       }
   } else {
@@ -93,7 +120,12 @@ export function historyIcons(record?: SensitivityRecord) {
     if (category) sources.set(category, [...(sources.get(category) ?? []), source]);
   }
   if (!sources.size) return "";
-  const order = record && "marks" in record ? Object.values(alerts) : Array.from(sources.keys());
+  const order =
+    record && "marks" in record
+      ? record.check?.concerns?.some((id) => Object.hasOwn(previousAlerts, id))
+        ? Object.values(previousAlerts)
+        : [dataMarks.personal_data, ...Object.values(alerts)]
+      : Array.from(sources.keys());
   return `<span class="act-flags">${order
     .map((category) => {
       const names = sources.get(category);

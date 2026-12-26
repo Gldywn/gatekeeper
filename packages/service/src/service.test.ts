@@ -1771,7 +1771,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const check = async (text = sql) => {
       const { requestId, leaseId, generation, registrationId, automatic, planned } = await claim();
       expect(automatic).toEqual({ revision, activation });
-      expect(planned).toEqual({ model: "jev-1.13.0", name: "TypeSafe Jev" });
+      expect(planned).toEqual({ model: "jev-1.16.0", name: "TypeSafe Jev" });
       const evaluation = {
         requestId,
         leaseId,
@@ -2545,7 +2545,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     };
     expect(await act(result)).toBeNull();
     expect(await act({ ...bound, kind: "withdraw" })).toEqual({});
-    const check = { model: jevId, concerns: ["personal_disclosure"] };
+    const check = { model: jevId, concerns: ["identity"] };
     expect(await act({ ...approve, check: { ...check, access: "read" } })).toBeNull();
     const next = await act({ ...approve, check, heavy: true });
     expect(next.bound).not.toHaveProperty("check");

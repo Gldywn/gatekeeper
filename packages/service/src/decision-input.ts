@@ -1,5 +1,26 @@
+import { plainPg } from "../../sql/src/pg/output.js";
+import { scanPg } from "../../sql/src/pg/parse.js";
+
 // Only database adapters can construct this after checking the whole statement.
 export type ModelSql = string & { readonly __modelSql: unique symbol };
+
+// Only names already visible in the masked copy can cross the same boundary again.
+export function plainInput(sql: ModelSql): ModelSql | null {
+  const plain = plainPg(sql);
+  if (!plain) return null;
+  const names = (text: string) => {
+    const tokens = scanPg(text);
+    if (!tokens) throw Error();
+    return tokens.flatMap(({ t, v }) => {
+      if (t === "name") return [v.slice(1, -1).replaceAll('""', '"')];
+      if (t === "word" && !/^\$\d+$/.test(v)) return [v.replace(/[A-Z]/g, (c) => c.toLowerCase())];
+      return [];
+    });
+  };
+  const allowed = new Set(["select", "from", ...names(sql)]);
+  if (!names(plain).every((name) => allowed.has(name))) throw Error();
+  return plain as ModelSql;
+}
 
 export type InputBudget<T> = {
   maxInput: number;

@@ -499,6 +499,36 @@ describe("audit flags without the database", () => {
     ]);
   });
 
+  it("names the question that was answered in every export", () => {
+    for (const [policy, concerns, words] of [
+      [
+        "sql-v6",
+        ["personal_disclosure", "action_danger", "insufficient_context"],
+        ["Personal data", "Risky actions", "Unclear context"],
+      ],
+      [
+        "sql-v8",
+        ["identity", "money", "company", "secret", "unknown"],
+        ["Identity", "Finances and ID", "Company data", "Secrets", "Unknown content"],
+      ],
+    ] as const) {
+      const entry: ActivityEntry = {
+        ...approved,
+        sensitivity: {
+          marks: [],
+          check: { model: "demo", name: "Demo", policy, concerns: [...concerns] },
+        },
+      };
+      const labels = activityFlagLabels(entry);
+      expect(labels).toEqual(words.map((word) => `Demo: ${word}`));
+      const flags = new Map([[entry.id, labels]]);
+      for (const format of ["md", "csv", "json"] as const) {
+        const file = render(format, [entry], "", flags);
+        for (const label of labels) expect(file).toContain(label);
+      }
+    }
+  });
+
   it("heads each day with its date tile, Today by name and its totals", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(T);

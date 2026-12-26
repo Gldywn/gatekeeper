@@ -214,8 +214,10 @@ classes and the expressions of indexes, constraints, extended statistics and
 partition keys can still conceal calls, and a read they hide can escape Always
 ask or a data mark. A policy can also read a view or a foreign table. A type
 named in a masked argument can also run user code during
-conversion. Some stable built-ins that read server settings or file metadata,
-such as `current_setting` and `pg_tablespace_location`, still depend on the model.
+conversion. A projected stable ordinary function with at least one argument
+requires review if every argument is a hidden value, even through casts.
+This covers server settings and file metadata looked up by a literal name.
+An argument supplied by a column falls outside this check.
 For direct references the driver checks names in the same session
 before automatic dispatch. A matching permission, unknown relation or
 unsupported statement requires human review. If only column resolution
@@ -281,9 +283,16 @@ off. A cloud provider receives SQL structure and identifiers, including
 aliases, routine names and unknown names. Identifiers themselves can be
 sensitive, including text mistakenly written in double quotes. The app
 withholds literals, comments, intent, catalog metadata and result rows.
+For a renamed output column, the provider can also receive a shorter SELECT
+using the same names. It makes the source of the renamed column clearer.
+Both requests must fit before either is sent. They share a deadline and
+cancellation. Each question takes the higher score. Either failure requires review.
 If an identifier uses Unicode escape syntax, exceeds 63 bytes or contains
 control or invisible characters, the app sends nothing to the model.
-The read requires human approval.
+The read requires human approval. A change of question policy keeps saved
+keys but requires the person to select the model again with new cutoffs.
+The model can miss sensitive data. It excludes health and private life.
+Mark those columns in Permissions to require approval.
 
 Gemini Decision uses Google's Decisions endpoint at
 `generativelanguage.googleapis.com`. It authenticates with a request header

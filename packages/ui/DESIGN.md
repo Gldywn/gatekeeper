@@ -109,6 +109,8 @@ Keep actions, alerts, field instructions and individual section details out.
 On a cloud model without a saved key, go straight from the heading to the key
 card. Pair the field label with the provider link. Test and save in one action.
 Show Use and Cutoffs only after saving. Choosing the model stays a separate action.
+When the questions change, keep the saved key, show the new defaults and
+offer Use again. Leave Auto mode off on every connection.
 
 Use a plain paragraph under Cloud and Local in the list. On model sheets,
 including the key form and Replace, put a small information icon beside the
@@ -308,10 +310,11 @@ row estimate on hover and focus. In findings, emphasize the last part of a name.
 Shorten the qualifier from the left first. Keep punctuation with the name.
 Expose the full name on hover and to screen readers. Group settings on the same
 name, each with a labeled icon. Say what the query may read if Permissions
-cannot tell. Give each model alert one icon and one sentence. Reuse the person
-for Personal data and the shop for Company data across sources. Use the mask
-for Secrets and the question bubble for Unclear context. Keep the triangle for
-Risky actions. Use 15 px in findings and 16 px in model settings.
+cannot tell. Give each model alert one icon and one sentence. Use a badge
+for Identity, a wallet for Finances and ID, a shop for Company data, a mask
+for Secrets and a question bubble for Unknown content. Permissions keeps the
+person for Personal data and shares the shop. Older decisions keep their
+original icons and labels. Use 15 px in findings and 16 px in model settings.
 Functions and Views can require review even when the model
 reports no concern.
 

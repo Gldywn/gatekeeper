@@ -9,7 +9,10 @@ const events = {
   review: { auto: ["off", ...ratio], denied: ratio },
   setup_step: { step: ["connection", "agent", "first_request", "first_decision"] },
   agent: { client: ["claude-code", "codex-cli", "opencode", "other"] },
-  model: { choice: ["none", "jev-1.13.0", "gemini-decision-2"], auto_mode: ["on", "off"] },
+  model: {
+    choice: ["none", "jev-1.13.0", "jev-1.16.0", "gemini-decision-2"],
+    auto_mode: ["on", "off"],
+  },
   platform: {
     app: /^(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})$/,
     macos: ["13", "14", "15", "26", "other"],

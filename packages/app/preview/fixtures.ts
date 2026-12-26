@@ -23,7 +23,6 @@ const params = new URLSearchParams(
 );
 const invoices = params.get("story") === "invoices";
 const flags = params.get("story") === "flags";
-const pay = "SELECT salary, company_name FROM public.customers WHERE id = 42";
 const company = {
   schema: "public",
   table: "customers",
@@ -33,12 +32,20 @@ const company = {
 const payCheck = {
   model: clouds.gemini.id,
   name: clouds.gemini.name,
-  concerns: [
-    "personal_disclosure",
-    "organization_disclosure",
-    ...(params.has("all") ? ["action_danger", "secret_disclosure", "insufficient_context"] : []),
-  ],
+  concerns: params.has("all") ? Object.keys(clouds.gemini.defaults) : ["money", "company"],
 };
+const singleFindings = {
+  identity: ["email", "Check the contact address", "personal_disclosure"],
+  money: ["salary", "Review pay", "personal_disclosure"],
+  company: ["company_name", "Check the company name", "organization_disclosure"],
+  secret: ["access_token", "Check the access token", "secret_disclosure"],
+  unknown: ["notes", "Read the notes", "insufficient_context"],
+} as const;
+const payColumns =
+  params.has("all") || params.has("previous")
+    ? Object.values(singleFindings).map(([column]) => column)
+    : ["salary", "company_name"];
+const pay = `SELECT ${payColumns.join(", ")} FROM public.customers WHERE id = 42`;
 const num = (key: string, fallback: number) => {
   const raw = params.get(key);
   return raw === null || Number.isNaN(Number(raw)) ? fallback : Number(raw);
@@ -592,8 +599,22 @@ export function reviews(list: Profile[]): Review[] {
       decision: null,
     };
   });
+  const single = Object.entries(singleFindings).find(([id]) => id === scenario.finding);
+  if (single && rows[0]) {
+    const [id, [column, intent, previous]] = single;
+    Object.assign(rows[0], {
+      sql: `SELECT ${column} FROM public.customers WHERE id = 42`,
+      intent,
+      permissions: {
+        unresolved: false,
+        columns: [{ schema: "public", table: "customers", column }],
+        hits: [],
+      },
+      decision: { ...payCheck, concerns: [params.has("previous") ? previous : id] },
+    });
+  }
   if (flags && rows[0]) {
-    const columns = ["salary", "company_name"].map((column) => ({
+    const columns = payColumns.map((column) => ({
       schema: "public",
       table: "customers",
       column,
@@ -643,11 +664,7 @@ export function reviews(list: Profile[]): Review[] {
       },
       decision: {
         ...model,
-        concerns: [
-          "personal_disclosure",
-          "organization_disclosure",
-          ...(long ? ["secret_disclosure", "action_danger", "insufficient_context"] : []),
-        ],
+        concerns: long ? Object.keys(clouds.gemini.defaults) : ["identity", "company"],
       },
     });
     if (rows[1])
@@ -669,6 +686,13 @@ export function reviews(list: Profile[]): Review[] {
         intent: "Add up the 2019 orders",
         sql: "SELECT sum(total) FROM public.orders WHERE year = 2019",
         hold: { kind: "foreign", name: "archive.orders_2019" },
+        decision: { ...model, concerns: [] },
+      });
+    if (rows[4])
+      Object.assign(rows[4], {
+        intent: "Check the time zone",
+        sql: "SELECT current_setting('TimeZone') AS tz",
+        hold: { kind: "function", name: "current_setting" },
         decision: { ...model, concerns: [] },
       });
   }
@@ -758,7 +782,20 @@ export function history(list: Profile[]): Entry[] {
         i === 0 && {
           sensitivity: {
             marks: ["client_data" as const],
-            check: { ...payCheck, policy: "sql-v6" },
+            check: params.has("previous")
+              ? {
+                  model: clouds.jev.previous,
+                  name: clouds.jev.name,
+                  policy: "sql-v6",
+                  concerns: [
+                    "personal_disclosure",
+                    "organization_disclosure",
+                    "action_danger",
+                    "secret_disclosure",
+                    "insufficient_context",
+                  ],
+                }
+              : { ...payCheck, policy: clouds.policy },
           },
         }),
       ...(flags && i === 1 && { sensitivity: { pii: true, client: true, value: true } }),
@@ -857,14 +894,13 @@ function duplicates() {
 }
 
 export function result(sql: string): Result {
-  if (sql === pay)
+  if (sql === pay) {
+    const values: Record<string, string> = { salary: "42000", company_name: "Example Co." };
     return table(
-      [
-        ["salary", NUMERIC],
-        ["company_name", TEXT],
-      ],
-      [["42000", "Example Co."]],
+      payColumns.map((column) => [column, column === "salary" ? NUMERIC : TEXT]),
+      [payColumns.map((column) => values[column] ?? null)],
     );
+  }
   if (sql === SQL.check)
     return table(
       [
@@ -976,14 +1012,6 @@ const cloud = {
   state: "available",
 } as const;
 
-const jevCutoffs = {
-  personal_disclosure: 0.57,
-  organization_disclosure: 0.29,
-  action_danger: 0.65,
-  secret_disclosure: 0.355,
-  insufficient_context: 0.36,
-};
-
 // What the host reports about the local files. A build without a published helper says unavailable.
 const kevStates: Record<string, Partial<Model>> = {
   unavailable: { state: "unavailable", downloadBytes: null },
@@ -995,46 +1023,47 @@ const kevStates: Record<string, Partial<Model>> = {
   failed: { state: "unavailable", failed: true },
   ready: {},
   // With cutoffs, as after the calibration: Use checks the model, and a failed start recovers.
-  installed: { defaults: jevCutoffs },
-  stalled: { defaults: jevCutoffs, failed: true },
+  installed: { defaults: clouds.jev.defaults },
+  stalled: { defaults: clouds.jev.defaults, failed: true },
 };
 
 const kevId = "kev-4b-139fdd94-1001bb4d-mlx-bf16-r1";
 
 export function catalog(): Catalog {
   return {
-    policy: "sql-v6",
+    policy: clouds.policy,
     selected:
-      scenario.view === "model"
-        ? undefined
-        : {
-            model:
-              scenario.kev === "stalled" || (scenario.judging && scenario.kev === "installed")
-                ? kevId
-                : clouds.jev.id,
+      scenario.stage === "saved"
+        ? {
+            model: scenario.model === "jev" ? clouds.jev.id : clouds.gemini.id,
             revision: "example",
-            inUse: true,
-            hasKey: scenario.kev !== "stalled",
+            inUse: false,
+            hasKey: true,
             thresholds: null,
-            needsUpdate: false,
-          },
+            needsUpdate: true,
+          }
+        : scenario.view === "model"
+          ? undefined
+          : {
+              model:
+                scenario.kev === "stalled" || (scenario.judging && scenario.kev === "installed")
+                  ? kevId
+                  : clouds.jev.id,
+              revision: "example",
+              inUse: true,
+              hasKey: scenario.kev !== "stalled",
+              thresholds: null,
+              needsUpdate: false,
+            },
     available: [
       {
         ...cloud,
         ...clouds.jev,
-        defaults: jevCutoffs,
       },
       {
         ...cloud,
         ...clouds.gemini,
         recommended: true,
-        defaults: {
-          personal_disclosure: 0.108568,
-          organization_disclosure: 0.155109,
-          action_danger: 0.724203,
-          secret_disclosure: 0.107092,
-          insufficient_context: 0.327763,
-        },
       },
       {
         id: kevId,
