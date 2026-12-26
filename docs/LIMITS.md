@@ -105,6 +105,9 @@ New connections start in `verify-full` by default. The certificate checks below 
 | --- | --- |
 | Your login shell is neither zsh nor bash, or its startup files take more than ten seconds | Ask finds no agent. |
 | Your `codex` is only inside another app, not in the `PATH` of your terminal | Ask finds no agent. |
+| A saved Before connecting command is needed to read the catalog | Ask cannot suggest first questions until the connection is open. It never starts that command for suggestions. |
+| Your table and column names take more than 40,000 characters in the prompt | Only whole tables that fit are considered. If the names exceed 900 KiB on the private channel, Ask skips suggestions. |
+| Table names repeat in different schemas, or a name looks like an instruction | The agent can misinterpret a name or suggest a question the data cannot answer. Read it before sending. |
 | You install an agent, or change what your terminal gives it, while Gatekeeper is open | Restart Gatekeeper. |
 | Your organization adds its own hooks to Codex, or you turned on its tracing or telemetry | They run in Ask as in your terminal, and can see what you write and what the agent answers. |
 | You restore the history without the matching Keychain | Earlier questions and replies no longer open. Their requests stay in the Audit Trail. |

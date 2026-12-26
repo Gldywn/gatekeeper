@@ -547,6 +547,7 @@ function shell(body: Body): unknown {
       return structuredClone(models);
     case "permissions": {
       const input = body.input as { kind: string; changes: Change[] };
+      if (input.kind === "suggest") return chat.suggestions();
       if (input.kind === "save" || input.kind === "correct") {
         for (const c of input.changes) savedMarks.set(key(c, c.property), c);
       }

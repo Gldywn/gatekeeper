@@ -13,6 +13,7 @@ import { switchInput } from "../../ui/src/render/controls";
 import { groupHeadHtml } from "../../ui/src/render/inbox";
 import { setText } from "./appearance";
 import type { Entry } from "./history";
+import { invoke } from "./permissions";
 import { confirmChange, type Profile } from "./profile";
 import { codexMark as mark, vignette } from "./queue";
 import { latest, sendKey } from "./readiness";
@@ -24,6 +25,7 @@ import {
   type Message,
   outside,
   type ReadResult,
+  suggestion,
   thread,
   unavailable,
 } from "./thread";
@@ -42,7 +44,12 @@ type Conversation = {
   waiting: number;
   current: boolean;
 };
-type Page = { agents: Record<string, string>; conversations: Conversation[]; more: boolean };
+type Page = {
+  agents: Record<string, string>;
+  conversations: Conversation[];
+  more: boolean;
+  preparing?: string;
+};
 type Open = { conversation: Conversation; messages: Message[]; more: boolean };
 export type Draft = {
   text: string;
@@ -197,6 +204,11 @@ export function conversations(
   const schema = document.createElement("div");
   schema.className = "schema-request";
   schema.innerHTML = 'Schema access is off.<button class="plain" data-schema>Enable</button>';
+  const questions = document.createElement("div");
+  questions.className = "questions";
+  const offers = document.createElement("div");
+  questions.append(schema, offers);
+  let suggestions: "reading" | "preparing" | "done" | undefined;
   const more = document.createElement("button");
   more.className = "plain";
   more.textContent = "Show earlier messages";
@@ -267,14 +279,18 @@ export function conversations(
   function controls() {
     const missing = state === "notFound";
     schema.hidden = !!active || profile.settings.schemaAccess || missing;
+    if (!profile.settings.schemaAccess || missing) {
+      suggestions = undefined;
+      offers.replaceChildren();
+    }
     send.disabled =
       !!draft.sending ||
       (!!active?.replying && !active.waiting) ||
       missing ||
       active?.current === false;
     toggle.disabled = sharing || !!draft.sending || active?.current === false;
-    const retry = root.querySelector<HTMLButtonElement>("[data-ask-retry]");
-    if (retry) retry.disabled = send.disabled || sharing;
+    for (const button of root.querySelectorAll<HTMLButtonElement>("[data-ask-retry], .suggest"))
+      button.disabled = send.disabled || sharing;
     if (!sharing) toggle.checked = active?.share ?? draft.share ?? true;
     edit.hidden = draft.original === undefined;
     indicator();
@@ -317,7 +333,9 @@ export function conversations(
     composer.remove();
     bar.remove();
     foot.remove();
-    schema.remove();
+    questions.remove();
+    offers.replaceChildren();
+    suggestions = undefined;
     more.remove();
   }
   function open(c?: Conversation, focusField = true) {
@@ -346,7 +364,7 @@ export function conversations(
       root.innerHTML = `${vignette(state === "notFound" ? terminalIcon : messageIcon)}<h1>Ask about ${esc(profile.name)}</h1>`;
       if (state === "notFound")
         root.insertAdjacentHTML("beforeend", `<p class="notice">${noAgent}</p>`);
-      else root.append(composer, schema);
+      else root.append(composer, questions);
     }
     Object.assign(composer.dataset, {
       conversationId: c?.id ?? crypto.randomUUID(),
@@ -387,6 +405,36 @@ export function conversations(
     view?.paint(rows);
     controls();
   }
+  async function suggest(preparing?: string) {
+    if (
+      active ||
+      !profile.settings.schemaAccess ||
+      !state ||
+      state === "notFound" ||
+      !document.hasFocus()
+    )
+      return;
+    const checkOnly = suggestions === "preparing";
+    if (suggestions && !(checkOnly && !preparing)) return;
+    const version = epoch;
+    suggestions = "reading";
+    // The catalog can be slow. Never make the composer or conversation refresh wait for it.
+    const reply = await invoke<{ preparing?: string; questions?: string[] }>({
+      kind: "suggest",
+      profileId,
+      destinationRevision,
+      agent,
+      checkOnly,
+    }).catch(() => undefined);
+    if (version !== epoch || !profile.settings.schemaAccess || suggestions !== "reading") return;
+    suggestions = reply?.preparing ? "preparing" : "done";
+    offers.innerHTML = reply?.preparing
+      ? '<p role="status">Codex is preparing questions…</p>'
+      : (reply?.questions ?? []).map(suggestion).join("");
+    controls();
+    // Completion can reach the window ahead of the start reply.
+    if (reply?.preparing) void refresh();
+  }
   const stream = latest(async () => {
     if (!visible()) return;
     const version = epoch;
@@ -408,6 +456,7 @@ export function conversations(
         const wasMissing = state === "notFound";
         state = page.agents[agent];
         if (wasMissing !== (state === "notFound")) return open(active, false);
+        void suggest(page.preparing);
         break;
       }
     }
@@ -478,7 +527,8 @@ export function conversations(
   const enable = (sending: boolean) =>
     confirmChange(
       `Enable Schema access for ${profile.name}?`,
-      "Authorized agents can see table and column names, types and keys. Schema access includes no rows.",
+      "Authorized agents can see table and column names, types and keys. Schema access includes no rows." +
+        (sending ? "" : " Codex will use table and column names to suggest questions."),
       sending ? "Enable and send" : "Enable",
       "Not now",
       sending ? "ask-enable" : undefined,
@@ -488,6 +538,7 @@ export function conversations(
       try {
         await saveSettings(profile, { schemaAccess: true });
         controls();
+        void refresh();
         changed();
       } catch {
         say(failed);
@@ -495,8 +546,10 @@ export function conversations(
     }
     focus();
   };
-  async function submit(retry = false) {
-    const text = retry ? root.querySelector("[data-retry-source]")?.textContent : field.value;
+  async function submit(retry = false, suggested?: string) {
+    const text =
+      suggested ?? (retry ? root.querySelector("[data-retry-source]")?.textContent : field.value);
+    if (suggested && !profile.settings.schemaAccess) return;
     if (!text?.trim() || send.disabled || composing || sharing || (retry && !view?.retry))
       return focus();
     const version = epoch,
@@ -521,6 +574,11 @@ export function conversations(
         ...(enableSchema && { enableSchema }),
       });
       if (reply.busy) {
+        if (version === epoch && suggested) {
+          if (sent.text) return view?.refused("suggestion");
+          field.value = sent.text = suggested;
+          resize();
+        }
         if (version === epoch && (retry || field.value.trim())) {
           view?.refused(retry ? "question" : "draft");
           end();
@@ -654,6 +712,9 @@ export function conversations(
     }
     const button = e.target.closest<HTMLElement>("[data-ask-retry]");
     if (e.isTrusted && button) void submit(button.dataset.gesture === "ask-retry");
+    const offer = e.target.closest<HTMLButtonElement>(".suggest");
+    if (e.isTrusted && offer && !offer.disabled && offer.textContent)
+      void submit(false, offer.textContent);
   };
   below.onclick = end;
   jump.onclick = () => {

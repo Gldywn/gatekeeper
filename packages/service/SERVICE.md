@@ -392,13 +392,14 @@ grants and rejects unsent requests.
 
 ### Ask
 
-`agents` comes from the host alone, never from the window. The host checks the person's click
+`agents` and the names in `suggest` come from the host alone. The host checks the person's click
 before `send`, and before `share` turns sharing on.
 
 | `input.input.action` | Other fields | Reply |
 | --- | --- | --- |
 | `agents` | `paths` by agent (null when not found), `env`, `guard` (the command that runs an agent) | `{}` |
-| `list` | `profileId`, optional `before` (`at` and `id` of the last one) | `agents` with their state, 100 `conversations`, newest first, and `more` |
+| `suggest` | Destination, `agent`, `tables` (each with `table` and `columns`), `checkOnly` to skip starting an agent | `questions`, the agent `preparing` them, or `{}` |
+| `list` | `profileId`, optional `before` (`at` and `id` of the last one) | `agents` with their state, optional `preparing`, 100 `conversations`, newest first, and `more` |
 | `open` | `conversationId`, optional `from` or `before` message ID | `conversation`, `messages` oldest first, and `more` when older ones are left |
 | `requests` | `conversationId`, up to 64 `ids` | `requests` as in `history`, open ones included. Ask again for those that did not fit |
 | `send` | `conversationId`, `registrationId`, `generation`, `text` | `{}`, or `busy` when a reply runs or four agents reply |
@@ -414,6 +415,7 @@ A message has `author`, `at`, `parts` and `end`. A part is a `text` or a `reques
 came. `parts` is null when the text no longer opens. `end` is null on a question and on a running
 reply, whose `tool` names what the agent uses now. Otherwise it is `done`, `stopped`, `failed`, `limit`
 (the agent's own usage limit), `tooLong`, `signedOut`, `unsupported` or `notClosed`.
+A completed answer can include `next`, one suggested question.
 
 When a conversation has more to read, the service writes `{"changed":"ask"}` on its own line, ten
 times a second at most. The rules of `{"changed":true}` apply. The host passes it to the window

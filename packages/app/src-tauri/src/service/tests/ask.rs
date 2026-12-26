@@ -111,6 +111,15 @@ fn ask_needs_a_click_and_the_schema_then_finds_the_agent_and_replies() {
     assert!(host.ask_command(&send, false).is_err());
     let share = json!({"action":"share","conversationId":send["conversationId"],"share":true});
     assert!(host.ask_command(&share, false).is_err());
+    let injected = json!({"action":"suggest","profileId":send["profileId"],
+        "destinationRevision":send["destinationRevision"],"agent":"codex-cli",
+        "checkOnly":false,"tables":[{"table":"injected","columns":[]}]});
+    assert!(host.ask_command(&injected, true).is_err());
+    let locked = Mutex::new(host);
+    let mut automatic = injected.clone();
+    automatic["kind"] = json!("suggest");
+    assert!(Host::permissions(&locked, &automatic).is_err());
+    let mut host = locked.into_inner().unwrap();
     for action in ["agents", "send", "other"] {
         let input = json!({"action":action,"paths":{},"env":{},"guard":["/bin/sh"]});
         assert!(host.ask_command(&input, true).is_err(), "{action}");
@@ -130,6 +139,7 @@ fn ask_needs_a_click_and_the_schema_then_finds_the_agent_and_replies() {
     assert!(host.ask_command(&hello, false).is_err());
     hello["text"] = json!("say hello");
     assert_eq!(host.ask_command(&hello, true), Ok(json!({})));
+    assert!(host.ask_command(&injected, true).is_err());
     let open = json!({"action":"open","conversationId":send["conversationId"]});
     let mut asked = false;
     turn_until(&mut host, "no reply", |host, turn| {

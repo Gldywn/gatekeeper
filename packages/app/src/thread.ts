@@ -1,5 +1,5 @@
 import { EXECUTION_UNKNOWN, escapeHtml } from "../../ui/src/html";
-import { chevronDown, chevronRight, pencilIcon } from "../../ui/src/icons";
+import { arrowUpRight, chevronDown, chevronRight, pencilIcon } from "../../ui/src/icons";
 import { outcome, resultGrid } from "../../ui/src/render/detail";
 import { auditItem, rowFact } from "../../ui/src/render/inbox";
 import { sqlBlockHtml } from "../../ui/src/render/queue";
@@ -30,9 +30,12 @@ const endings = {
 };
 type Retry = "question" | "draft";
 export const busy = "Codex is busy.";
-export function statusLine(parent: Element, message: string, retry?: Retry) {
+export const suggestion = (text: string) =>
+  `<button type="button" class="plain suggest" data-gesture="ask-suggest">${arrowUpRight}<span dir="auto">${escapeHtml(text)}</span></button>`;
+
+export function statusLine(parent: Element, message: string, retry?: Retry, next?: string) {
   let line = parent.querySelector(".continue");
-  if (!message && !retry) return line?.remove();
+  if (!message && !retry && !next) return line?.remove();
   if (!line) {
     line = document.createElement("div");
     line.className = "continue";
@@ -40,14 +43,19 @@ export function statusLine(parent: Element, message: string, retry?: Retry) {
     parent.insertBefore(line, parent.querySelector(":scope > .compose"));
   }
   setText(line.firstElementChild, message);
-  let button = line.querySelector("button");
+  const offered = line.querySelector(".suggest");
+  if (message || offered?.textContent !== next) {
+    offered?.remove();
+    if (!message && next) line.firstElementChild!.insertAdjacentHTML("afterend", suggestion(next));
+  }
+  let button = line.querySelector<HTMLButtonElement>("[data-ask-retry]");
   if (!retry) return button?.remove();
   if (!button) {
     line.insertAdjacentHTML(
       "beforeend",
       `<button class="plain retry" data-ask-retry title="Try again">${refreshIcon}Try again</button>`,
     );
-    button = line.querySelector("button")!;
+    button = line.querySelector<HTMLButtonElement>("[data-ask-retry]")!;
   }
   button.dataset.gesture = retry === "draft" ? "ask-resend" : "ask-retry";
 }
@@ -57,6 +65,7 @@ export type Message = {
   parts: ({ text: string } | { request: string })[] | null;
   end: keyof typeof endings | "done" | null;
   tool?: string | null;
+  next?: string;
 };
 type CardView = { update(row: Review): void; place(scrolled: boolean): void; destroy(): void };
 export type CardFactory = (queue: HTMLElement, pane: HTMLElement) => CardView;
@@ -150,7 +159,8 @@ export function thread(
   let turn: HTMLElement | undefined;
   let last: Message | undefined;
   let retry = false;
-  let refusal: Retry | undefined;
+  let next: string | undefined;
+  let refusal: Retry | "suggestion" | undefined;
   let before: Element | null = null;
   let pending: HTMLElement[] = [];
   function ending() {
@@ -168,7 +178,14 @@ export function thread(
     statusLine(
       turn ?? root,
       refusal ? busy : ending(),
-      refusal === "draft" ? "draft" : retry ? "question" : undefined,
+      refusal === "suggestion"
+        ? undefined
+        : refusal === "draft"
+          ? "draft"
+          : retry
+            ? "question"
+            : undefined,
+      next,
     );
   }
   function append(m: Message) {
@@ -234,17 +251,18 @@ export function thread(
         "beforebegin",
         `<button class="plain edit" data-edit aria-label="Edit message" title="Edit message">${pencilIcon}</button>`,
       );
-    const safe = !!(
-      writable &&
-      last?.end &&
-      source &&
-      [...(turn?.querySelectorAll<HTMLElement>("[data-request]") ?? [])].every((el) =>
-        repeatable(slots.get(el.dataset.request!)?.decided),
-      )
+    const decisions = [...(turn?.querySelectorAll<HTMLElement>("[data-request]") ?? [])].map(
+      (el) => slots.get(el.dataset.request!)?.decided,
     );
-    if (previous !== last || retry !== safe) {
+    const safe = !!(writable && last?.end && source && decisions.every(repeatable));
+    const offer =
+      writable && last?.end === "done" && profile.settings.schemaAccess && decisions.every(Boolean)
+        ? last.next
+        : undefined;
+    if (previous !== last || retry !== safe || next !== offer) {
       if (previous && previous.id !== last?.id) refusal = undefined;
       retry = safe;
+      next = offer;
       status();
     }
     return grew;
@@ -325,7 +343,7 @@ export function thread(
   }
   return {
     update,
-    refused(source?: Retry) {
+    refused(source?: typeof refusal) {
       if (refusal === source) return;
       refusal = source;
       status();

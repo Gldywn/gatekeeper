@@ -28,6 +28,7 @@ it.concurrent.each([
   ["good", /PASSED$/, 0],
   ["asks a permission", /PASSED$/, 0],
   ["a tool that is not ours", /FAILED, notClosed$/, 1],
+  ["tries our tool", /FAILED, notClosed$/, 1],
   ["another name", /FAILED, notClosed$/, 1],
   ["an instruction file", /FAILED, notClosed$/, 1],
   ["not isolated", /FAILED, unsupported$/, 1],

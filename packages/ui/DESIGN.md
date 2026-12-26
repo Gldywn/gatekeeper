@@ -255,6 +255,10 @@ and the conversation’s sharing switch available while requests wait. Use the s
 SQL card, approval rules and results grid as Queue. Leave each request in its turn.
 Point to pending requests outside the visible pane. Follow a reply only while the
 person is at the end. Keep their place and draft when they switch conversations.
+Show three suggested questions below the sharing switch when available. Keep the
+field usable while they are prepared. With Schema access off, offer Enable in
+their place. A click sends the question and preserves any draft. Put one next
+question to the left of Try again. A status message takes its place.
 
 Keep independent selections. Queue starts with Pending approval and its count,
 then Recently resolved without a count. Audit Trail groups by month, day and

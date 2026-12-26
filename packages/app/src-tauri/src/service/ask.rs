@@ -99,8 +99,8 @@ struct Send {
 
 impl Host {
     /// What the window reads and asks for. `clicked` says that native code has just consumed the
-    /// person's own click or Enter for this very body. Without it nothing is sent to an agent and
-    /// no result starts to be shared.
+    /// person's own click or Enter for this very body. Only then can a question be sent
+    /// or sharing turned on. Suggestions use the host's catalog path instead.
     pub fn ask_command(&mut self, input: &Value, clicked: bool) -> Result<Value, ()> {
         match input["action"].as_str().ok_or(())? {
             "send" if clicked => self.send_ask(input),
@@ -158,7 +158,7 @@ impl Host {
         }))
     }
 
-    fn ask_service(&mut self, input: &Value) -> Result<Value, ()> {
+    pub(super) fn ask_service(&mut self, input: &Value) -> Result<Value, ()> {
         let reply = self
             .service()?
             .call(json!({"command":"ask","input":input}))?;

@@ -182,7 +182,13 @@ export function setProfiles(ctx: StoreContext, installationId: string, profiles:
     .all() as { profile_id: string; destination_revision: string; read_only: number }[])
     start.run(p.profile_id, p.destination_revision, p.read_only, randomUUID());
   ctx.db.exec("DELETE FROM grants WHERE generation NOT IN (SELECT generation FROM current_grants)");
-  for (const table of ["auto_modes", "permissions", "recommendations", "dismissed"])
+  for (const table of [
+    "auto_modes",
+    "permissions",
+    "recommendations",
+    "dismissed",
+    "ask_questions",
+  ])
     ctx.db.exec(`DELETE FROM ${table} WHERE NOT EXISTS (SELECT 1 FROM profiles p
       WHERE p.profile_id = ${table}.profile_id AND p.destination_revision = ${table}.destination_revision)`);
   ctx.db.exec(`DELETE FROM metadata WHERE id NOT IN

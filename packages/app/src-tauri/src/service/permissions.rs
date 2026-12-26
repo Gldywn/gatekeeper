@@ -126,6 +126,7 @@ impl Host {
                 .clone(),
             Some("save" | "correct") => input["changes"].clone(),
             Some("get") => input["targets"].clone(),
+            Some("suggest") if state.profiles.shares_schema(profile) => Value::Null,
             Some("count") => Value::Null,
             _ => return Err(()),
         };
@@ -176,6 +177,26 @@ impl Host {
             return Ok(tables);
         }
         let rows = tables.as_array().ok_or(())?;
+        if input["kind"] == "suggest" {
+            let agent = input["agent"].as_str().ok_or(())?;
+            access::ask_name(agent).ok_or(())?;
+            if !state.profiles.shares_schema(profile) {
+                return Err(());
+            }
+            // Only the driver's catalog can supply names. An oversized frame would close
+            // the service channel, so leave large catalogs to ordinary questions.
+            let names: Vec<_> = rows
+                .iter()
+                .map(|r| json!({"table":r["table"],"columns":r["columns"]}))
+                .collect();
+            if serde_json::to_vec(&names).map_err(|_| ())?.len() > 900 * 1024 {
+                return Ok(json!({}));
+            }
+            return state.ask_service(&json!({
+                "action":"suggest","profileId":profile,"destinationRevision":revision,
+                "agent":agent,"tables":names,"checkOnly":input["checkOnly"] == true
+            }));
+        }
         if input["kind"] == "get" {
             let mut reply = state.permission_call(&json!({
                 "kind":"get","profileId":profile,"destinationRevision":revision
