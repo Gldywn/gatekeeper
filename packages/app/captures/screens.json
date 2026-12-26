@@ -269,6 +269,10 @@
     "view=ask&ask=chat&queue=3&arrive=650&away=return&bank=demo",
     "see #detailBody[data-away] [data-approve]"
   ],
+  "ask-prepared": [
+    "view=ask&ask=chat&queue=3&arrive=650&away=prepared",
+    "see #detailBody[data-away] [data-approve]"
+  ],
   "ask-stays": [
     "view=ask&ask=chat&queue=3&arrive=650&away=stays",
     "see #detailBody[data-away] [data-approve]"

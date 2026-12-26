@@ -250,6 +250,8 @@ export function conversations(
   const offers = document.createElement("div");
   questions.append(schema, offers);
   let suggestions: "reading" | "preparing" | "done" | undefined;
+  // As the service last said it, whatever the screen still shows.
+  let preparing = false;
   const more = document.createElement("button");
   more.className = "plain";
   more.textContent = "Show earlier messages";
@@ -472,7 +474,7 @@ export function conversations(
     view?.paint(rows);
     controls();
   }
-  async function suggest(preparing?: string) {
+  async function suggest() {
     if (active || !profile.settings.schemaAccess || looking() || missing() || !document.hasFocus())
       return;
     const checkOnly = suggestions === "preparing";
@@ -517,7 +519,8 @@ export function conversations(
         if (!active)
           draft.agent = nextAgent(states, draft.agent, chosen ? [{ agent: chosen }] : []);
         if (before !== look()) return open(active, document.activeElement === field);
-        void suggest(page.preparing);
+        preparing = !!page.preparing;
+        void suggest();
         break;
       }
     }
@@ -929,7 +932,7 @@ export function conversations(
       sharing ||
       sharingOne ||
       suggestions === "reading" ||
-      suggestions === "preparing" ||
+      (!active && preparing) ||
       active?.replying ||
       draft.text ||
       draft.original !== undefined ||

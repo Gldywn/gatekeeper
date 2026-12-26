@@ -168,6 +168,25 @@ export async function play(stage: string) {
         await stays("an open dialog");
         $<HTMLDialogElement>("dialog.conversation-menu")!.close();
       }
+      if (stage === "prepared") {
+        let running = true;
+        const by = () => (running ? { preparing: "codex-cli" } : {});
+        core.invoke = async (command, body) => {
+          const { action, input } = body as { action: string; input?: Record<string, string> };
+          if (action === "permissions" && input?.kind === "suggest") return by();
+          const reply = await invoke(command, body);
+          return action === "ask" && input?.action === "list"
+            ? { ...(reply as object), ...by() }
+            : reply;
+        };
+        $("[data-new]")!.click();
+        await until(() => $(".questions [role=status]"), "No preparation");
+        leave();
+        await stays("questions being prepared");
+        // It ends while the person is in another app.
+        document.hasFocus = () => false;
+        running = false;
+      }
       if (stage === "reply") {
         leave();
         await stays("a reply being written");
