@@ -98,6 +98,59 @@ fn share_schema(host: &mut Host) {
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
+fn suggestions_use_only_catalog_names_and_create_no_grant() {
+    let Chat {
+        root,
+        log,
+        mut host,
+        send,
+    } = chat("good");
+    let profile = Uuid::deserialize(&send["profileId"]).unwrap();
+    let revision = Uuid::deserialize(&send["destinationRevision"]).unwrap();
+    let list = json!({"action":"list","profileId":profile});
+    host.ask_command(&list, false).unwrap();
+    turn_until(&mut host, "no agent", |host, _| {
+        host.ask_command(&list, false).unwrap()["agents"]["codex-cli"] == "found"
+    });
+    let mut input = json!({"agent":"codex-cli","checkOnly":false,"tables":[{"table":"injected"}]});
+    let rows =
+        [json!({"schema":"private","table":"orders","columns":["total"],"comment":"ignored"})];
+    assert!(
+        host.suggest_questions(profile, revision, &input, &rows)
+            .is_err()
+    );
+    share_schema(&mut host);
+    let large = [json!({"table":"orders","columns":["x".repeat(900 * 1024)]})];
+    assert_eq!(
+        host.suggest_questions(profile, revision, &input, &large),
+        Ok(json!({}))
+    );
+    assert_eq!(
+        host.suggest_questions(profile, revision, &input, &rows),
+        Ok(json!({"preparing":"codex-cli"}))
+    );
+    turn_until(&mut host, "still preparing", |host, _| {
+        host.ask_command(&list, false).unwrap()["preparing"].is_null()
+    });
+    input["checkOnly"] = json!(true);
+    let kept = host
+        .suggest_questions(profile, revision, &input, &rows)
+        .unwrap();
+    assert_eq!(kept["questions"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        notes(&log, "prompt"),
+        [json!(
+            "Gatekeeper: table and column names\n[[\"orders\",\"total\"]]"
+        )]
+    );
+    assert_eq!(notes(&log, "pid").len(), 1);
+    assert!(host.grants().unwrap().is_empty());
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
 fn ask_needs_a_click_and_the_schema_then_finds_the_agent_and_replies() {
     let Chat {
         root,

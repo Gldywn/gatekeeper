@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { escapeHiddenJson, hasHidden } from "../../../sql/src/sanitize.js";
+import { escapeHiddenJson, hasHidden, jsonEscape } from "../../../sql/src/sanitize.js";
 import { ASK_MAX_TEXT } from "../config.js";
 import type { AskAgent, AskSession, AskStart } from "./agent.js";
 import { suggestionRules } from "./rules.js";
@@ -18,9 +18,12 @@ export const suggest = z
   .strict();
 
 export function namesOf(tables: z.infer<typeof suggest>["tables"]) {
+  // User input can have agent-specific syntax for local references. Keep names as JSON
+  // data without putting punctuation from the database into that input literally.
+  const quote = (name: string) => `"${name.replace(/[^\p{L}\p{M}\p{N}_ ]/gu, jsonEscape)}"`;
   return tables
     .map(({ table, columns }) =>
-      escapeHiddenJson(JSON.stringify([table, ...columns.slice().sort()])),
+      escapeHiddenJson(`[${[table, ...columns.slice().sort()].map(quote).join(",")}]`),
     )
     .sort();
 }

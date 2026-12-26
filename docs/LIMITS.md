@@ -78,7 +78,7 @@ New connections start in `verify-full` by default. The certificate checks below 
 | Case | What happens today |
 | --- | --- |
 | Your login can read more than 64,000 tables and views | **Permissions** shows Unavailable instead of the list. |
-| Your login can read more than 5,000 tables and views, or their structure including enum labels and `CHECK` constraints exceeds 8 MiB | With **Schema access** on, the agent gets an incomplete list and is told so. |
+| Your login can read more than 5,000 tables and views, or their structure including enum labels and `CHECK` constraints exceeds 8 MiB | With **Schema access** on, `get_schema` returns an incomplete list and says so. Ask reads names separately and can suggest a question about a readable table outside that list. |
 | An enum is wrapped more than once, as in an array of domains over an enum | `get_schema` returns the column type without its labels. |
 | A `CHECK` lists values in another form, such as `status IS NULL OR status IN ('new', 'paid')`, or a column has two lists | `get_schema` returns the column type without the values. |
 | A `CHECK` list is on a partition or a table that inherits from another, on the elements of an array, on a domain under another domain or on the table behind a view | `get_schema` returns the column type without the values. |
@@ -111,7 +111,8 @@ New connections start in `verify-full` by default. The certificate checks below 
 | Your table and column names take more than 40,000 characters in the prompt | Only whole tables that fit are considered. If the names exceed 900 KiB on the private channel, Ask skips suggestions. |
 | Table names repeat in different schemas, or a name looks like an instruction | The agent can misinterpret a name or suggest a question the data cannot answer. Read it before sending. |
 | You install an agent, or change what your terminal gives it, while Gatekeeper is open | Restart Gatekeeper. |
-| Your organization adds its own hooks to Codex, or you turned on its tracing or telemetry | They run in Ask as in your terminal, and can see what you write and what the agent answers. |
+| New readable tables or partitions appear regularly | Each change of names can use quota on the next visit to Ask. A failed preparation leaves no questions for those names for 24 hours. |
+| Your organization adds its own hooks to Codex, or you turned on its tracing or telemetry | They run in Ask as in your terminal. They can see what you write, what the agent answers and the table and column names used for automatic suggestions before you send a message. |
 | You restore the history without the matching Keychain | Earlier questions and replies no longer open. Their requests stay in the Audit Trail. |
 | You remove a connection | Its conversations are no longer reachable. Their text stays sealed on this Mac. |
 | You leave a very long conversation while reading its earlier messages | You can come back at another place. Choose **Show earlier messages** again. Requests waiting there stay in Queue. |

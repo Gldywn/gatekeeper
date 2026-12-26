@@ -13,7 +13,7 @@ import { switchInput } from "../../ui/src/render/controls";
 import { groupHeadHtml } from "../../ui/src/render/inbox";
 import { setText } from "./appearance";
 import type { Entry } from "./history";
-import { invoke } from "./permissions";
+import { catalogReader } from "./permissions";
 import { confirmChange, type Profile } from "./profile";
 import { codexMark as mark, vignette } from "./queue";
 import { latest, sendKey } from "./readiness";
@@ -31,6 +31,7 @@ import {
 } from "./thread";
 
 const agent = "codex-cli";
+const readSuggestions = catalogReader<{ preparing?: string; questions?: string[] }>("suggest");
 const noAgent = "Install Codex and reopen Gatekeeper to start a conversation.";
 const failed = "Changes couldn’t be saved. Try again.";
 type Conversation = {
@@ -419,13 +420,7 @@ export function conversations(
     const version = epoch;
     suggestions = "reading";
     // The catalog can be slow. Never make the composer or conversation refresh wait for it.
-    const reply = await invoke<{ preparing?: string; questions?: string[] }>({
-      kind: "suggest",
-      profileId,
-      destinationRevision,
-      agent,
-      checkOnly,
-    }).catch(() => undefined);
+    const reply = await readSuggestions(profile, questions, { agent, checkOnly });
     if (version !== epoch || !profile.settings.schemaAccess || suggestions !== "reading") return;
     suggestions = reply?.preparing ? "preparing" : "done";
     offers.innerHTML = reply?.preparing

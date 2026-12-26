@@ -158,7 +158,34 @@ impl Host {
         }))
     }
 
-    pub(super) fn ask_service(&mut self, input: &Value) -> Result<Value, ()> {
+    pub(super) fn suggest_questions(
+        &mut self,
+        profile: Uuid,
+        revision: Uuid,
+        input: &Value,
+        rows: &[Value],
+    ) -> Result<Value, ()> {
+        let agent = input["agent"].as_str().ok_or(())?;
+        access::ask_name(agent).ok_or(())?;
+        if !self.profiles.shares_schema(profile) {
+            return Err(());
+        }
+        // Only the driver's catalog can supply names. An oversized frame would close
+        // the service channel, so leave large catalogs to ordinary questions.
+        let names: Vec<_> = rows
+            .iter()
+            .map(|r| json!({"table":r["table"],"columns":r["columns"]}))
+            .collect();
+        if serde_json::to_vec(&names).map_err(|_| ())?.len() > 900 * 1024 {
+            return Ok(json!({}));
+        }
+        self.ask_service(&json!({
+            "action":"suggest","profileId":profile,"destinationRevision":revision,
+            "agent":agent,"tables":names,"checkOnly":input["checkOnly"] == true
+        }))
+    }
+
+    fn ask_service(&mut self, input: &Value) -> Result<Value, ()> {
         let reply = self
             .service()?
             .call(json!({"command":"ask","input":input}))?;

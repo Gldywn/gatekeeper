@@ -71,10 +71,14 @@ export const invoke = <T>(input: object) =>
   window.__TAURI__.core.invoke("shell", { action: "permissions", input }) as Promise<T>;
 // Leaving a screen does not cancel the native probe. Share identical reads
 // until they settle and skip queued requests for screens that have closed.
-function catalogReader<T>(kind: "get" | "count") {
+export function catalogReader<T>(kind: "get" | "count" | "suggest") {
   const loading = new Map<string, Promise<T | null | undefined>>();
-  return async (profile: Profile, view: HTMLElement, targets?: Change[]) => {
-    const input = { kind, ...destination(profile), targets };
+  return async (
+    profile: Profile,
+    view: HTMLElement,
+    options?: { targets: Change[] } | { agent: string; checkOnly: boolean },
+  ) => {
+    const input = { kind, ...destination(profile), ...options };
     const key = JSON.stringify([profile.editId, input]);
     while (view.isConnected) {
       const active = loading.get(key);
@@ -323,7 +327,7 @@ export function permissionSettings(
     missing.hidden = true;
     accept.insertAdjacentHTML("afterend", lateSpinner);
     // Rejecting a proposal never needs a database connection.
-    void load(profile, accept, p.changes).then((catalog) => {
+    void load(profile, accept, { targets: p.changes }).then((catalog) => {
       if (!accept.isConnected) return;
       find(".commit .spin").remove();
       const valid =
