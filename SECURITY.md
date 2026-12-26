@@ -225,8 +225,8 @@ fails, any mark on a referenced table or dependency requires review. The service
 rechecks the settings revision at dispatch. Both modes return at most 10,000 rows
 and 8 MiB and report truncation. Quitting or changing the destination ends
 the delegation. Each delegation is tied to the active model's revision.
-Switching models or changing the active model's key or cutoffs ends all
-delegations. Saving, replacing or deleting a key for another model leaves
+Turning off the model ends all delegations. So does switching models or
+changing the active model's key or cutoffs. Saving, replacing or deleting a key for another model leaves
 the revision, delegations and pending checks unchanged.
 See [PostgreSQL reads](docs/APP-READS.md) for the limits of these checks.
 

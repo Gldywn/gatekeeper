@@ -4,6 +4,7 @@ import { dayKey } from "../../ui/src/html";
 import type { Color } from "../src/appearance";
 import type { ConnectionFailure } from "../src/controls";
 import type { Entry } from "../src/history";
+import type { Model } from "../src/models";
 import { type Profile, savedName } from "../src/profile";
 import type { Review } from "../src/review";
 import { concernsCertificate, type Signer } from "../src/trust";
@@ -87,8 +88,8 @@ if (scenario.judging) {
     const source = { model: model.id, name: model.name };
     row.judging = { ...source, automatic: automatic.has(row.profileId) && !scenario.manual };
     later(() => {
-      if (row.startedAt || !pending.includes(row)) return;
-      const delegated = row.judging?.automatic;
+      if (!row.judging || row.startedAt || !pending.includes(row)) return;
+      const delegated = row.judging.automatic;
       row.judging = undefined;
       if (scenario.finding === "withdrawn") return;
       if (scenario.finding === "stopped") {
@@ -523,7 +524,7 @@ function shell(body: Body): unknown {
         reference: `ref-${String(body.client)}`,
       };
     case "models":
-      return structuredClone(models);
+      return structuredClone({ ...models, automatic: [...automatic] });
     case "checkModel":
       kev.checking = true;
       setTimeout(() => (kev.checking = false), 3000);
@@ -533,13 +534,20 @@ function shell(body: Body): unknown {
       const saved = [...(models.selected ? [models.selected] : []), ...(models.saved ?? [])];
       const next = {
         model,
-        revision: "next",
+        revision: crypto.randomUUID(),
         inUse: !!body.activate,
         hasKey:
           body.key === undefined ? !!saved.find((m) => m.model === model)?.hasKey : !!body.key,
-        thresholds: null,
+        thresholds: body.thresholds as Model["defaults"],
         needsUpdate: false,
       };
+      if (next.inUse || (models.selected?.inUse && models.selected.model === model)) {
+        automatic.clear();
+        for (const row of pending) {
+          row.judging = undefined;
+          row.decision = null;
+        }
+      }
       models.saved = saved
         .filter((m) => m.model !== model && (!m.inUse || next.inUse))
         .map((m) => ({ ...m, inUse: false }));

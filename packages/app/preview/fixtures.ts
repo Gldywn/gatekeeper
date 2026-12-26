@@ -1083,7 +1083,6 @@ export function catalog(): Catalog {
         ...kevStates[scenario.kev],
       },
     ],
-    automatic: scenario.auto ? ["profile-1"] : [],
     saved: [],
   };
 }

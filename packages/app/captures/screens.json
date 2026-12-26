@@ -914,7 +914,22 @@
     "click .tabs .models",
     "see .tabs .models[aria-pressed=true]"
   ],
-  "keys-list": ["open=settings&view=model", "see .library .needs"],
+  "keys-list": ["open=settings&view=model", "see .library [data-open]"],
+  "model-turn-off": [
+    "open=settings&auto=1",
+    "click .tabs .models",
+    "click .library .lined:has(.current)",
+    "click .model .off",
+    "see dialog.confirm-change[open]",
+    "active dialog.confirm-change[open] button[autofocus]"
+  ],
+  "model-off": [
+    "open=settings",
+    "click .tabs .models",
+    "click .library .lined:has(.current)",
+    "click .model .off",
+    "see .model .use"
+  ],
   "gemini-empty": [
     "open=settings&view=model&model=gemini",
     "active #model-key",

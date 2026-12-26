@@ -109,6 +109,8 @@ Keep actions, alerts, field instructions and individual section details out.
 On a cloud model without a saved key, go straight from the heading to the key
 card. Pair the field label with the provider link. Test and save in one action.
 Show Use and Cutoffs only after saving. Choosing the model stays a separate action.
+Keep key requirements on the model page. Show In use in the list and beside
+Turn off on the page. Ask for confirmation only if Auto mode is on somewhere.
 When the questions change, keep the saved key, show the new defaults and
 offer Use again. Leave Auto mode off on every connection.
 

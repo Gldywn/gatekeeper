@@ -89,7 +89,8 @@ Column alerts help human reviewers and have no vote in Auto mode.
 
 Each decision model has separate cutoffs and settings. Saving a key and
 testing the connection do not select a model. Open its settings and use
-the activation button to select it. Switching models, changing the active
+the activation button to select it. **Turn off** stops model checks and Auto mode
+on all connections. It keeps the key and cutoffs. Switching models, changing the active
 model's cutoffs or replacing or deleting its key ends Auto mode on every
 connection. Saving settings for another model leaves Auto mode and pending
 checks in place.
