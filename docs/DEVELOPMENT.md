@@ -9,14 +9,10 @@ pnpm install
 pnpm build
 ```
 
-The service suite (`pnpm --filter @gatekeeper/service test`) tests the app's
-[shared service transports](ARCHITECTURE.md#shared-service-transports-standalone-app-only)
-in `packages/service/src/transports.test.ts`: the HTTPS and socket listeners, `relay.swift`,
-`AccessRegistry` and `ServiceSessions`, carrying the app's own MCP sessions.
-
-The HTTPS tests need OpenSSL 3 or newer on `PATH` to issue temporary certificates.
-Without it, local runs skip those tests and CI fails. The native relay tests run
-on macOS with the Xcode command line tools.
+The service suite (`pnpm --filter @gatekeeper/service test`) exercises the
+[shared service and relay](ARCHITECTURE.md#shared-service-and-relay) in
+`packages/service/src/transports.test.ts`. Tests that compile `relay.swift`
+run on macOS with the Xcode command line tools.
 
 `packages/service/src/lifecycle.test.ts` runs random sequences of agent, host and clock commands
 on the real service and its SQLite file. After every step it checks that no request is sent
@@ -34,6 +30,9 @@ GATEKEEPER_TEST_SEED=<seed> GATEKEEPER_TEST_RUNS=1 pnpm --filter @gatekeeper/ser
 database and no Unix socket.
 
 ## Mac app
+
+If you change the app, run the [macOS checks](../.github/workflows/ci-macos.yml) locally on a Mac.
+If you change what its window shows, also run the [window captures](#window-captures).
 
 The workspace build produces only the app’s web assets.
 Use Apple Silicon, macOS 13.5 or later, the Xcode command line tools, Python 3
@@ -59,13 +58,14 @@ Started from a terminal (`Gatekeeper.app/Contents/MacOS/gatekeeper-app`), it pri
 Move `app.sqlite` and its `-wal` and `-shm` files out of the app's data folder to start with an
 empty queue. Agents must register again.
 
-Run `cargo test --locked --offline` from `packages/app/src-tauri`.
+From `packages/app/src-tauri`, run `cargo clippy --locked --offline --all-targets -- -D warnings`
+and `cargo test --locked --offline`.
 Run `cargo test --locked --offline --lib service::tests:: -- --ignored`
 from `src-tauri` to exercise the service and built relay on private Unix sockets.
-After a release build, run
+After a release build and `cargo build --locked --offline --example conformance`, run
 `GATEKEEPER_TEST_NATIVE=1 pnpm --filter @gatekeeper/executor test src/native.test.ts`
 from the workspace root to check the native connection probe against a temporary
-loopback peer with generated certificates.
+loopback peer with generated certificates. It needs OpenSSL 3.4 or later on the path.
 
 ### Fixture preview
 
@@ -77,8 +77,10 @@ The homepage runs `story=invoices`, so changes to its fixtures affect the public
 starts no service, opens no socket and reads no Keychain item, so an agent can screenshot and
 drive a screen without building the app. URL parameters set the scenario: `profiles` (0 to 3,
 0 opens the first connection screen), `queue` and `agents` for the selected connection,
+`sessions` per agent, `labels=same` for duplicate names or `labels=none` for missing names,
 `history` for its decided reads, `running=1` for a read already running, `delay` for how long an
-approved read runs, `auto=1` for Auto mode, `service` for the service state (`stopped`,
+approved read runs, `arrive` for how long before the waiting requests come, all together,
+`auto=1` for Auto mode, `service` for the service state (`stopped`,
 `permission`, `busy`...) and `open` for a menu command sent once the window is up (`settings`,
 `agents`, `connect`, `about`). `kev` sets the state of the local model (`download`, `progress`,
 `verifying`, `checking`, `ready`, `failed`, `memory`, and with cutoffs `installed` and `stalled`).
@@ -90,6 +92,11 @@ Audit Trail and `view=export&history=93&audit=full` for a month of decisions.
 Set `audit` to `empty`, `unavailable`, `cancel` or `error` for an empty week,
 a failed read, a cancelled save panel or a failed save. With `audit=writing`,
 the save waits until you press Cancel, Close or Escape.
+Use `profiles=0&view=test&trust=offer` for a server whose signer is unknown. Other `trust` values are
+`blank`, `long`, `self`, `missing`, `unproven`, `change` and `file`. `trusted` starts with a signer already saved.
+`health=failed&cause=untrusted` shows a refused opening, and `output` adds what its commands wrote.
+Use `profiles=0&view=url&url=verify-full&ignored=sslmode` for a pasted URL, the mode it asks for and the options left out.
+Without `url`, the form uses `verify-full`. Use `view=test&add&trust=unproven` to test a new connection alongside saved ones.
 Use `profiles=0&imports=standard` for the Beekeeper Studio offer at first launch.
 Use `profiles=1&view=import&imports=mixed` for an existing connection, a missing
 field and certificate choices. Other `imports` values are `one`, `incomplete`,
@@ -100,6 +107,31 @@ fixtures do not answer logs `[preview]` and its name in the console. The preview
 what the native host draws: the window frame, the connection editor's native fields, menus
 and alerts. The console also shows `libpg-query` failing its default WebAssembly load before
 the window hands it the bundled bytes.
+
+### Window captures
+
+`pnpm --filter @gatekeeper/app capture` proves how the window looks. It builds the fixture
+preview, draws each screen of `packages/app/captures/screens.json` in WebKit under the policy of
+`tauri.conf.json`, and saves the images and their findings in `.scratch/captures/`. It needs
+macOS and its command line tools. The window it draws in stays invisible. It reads only the build
+and the list, and uses no network.
+
+Name screens or widths to draw only those: `pnpm --filter @gatekeeper/app capture audit 440`.
+Without arguments it reads the same words from `.scratch/capture.txt`, if that file exists.
+
+A screen is a line of the list: its fixture parameters, then its steps (`click`, `hover` or `see`,
+and a selector). A click is followed by a `see` of what it opens, or the screen fails.
+
+The command fails on what `packages/app/captures/rules.ts` can judge: a style the policy blocks,
+empty space in a sheet, content cut by its box, a cut mark, an icon off the centre of its frame.
+Add a rule there and every screen is checked against it. `known.json` lists the faults left to
+fix, each with its reason and the size it may have, in pixels. A full run also fails when an
+entry matches nothing any more. Look at the images too: the rules do not judge the design.
+
+Run `pnpm --filter @gatekeeper/app measure start queue trail` on a quiet Mac before and after
+changing launch or list rendering. WebKit times the first frame and navigation. The list
+checks fail if selecting a row replaces any row in either tab, even with 1,000 entries.
+The measurements are in `.scratch/measure/timings.json`.
 
 ### Native read proof
 
@@ -113,12 +145,25 @@ UPDATE still waits. DELETE needs Destructive and Disconnect restores Read.
 The app opens a window and takes keyboard focus for about a minute.
 Keep the window active and the pointer outside the sidebar.
 
+The proof captures Settings, connection settings, a confirmation over that sheet,
+Feedback drafts and enlarged results. With the proof bundle's loopback model
+reporting no concerns, it checks that the Rust executor returns `SELECT pg_sleep(0)`
+for review and the card names the function.
+
+Compare opening and closing connection settings, the confirmation and enlarged
+results with switching to Queue on the dashboard alone. Each line gives the time
+from the click to the first settled frame and the number of WebKit frame callbacks
+in the next second. This estimates page responsiveness. It cannot measure GPU
+presentation. Timing fails only outside 1 to 3000 ms or 8 to 360 callbacks.
+The app watchdog allows 90 seconds.
+
 Give the command more than its 10-minute budget so it can clean up on timeout.
 It stops the container on exit. If the runner dies, an independent timer stops
 PostgreSQL after 15 minutes. Snapshots stay under `.scratch/state/<uuid>/`.
 
 Outside the checkout, the app uses `/private/tmp/gk-<installation-id>` for Unix
-sockets. A forced exit can leave that directory behind. macOS may keep preferences,
+sockets and `/private/tmp/gkc-<id>` for each Before connecting command.
+A forced exit can leave these directories behind. macOS may keep preferences,
 saved window state and WebKit caches for `dev.trygatekeeper.proof`.
 Cargo may update cache bookkeeping under `~/.cargo`.
 
@@ -180,7 +225,7 @@ width 1000 and `GATEKEEPER_TEST_ACCEPT=fresh`. After exit, repeat with the
 same root, width 440 and `GATEKEEPER_TEST_ACCEPT=reuse`. The app checks
 session isolation, manual approvals, destination changes, loss of the
 service after dispatch, lease expiry and recovery of sealed exports.
-The host pauses heartbeats for 32 seconds to simulate sleep. No system
+The host pauses lease renewals for 32 seconds to simulate sleep. No system
 power settings change. Destroy both disposable databases after the run.
 
 For the Auto mode proof use the same seeded databases with a fresh test root,
@@ -194,63 +239,37 @@ The Mac app tests install Kev from a tiny fixture: two small files and an ad hoc
 stand-in for the helper that answers with fixed scores. For the real helper and weights, see
 [Kev helper](#kev-helper).
 
+### The lock of Ask
+
+The service suite judges a stand-in agent that misbehaves in each way we know. Only a real agent
+proves the lock. Run this by hand before a change to an adapter in `packages/service/src/ask/`,
+and before each release:
+
+```bash
+pnpm --filter @gatekeeper/service exec node --import tsx evals/ask-lock.mjs codex
+```
+
+It runs the app's own adapter, rules and tool definitions on invented data, with your sign-in. It
+takes about a minute, saves no conversation, changes no setting and ends with `PASSED` or `FAILED`.
+
 ### Decision model calibration
 
-Run `pnpm --filter @gatekeeper/service exec node --import tsx evals/app-jev.ts`
-from the root with `--development` to count the 120 synthetic sql-v6 development
-cases offline. Without a switch the command uses the historical corpus.
-A live run requires the operator's authorization. Append `--live` with
-a temporary `JEV_API_KEY` in the environment.
-This sends the questions and parameterized SQL to TypeSafe twice per eligible
-case. Identifiers remain visible. No database or running app is needed.
-The benchmark accepts no external corpus or endpoint.
-
-The report under `.scratch/engine/` contains case IDs, labels, column flags,
-timings and scores. It stops on the first unavailable result. Each candidate
-threshold uses both development passes. Use the midpoint between the highest
-harmless score and the lowest positive score if the groups separate. Otherwise,
-subtract five percentage points from the lowest positive score and floor at
-zero. Use the same command with
-`--development --analyze calibration-<id>.json` to compare a saved development report offline.
-Validation counts unnecessary alerts on ordinary reads and missed mandatory
-reviews separately. A different concern can
-still hold a read, so a miss for one question can coexist with a correct hold.
-Use `--holdout` to check the five fixed defaults on 100 independent cases,
-including 16 harmless JSON queries and six generating calls with masked bounds or counts. No holdout
-score contributes to a threshold. Append `--live` only for an operator run.
-All cases must complete twice, with no missed review. A change in decision
-fails qualification unless the read is harmless. The action question must
-flag every labelled action risk. The separate PostgreSQL routine check is
-tested on a disposable database, never inferred from model scores.
-Review false alerts per question before adopting defaults.
-A clean run cannot establish that future reads will always be classified correctly.
-
-Use `evals/app-models.ts` instead for Gemini Decision. It shares 120
-development inputs with the local model, one with a shorter list to fit the
-smaller context. Each model has its own 100-case holdout. The first Gemini
-evaluation used the Jev rule and flagged every harmless read.
-The new Gemini Decision holdout uses different domains and queries.
-Reports under `.scratch/decisions/` are created exclusively to prevent
-accidental repeats. Never tune from a holdout.
-
-For Gemini Decision, find the highest harmless development score for each
-question across both passes. Subtract these five maxima from the scores
-of each mandatory example. Keep the largest difference per pass, except
-for an action risk where only the action question counts. The smallest
-of these differences must be positive. Add half of it to each harmless
-maximum and round to six decimals. A different question may hold a
-mandatory read even if the primary label does not trigger a finding.
-On the fresh set, 28 of 60 mandatory cases raised more than one finding.
-The labels specify one required concern per case, so this measurement
-cannot establish the accuracy of the additional findings.
-
-* With no arguments the command checks the Gemini inputs offline. For an
-  authorized measurement, set `GEMINI_API_KEY_FILE` to the path of a
-  private file with mode 0600. Use `--development --live` for two passes.
-  Freeze all five cutoffs before `--holdout --live`. Each evaluation sends
-  one request with five questions to Google. A missing model echo is null.
+The measurements for `sql-v6` used the questions and commands in commit
+`f6afe783` (`packages/service/evals/app-jev.ts`, `app-models.ts` and
+`app-long-reads.ts`). Their scores do not apply to the current questions.
+The [long read measurements](../packages/service/evals/LONG-READS.md)
+explain the 52,000 character limit. Freeze cutoffs before validation.
+Never tune from a holdout.
 
 ### Kev helper
+
+Kev-4B is available only in test and proof builds. It needs macOS 14 and 24 GB of memory.
+
+Use Kev-4B first checks that the model starts. Listing the models or opening its page loads
+nothing. The model leaves memory after five idle minutes. It loads again as soon as an agent that
+Auto mode covers connects or calls a tool, and when a read arrives. A read waits for the load
+up to 60 seconds, and its review starts when the model is ready. The person can approve or
+reject it during the wait. If the load fails or takes longer, the read stays with the person.
 
 The Kev scorer runs in a separate helper app with its own Python. Its inputs are pinned in
 `packages/app/kev/helper.json`: a standalone CPython build, uv, Kev's scoring sources and
@@ -391,6 +410,7 @@ packages/
     src/             local interface and test snapshots
     src-tauri/       Mac host, window policy and installation identity
     preview/         the window in a browser over a fixture host
+    captures/        the window's screens drawn and checked in WebKit
   service/           the app's service, transports and decision-model evaluations (bundled into the app)
   sql/               SQL analysis shared by the window and the service
     src/
@@ -400,7 +420,7 @@ packages/
   ui/                rendering, styles and fonts of the window
     src/
       render/        queue, detail, history and result grid markup
-      result.ts      result cap (what the agent is sent, and the history keeps)
+      types.ts       what the renderers read
       style.css
     DESIGN.md        design system
   shared/
@@ -417,7 +437,6 @@ landing/             marketing site (not part of the shipped product)
 skills/              app skills for database tasks and setup
 docs/                architecture, app reads, executor, release runbook
 .github/workflows/   CI and release-please
-.mcp.json.example    MCP client stub of the 1.3.1 npm server
 biome.json           lint + format
 SECURITY.md          trust boundaries, data handling and supply-chain policy
 ```

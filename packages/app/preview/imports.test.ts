@@ -15,7 +15,7 @@ it("keeps each imported protection in the form without changing manual entry", (
   const html = sheet(undefined, atlas);
   expect(html).toMatch(readOnly);
   expect(html).toContain("Enter your password");
-  expect(html).toContain("TLS now checks the server certificate and name.");
+  expect(html).toContain('<option value="require" selected>');
   expect(html).not.toContain("Use URL");
   expect(sheet(undefined, orders)).not.toMatch(readOnly);
   expect(sheet()).not.toMatch(readOnly);
@@ -48,7 +48,7 @@ it("escapes the list and form and leaves a rejected port blank", () => {
   const draft = { ...row, name: "<script>", user: 'user" autofocus' };
   const { html } = importRow(draft, []);
   expect(html).toContain("&lt;script&gt;");
-  expect(html).toContain('data-color="Sky"');
+  expect(html).toContain('data-color="Graphite"');
   expect(html).not.toMatch(/<script>|:null|:5432/);
   const form = sheet(undefined, draft);
   expect(form).toContain('name="port" value=""');
@@ -65,6 +65,7 @@ it("keeps certificate notes beside imported details only when needed", () => {
     undefined,
     rows("mixed").find((row) => row.tls === "disable"),
   );
-  expect(local).toContain("<option selected>disable</option>");
-  expect(local).not.toContain("TLS now checks");
+  expect(local).toContain('<option value="disable" selected>');
+  for (const form of [local, sheet(undefined, rows("mixed")[0])])
+    expect(form).not.toContain("CA certificate again");
 });

@@ -5,6 +5,10 @@ edition = "2024"
 rust-version = "1.92"
 publish = false
 
+[lints.clippy]
+# The app deliberately keeps failures opaque across its internal APIs.
+result_unit_err = "allow"
+
 [target.'cfg(target_os = "macos")'.build-dependencies]
 tauri-build = { version = "=2.8.0", features = [] }
 

@@ -9,12 +9,15 @@ MCP server 1.3.1 are described in the
 
 ## Threat model
 
-Agents propose SQL on a connection the person controls. The agent is treated as untrusted
-input: it reaches the app only through a relay or listener registered for it, and it sees
-results, never credentials. Auto mode is an explicit delegation of eligible reads for one
-connection; everything else waits for the person. PostgreSQL enforces a read-only
-transaction for reads ([PostgreSQL reads](docs/APP-READS.md)), and a
-least-privileged login is the hard backstop. Gatekeeper does not defend against a compromised
+Gatekeeper treats agent input as untrusted. External agents propose SQL through the relay
+over a private Unix socket. The service checks the relay credential on every message.
+An internal Ask registration has no credential. Only the native host can grant it access.
+Each tool call checks that the grant still covers the conversation's destination and generation.
+Agents see results, never credentials. Unless the connection uses `verify-full`, a
+program that takes the place of the server can [receive the password](#desktop-app).
+Auto mode delegates eligible reads on one connection. Everything else waits for the person. PostgreSQL enforces a
+[read-only transaction](docs/APP-READS.md) for reads. Limit the login's privileges.
+Gatekeeper does not defend against a compromised
 app, a malicious approver, or another process running as the same OS user with access to the
 app's private files and sockets.
 
@@ -22,24 +25,101 @@ app's private files and sockets.
 
 The app stores connection details, profile identities, destination revisions,
 passwords, custom roots and Before connecting commands in Keychain.
-Renaming preserves access. Changing the destination or any command, its
+Renaming, changing a tag and switching read-only protection preserve access.
+They change the label agents must send. A pending query stays on its original profile. Changing the destination or any command, its
 position or its wait choice rotates the revision and withdraws access. An
-older build cannot open a directory with setup or a separate TLS identity.
+older build cannot open a directory with setup, a separate TLS identity,
+`require` or an underscore in Host or Server name.
 Saved passwords cannot be reused to test a different endpoint. The database
 driver starts with explicit parameters and an empty environment apart from
-the OpenSSL configuration override. TLS verifies the certificate against
-Server name when set and Host otherwise. Host and Port determine the route.
-Disabling TLS exposes traffic to interception. Use a least-privileged login.
-Read-only connection prevents arming Write or Destructive. It starts off for a new
+the OpenSSL configuration override. Host and Port determine the route.
+
+A new connection starts in `verify-full`. If the certificate or name check
+fails, the test stops before sending the user, database or password.
+The refusal means the app could not verify the server's identity.
+It never switches to `require` automatically.
+
+`require` encrypts the connection but does not check the server's certificate
+or its name. Someone between the
+app and the server can pose as the server, read and change queries and results,
+and receive your password. On a loopback Host whose tunnel is down, that can be
+any local program, an agent included. Disabling TLS exposes traffic to interception.
+
+A pasted URL sets the mode it asks for, or the closest one that is never
+weaker. `verify-ca` and unknown values become `verify-full`. `allow` and
+`prefer` become `require`. A URL that names a CA file with `sslrootcert` gets
+`verify-full`, unless it turns TLS off. A URL that says nothing about TLS takes
+`verify-full`. An explicit `sslmode=require` alone uses `require` from the first test.
+The app never
+changes the mode of a saved connection. Only you can.
+
+The form lists each URL option it did not follow as written. One of them is
+`channel_binding=require`. An ordinary login uses channel binding when the
+server offers it, but never insists on it. In `require`, someone in between
+can avoid it.
+
+`verify-full` checks the certificate against Server name when set and Host
+otherwise. Without a CA file, it trusts the public roots that ship with the app's service
+runtime. For a name under a provider's own domain, it also trusts the private
+roots [that provider publishes](docs/RELEASING.md#roots-a-provider-publishes),
+which ship in the app. Amazon RDS and Supabase are the only ones today. Nothing
+in such a root limits the names it can sign, so whoever stole its key could
+pass for any database. That is why the app ignores these roots for every other
+name. A CA file, or a signer you trusted, replaces all of the roots.
+A server the app trusts can ask for the password itself, inside TLS.
+
+Use a least-privileged login. Read-only connection prevents arming Write or Destructive. It starts off for a new
 connection. An older profile without a stored value stays protected. The PostgreSQL
 adapter also checks for recovery on the server. A missing or lost check prevents
 a raise. The first three failed checks after a success are warnings. The fourth
 marks the connection lost and resets the mode to Read.
 
+In `verify-full`, a test in the connection form can read a refused certificate to find its
+signer. For a loopback Host with an empty Server name it can also suggest exact
+DNS names from the certificate. These connections may send a TLS server name
+but close before sending the user, database or password. An agent cannot
+request this check.
+
+Anyone answering the tunnel can choose the names to show. The app checks each
+with the roots for that name alone. It never uses a name from the certificate
+to resolve the address or choose the port. A proxy can route by TLS server name.
+When several names are possible, the person must choose one.
+
+**Check and trust** needs a real click on that offer. It counts once, for the
+draft and name selected. Before login, the app checks that name again with
+the same roots or the offered signer alone. The server must complete
+SCRAM-SHA-256 with channel binding to the certificate on that connection. The app refuses any other login, so the
+password itself is never sent. A relay fails because the exchange is tied to
+the certificate the app received. The server does learn the user name and the
+database name. It also gets an answer to test guesses against, offline and at a
+cost it chooses, so a short or common password can fall in seconds. If the name
+leads to several servers, more than one can get that answer.
+
+If **Check and trust** fails, the server has not proved that it knows your
+password. The form drops the suggested names but can still tell you which CA
+certificate to look for. Confirm the address with your provider before typing
+it yourself. On a new connection, **Use require instead** in a verification
+error immediately retries with an ordinary login. After a failed check, this
+can send your password itself to an unverified server.
+
+A success proves that the server holds what PostgreSQL stores for this
+password. It does not prove who runs the signer, that the server is healthy or
+that it is the same database. Someone who knows the password, or has a copy of
+what PostgreSQL stores for it, passes too. A CA file from your provider
+resists both. That is why the app never offers to replace a file you chose.
+The signer follows the address, not the Before connecting commands that lead
+there. Anyone can copy the name, organization and dates of a certificate. Only its
+fingerprint can be compared with your provider's.
+
+Only Save keeps the name and signer for that connection. It asks for the password
+again and withdraws access, like a CA file. Later connections in `verify-full` check the
+certificate and the name with that signer. They accept the login methods any
+connection accepts. An older build shows the signer as a chosen file.
+
 Add connection checks whether Beekeeper Studio's `app.db` exists on this Mac and
 opens nothing. If the person asks for the list, the app opens that file
 read-only and closes it before showing anything. It takes the name, address,
-user, color and protection of each saved connection. Settings that can hold a
+user and protection of each saved connection. Settings that can hold a
 certificate path or a cloud key only give a yes or no.
 If Beekeeper Studio changes how it writes the file at that very moment, SQLite
 can still update a temporary file beside it.
@@ -59,7 +139,10 @@ variable. Native controls own the lines. Import and renderer IPC cannot
 supply them. Saving runs nothing. Test connection runs the current draft.
 
 Each row starts a fresh interactive login shell with closed input, a minimal
-environment and a private working directory. The configured zsh or bash,
+environment, a private working directory and a separate private `TMPDIR`.
+The app tries to remove both directories when the command group ends and
+retries at launch. It leaves them in place if macOS reports a mount in
+either directory or the mount list is unavailable. The configured zsh or bash,
 its startup files and the tools they load run with the person's privileges.
 Changing them can change what runs without withdrawing access. Avoid
 secrets in command lines. Other local processes may see arguments. Only a
@@ -70,13 +153,24 @@ Disconnect blocks new work and waits for a sent read to settle. The app
 stops retained groups in reverse order. A separate process in each group
 watches a private socket for owner loss. Detached children, external
 browsers and provider logins can outlive the group. A loopback listener
-may be reachable by other local users. Check the expected server with TLS.
+may be reachable by other local users. Check the expected server with `verify-full`.
 
 The local view is trusted to display the original SQL and label its controls honestly.
 An isolated WebKit script reports trusted clicks on enabled controls in the main
 document. Native code checks the visible, focused window and consumes the matching
-action once within one second. A scripted click cannot remove connection
-protection, approve SQL or arm a mode.
+action once within one second. The script also accepts Enter in the Request
+changes field, in the Ask message field or on the sharing switch, outside
+composition. It reads the note, question or sharing choice from the controls
+at that gesture. Try again reads the last question from the conversation
+or, after a refused Send, the draft still in the field. The page supplies
+the conversation and destination identifiers. The host checks the current
+destination and the service checks the conversation and agent. Neither can
+prove which connection the page showed. The script ignores activations during
+scripted click and key events that reach the window.
+For its buttons and the Auto mode switches, the view also drops a click whose
+press began on another control, on a disabled one or before the control declared
+another action. The later clicks of a double click and the repeats of a held key
+keep that first target. Stop alone takes a new press at once.
 The debug proof bundle alone accepts synthetic clicks. These checks cannot prove
 intent if a compromised view misrepresents a control. The view supplies no SQL
 or access class for execution. The service classifies the original SQL at
@@ -105,20 +199,34 @@ direct call must also resolve only to parallel-safe built-ins that are
 neither volatile nor set-returning. PostgreSQL 16 marks built-ins that
 interpret masked arguments as SQL or relation names as parallel restricted
 or unsafe. A test pins those markings.
-A read that names a view also waits for review, since the checks
-cannot see what its definition runs. A materialized view is stored data and
-passes. Row security policies, foreign tables, operator classes and the
-expressions of indexes, constraints, extended statistics and partition keys
-can still conceal calls, and a read they hide can escape Always ask or a data
-mark. A type named in a masked argument can also run user code during
-conversion. Some stable built-ins that read server settings or file metadata,
-such as `current_setting` and `pg_tablespace_location`, still depend on the model.
+A type created in the database holds a read that names it or uses a column of it,
+if a value of that type can run added code through its output function, an operator
+class, a cast or a domain check. An enum alone does not. An added operator or
+function holds the read unless it takes an added base type the read cannot supply.
+Auto mode runs a read only if every relation it names is of a kind stored in
+the connected database: an ordinary or partitioned table, a materialized view
+or a sequence. Partitions and inheritance children count too. Any other kind
+waits for review, such as a foreign table, or a view, since the checks cannot
+see what its definition runs. The kind does not show an extension that keeps
+the rows of an ordinary table elsewhere. Row security policies, operator
+classes and the expressions of indexes, constraints, extended statistics and
+partition keys can still conceal calls, and a read they hide can escape Always
+ask or a data mark. A policy can also read a view or a foreign table. A type
+named in a masked argument can also run user code during
+conversion. A projected stable ordinary function with at least one argument
+requires review if every argument is a hidden value, even through casts.
+This covers server settings and file metadata looked up by a literal name.
+An argument supplied by a column falls outside this check.
 For direct references the driver checks names in the same session
-before automatic dispatch. An unresolved reference or a matching permission
-requires human review. The service
+before automatic dispatch. A matching permission, unknown relation or
+unsupported statement requires human review. If only column resolution
+fails, any mark on a referenced table or dependency requires review. The service
 rechecks the settings revision at dispatch. Both modes return at most 10,000 rows
-and 8 MiB and report truncation. Quitting, changing
-the destination or saving the decision model settings ends the delegation.
+and 8 MiB and report truncation. Quitting or changing the destination ends
+the delegation. Each delegation is tied to the active model's revision.
+Switching models or changing the active model's key or cutoffs ends all
+delegations. Saving, replacing or deleting a key for another model leaves
+the revision, delegations and pending checks unchanged.
 See [PostgreSQL reads](docs/APP-READS.md) for the limits of these checks.
 
 The private service database stores permission settings and pending proposals,
@@ -126,6 +234,14 @@ including the agent's reason. The app reads table and column names for the
 person even with Schema access off. It sends neither that catalog nor the
 settings to agents through the proposal tool. Only the focused local view
 can accept a batch. Withdrawing the grant removes its pending proposals.
+
+With Schema access on, an agent allowed on the connection gets the structure
+the login can read: tables, columns, types, keys, the labels of an enum and the
+values a `CHECK` lists for one column. None of them is read from a row. Whoever
+designed the database wrote these labels and values, so they can still be
+private. The app leaves out a `CHECK` with a single value, and those of a
+partition or a table that inherits from another. Both can name the customers
+whose rows a table holds.
 
 Remember mode keeps local destination and column identifiers, the setting
 and its count or mute state. A marker on the request prevents repeat
@@ -136,15 +252,29 @@ the request pending and prevents automatic dispatch on that request.
 
 The app stores the model key in its Keychain vault. Saving the first key
 does not activate the model. Only selecting the model lets the private
-service send reads for evaluation. The connection test requests model metadata only.
+service send reads for evaluation. The connection test never sends a proposed read.
+It asks Google for model metadata. It sends TypeSafe the masked form of `SELECT 1`
+with the same five questions as a read. The test reports only success or a fixed
+failure reason. A 401 or Google's explicit `API_KEY_INVALID` detail on a 400
+indicates a rejected key. DNS and connection failures indicate an unreachable
+provider. Other failures leave the reason unknown.
+The host opens the model's fixed key page only on a matching foreground gesture.
+The window sends the model ID alone, never an address or credential for that link.
 The selected model checks reads across connections, even when Auto mode is
 off. A cloud provider receives SQL structure and identifiers, including
 aliases, routine names and unknown names. Identifiers themselves can be
 sensitive, including text mistakenly written in double quotes. The app
 withholds literals, comments, intent, catalog metadata and result rows.
+For a renamed output column, the provider can also receive a shorter SELECT
+using the same names. It makes the source of the renamed column clearer.
+Both requests must fit before either is sent. They share a deadline and
+cancellation. Each question takes the higher score. Either failure requires review.
 If an identifier uses Unicode escape syntax, exceeds 63 bytes or contains
 control or invisible characters, the app sends nothing to the model.
-The read requires human approval.
+The read requires human approval. A change of question policy keeps saved
+keys but requires the person to select the model again with new cutoffs.
+The model can miss sensitive data. It excludes health and private life.
+Mark those columns in Permissions to require approval.
 
 Gemini Decision uses Google's Decisions endpoint at
 `generativelanguage.googleapis.com`. It authenticates with a request header
@@ -157,8 +287,8 @@ including limited retention for abuse monitoring. The paid data terms also
 apply to unpaid use in the EEA, Switzerland and the UK. Clients offered to
 users in those regions require paid services.
 
-Kev-4B is the app's one local model. A build that pins no published helper cannot download or
-run it. Without calibrated cutoffs nobody can select it, and it judges no read. Only an
+The app ships without a local decision model. It cannot download or run Kev-4B because no
+helper is pinned. Kev-4B has no calibrated cutoffs and cannot be selected. Only an
 explicit download can contact a model repository. The app pins the URL, size and SHA-256
 digest of each model file. Hugging Face redirects must use HTTPS on `huggingface.co` or a
 subdomain of `hf.co`. The helper ZIP can only come from this project's GitHub releases and
@@ -232,14 +362,21 @@ the installer. A stolen release key alone cannot ship code. Checks require a tea
 in the running app's signature, even in development. Proof builds and copies on read-only
 volumes never check.
 
-The driver checks its signed parent and uses a fresh connection. It applies the connection’s
-auto-stop setting and sends one statement through the extended query
-protocol. A read runs in a read-only transaction and rolls back. A
+The driver checks its signed parent and uses a fresh connection. It sends
+one statement through the extended query protocol. Auto-stop applies to
+reads and changes. Only the person's approval can waive it for one request.
+That choice requires its own click and the same confirmation as an ordinary
+approval. Auto mode always uses the connection setting. A shorter database
+limit still applies. A read runs in a read-only transaction and rolls back. A
 bound change uses a read-write transaction. The parent decides whether to
 commit before reporting success. Stop is unavailable during commit. Lost
 confirmation leaves the outcome unknown. Check the database before trying
-again. The statement starts with the saved login's privileges. SQL can change the active role within the
-login's rights. Limit the login itself, including
+again. Before a change, both `session_user` and `current_user` must match **User**
+or, if saved, the single name shown by **Test connection** instead. The host
+binds that name to the tested destination, commands and password. A mismatch
+can name both users in the sealed receipt only. This check cannot detect a
+change in privileges under the same name. SQL can change the active role
+within the session user's rights. Limit that user, including
 its memberships and access to privileged routines. Server-side `COPY` can
 still write a file or run a program with sufficient privileges. An
 unconfirmed execution is never dispatched again automatically.
@@ -250,9 +387,41 @@ copy with the decision. A missing key or failed seal leaves no readable
 archive. Copy and export send plaintext to the clipboard or the file chosen
 in the system save panel.
 
-An Audit Trail export includes the statements, intent, session information
-and outcomes from the selected days, including earlier destinations of the
-same saved connection. It includes counts but no result rows. SQL and free
+For Ask, the service freezes the sharing choice just before dispatch. With sharing
+off, the host sends only the sealed copy, status and counts. The agent learns that
+the request settled, without rows, counts, SQLSTATE or a database message.
+An unknown execution outcome remains explicit. With sharing on, the agent can
+also read PostgreSQL's primary error message. It can quote a value from a row.
+The detail and the Stop note stay private. If the host cannot seal a result or
+confirm the sharing choice, it withholds the result from Ask.
+
+Ask starts an agent installed on this Mac, with the sign-in and the environment the person's own
+terminal gives it. Whatever reaches that agent, from the person or from the database, it can only
+call Gatekeeper's six tools. Nothing it calls approves, sends or shares anything: a change always
+needs the person, and only a click or Enter checked by native code can send a question, send a
+change request or start sharing results. At each start the service requires Codex to confirm an isolated session, with no
+environment, no web search and no personal instruction file. It refuses every permission. If the
+agent names a tool that is not ours, even once, its process ends with everything it started. This
+check is the lock, not a version number. It cannot prove what a program under the same account
+does outside that protocol.
+
+A value in a result can still influence what the agent says or proposes. With Auto mode on, that
+includes reads Auto mode accepts, 20 at most for one question.
+
+The questions and replies are sealed with AES-256-GCM before they reach the local store, each bound
+to its conversation and its place. The key is random, separate from the one that seals results, and
+kept in the app's Keychain item. The host gives it to the service, which can therefore read the
+conversations but no saved result. Titles, SQL and the goal of a request stay readable in the
+store, as for every agent. The agent's words, the prompts, its error output and the person's
+environment never go to a log.
+
+The decision records data mark categories and the model's name, ID, policy
+and alert IDs. An unavailable check records a reason only if the statement
+was too long. Audit Trail exports
+label each recorded mark and alert with its source when known. They include
+statements, intent, session information, outcomes and counts from the selected
+days, including earlier destinations of the same saved connection. They
+exclude result rows. SQL and free
 text can themselves contain sensitive data. Check the file before sharing it.
 
 ## Network
@@ -270,6 +439,8 @@ The app makes the following outbound requests.
 | Destination | When |
 | --- | --- |
 | The configured database server | Connection tests, schema and catalog reads, and approved queries. Before connecting commands you configure can also open their own connections. |
+| `api.typesafe.ai` | Testing a TypeSafe key or evaluating reads with TypeSafe Jev selected, as described above. |
+| `console.typesafe.ai` and `aistudio.google.com` | Opening the selected provider's key page in your browser on request. |
 | `generativelanguage.googleapis.com` | Testing a Gemini key or evaluating reads with Gemini Decision selected, as described above. |
 | Hugging Face and GitHub Releases | Explicit downloads of local models and helpers, including the redirects listed above. |
 | This repository's GitHub Releases | Update checks and installation. The app can also open the repository, releases page and usage instructions in your browser on request. |
@@ -288,7 +459,7 @@ for users, devices or sessions.
 
 - **pnpm quarantine window.** No dependency version published less than 7 days ago is installed
   (`minimumReleaseAge`), so a freshly published malicious version cannot land immediately.
-  Transitive deps caught inside the window are pinned to their newest >= 7-day-old release.
+  pnpm picks the newest release that is old enough, for transitive dependencies too.
 - **pnpm install scripts.** Post-install and build scripts are blocked by default. Only
   a short, audited allowlist of native builds (`esbuild`, `better-sqlite3`) may run.
 - **Pinned package manager.** `pnpm` is version-pinned via `packageManager`, and the lockfile is

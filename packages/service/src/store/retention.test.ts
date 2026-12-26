@@ -136,23 +136,8 @@ describe("durable audit counts", () => {
       const beforeBytes =
         Number(ctx.db.pragma("page_count", { simple: true })) *
         Number(ctx.db.pragma("page_size", { simple: true }));
-      const evaluation = {
-        provider: "typesafe",
-        model: "jev-1.13.0",
-        policy: "auto-beta-4",
-        evaluatedAt: 1,
-        sqlDigest: "a".repeat(64),
-        eligible: true,
-        reasons: [],
-        probabilities: {
-          read_only: 0.99,
-          personal_disclosure: 0.01,
-          organization_disclosure: 0.01,
-          secret_disclosure: 0.01,
-          insufficient_context: 0.01,
-        },
-      };
-      const policy = JSON.stringify({ approval: { source: "automatic", evaluation }, evaluation });
+      const approval = { source: "automatic", decision: { scores: { action_danger: 0.01 } } };
+      const policy = JSON.stringify({ approval });
       ctx.db
         .prepare(`INSERT INTO sessions (session_id, created_at, last_seen, session_label)
         VALUES ('s1', 1, 1, 'Synthetic retained session')`)
@@ -197,7 +182,7 @@ describe("durable audit counts", () => {
         sessionLabel: "Synthetic retained session",
         rowCount: 5,
         affectedRows: 0,
-        evaluation,
+        approval,
       });
       expect(activity.every((entry) => entry.kept === (Number(entry.id) % 10 === 0))).toBe(true);
       expect(listActivity(ctx, BETA)).toHaveLength(200);
@@ -220,6 +205,10 @@ describe("durable audit counts", () => {
       expect(
         JSON.stringify(ctx.db.prepare(`EXPLAIN QUERY PLAN ${purgeSql}`).all(10 ** 12)),
       ).toContain("idx_requests_result_purge");
+      const errorSql = statements.find((sql) => sql.includes("$.databaseMessage"))!;
+      expect(
+        JSON.stringify(ctx.db.prepare(`EXPLAIN QUERY PLAN ${errorSql}`).all(10 ** 12)),
+      ).toContain("idx_ask_errors");
       const sessionsSql = statements.find((sql) => sql.includes("DELETE FROM sessions"))!;
       const sessionsPlan = JSON.stringify(
         ctx.db.prepare(`EXPLAIN QUERY PLAN ${sessionsSql}`).all(10 ** 12),

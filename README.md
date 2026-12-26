@@ -6,6 +6,7 @@
   <a href="https://github.com/Gldywn/gatekeeper/releases"><img src="https://img.shields.io/github/v/release/Gldywn/gatekeeper?style=flat-square&labelColor=1c1e22&color=e8b94a&label=Release" alt="Latest release"></a>
   <a href="https://github.com/Gldywn/gatekeeper/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Gldywn/gatekeeper/ci.yml?branch=main&event=push&style=flat-square&labelColor=1c1e22&label=CI" alt="CI status on main"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Gldywn/gatekeeper?style=flat-square&labelColor=1c1e22&color=e8b94a&label=License" alt="MIT license"></a>
+  <!-- The Glama directory of MCP servers requires this link. -->
   <a href="https://glama.ai/mcp/servers/Gldywn/gatekeeper"><img src="https://glama.ai/mcp/servers/Gldywn/gatekeeper/badges/score.svg" alt="Gatekeeper score on Glama"></a>
 </p>
 
@@ -64,6 +65,7 @@ Use the app instructions only when `submit_query` requires `target`. Otherwise, 
 | Set up the Mac app | [Install](docs/INSTALL.md#desktop-app) · [`install-gatekeeper`](skills/install-gatekeeper/SKILL.md) |
 | Propose SQL and collect results | [`gatekeeper`](skills/gatekeeper/SKILL.md) · [Targeted requests](packages/service/SERVICE.md#targeted-requests) |
 | Check Auto mode and Permissions | [PostgreSQL reads](docs/APP-READS.md) · [Security](SECURITY.md) |
+| Check what is not supported yet | [Known limits](docs/LIMITS.md) |
 | Trace a query or a connection | [Architecture](docs/ARCHITECTURE.md) · [Service](packages/service/SERVICE.md) |
 | Check usage statistics and the daily ping | [Usage data](docs/USAGE-DATA.md) |
 | Develop, test, or release | [AGENTS.md](AGENTS.md) · [Development](docs/DEVELOPMENT.md) · [Executor](docs/EXECUTOR.md) · [Releasing](docs/RELEASING.md) |

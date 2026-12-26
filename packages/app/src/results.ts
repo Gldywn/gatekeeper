@@ -1,8 +1,9 @@
+import { finishSignals, signal } from "./motion";
 import "./results.css";
 import type { RowComponent } from "tabulator-tables";
 import { unnamedPg } from "../../sql/src/pg/inspect";
 import { formatCount } from "../../ui/src/html";
-import { checkIcon, chevronRight, xCircleIcon } from "../../ui/src/icons";
+import { arrowUpRight, checkIcon, chevronRight, xCircleIcon } from "../../ui/src/icons";
 import { resultsDialogHtml } from "../../ui/src/render/detail";
 import { mountResultGrid } from "../../ui/src/render/grid";
 import { resultCsv, resultMarkdown } from "../../ui/src/render/resultexport";
@@ -38,7 +39,7 @@ export function showGrid(
   const labels = data.fields.map((field, i) =>
     unnamed.has(i) ? { ...field, name: `Column ${i + 1}`, unnamed: true } : field,
   );
-  const wrapper = pane.querySelector<HTMLElement>("#detail-grid")!;
+  const wrapper = pane.querySelector<HTMLElement>(".res")!;
   const find = (s: string) => wrapper.querySelector<HTMLElement>(s)!;
   let order: RowComponent[] = [];
   let selected: RowComponent | undefined;
@@ -54,8 +55,8 @@ export function showGrid(
   const grid = mountResultGrid(
     find("[data-result-grid]"),
     table,
-    Math.max(150, pane.clientHeight - 225),
-    { pager: find("[data-grid-pager]"), count: find("[data-grid-count]"), separator: "-" },
+    pane.classList.contains("partial") ? 133 : Math.max(150, pane.clientHeight - 225),
+    { pager: find("[data-grid-pager]"), count: find("[data-grid-count]") },
     labels,
     {
       title: "",
@@ -71,7 +72,7 @@ export function showGrid(
         button.type = "button";
         button.className = "open-row";
         button.title = "Open row";
-        button.innerHTML = chevronRight;
+        button.innerHTML = arrowUpRight + chevronRight;
         label(button, row);
         button.onclick = () => openRow(row);
         button.onkeydown = (e) => {
@@ -208,6 +209,7 @@ export function showGrid(
     closeMenu();
     removeReader();
     marker.after(wrapper);
+    pane.style.removeProperty("min-height");
     overlay.close();
     overlay.hidden = true;
     overlay.replaceChildren();
@@ -230,6 +232,7 @@ export function showGrid(
   zoom.onclick = enlarge;
   function enlarge() {
     closeMenu();
+    if (pane.classList.contains("grid-slot")) pane.style.minHeight = `${pane.offsetHeight}px`;
     const count = pane.closest("#inbox")!.querySelector("#queueCount")!;
     overlay.innerHTML = resultsDialogHtml(item, Number(count.textContent), "postgresql");
     overlay.querySelector(".panel-head")!.insertAdjacentHTML("afterbegin", relief);
@@ -239,8 +242,10 @@ export function showGrid(
       close();
       showQueue();
     };
+    finishSignals();
     overlay.hidden = false;
     overlay.showModal();
+    signal(overlay.querySelector(".results-card"), "edge");
     grid.redraw();
     find(".tabulator-tableholder")?.focus({ preventScroll: true });
   }

@@ -1,6 +1,3 @@
-.mac .pend .ix-dot.eval {
-  animation: none;
-}
 .mac .pend[aria-current="true"]:has(.eval),
 .mac .gk:has([data-beat="approved"]) .pend[aria-current="true"] {
   background: linear-gradient(110deg, #51e4eb20, #4dbfff08);
@@ -43,7 +40,11 @@
 .mac #queue [data-beat="judging"] .cs-auto[role="status"],
 .mac #queue [data-beat="approved"] .cs-auto[role="status"] {
   background: linear-gradient(106deg, #203439, #1a2c35 60%, #1b323a);
-  border-color: #64e1ec3d;
+  border-radius: inherit;
+  outline: 1px solid #64e1ec3d;
+}
+.mac #queue [data-beat] .cs-auto[role="status"]:has(+ .cs-legend:not(:empty)) {
+  border-radius: 10px 10px 0 0;
 }
 .auto-signal,
 .charge {
@@ -88,11 +89,7 @@
   background: var(--ok);
   clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
 }
-[data-beat="review"] .auto-signal {
-  opacity: 0;
-  max-width: 22%;
-}
-.mac #queue .dbar button.approve[data-owned]:disabled {
+.mac #queue .dbar button:is(.approve, .approve-more)[data-owned]:disabled {
   color: #96b1b8;
   background: #243339;
   box-shadow: inset 0 0 0 1px #7fdaed30;
@@ -123,8 +120,25 @@
   stroke: var(--auto);
   stroke-width: 0.8;
 }
+/* The page's policy blocks style attributes, so each cell takes its step here. */
 .auto-hive g g {
+  --step: 0;
   opacity: 0.25;
+}
+.auto-hive g g:nth-child(2) {
+  --step: 1;
+}
+.auto-hive g g:nth-child(3) {
+  --step: 2;
+}
+.auto-hive g g:nth-child(4) {
+  --step: 3;
+}
+.auto-hive g g:nth-child(5) {
+  --step: 4;
+}
+.auto-hive g g:nth-child(6) {
+  --step: 5;
 }
 .auto-hive .socket {
   fill: #143443;
@@ -172,112 +186,55 @@
   transform-origin: right;
   background: linear-gradient(to left, currentColor, transparent);
 }
+.mac #queue [data-beat="judging"] .cs-auto[role="status"] .source,
+.mac #queue [data-beat="judging"] .cs-auto[role="status"] .source svg {
+  color: #bcf6fc;
+}
 @media (prefers-reduced-motion: no-preference) {
   .mac {
-    .pend[aria-current="true"] .ix-dot.eval {
-      animation: eval-pulse 1.6s ease-in-out infinite;
-    }
-    [data-beat="judging"] .sql-trace::before,
-    [data-beat="judging"] .sql-trace::after {
-      animation: extend-edge 4s cubic-bezier(0.45, 0.02, 0.46, 1) -0.48s infinite;
-    }
-    [data-beat="judging"] .charge svg {
-      animation: charge 2s ease-in-out infinite;
-    }
-    .gk:has(.ix-dot.eval) .spark svg {
-      animation: charge 2s ease-in-out infinite;
-    }
     [data-beat="judging"] .auto-hive g g {
       animation: gather 2s ease-in-out calc(var(--step) * -140ms) infinite;
     }
     [data-beat="judging"] .auto-hive .core {
       animation: meet 2s ease-in-out infinite;
     }
-    [data-beat="approved"] .auto-signal {
-      animation: arrive var(--dur-long) var(--ease-out);
-    }
-    [data-beat="review"] .auto-signal {
-      animation: release var(--dur-long) var(--ease-in-out);
-      transform-origin: right;
+    .auto-signal[data-lit="settle"] {
+      animation: settle var(--dur-long) var(--ease);
     }
   }
-}
-.mac #queue [data-beat="judging"] .cs-auto[role="status"] .source,
-.mac #queue [data-beat="judging"] .cs-auto[role="status"] .source svg {
-  color: #bcf6fc;
-}
-@keyframes extend-edge {
-  0%,
-  100% {
-    transform: scaleX(0.12);
-    opacity: 0.42;
+  @keyframes settle {
+    from {
+      opacity: 0.6;
+      transform: scale(0.86);
+    }
   }
-  50% {
-    transform: scaleX(1);
-    opacity: 0.48;
+  @keyframes gather {
+    0%,
+    21%,
+    92%,
+    100% {
+      opacity: 0.08;
+    }
+    46% {
+      opacity: 0.78;
+    }
+    65% {
+      opacity: 0.21;
+    }
   }
-}
-@keyframes charge {
-  0%,
-  36%,
-  100% {
-    transform: scale(1);
-  }
-  49% {
-    transform: scale(1.22);
-  }
-  57% {
-    transform: scale(0.93);
-  }
-  68% {
-    transform: scale(1);
-  }
-}
-@keyframes gather {
-  0%,
-  21%,
-  92%,
-  100% {
-    opacity: 0.08;
-  }
-  46% {
-    opacity: 0.78;
-  }
-  65% {
-    opacity: 0.21;
-  }
-}
-@keyframes meet {
-  0%,
-  28%,
-  100% {
-    opacity: 0.7;
-    transform: scale(0.9);
-  }
-  47% {
-    opacity: 1;
-    transform: scale(1.09);
-  }
-  69% {
-    transform: scale(1);
-  }
-}
-@keyframes arrive {
-  from {
-    opacity: 0;
-    transform: scale(0.45);
-  }
-  48% {
-    transform: scale(1.25);
-  }
-}
-@keyframes release {
-  from {
-    opacity: 0.65;
-    transform: scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: scale(0.5);
+  @keyframes meet {
+    0%,
+    28%,
+    100% {
+      opacity: 0.7;
+      transform: scale(0.9);
+    }
+    47% {
+      opacity: 1;
+      transform: scale(1.09);
+    }
+    69% {
+      transform: scale(1);
+    }
   }
 }

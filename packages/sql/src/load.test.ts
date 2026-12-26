@@ -4,8 +4,6 @@ import {
   checkLoad,
   type Facts,
   type Line,
-  loadStatsSql,
-  parseLoadStats,
   planLoad,
   type RelFacts,
   relKey,
@@ -31,9 +29,9 @@ function facts(entries: Record<string, Partial<RelFacts>>): Facts {
   return map;
 }
 
-function check(sql: string, f: Facts | "pending" | "timeout" = new Map()) {
+function check(sql: string, f: Facts | null = new Map()) {
   const result = checkLoad(planLoad(sql, "postgresql"), f);
-  return { ...result, lines: result.lines.map(text), notes: result.notes.map(text) };
+  return { ...result, lines: result.lines.map(text) };
 }
 
 const BIG = 41_200_000;
@@ -41,10 +39,10 @@ const BIG = 41_200_000;
 describe("rows changed", () => {
   it("flags UPDATE and DELETE without WHERE whatever the size", () => {
     expect(check("DELETE FROM sessions", new Map()).lines).toEqual([
-      "DELETE without WHERE removes every row of `sessions`",
+      "Without a `WHERE` filter, `DELETE` removes every row from `sessions`",
     ]);
     expect(check("UPDATE sessions SET a = 1", new Map()).lines).toEqual([
-      "UPDATE without WHERE changes every row of `sessions`",
+      "Without a `WHERE` filter, `UPDATE` changes every row in `sessions`",
     ]);
   });
 
@@ -59,13 +57,12 @@ describe("rows changed", () => {
     expect(check("EXPLAIN ANALYZE DELETE FROM public.t").lines).toHaveLength(1);
   });
 
-  it("reads a write inside a CTE, and leaves a statement the parser rejects incomplete", () => {
+  it("reads a write inside a CTE, and finds nothing in a statement the parser rejects", () => {
     expect(check("WITH d AS (DELETE FROM public.t RETURNING id) SELECT id FROM d").lines).toEqual([
-      "DELETE without WHERE removes every row of `t`",
+      "Without a `WHERE` filter, `DELETE` removes every row from `t`",
     ]);
     const r = check("DELETE FROM");
     expect(r.lines).toEqual([]);
-    expect(r.complete).toBe(false);
   });
 
   it("flags a large write whose filter uses no index", () => {
@@ -73,7 +70,7 @@ describe("rows changed", () => {
     const sql = `UPDATE public.payment_intent SET status = 'EXPIRED' WHERE "updatedAt" < now()`;
     const r = check(sql, f);
     expect(r.lines).toEqual([
-      "Filter on `updatedAt` uses no index and may scan all of `payment_intent`",
+      "Without an index on `updatedAt`, the query may scan all of `payment_intent`",
     ]);
     expect(r.estimates).toEqual([
       { table: "payment_intent", ref: "public.payment_intent", rows: 18_400_000 },
@@ -95,11 +92,14 @@ describe("rows changed", () => {
   it("flags a large write that no condition filters", () => {
     const f = facts({ "public.t": { rows: BIG }, "public.u": { rows: BIG } });
     expect(check("UPDATE public.t SET a = 1 WHERE now() > '2020-01-01'", f).lines).toEqual([
-      "UPDATE may change every row of `t` since no condition filters it",
+      "Without a filter on `t`, `UPDATE` may change every row",
+    ]);
+    expect(check("DELETE FROM public.t WHERE now() > '2020-01-01'", f).lines).toEqual([
+      "Without a filter on `t`, `DELETE` may remove every row",
     ]);
     expect(check("UPDATE public.t SET a = u.b FROM public.u WHERE t.uid = u.id", f).lines).toEqual([
-      "UPDATE may change every row of `t` since no condition filters it",
-      "Reads every row of `u` since no condition filters it",
+      "Without a filter on `t`, `UPDATE` may change every row",
+      "Without a filter on `u`, the query reads every row",
     ]);
   });
 
@@ -114,11 +114,12 @@ describe("scans", () => {
 
   it("flags an unfiltered read of a large table", () => {
     const r = check("SELECT status, count(*) FROM public.payment_attempt GROUP BY status", f);
-    expect(r.lines).toEqual(["Reads every row of `payment_attempt` without a `WHERE` clause"]);
+    expect(r.lines).toEqual([
+      "Without a `WHERE` filter, the query reads every row in `payment_attempt`",
+    ]);
     expect(r.estimates).toEqual([
       { table: "payment_attempt", ref: "public.payment_attempt", rows: BIG },
     ]);
-    expect(r.complete).toBe(true);
   });
 
   it("exempts a small unfiltered preview, but not with an offset, an order, an aggregate or RLS", () => {
@@ -146,7 +147,7 @@ describe("scans", () => {
       f,
     );
     expect(r.lines).toEqual([
-      "Filter on `failure_code` uses no index and may scan all of `payment_attempt` despite the `LIMIT`",
+      "Without an index on `failure_code`, the query may scan all of `payment_attempt`, even with `LIMIT`",
     ]);
   });
 
@@ -161,12 +162,10 @@ describe("scans", () => {
     expect(check("SELECT id FROM public.payment_attempt WHERE id > 0", f).lines).toEqual([]);
   });
 
-  it("says so when the index list is unavailable", () => {
+  it("makes no claim when the index list is unavailable", () => {
     const missing = facts({ "public.payment_attempt": { rows: BIG, indexed: null } });
     const r = check("SELECT id FROM public.payment_attempt WHERE failure_code = 'x'", missing);
     expect(r.lines).toEqual([]);
-    expect(r.notes).toEqual(["Index lists require Beekeeper 5.5 or later"]);
-    expect(r.complete).toBe(false);
   });
 
   it("does not let a correlated subquery filter the outer table", () => {
@@ -178,13 +177,13 @@ describe("scans", () => {
       "SELECT a.id FROM public.a WHERE EXISTS (SELECT 1 FROM public.b WHERE b.a_id = a.id)",
       both,
     );
-    expect(r.lines).toEqual(["Reads every row of `a` since no condition filters it"]);
+    expect(r.lines).toEqual(["Without a filter on `a`, the query reads every row"]);
   });
 
   it("restores quoted PostgreSQL names", () => {
     const quoted = facts({ 'public.Payment "Attempt"': { rows: BIG } });
     expect(check('SELECT * FROM public."Payment ""Attempt"""', quoted).lines).toEqual([
-      'Reads every row of `Payment "Attempt"` without a `WHERE` clause',
+      'Without a `WHERE` filter, the query reads every row in `Payment "Attempt"`',
     ]);
   });
 
@@ -197,10 +196,12 @@ describe("scans", () => {
       "SELECT name FROM public.a JOIN public.b ON a.id = b.a_id WHERE status = 'x'",
       two,
     );
-    expect(r.lines).toEqual(["Filter on `a_id`, `status` uses no index and may scan all of `b`"]);
+    expect(r.lines).toEqual([
+      "Without an index on `a_id` or `status`, the query may scan all of `b`",
+    ]);
   });
 
-  it("notes an unknown estimate instead of guessing", () => {
+  it("never calls an unknown estimate heavy", () => {
     const view = new Map([
       [
         relKey({ schema: "reporting", table: "daily_settlement" }),
@@ -214,19 +215,11 @@ describe("scans", () => {
       ],
     ]);
     const r = check("SELECT * FROM reporting.daily_settlement WHERE day = '2026-10-08'", view);
-    expect(r.notes).toEqual(["`daily_settlement` is a view with no row estimate"]);
     expect(r.heavy).toBe(false);
-    expect(r.complete).toBe(false);
   });
 
-  it("keeps the SQL-only findings while statistics are pending or late", () => {
-    const pending = check("DELETE FROM public.t", "pending");
-    expect(pending.lines).toHaveLength(1);
-    expect(pending.notes).toEqual([]);
-    expect(pending.complete).toBe(false);
-    const late = check("DELETE FROM public.t", "timeout");
-    expect(late.lines).toHaveLength(1);
-    expect(late.notes).toEqual(["Statistics did not return within 5 seconds"]);
+  it("keeps the SQL-only findings while the facts are missing", () => {
+    expect(check("DELETE FROM public.t", null).lines).toHaveLength(1);
   });
 
   it("reads the queries a statement runs inside it", () => {
@@ -237,7 +230,7 @@ describe("scans", () => {
       "UPDATE public.small SET n = (SELECT count(*) FROM public.big) WHERE id = 1",
     ])
       expect(check(sql, big).lines, sql).toEqual([
-        "Reads every row of `big` without a `WHERE` clause",
+        "Without a `WHERE` filter, the query reads every row in `big`",
       ]);
     expect(
       check("CREATE TABLE public.copy AS SELECT * FROM public.big WITH NO DATA", big).lines,
@@ -247,7 +240,7 @@ describe("scans", () => {
   it("sees a CTE only where PostgreSQL does", () => {
     const big = facts({ big: { rows: BIG } });
     expect(check("WITH big AS (SELECT * FROM big) SELECT count(*) FROM big", big).lines).toEqual([
-      "Reads every row of `big` without a `WHERE` clause",
+      "Without a `WHERE` filter, the query reads every row in `big`",
     ]);
     expect(
       check(
@@ -262,7 +255,7 @@ describe("joins", () => {
   it("flags sources no condition links", () => {
     const r = check("SELECT * FROM public.a, public.b WHERE a.x = 1");
     expect(r.lines).toEqual([
-      "Missing join condition pairs every row of `a` with every row of `b`",
+      "Without a join condition, each row in `a` pairs with every row in `b`",
     ]);
   });
 
@@ -284,11 +277,11 @@ describe("joins", () => {
 
   it("finds the unlinked third source", () => {
     expect(check("SELECT * FROM public.a, public.b JOIN public.c ON b.id = c.b_id").lines).toEqual([
-      "Missing join condition pairs every row of `a` with every row of `b`",
+      "Without a join condition, each row in `a` pairs with every row in `b`",
     ]);
     const comma = "SELECT * FROM public.a JOIN public.b ON a.id = b.a_id, public.c";
     expect(check(comma).lines).toEqual([
-      "Missing join condition pairs every row of `a` with every row of `c`",
+      "Without a join condition, each row in `a` pairs with every row in `c`",
     ]);
   });
 
@@ -311,38 +304,38 @@ describe("locks", () => {
 
   it("flags locking DDL on a large table only", () => {
     expect(check("CREATE INDEX i ON public.big (a)", f).lines).toEqual([
-      "CREATE INDEX without CONCURRENTLY blocks writes on `big` during the build",
+      "Without `CONCURRENTLY`, `CREATE INDEX` blocks writes to `big` during the build",
     ]);
     expect(check("CREATE INDEX CONCURRENTLY i ON public.big (a)", f).lines).toEqual([]);
     expect(check("CREATE INDEX i ON public.small (a)", f).lines).toEqual([]);
     expect(check("ALTER TABLE public.big ADD COLUMN x int", f).lines).toEqual([
-      "ALTER TABLE may lock and rewrite `big`",
+      "`ALTER TABLE` may lock and rewrite `big`",
     ]);
     expect(check("LOCK TABLE public.big", f).lines).toEqual([
-      "LOCK TABLE holds an explicit lock on `big`",
+      "`LOCK TABLE` explicitly locks `big`",
     ]);
   });
 
   it("reads the maintenance commands that lock whole tables", () => {
     expect(check("VACUUM FULL public.big", f).lines).toEqual([
-      "VACUUM FULL locks and rewrites `big`",
+      "`VACUUM FULL` locks and rewrites `big`",
     ]);
     expect(check("VACUUM (FULL) public.big, public.mv", f).lines).toEqual([
-      "VACUUM FULL locks and rewrites `big`",
-      "VACUUM FULL locks and rewrites `mv`",
+      "`VACUUM FULL` locks and rewrites `big`",
+      "`VACUUM FULL` locks and rewrites `mv`",
     ]);
     expect(check("VACUUM (FULL false) public.big", f).lines).toEqual([]);
     expect(check("VACUUM public.big", f).lines).toEqual([]);
     expect(check("VACUUM FULL", f).lines).toEqual([
-      "VACUUM FULL locks and rewrites the tables it covers",
+      "`VACUUM FULL` locks and rewrites the tables it covers",
     ]);
-    expect(check("CLUSTER public.big", f).lines).toEqual(["CLUSTER locks and rewrites `big`"]);
+    expect(check("CLUSTER public.big", f).lines).toEqual(["`CLUSTER` locks and rewrites `big`"]);
     expect(check("REINDEX TABLE public.big", f).lines).toEqual([
-      "REINDEX without CONCURRENTLY blocks writes on `big`",
+      "Without `CONCURRENTLY`, `REINDEX` blocks writes to `big`",
     ]);
     expect(check("REINDEX TABLE CONCURRENTLY public.big", f).lines).toEqual([]);
     expect(check("REFRESH MATERIALIZED VIEW public.mv", f).lines).toEqual([
-      "REFRESH MATERIALIZED VIEW without CONCURRENTLY blocks reads of `mv`",
+      "Without `CONCURRENTLY`, `REFRESH MATERIALIZED VIEW` blocks reads from `mv`",
     ]);
     expect(check("/* VACUUM FULL */ SELECT 1", f).lines).toEqual([]);
   });
@@ -372,172 +365,28 @@ describe("agent hints", () => {
   });
 });
 
-describe("statistics", () => {
-  it("passes every name as an escaped literal", () => {
-    const sql = loadStatsSql([
-      { schema: null, table: "plain" },
-      { schema: "Odd'Schema", table: "back\\slash" },
-    ]);
-    expect(sql).toContain("(0, NULL::pg_catalog.text, E'plain')");
-    expect(sql).toContain("(1, E'Odd''Schema', E'back\\\\slash')");
-    expect(sql).not.toContain("pg_partition_tree");
-    expect(() => loadStatsSql([{ schema: null, table: "x".repeat(64) }])).toThrow();
-  });
-
-  const rels = [{ schema: null, table: "t" }];
-  const row = (parts: unknown[], kind = "r") => [
-    { i: 0, schema: "public", kind, rls: false, deeper: false, parts: JSON.stringify(parts) },
-  ];
-
-  it("uses the live counter for a never analyzed table, 0 included while statistics are collected", () => {
-    expect(parseLoadStats(rels, row([["r", -1, 42]]))?.[0].rows).toBe(42);
-    expect(parseLoadStats(rels, row([["r", 1200, 42]]))?.[0].rows).toBe(1200);
-    // An empty table autovacuum never analyzed, the common case on a real database.
-    const counted = [{ ...row([["r", -1, 0]])[0], track_counts: "on" }];
-    expect(parseLoadStats(rels, counted)?.[0].rows).toBe(0);
-    // Without collected statistics the counter reads 0 whatever the table holds.
-    expect(parseLoadStats(rels, row([["r", -1, 0]]))?.[0].rows).toBeNull();
-    const off = [{ ...row([["r", -1, 0]])[0], track_counts: "off" }];
-    expect(parseLoadStats(rels, off)?.[0].rows).toBeNull();
-  });
-
-  it("never reads a malformed value as zero rows", () => {
-    for (const part of [
-      ["r", null, null],
-      ["r", "", ""],
-      ["r", false, false],
-      ["r", 5],
-      ["x", 5, 5],
-    ])
-      expect(parseLoadStats(rels, row([part]))?.[0].rows).toBeNull();
-    expect(parseLoadStats(rels, [{ i: null, kind: "r", deeper: false, parts: "[]" }])).toBeNull();
-    expect(
-      parseLoadStats(rels, [
-        {
-          i: 0,
-          kind: "r",
-          deeper: false,
-          parts: JSON.stringify([
-            ["r", 1e308, 0],
-            ["r", 1e308, 0],
-          ]),
-        },
-      ])?.[0].rows,
-    ).toBeNull();
-  });
-
-  it("reads RLS and depth truncation strictly", () => {
-    expect(
-      parseLoadStats(rels, [{ i: 0, kind: "r", deeper: false, parts: '[["r",5,0]]' }])?.[0].rls,
-    ).toBeNull();
-    expect(
-      parseLoadStats(rels, [
-        { i: 0, kind: "r", rls: "t", deeper: false, parts: '[["r",5,0]]' },
-      ])?.[0].rls,
-    ).toBe(true);
-    // Children past the traversal depth make a small sum unknown, never complete.
-    expect(
-      parseLoadStats(rels, [{ i: 0, kind: "p", deeper: true, parts: '[["p",-1,0]]' }])?.[0].rows,
-    ).toBeNull();
-    expect(
-      parseLoadStats(rels, [{ i: 0, kind: "p", deeper: "t", parts: '[["r",2000000,0]]' }])?.[0]
-        .rows,
-    ).toBe(2_000_000);
-  });
-
-  it("sums partitions and inherited children, and reads an unknown leaf as unknown", () => {
-    expect(
-      parseLoadStats(
-        rels,
-        row(
-          [
-            ["p", -1, 0],
-            ["r", 600, 0],
-            ["r", 400, 0],
-          ],
-          "p",
-        ),
-      )?.[0].rows,
-    ).toBe(1000);
-    expect(
-      parseLoadStats(
-        rels,
-        row([
-          ["r", 2_000_000, 0],
-          ["r", 10, 0],
-        ]),
-      )?.[0].rows,
-    ).toBe(2_000_010);
-    expect(
-      parseLoadStats(
-        rels,
-        row(
-          [
-            ["p", -1, 0],
-            ["f", -1, 0],
-            ["r", 10, 0],
-          ],
-          "p",
-        ),
-      )?.[0].rows,
-    ).toBeNull();
-    expect(
-      parseLoadStats(
-        rels,
-        row(
-          [
-            ["p", -1, 0],
-            ["f", -1, 0],
-            ["r", 2_000_000, 0],
-          ],
-          "p",
-        ),
-      )?.[0].rows,
-    ).toBe(2_000_000);
-  });
-
-  it("reads views, foreign tables, missing relations and malformed rows as unknown", () => {
-    expect(parseLoadStats(rels, [{ i: 0, kind: "v", parts: null }])?.[0]).toMatchObject({
-      rows: null,
-      kind: "view",
-    });
-    expect(parseLoadStats(rels, [{ i: 0, kind: "f", parts: null }])?.[0].kind).toBe("foreign");
-    expect(parseLoadStats(rels, [{ i: 0, kind: null, parts: null }])?.[0].rows).toBeNull();
-    expect(parseLoadStats(rels, [{ i: 0, kind: "r", parts: "{oops" }])?.[0].rows).toBeNull();
-    expect(parseLoadStats(rels, [])).toBeNull();
-    expect(parseLoadStats(rels, [{ i: 3, kind: "r", parts: "[]" }])).toBeNull();
-  });
-});
-
 describe("coverage", () => {
   const BIG_ROWS = 41_200_000;
 
-  it("says so when a column cannot be matched to its table", () => {
+  it("makes no claim when a column cannot be matched to its table", () => {
     const f = facts({
       "public.a": { rows: BIG_ROWS, columns: null },
       "public.b": { rows: BIG_ROWS, columns: null },
     });
     const r = check("SELECT * FROM public.a JOIN public.b ON a.id = b.a_id WHERE status = 'x'", f);
     expect(r.lines).toEqual([]);
-    expect(r.notes).toEqual(["Part of this query could not be checked"]);
-    expect(r.complete).toBe(false);
   });
 
   it("exempts a preview only for a known ordinary table without row security", () => {
     const sql = "SELECT * FROM public.t LIMIT 10";
-    const missing = check(sql, new Map());
-    expect(missing.notes).toEqual(["`t` has no row estimate yet"]);
-    expect(missing.complete).toBe(false);
-    const view = check(sql, facts({ "public.t": { rows: null, kind: "view", indexed: null } }));
-    expect(view.notes).toEqual(["`t` is a view with no row estimate"]);
     expect(check(sql, facts({ "public.t": { rows: BIG_ROWS, rls: null } })).lines).toHaveLength(1);
-    expect(check(sql, facts({ "public.t": { rows: BIG_ROWS } })).complete).toBe(true);
+    expect(check(sql, facts({ "public.t": { rows: BIG_ROWS } })).lines).toEqual([]);
   });
 
   it("claims every row only for a single-table write", () => {
     const r = check("UPDATE public.t SET x = 1 FROM public.u");
     expect(r.lines).toEqual([
-      "Missing join condition pairs every row of `t` with every row of `u`",
+      "Without a join condition, each row in `t` pairs with every row in `u`",
     ]);
     expect(planLoad("UPDATE public.t SET x = 1 FROM public.u", "postgresql").hints).toContain(
       "The UPDATE has no WHERE clause.",
@@ -546,7 +395,7 @@ describe("coverage", () => {
 
   it("links a USING join to the side it joins only", () => {
     expect(check("SELECT * FROM public.a, public.b JOIN public.c USING (id)").lines).toEqual([
-      "Missing join condition pairs every row of `a` with every row of `b`",
+      "Without a join condition, each row in `a` pairs with every row in `b`",
     ]);
   });
 
@@ -593,18 +442,9 @@ describe("coverage", () => {
       "public.c": { rows: 100 },
     });
     expect(check(sql, hundred).lines).toEqual([
-      "CROSS JOIN pairs every row of `a` with every row of `b`",
+      "With `CROSS JOIN`, each row in `a` pairs with every row in `b`",
     ]);
     expect(check(sql).lines).toEqual([]);
-  });
-
-  it("leaves LATERAL, table functions and unmodelled statements incomplete", () => {
-    expect(
-      check("SELECT * FROM public.a, LATERAL (SELECT 1 FROM public.b WHERE b.a_id = a.id) x")
-        .complete,
-    ).toBe(false);
-    expect(check("SELECT * FROM generate_series(1, 10) g").complete).toBe(false);
-    expect(check("TRUNCATE public.t").complete).toBe(false);
   });
 
   it("makes no claim on REINDEX INDEX or on an ALTER that is not ALTER TABLE", () => {
@@ -630,7 +470,7 @@ describe("no false alert on bounded queries", () => {
     ).toEqual([]);
     expect(
       check("SELECT a.id FROM public.a a JOIN public.b b USING (ref) WHERE b.id = 7", big).lines,
-    ).toEqual(["Filter on `ref` uses no index and may scan all of `a`"]);
+    ).toEqual(["Without an index on `ref`, the query may scan all of `a`"]);
   });
 
   it("lets the enclosing query filter or preview a derived table or CTE", () => {
@@ -642,7 +482,7 @@ describe("no false alert on bounded queries", () => {
       expect(check(sql, big).lines).toEqual([]);
     // Nothing filters the CTE, so it is still read in full.
     expect(check("WITH p AS (SELECT * FROM public.t) SELECT count(*) FROM p", big).lines).toEqual([
-      "Reads every row of `t` without a `WHERE` clause",
+      "Without a `WHERE` filter, the query reads every row in `t`",
     ]);
   });
 
@@ -690,8 +530,8 @@ describe("no false alert on bounded queries", () => {
     ])
       expect(check(sql, big).lines, sql).toEqual([]);
     expect(check("SELECT * FROM (public.a JOIN public.b USING (id)) j", big).lines).toEqual([
-      "Reads every row of `a` since no condition filters it",
-      "Reads every row of `b` since no condition filters it",
+      "Without a filter on `a`, the query reads every row",
+      "Without a filter on `b`, the query reads every row",
     ]);
   });
 
@@ -706,7 +546,7 @@ describe("no false alert on bounded queries", () => {
       "WITH r AS (SELECT * FROM public.t) SELECT * FROM r WHERE id = 1 UNION ALL SELECT * FROM r WHERE id = 2",
     ])
       expect(check(sql, big).lines, sql).toEqual([
-        "Reads every row of `t` without a `WHERE` clause",
+        "Without a `WHERE` filter, the query reads every row in `t`",
       ]);
     expect(
       check(
@@ -734,7 +574,7 @@ describe("no false alert on bounded queries", () => {
         "WITH r AS (SELECT * FROM public.t ORDER BY x) SELECT * FROM (SELECT * FROM r) y LIMIT 10",
         indexed,
       ).lines,
-    ).toEqual(["Reads every row of `t` without a `WHERE` clause"]);
+    ).toEqual(["Without a `WHERE` filter, the query reads every row in `t`"]);
     // A small LIMIT stops a join of streaming inputs early, cross products included.
     expect(
       check(
@@ -745,7 +585,7 @@ describe("no false alert on bounded queries", () => {
     // A write runs in full whatever reads its rows.
     expect(
       check("WITH d AS (DELETE FROM public.t RETURNING id) SELECT * FROM d WHERE false").lines,
-    ).toEqual(["DELETE without WHERE removes every row of `t`"]);
+    ).toEqual(["Without a `WHERE` filter, `DELETE` removes every row from `t`"]);
   });
 
   it("lets a UNION ALL's own small LIMIT stop each side, never through a sort or deduplication", () => {
@@ -761,7 +601,7 @@ describe("no false alert on bounded queries", () => {
       `${union} ORDER BY id LIMIT 10`,
     ])
       expect(check(sql, big).lines, sql).toEqual([
-        "Reads every row of `b` without a `WHERE` clause",
+        "Without a `WHERE` filter, the query reads every row in `b`",
       ]);
   });
 
@@ -774,7 +614,7 @@ describe("no false alert on bounded queries", () => {
     ).toEqual([]);
     expect(
       check("SELECT * FROM public.a UNION ALL (SELECT * FROM public.b LIMIT 10)", big).lines,
-    ).toEqual(["Reads every row of `a` without a `WHERE` clause"]);
+    ).toEqual(["Without a `WHERE` filter, the query reads every row in `a`"]);
   });
 
   it("stops at the traversal bounds, set operations and aliased joins included", () => {
@@ -785,7 +625,6 @@ describe("no false alert on bounded queries", () => {
       `SELECT * FROM ${joins}`,
     ]) {
       const plan = planLoad(sql, "postgresql");
-      expect(plan.covered).toBe(false);
       expect(plan.blocks.length).toBeLessThanOrEqual(65);
     }
   });
@@ -798,7 +637,7 @@ describe("no false alert on bounded queries", () => {
   // The two limits `boundedBlocks` documents: they alert where PostgreSQL may read little, which
   // can hold Auto or auto-decline the query. Pinned so that lifting one is a deliberate change.
   it("still alerts on a sort through a plain copy and on a shared CTE no use reads", () => {
-    const full = "Reads every row of `t` without a `WHERE` clause";
+    const full = "Without a `WHERE` filter, the query reads every row in `t`";
     const indexed = facts({ "public.t": { rows: BIG_ROWS, leading: new Set(["id"]) } });
     expect(
       check("SELECT * FROM (SELECT * FROM public.t ORDER BY id) y LIMIT 10", indexed).lines,
@@ -829,7 +668,7 @@ describe("joins without a filter", () => {
     const sql =
       "SELECT c.country, count(*) FROM public.orders o JOIN public.customers c ON c.id = o.customer_id GROUP BY c.country";
     expect(check(sql, f).lines).toEqual([
-      "Reads every row of `orders` since no condition filters it",
+      "Without a filter on `orders`, the query reads every row",
     ]);
   });
 
@@ -852,7 +691,7 @@ describe("joins without a filter", () => {
     expect(
       check("SELECT o.id FROM public.orders o JOIN (VALUES ('x')) AS k(ref) ON o.ref = k.ref", f)
         .lines,
-    ).toEqual(["Filter on `ref` uses no index and may scan all of `orders`"]);
+    ).toEqual(["Without an index on `ref`, the query may scan all of `orders`"]);
   });
 
   it("lets a small table, or a mid-sized one through a unique column, drive the lookups", () => {
@@ -870,7 +709,7 @@ describe("joins without a filter", () => {
     expect(
       check("SELECT c.name FROM public.customers c JOIN public.users u ON u.team_id = c.id", g)
         .lines,
-    ).toEqual(["Reads every row of `users` since no condition filters it"]);
+    ).toEqual(["Without a filter on `users`, the query reads every row"]);
   });
 
   it("exempts the newest rows of a join read in index order, and the lookups they drive", () => {
@@ -915,7 +754,7 @@ describe("joins without a filter", () => {
         "UPDATE public.users u SET status = s.status FROM public.staging s WHERE u.tenant_id = s.tenant_id",
         g,
       ).lines,
-    ).toEqual(["UPDATE may change every row of `users` since no condition filters it"]);
+    ).toEqual(["Without a filter on `users`, `UPDATE` may change every row"]);
   });
 
   it("lets a function of literals bound the join, like a VALUES list", () => {
@@ -936,7 +775,7 @@ describe("joins without a filter", () => {
       "SELECT DISTINCT k FROM public.events e, jsonb_array_elements(e.payload->'items') AS i(item), jsonb_object_keys(i.item) AS k",
     ])
       expect(check(sql, g).lines).toEqual([
-        "Reads every row of `events` since no condition filters it",
+        "Without a filter on `events`, the query reads every row",
       ]);
     // Exploding a mid-sized table bounds the join no more than that table does.
     const sales = facts({
@@ -948,12 +787,12 @@ describe("joins without a filter", () => {
         "SELECT cat, sum(oi.amount) FROM public.products p, unnest(p.categories) AS cat, public.order_items oi WHERE oi.product_id = p.id GROUP BY cat",
         sales,
       ).lines,
-    ).toEqual(["Reads every row of `order_items` since no condition filters it"]);
+    ).toEqual(["Without a filter on `order_items`, the query reads every row"]);
     expect(
       check(
         "SELECT o.id FROM public.orders o, public.customers c, jsonb_array_elements(o.items) i WHERE o.id = 42",
       ).lines,
-    ).toEqual(["Missing join condition pairs every row of `o` with every row of `c`"]);
+    ).toEqual(["Without a join condition, each row in `o` pairs with every row in `c`"]);
   });
 
   it("separates a typed note from the hints", () => {
@@ -1012,7 +851,6 @@ describe("index-served reads", () => {
     });
     const r = check("SELECT * FROM public.t ORDER BY id DESC LIMIT 20", g);
     expect(r.lines).toEqual([]);
-    expect(r.complete).toBe(false);
   });
 });
 
@@ -1020,7 +858,7 @@ describe("estimates tied to one relation", () => {
   it("ties no estimate to a reference two relations share, even when only one has a size", () => {
     const f = facts({ "a.b": { rows: 41_000_000 } });
     const r = check('SELECT * FROM a.b UNION ALL SELECT * FROM "a.b"', f);
-    expect(r.lines).toContain("Reads every row of `b` without a `WHERE` clause");
+    expect(r.lines).toContain("Without a `WHERE` filter, the query reads every row in `b`");
     expect(r.estimates).toEqual([]);
     const plan = planLoad('SELECT * FROM a.b UNION ALL SELECT * FROM "a.b"', "postgresql");
     const raw = checkLoad(plan, f);
@@ -1033,11 +871,10 @@ describe("estimates tied to one relation", () => {
       facts({ "public.big": { rows: 41_000_000 } }),
     );
     expect(r.lines[0]).toEqual([
-      "Reads every row of ",
-      { code: "big", ref: "public.big" },
-      " without a ",
+      "Without a ",
       { code: "WHERE", kw: true },
-      " clause",
+      " filter, the query reads every row in ",
+      { code: "big", ref: "public.big" },
     ]);
   });
 });

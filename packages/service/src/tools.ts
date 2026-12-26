@@ -3,13 +3,19 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Result } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { scanPg } from "../../sql/src/pg/parse.js";
-import { MAX_WAIT_MS, POLL_MS } from "./config.js";
+import { MAX_WAIT_MS, WAIT_STEP_MS } from "./config.js";
 import { finishMetadata, forget, requestMetadata, waitingMetadata } from "./metadata.js";
 import { proposalFields, proposePermissions } from "./permissions.js";
-import { responseSignal } from "./protocol.js";
-import { pollSession, submitTargeted, visible } from "./queue.js";
+import {
+  type AskBinding,
+  LabelRequired,
+  pollSession,
+  submitTargeted,
+  targetRefusal,
+  visible,
+} from "./queue.js";
 import { schemaOff } from "./schema-payload.js";
-import { OPEN_STATES, queueTransaction, type StoreContext } from "./store/db.js";
+import { announce, OPEN_STATES, queueTransaction, type StoreContext } from "./store/db.js";
 import { feedbackSchema, proposeFeedback } from "./store/feedback.js";
 import { cancel, getForSession, settleQueue } from "./store/requests.js";
 import { getSession, setSessionLabel, upsertSession } from "./store/sessions.js";
@@ -19,7 +25,7 @@ import { toTicket } from "./ticket.js";
 export const instructions =
   "Call set_session_label to describe your task in a few words. " +
   "A request can stay pending while Gatekeeper opens its connection. Keep waiting. If opening fails before dispatch, tell the user and do not propose it again until they ask. " +
-  "Use submit_query with the exact saved database name as target. If the name is missing or the database is unavailable, ask the user. Never guess. " +
+  "Use the exact connection label as target. If you don't know it, ask. Never guess. Ask which connection to use before trying a suggested label. " +
   "Keep checking with poll_results or get_query_result while a query is pending, leased or executing. " +
   "For a failed poll entry or a lost reply, look up the original request_id with get_query_result while authorized. " +
   "Never repeat a change after uncertainty or reconnect. On execution_unknown, stop and ask the user to check the Audit Trail and the database.";
@@ -34,9 +40,11 @@ const request_id = z.string().min(1).refine(exact);
 const target = z
   .string()
   .min(1)
-  .max(200)
+  .max(256)
   .refine((value) => exact(value) && !!value.trim())
-  .describe("The exact saved database name. Leave out connection details and secrets.");
+  .describe(
+    "The exact connection label. Include the tag and read-only protection when present, as in Billing (Prod, read-only). Leave out connection details and secrets.",
+  );
 const wait_ms = z
   .number()
   .int()
@@ -74,8 +82,6 @@ async function wait(
 ) {
   const deadline = performance.now() + ms;
   const wallDeadline = Date.now() + ms;
-  const response = responseSignal.getStore();
-  if (response) signal = AbortSignal.any([signal, response]);
   // Recheck only the open tickets, never their payloads or the session history.
   const statement = ctx.db
     .prepare(`SELECT id FROM requests WHERE session_id = ? AND state IN ${OPEN_STATES}
@@ -88,7 +94,7 @@ async function wait(
   while (initial.length && ready()) {
     const remaining = Math.min(deadline - performance.now(), wallDeadline - Date.now());
     if (remaining <= 0 || initial.some((key) => !current.has(key))) return;
-    await waitForDecision(ctx, Math.min(remaining, POLL_MS), signal);
+    await waitForDecision(ctx, Math.min(remaining, WAIT_STEP_MS), signal);
     signal.throwIfAborted();
     current = open();
   }
@@ -100,7 +106,9 @@ export function registerTools(
   sessionId: string,
   registrationId: string,
   authorized: () => boolean,
+  ask?: AskBinding,
 ) {
+  const destination: { target?: typeof target } = ask ? {} : { target };
   let waits = 0;
   async function call(
     action: () => object | string,
@@ -115,6 +123,7 @@ export function registerTools(
         // A session only needs one outstanding wait per open slot. Extra
         // calls still get a checkpoint without adding recurring reads.
         if (ms && waits < ctx.maxPending) {
+          announce(ctx);
           waits++;
           try {
             await wait(ctx, sessionId, signal, ms, authorized, id);
@@ -138,7 +147,7 @@ export function registerTools(
           return fail("This idempotency_key was already used for a different query.");
         if (error.code === "INVALID_STATE") return fail("This query cannot be cancelled.");
         if (error.code === "BLOCKED") return fail(single);
-      } else if (!signal?.aborted && !responseSignal.getStore()?.aborted) {
+      } else if (!signal?.aborted) {
         console.error("[gatekeeper] tool call failed");
       }
       return fail("Request unavailable.");
@@ -148,13 +157,34 @@ export function registerTools(
     return { content: [{ type: "text" as const, text: JSON.stringify(result) }] };
   }
   const ticket = (request: GatekeeperRequest) => {
-    const reply = toTicket(request, ctx.now() - ctx.resultTtl + 1);
+    const cutoff = ctx.now() - ctx.resultTtl + 1;
+    if (
+      request.withheld !== undefined &&
+      request.result === null &&
+      (request.state === "approved" || request.state === "failed")
+    )
+      return {
+        requestId: request.id,
+        state: "settled",
+        terminal: { status: "settled", shared: false },
+      };
+    const reply = toTicket(request, cutoff);
     if (reply.terminal?.status === "cancelled")
       return {
         ...reply,
         terminal: { ...reply.terminal, reason: "The request was cancelled before it was sent." },
       };
     const sqlstate = (request.policy as { sqlstate?: string } | null)?.sqlstate;
+    const message = (request.result as { databaseMessage?: string } | null)?.databaseMessage;
+    if (
+      ask &&
+      request.withheld === false &&
+      reply.terminal?.status === "failed" &&
+      message &&
+      request.decidedAt !== null &&
+      request.decidedAt >= cutoff
+    )
+      reply.terminal.error = message;
     return reply.terminal?.status === "failed" && sqlstate
       ? { ...reply, terminal: { ...reply.terminal, sqlstate } }
       : reply;
@@ -178,7 +208,7 @@ export function registerTools(
         "Propose one SQL statement on the target database. Auto mode may run eligible reads immediately. Every change needs individual approval. The user must confirm unparsed SQL. Only the user can arm a mode. Pass the returned requestId as request_id to get_query_result or cancel_query.",
       inputSchema: z
         .object({
-          target,
+          ...destination,
           sql: z.string().max(100_000).refine(exact),
           intent: z
             .string()
@@ -198,7 +228,7 @@ export function registerTools(
         })
         .strict(),
     },
-    ({ target, sql, intent, idempotency_key }) =>
+    ({ target: name, sql, intent, idempotency_key }) =>
       call(() => {
         if (!getSession(ctx, sessionId)?.sessionLabel)
           return "Set a session label with set_session_label before proposing a query.";
@@ -213,14 +243,19 @@ export function registerTools(
               tokens.slice(0, -1).some(({ v }) => v === ";")))
         )
           return single;
-        const { request, created } = submitTargeted(ctx, registrationId, authorized, {
-          sessionId,
-          target,
-          sql,
-          intent,
-          idempotencyKey: idempotency_key,
-        });
-        return created ? ticket(request) : { _meta: { ticket: request.id } };
+        try {
+          const { request, created } = submitTargeted(ctx, registrationId, authorized, {
+            sessionId,
+            target: ask ?? target.parse(name),
+            sql,
+            intent,
+            idempotencyKey: idempotency_key,
+          });
+          return created ? ticket(request) : { _meta: { ticket: request.id } };
+        } catch (error) {
+          if (error instanceof LabelRequired) return { _meta: { unmatched: name } };
+          throw error;
+        }
       }),
   );
   server.registerTool(
@@ -251,7 +286,7 @@ export function registerTools(
     ({ request_id }, { signal }) => call(() => ticket(cancel(ctx, request_id, sessionId)), signal),
   );
   async function metadata(
-    name: string,
+    name: string | AskBinding,
     signal: AbortSignal,
     filter?: { schema?: string; tables?: string[] },
   ) {
@@ -259,13 +294,13 @@ export function registerTools(
     try {
       if (!authorized()) return fail("Session unavailable.");
       upsertSession(ctx, { sessionId });
-      const response = responseSignal.getStore();
-      if (response) signal = AbortSignal.any([signal, response]);
       signal.throwIfAborted();
       id = requestMetadata(ctx, sessionId, registrationId, name, filter);
+      announce(ctx);
       const deadline = performance.now() + MAX_WAIT_MS;
       while (authorized() && waitingMetadata(ctx, id) && performance.now() < deadline) {
-        await waitForDecision(ctx, POLL_MS, signal);
+        const remaining = deadline - performance.now();
+        await waitForDecision(ctx, Math.min(remaining, WAIT_STEP_MS), signal);
         signal.throwIfAborted();
       }
       if (authorized() && performance.now() < deadline)
@@ -274,58 +309,74 @@ export function registerTools(
       // Session teardown can race the wait.
     }
     if (id && ctx.db.open) forget(ctx, id);
+    if (!id && typeof name === "string" && authorized())
+      return { content: [], _meta: { unmatched: name } };
     return fail("Database unavailable.");
   }
-  server.registerTool(
-    "propose_feedback",
-    {
-      description:
-        "Draft a bug report, feature idea or feedback about Gatekeeper for the person to review. Use plain text without hidden or formatting characters, including those in some emoji sequences. Avoid padding. Use single spaces in the title and at most one blank line between paragraphs. Never include connection names, SQL, results or anything about the person's databases. Leave out personal data and secrets. Do not report vulnerabilities here. Only the person can publish on GitHub.",
-      inputSchema: feedbackSchema,
-    },
-    (input) => call(() => proposeFeedback(ctx, registrationId, getSession(ctx, sessionId), input)),
-  );
-  server.registerTool(
-    "propose_permissions",
-    {
-      description:
-        "Propose up to 50 table or column settings on a database you can access. Use exact names. The user must accept the changes in Pending changes.",
-      inputSchema: z.object({ target, ...proposalFields }).strict(),
-    },
-    ({ target, reason, changes }) =>
-      call(() => proposePermissions(ctx, registrationId, target, reason, changes)),
-  );
-  server.registerTool(
-    "get_connection_info",
-    {
-      description:
-        "Check the saved database name, engine, database and default schema after access is granted.",
-      inputSchema: z.object({ target }).strict(),
-    },
-    ({ target }, { signal }) => metadata(target, signal),
-  );
+  if (!ask) {
+    server.registerTool(
+      "propose_feedback",
+      {
+        description:
+          "Draft a bug report, feature idea or feedback about Gatekeeper for the person to review. Use plain text without hidden or formatting characters, including those in some emoji sequences. Avoid padding. Use single spaces in the title and at most one blank line between paragraphs. Never include connection names, SQL, results or anything about the person's databases. Leave out personal data and secrets. Do not report vulnerabilities here. Only the person can publish on GitHub.",
+        inputSchema: feedbackSchema,
+      },
+      (input) =>
+        call(() => proposeFeedback(ctx, registrationId, getSession(ctx, sessionId), input)),
+    );
+    server.registerTool(
+      "propose_permissions",
+      {
+        description:
+          "Propose up to 50 table or column settings on a database you can access. Use exact names. The user must accept the changes in Pending changes.",
+        inputSchema: z.object({ target, ...proposalFields }).strict(),
+      },
+      ({ target, reason, changes }) =>
+        call(() => proposePermissions(ctx, registrationId, target, reason, changes)),
+    );
+    server.registerTool(
+      "get_connection_info",
+      {
+        description:
+          "Check the connection label, engine, database and default schema after access is granted.",
+        inputSchema: z.object({ target }).strict(),
+      },
+      ({ target }, { signal }) => metadata(target, signal),
+    );
+  }
   server.registerTool(
     "get_schema",
     {
       description:
-        "Read tables, columns, types and keys when Schema access is on. On insert, a required column needs a value and the database fills an automatic one. Use exact table names and pass the schema separately.",
+        "Read tables, columns, types and keys when Schema access is on. enum.values holds the labels of an enum column, or the values a CHECK lists for the column. Check enum.incomplete for a partial list. On insert, a required column needs a value and the database fills an automatic one. Use exact table names and pass the schema separately.",
       inputSchema: z
         .object({
-          target,
+          ...destination,
           schema: z.string().min(1).max(512).refine(exact).optional(),
           tables: z.array(z.string().min(1).max(512).refine(exact)).min(1).max(100).optional(),
         })
         .strict(),
     },
-    ({ target, ...filter }, { signal }) => metadata(target, signal, filter),
+    ({ target: name, ...filter }, { signal }) =>
+      metadata(ask ?? target.parse(name), signal, filter),
   );
   // The SDK validates and copies replies asynchronously. Carry just a reference
   // through validation so a withdrawal before transport.send still takes effect.
   return function finalize(result: Result) {
+    try {
+      return deliver(result);
+    } finally {
+      // Every reply passes here after its write, whatever the tool.
+      announce(ctx);
+    }
+  };
+  function deliver(result: Result) {
     const meta = result._meta;
     if (!meta) return result;
     try {
       if (!authorized()) return fail("Session unavailable.");
+      if (typeof meta.unmatched === "string")
+        return fail(targetRefusal(ctx, registrationId, meta.unmatched));
       if (typeof meta.metadata === "string") {
         const answer = finishMetadata(ctx, meta.metadata, sessionId, registrationId);
         if (answer?.end === "schemaOff" && authorized()) return fail(schemaOff);
@@ -346,5 +397,5 @@ export function registerTools(
     } catch {
       return fail("Request unavailable.");
     }
-  };
+  }
 }

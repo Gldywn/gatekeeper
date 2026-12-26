@@ -4,7 +4,7 @@ import { engineFor } from "../../../sql/src/engine";
 import { requestTitle, sqlBlockHtml, sqlBody } from "./queue";
 
 const marks = { tables: ["users"], pii: ["password", "email"], client: [], complete: true };
-const pii = (name: string) => `<span class="pii-col" title="Possible PII">${name}</span>`;
+const pii = (name: string) => `<span class="pii-col" title="Possible personal data">${name}</span>`;
 const count = (html: string, part: string) => html.split(part).length - 1;
 const strings = (html: string) =>
   [...html.matchAll(/<span class="st">([^<]*)<\/span>/g)].map((m) => m[1]);
@@ -135,14 +135,11 @@ describe("the cut holds on the engine's rarer spellings", () => {
   });
 
   it("folds only space, tab and line breaks in a title: other controls show as markers", () => {
-    for (const engine of ["postgresql"]) {
-      expect(text(requestTitle({ sql: "SELECT 'a\fb',\v1" }, engine))).toBe(
-        "SELECT 'a[U+000C]b',[U+000B]1",
-      );
-      expect(text(requestTitle({ sql: "DELETE FROM t x\u00a0WHERE\u00a0false\n" }, engine))).toBe(
-        "DELETE FROM t x[U+00A0]WHERE[U+00A0]false",
-      );
-      expect(text(requestTitle({ sql: "SELECT *\n\tFROM  t" }, engine))).toBe("SELECT * FROM t");
-    }
+    const title = (sql: string) => text(requestTitle({ sql }, "postgresql"));
+    expect(title("SELECT 'a\fb',\v1")).toBe("SELECT 'a[U+000C]b',[U+000B]1");
+    expect(title("DELETE FROM t x\u00a0WHERE\u00a0false\n")).toBe(
+      "DELETE FROM t x[U+00A0]WHERE[U+00A0]false",
+    );
+    expect(title("SELECT *\n\tFROM  t")).toBe("SELECT * FROM t");
   });
 });

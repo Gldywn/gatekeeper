@@ -6,6 +6,11 @@ use std::net::IpAddr;
 pub enum Cause {
     NoTls,
     Untrusted,
+    Expired,
+    NotYetValid,
+    WeakKey,
+    WeakSignature,
+    Unproven,
     Verification,
     Unreachable,
     Login,
@@ -17,6 +22,7 @@ pub enum Cause {
 #[serde(rename_all = "kebab-case")]
 pub enum Tls {
     VerifyFull,
+    Require,
     Disable,
 }
 
@@ -44,13 +50,78 @@ pub struct Certificate {
     pub pem: String,
 }
 
+/// What a certificate says of itself. Whoever made it chose everything but the digest.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Signer {
+    pub name: String,
+    pub organization: Option<String>,
+    pub from: i64,
+    pub until: i64,
+    pub digest: String,
+    pub self_signed: bool,
+}
+
+/// What a refused server showed, when that can help the person.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Presented {
+    Offered {
+        signer: Signer,
+        pem: String,
+    },
+    /// The server named its signer without sending its certificate.
+    Missing(String),
+    /// A loopback address hid both the missing signer and the name mismatch.
+    Incomplete(String),
+    /// Only exact names verified with this authority can be offered.
+    Names {
+        names: Vec<String>,
+        choices: Vec<String>,
+        signer: Signer,
+        pem: Option<String>,
+    },
+    Manual {
+        names: Vec<String>,
+        issuer: Option<String>,
+    },
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Connection {
     #[serde(default)]
     pub(crate) pinned: bool,
+    // Only a form test can supply this. Never accept it in Fields or use it for login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_user: Option<String>,
     pub fields: Fields,
     pub password: String,
     pub ca: Option<Certificate>,
+}
+
+// Never compare a shortened or cleaned identity. Rust escapes non-printing characters
+// (including combining marks). Some printable Unicode characters still draw a blank.
+pub(crate) fn visible_user(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 63
+        && name.trim() == name
+        && name.chars().all(|c| {
+            c.is_ascii_graphic()
+                || c == ' '
+                || (c.escape_debug().count() == 1
+                    && !matches!(
+                        c,
+                        '\u{115f}'
+                            | '\u{1160}'
+                            | '\u{2800}'
+                            | '\u{3164}'
+                            | '\u{ffa0}'
+                            | '\u{fffc}'
+                            | '\u{16fe4}'
+                            | '\u{1d159}'
+                            | '\u{13430}'..='\u{13442}'
+                    ))
+        })
 }
 
 pub(crate) fn plain(text: &str) -> bool {
@@ -69,7 +140,7 @@ pub(crate) fn tcp_host(host: &str) -> bool {
                 && !label.ends_with('-')
                 && label
                     .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         })
 }
 
@@ -88,15 +159,30 @@ impl Fields {
     }
 
     pub fn valid(&self) -> bool {
-        tcp_host(&self.host)
-            && (self.server_name.is_empty()
-                || (self.tls == Tls::VerifyFull && tcp_host(&self.server_name)))
-            && self.port > 0
-            && !self.database.trim().is_empty()
-            && !self.user.trim().is_empty()
-            && self.name.encode_utf16().count() <= 200
-            && [&self.name, &self.user, &self.database]
-                .iter()
-                .all(|s| plain(s))
+        self.invalid_field().is_none()
+    }
+
+    pub(crate) fn invalid_field(&self) -> Option<&'static str> {
+        if !plain(&self.name) || self.name.encode_utf16().count() > 200 {
+            return Some("name");
+        }
+        if !tcp_host(&self.host) {
+            return Some("host");
+        }
+        if self.port == 0 {
+            return Some("port");
+        }
+        if self.database.trim().is_empty() || !plain(&self.database) {
+            return Some("database");
+        }
+        if self.user.trim().is_empty() || !plain(&self.user) {
+            return Some("user");
+        }
+        if !self.server_name.is_empty()
+            && (self.tls == Tls::Disable || !tcp_host(&self.server_name))
+        {
+            return Some("serverName");
+        }
+        None
     }
 }

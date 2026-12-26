@@ -46,6 +46,7 @@ export interface GatekeeperRequest {
   profileId: string | null;
   destinationRevision: string | null;
   released: boolean;
+  withheld?: boolean;
   // The one reservation an executing request is under; null in every other state.
   attemptId: string | null;
 }
@@ -68,16 +69,14 @@ export type Outcome =
       status: "approved";
       rows: unknown[];
       fields: unknown[];
-      // The plugin caps the rows it forwards so a bulk read never floods the agent
-      // context; `truncated` says it capped, `rowCount` is the true pre-cap total. null when the
-      // host cut the rows itself and no one knows the total; absent from a plugin that never
-      // sent one, whose rows were the whole result.
+      // The host caps the rows it returns, so a bulk read never floods the agent. `truncated` says
+      // it did, and `rowCount` is then the total when it is known, else null.
       truncated?: boolean;
       rowCount?: number | null;
-      // How many rows the statement changed, on a write only. Absent means the plugin had
+      // How many rows the statement changed, on a write only. Absent means the host had
       // no count to give, which is not the same as zero.
       affectedRows?: number;
-      // The same result sealed by the plugin, opaque here; absent when it could not seal it.
+      // The same result sealed by the host, opaque here; absent when it could not seal it.
       archive?: Buffer;
     }
   | {
@@ -86,9 +85,9 @@ export type Outcome =
       reason?: string;
       typedReason?: string;
       gatekeeperWarnings?: string[];
-      declinedBy?: import("@gatekeeper/shared").DeclinedBy;
+      declinedBy?: "human";
     }
-  | { status: "failed"; error: string; archive?: Buffer };
+  | { status: "failed"; error: string | null; databaseMessage?: string; archive?: Buffer };
 
 export interface SessionMeta {
   sessionId: string;
@@ -100,11 +99,6 @@ export interface SessionMeta {
   lastActive: number;
   leftAt: number | null;
   sessionLabel: string | null;
-}
-
-export interface SessionRoster extends SessionMeta {
-  pendingCount: number;
-  lastIntent: string | null;
 }
 
 export interface ActivityEntry {
@@ -124,11 +118,10 @@ export interface ActivityEntry {
   rowCount: number | null;
   affectedRows: number | null;
   approval?: import("@gatekeeper/shared").ApprovalAttribution;
-  evaluation?: import("@gatekeeper/shared").AutoEvaluation;
-  autoHold?: import("@gatekeeper/shared").AutoHold;
   sensitivity?: import("@gatekeeper/shared").SensitivityRecord;
   kept: boolean;
-  declinedBy?: import("@gatekeeper/shared").DeclinedBy;
+  // A person declined it. Absent when the service refused it itself.
+  declinedBy?: "human";
   reasonTyped?: boolean;
   // The classifier's verdict, the access the attempt was bound to and the mode armed at reservation.
   verdict: string | null;
@@ -149,6 +142,4 @@ export interface StoreOptions {
   resultTtlMs?: number;
   /** How long technical audit events and unreferenced inactive sessions are kept. */
   retentionMs?: number;
-  /** How long a session may be idle before the roster stops listing it. */
-  rosterIdleTtlMs?: number;
 }

@@ -1,5 +1,6 @@
 import { checkLoad, type Facts, planLoad, relKey } from "../../sql/src/load";
-import { analyzeOutput, outputSchema, textSchema } from "../../sql/src/output";
+import { textSchema } from "../../sql/src/output";
+import type { Columns } from "../../sql/src/schema";
 
 export type TableFacts = {
   name: string;
@@ -30,22 +31,10 @@ export function assessment(sql: string, tables: TableFacts[] | null | undefined)
       unique: columns?.filter((_, i) => indexes[i].unique) ?? null,
     });
   }
-  const traced = textSchema(sql, engine);
-  const schema =
-    !traced || !facts.size
-      ? traced
-      : outputSchema(
-          traced.tables,
-          analyzeOutput(
-            sql,
-            engine,
-            (ref) => facts.get(relKey({ schema: ref.schema, table: ref.name }))?.columns ?? null,
-          ),
-        );
+  const columns: Columns = (ref) =>
+    facts.get(relKey({ schema: ref.schema, table: ref.name }))?.columns ?? null;
+  const schema = textSchema(sql, engine, facts.size ? columns : undefined);
   const complete = plan.relations.every((r) => facts.has(relKey(r)));
-  const loadResult = checkLoad(
-    plan,
-    complete ? facts : tables === undefined ? "pending" : "unavailable",
-  );
+  const loadResult = checkLoad(plan, complete ? facts : null);
   return { schema, loadResult };
 }

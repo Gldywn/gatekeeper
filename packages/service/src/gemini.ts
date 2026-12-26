@@ -1,27 +1,23 @@
 import { z } from "zod";
 import { checks, completed, parse, probability, responseBody } from "./cloud.js";
+import clouds from "./cloud-models.json" with { type: "json" };
 import type { Adapter, DecisionModel, Input } from "./decision.js";
 
 const endpoint = "https://generativelanguage.googleapis.com/v1beta";
-export const geminiId = "gemini-decision-2";
-export const geminiDefaults = {
-  personal_disclosure: 0.108568,
-  organization_disclosure: 0.155109,
-  action_danger: 0.724203,
-  secret_disclosure: 0.107092,
-  insufficient_context: 0.327763,
-};
+export const geminiId = clouds.gemini.id;
 const context = 262_144;
 export const geminiAdapter: Adapter = {
   id: geminiId,
-  name: "Gemini Decision",
-  provider: "Google",
+  name: clouds.gemini.name,
+  recommended: true,
+  provider: clouds.gemini.provider,
   location: "cloud",
   disclosure: "sql",
   credential: "apiKey",
   downloadBytes: null,
   state: "available",
-  defaults: geminiDefaults,
+  defaults: clouds.gemini.defaults,
+  invalidKey,
   connect: gemini,
 };
 
@@ -48,6 +44,20 @@ const result = z.object({
       .strict(),
   ),
 });
+
+async function invalidKey(response: Response) {
+  if (response.status !== 400) return response.status === 401;
+  const details = JSON.parse(await responseBody(response))?.error?.details;
+  return (
+    Array.isArray(details) &&
+    details.some(
+      (detail) =>
+        detail?.["@type"] === "type.googleapis.com/google.rpc.ErrorInfo" &&
+        detail.domain === "googleapis.com" &&
+        detail.reason === "API_KEY_INVALID",
+    )
+  );
+}
 
 export function gemini(key: string, request = fetch) {
   async function call(path: string, signal: AbortSignal, payload?: string) {

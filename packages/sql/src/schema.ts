@@ -1,7 +1,5 @@
-import type { SensitivityRecord } from "@gatekeeper/shared";
-
 // What the reviewer is shown about a statement: the tables it touches, and among the names of
-// what it returns to the agent, those that read as person or client data.
+// what it returns to the agent, those that read as person or company data.
 export interface SchemaContext {
   tables: string[];
   pii: string[];
@@ -113,7 +111,7 @@ export function looksLikeClientData(column: string): boolean {
 }
 
 // A column carries at most one class; PII wins so anything that reads as personal is
-// surfaced as PII rather than client data.
+// surfaced as PII rather than company data.
 export function classifyColumn(column: string): "pii" | "client" | null {
   if (looksLikePii(column)) {
     return "pii";
@@ -144,8 +142,6 @@ export function dedupeRefs(refs: TableRef[]): TableRef[] {
 // Accessors that read one key out of a JSON document; the key, not the containing column,
 // is what the query exposes.
 export const JSON_OPERATORS = new Set(["->", "->>", "#>", "#>>"]);
-// Outside snowflake, every dialect names its JSON functions with "json" in them
-// (json_extract, jsonb_extract_path_text, JSON_VALUE): a dialect-generic match.
 export const JSON_FUNCTION = /json/i;
 // A path operand ("$.contact.email", "{contact,email}") holds a key per segment, while
 // anything else is one literal key whose dots belong to it ("email.txt").
@@ -166,20 +162,6 @@ export function jsonKeyNames(path: string): string[] {
   );
 }
 
-export interface ParsedQuery {
-  tables: TableRef[];
-  // Source column names as the parser resolves them, plus the column lists it folds into
-  // columnList itself (a CTE's, a typed table function's), never an output alias.
-  columns: string[];
-  // Output names the query assigns (AS, RETURNING, a relation column list): what the
-  // result set, and the agent, will see.
-  aliases: string[];
-  // Keys read out of a JSON document (profile->>'email'): the parser reports only
-  // the containing column, so the key is the sole trace of what is exposed.
-  jsonKeys: string[];
-  star: boolean;
-}
-
 /** A table's columns in their order, from the live connection; absent when reading text alone. */
 export type Columns = (ref: TableRef) => string[] | null;
 
@@ -191,20 +173,17 @@ export interface QueryOutput {
   complete: boolean;
 }
 
-// The tables a statement writes versus reads, for the card's Writes/Deletes annotation.
+// The tables a statement writes versus reads, for the request's table list.
 export interface TableOps {
   writes: string[];
   reads: string[];
   writeOp: string | null;
 }
 
-// The operation named in the dialog and receipt, and the tables it affects. REPLACE keeps
-// the generic heading but its effect on existing rows is known.
+// The operation named in the receipt, and the tables it affects.
 export interface Receipt {
-  op: string | null;
+  op: string;
   tables: string[];
-  // Only an explicit false warrants saying an INSERT just adds rows.
-  upsert?: boolean;
 }
 
 export function formatRef(ref: TableRef): string {
@@ -217,47 +196,4 @@ export function piiColumns(names: string[]): string[] {
 
 export function clientColumns(names: string[]): string[] {
   return unique(names.filter((c) => classifyColumn(c) === "client"));
-}
-
-// A value whose shape is sensitive whatever column it meets: an email, an IBAN, a card number.
-export function sensitiveShape(value: string): boolean {
-  return (
-    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) ||
-    /^[A-Za-z]{2}\d{2}[A-Za-z0-9]{10,30}$/.test(value) ||
-    /^\d{13,19}$/.test(value.replace(/[ -]/g, ""))
-  );
-}
-
-/** Local sensitive-name screening for every source, alias and JSON key sent for evaluation. */
-export function sensitiveReference(name: string): boolean {
-  // ponytail: ID names are exempt, stronger identifier checks need relation context.
-  if (IDENTIFIER.test(name)) return false;
-  // A bare `name` is a product's as often as a person's: Jev tells them apart from the
-  // relation, while first_name, full_name or company_name still hold through the fragments.
-  return (
-    looksLikePii(name) ||
-    looksLikeClientData(name) ||
-    /^(?:ip|ipaddress|ipv4address|ipv6address)$/i.test(name.replace(/_/g, "")) ||
-    /(?:^|_)ip(?:_|$)/i.test(name)
-  );
-}
-
-// `value` stays on the wire for older brokers and records: a literal is text the agent wrote
-// itself, never something the database hands it, so it is no longer flagged.
-export function sensitivityOf(schema: SchemaContext): SensitivityRecord {
-  return {
-    pii: schema.pii.length > 0,
-    value: false,
-    client: schema.client.length > 0,
-  };
-}
-
-// What a decision records. A flag found is a fact even in an output not fully traced, so it is
-// kept; an untraced output with nothing found records nothing, never an all-clear.
-export function recordedSensitivity(
-  schema: SchemaContext | null | undefined,
-): SensitivityRecord | undefined {
-  if (!schema) return undefined;
-  const found = schema.pii.length > 0 || schema.client.length > 0;
-  return schema.complete || found ? sensitivityOf(schema) : undefined;
 }

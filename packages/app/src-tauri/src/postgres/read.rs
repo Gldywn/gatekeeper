@@ -90,6 +90,33 @@ pub fn child(change: bool) -> Result<(), ()> {
     run_child(change, false)
 }
 
+fn user_refusal(actual: Option<&str>, expected: &str, private: bool) -> Value {
+    let mut refused = failure("connection", false, None);
+    if private
+        && let Some(user) = actual
+        && crate::connection::visible_user(user)
+        && crate::connection::visible_user(expected)
+    {
+        refused["userMismatch"] = json!(format!(
+            "The database user “{user}” didn’t match “{expected}”."
+        ));
+    }
+    refused
+}
+
+#[test]
+fn only_the_private_receipt_names_two_visible_users() {
+    let generic = failure("connection", false, None);
+    assert_eq!(
+        user_refusal(Some("nova"), "lino", true)["userMismatch"],
+        "The database user “nova” didn’t match “lino”."
+    );
+    assert_eq!(user_refusal(Some("nova"), "lino", false), generic);
+    assert_eq!(user_refusal(None, "lino", true), generic);
+    assert_eq!(user_refusal(Some("no\u{200b}va"), "lino", true), generic);
+    assert_eq!(user_refusal(Some("nova"), "li\u{200b}no", true), generic);
+}
+
 fn run_child(change: bool, private: bool) -> Result<(), ()> {
     use std::io::BufRead;
     let mut line = String::new();
@@ -115,18 +142,28 @@ fn run_child(change: bool, private: bool) -> Result<(), ()> {
                 .command("DECLARE gatekeeper_read CURSOR WITH HOLD FOR SELECT 1")
                 .map_err(|_| ())?;
             // A pooler mapping or a role default must not turn a change into another identity's.
-            if change && !client.runs_as(&job.connection.fields.user) {
-                serde_json::to_writer(io::stdout().lock(), &failure("connection", false, None))
-                    .map_err(|_| ())?;
+            let expected = job
+                .connection
+                .change_user
+                .as_deref()
+                .unwrap_or(&job.connection.fields.user);
+            let actual = change.then(|| client.change_user()).flatten();
+            if change && actual.as_deref() != Some(expected) {
+                let refused = user_refusal(actual.as_deref(), expected, private);
+                serde_json::to_writer(io::stdout().lock(), &refused).map_err(|_| ())?;
                 io::stdout().write_all(b"\n").map_err(|_| ())?;
                 let _ = client.command("ROLLBACK");
                 return Ok(());
             }
-            let mut view = json!(false);
+            let (mut outside, mut used) = (json!(false), Value::Null);
             if let Some(input) = &job.request.permission_check {
-                let (check, named) = structure::permissions(&mut client, input)
-                    .unwrap_or((json!({"unresolved":true,"hits":[]}), Value::Null));
-                view = named;
+                let (check, relation, columns) = structure::permissions(&mut client, input)
+                    .unwrap_or((
+                        json!({"unresolved":true,"hits":[]}),
+                        Value::Null,
+                        Value::Null,
+                    ));
+                (outside, used) = (relation, columns);
                 if check["unresolved"] != false || check["hits"] != json!([]) {
                     let mut held = failure("permissions", false, None);
                     held["permissions"] = check;
@@ -140,26 +177,35 @@ fn run_child(change: bool, private: bool) -> Result<(), ()> {
                 .request
                 .routine_check
                 .as_ref()
-                .map(|refs| structure::routine_check(&mut client, refs).unwrap_or(Value::Null))
+                .map(|refs| {
+                    structure::routine_check(&mut client, refs, &used).unwrap_or(Value::Null)
+                })
                 .filter(|check| check["safe"] != true);
-            if routines.is_some() || view != false {
-                let unchecked =
-                    |name: &str| format!("Auto mode can’t check {name}. Review required.");
-                let (kind, finding) = match &routines {
-                    Some(check) => (
-                        "routines",
-                        check["routine"]
-                            .as_str()
-                            .map(|name| {
-                                format!("{name} isn’t built into PostgreSQL. Review required.")
-                            })
-                            .or_else(|| check["builtin"].as_str().map(unchecked)),
-                    ),
-                    None => ("views", view.as_str().map(unchecked)),
+            if routines.is_some() || outside != false {
+                let (kind, name, custom) = match &routines {
+                    Some(check) => match (&check["routine"], &check["builtin"], &check["relation"])
+                    {
+                        (Value::String(name), ..) => ("routines", Some(name.as_str()), true),
+                        (_, Value::Null, Value::String(name)) => {
+                            ("relations", Some(name.as_str()), false)
+                        }
+                        (_, builtin, _) => ("routines", builtin.as_str(), false),
+                    },
+                    None => {
+                        let kind = match outside["kind"].as_str() {
+                            Some("view") => "views",
+                            Some("foreign") => "foreign",
+                            _ => "relations",
+                        };
+                        (kind, outside["name"].as_str(), false)
+                    }
                 };
                 let mut held = failure(kind, false, None);
-                if let Some(finding) = finding {
-                    held["finding"] = json!(finding);
+                if let Some(name) = name {
+                    held["name"] = json!(name);
+                }
+                if custom {
+                    held["custom"] = json!(true);
                 }
                 serde_json::to_writer(io::stdout().lock(), &held).map_err(|_| ())?;
                 io::stdout().write_all(b"\n").map_err(|_| ())?;
@@ -170,7 +216,7 @@ fn run_child(change: bool, private: bool) -> Result<(), ()> {
             io::stdout().write_all(b"ready\n").map_err(|_| ())?;
             let mut action = [0];
             io::stdin().read_exact(&mut action).map_err(|_| ())?;
-            if action != [b'R'] || now() >= job.request.deadline {
+            if action != *b"R" || now() >= job.request.deadline {
                 io::stdout().write_all(b"D").map_err(|_| ())?;
                 failure("refused", false, None)
             } else {
@@ -202,6 +248,7 @@ fn run_child(change: bool, private: bool) -> Result<(), ()> {
     // Only the app's private pipe carries server text. Keep the executor contract value-free.
     if !private && let Some(fields) = result.as_object_mut() {
         fields.remove("databaseMessage");
+        fields.remove("databaseDetail");
     }
     // The parent can reap a stalled rollback without losing the settled outcome.
     serde_json::to_writer(io::stdout().lock(), &result).map_err(|_| ())?;
@@ -215,20 +262,18 @@ fn run_child(change: bool, private: bool) -> Result<(), ()> {
 impl Rows {
     fn failure(&self, kind: &str, code: String) -> Value {
         let mut result = failure(kind, true, Some(code));
-        let parts: Vec<_> = [pq::PG_DIAG_MESSAGE_PRIMARY, pq::PG_DIAG_MESSAGE_DETAIL]
-            .into_iter()
-            .filter_map(|field| {
-                let ptr = unsafe { pq::PQresultErrorField(self.0, field as i32) };
-                if ptr.is_null() {
-                    return None;
-                }
-                // The server controls the size. Bound the text before copying it into JSON.
-                let text = unsafe { CStr::from_ptr(ptr) }.to_str().ok()?;
-                Some(&text[..text.floor_char_boundary(16 * 1024)])
-            })
-            .collect();
-        if !parts.is_empty() {
-            result["databaseMessage"] = json!(parts.join("\n"));
+        for (field, name) in [
+            (pq::PG_DIAG_MESSAGE_PRIMARY, "databaseMessage"),
+            (pq::PG_DIAG_MESSAGE_DETAIL, "databaseDetail"),
+        ] {
+            let ptr = unsafe { pq::PQresultErrorField(self.0, field as i32) };
+            if ptr.is_null() {
+                continue;
+            }
+            // The server controls the size. Bound the text before copying it into JSON.
+            if let Ok(text) = unsafe { CStr::from_ptr(ptr) }.to_str() {
+                result[name] = json!(&text[..text.floor_char_boundary(16 * 1024)]);
+            }
         }
         result
     }
@@ -280,20 +325,26 @@ impl Rows {
 }
 
 impl Client {
-    /// The login the change runs as, checked against the saved User: no proxy mapping, no
-    /// role default switched it.
-    fn runs_as(&mut self, user: &str) -> bool {
-        let Ok(rows) = self.query("SELECT session_user, current_user", PGRES_TUPLES_OK) else {
-            return false;
-        };
+    /// A role default can leave two different identities. Neither alone describes that session.
+    pub(super) fn change_user(&mut self) -> Option<String> {
+        let rows = self
+            .query("SELECT session_user, current_user", PGRES_TUPLES_OK)
+            .ok()?;
         unsafe {
-            pq::PQntuples(rows.0) == 1
-                && pq::PQnfields(rows.0) == 2
-                && (0..2).all(|i| {
-                    pq::PQgetisnull(rows.0, 0, i) == 0
-                        && CStr::from_ptr(pq::PQgetvalue(rows.0, 0, i)).to_bytes()
-                            == user.as_bytes()
-                })
+            if pq::PQntuples(rows.0) != 1 || pq::PQnfields(rows.0) != 2 {
+                return None;
+            }
+            let name = |i| {
+                let len = pq::PQgetlength(rows.0, 0, i);
+                if !(1..=1024).contains(&len) {
+                    return None;
+                }
+                let bytes =
+                    std::slice::from_raw_parts(pq::PQgetvalue(rows.0, 0, i).cast(), len as usize);
+                std::str::from_utf8(bytes).ok()
+            };
+            let user = name(0)?;
+            (user == name(1)?).then(|| user.to_owned())
         }
     }
 
@@ -343,11 +394,11 @@ impl Client {
             .map_err(|_| ())?;
         drop(out);
         // A stop that reached the parent first is already part of its decision.
-        let mut decision = [b'S'];
-        while decision == [b'S'] {
+        let mut decision = *b"S";
+        while decision == *b"S" {
             io::stdin().read_exact(&mut decision).map_err(|_| ())?;
         }
-        if decision == [b'A'] {
+        if decision == *b"A" {
             let mut stopped = failure("cancelled", true, None);
             if self
                 .end(c"ROLLBACK")
@@ -357,7 +408,7 @@ impl Client {
             }
             return Ok(stopped);
         }
-        if decision != [b'C'] {
+        if decision != *b"C" {
             return Err(());
         }
         let rows = self.end(c"COMMIT").ok_or(())?;
@@ -432,7 +483,7 @@ impl Client {
                     }
                     return Err(());
                 }
-                if action != [b'S'] || *cancelled == Some(true) {
+                if action != *b"S" || *cancelled == Some(true) {
                     return Err(());
                 }
                 let sent = self.cancel();

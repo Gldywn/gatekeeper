@@ -56,25 +56,49 @@
 // The renderer positions these controls, so it must not be able to put a
 // transparent Test, Save or Retry over a different visible action.
 @interface GKAction : NSButton
+@property NSFont *labelFont;
 @end
 
 @implementation GKAction
+- (void)mouseEntered:(NSEvent *)event { self.needsDisplay = YES; }
+- (void)mouseExited:(NSEvent *)event { self.needsDisplay = YES; }
+
 - (void)drawRect:(NSRect)dirty {
     if (!self.enabled) return;
     BOOL save = [self.identifier isEqual:@"save"];
     BOOL test = [self.identifier isEqual:@"test"];
-    BOOL tlsRetry = test && self.tag == 1;
+    BOOL tlsRetry = test && (self.tag == 1 || self.tag == 2);
     BOOL retry = [self.identifier isEqual:@"retry"];
-    BOOL narrow = self.window.contentView.bounds.size.width <= 500;
+    BOOL trust = [self.identifier isEqual:@"trust"];
+    BOOL footer = save || (test && !tlsRetry);
     NSColor *(^color)(int) = ^NSColor *(int rgb) {
         return [NSColor colorWithSRGBRed:(rgb>>16)/255.0 green:((rgb>>8)&255)/255.0 blue:(rgb&255)/255.0 alpha:1];
     };
-    [color(save ? 0xf0c040 : tlsRetry ? 0x232025 : test ? 0x121415 : 0x17181c) setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:save?5:0 yRadius:save?5:0] fill];
+    // Even the corners must cover the page. These are the composited
+    // backgrounds of the footer, TLS warning, opening banner, certificate card and bare form.
+    [color(tlsRetry ? 0x231f24 : trust ? (self.tag ? 0x17181d : 0x23242a) : footer ? (save ? 0x16171c : 0x18181e) : 0x222329) setFill];
+    NSRectFill(self.bounds);
+    if (footer || retry) {
+        CGFloat radius = retry ? 7 : 8;
+        NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:radius yRadius:radius];
+        BOOL hover = save && [self mouse:[self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil]
+                                  inRect:self.bounds];
+        NSColor *top = color(save ? (hover ? 0xffe1a3 : 0xffda90) : retry ? 0x393a40 : 0x303136);
+        NSColor *bottom = color(save ? (hover ? 0xf8c46a : 0xf2b95b) : retry ? 0x303137 : 0x26272c);
+        NSGradient *fill = [[NSGradient alloc] initWithStartingColor:top endingColor:bottom];
+        [fill drawInBezierPath:path angle:self.isFlipped ? 90 : -90];
+        [NSGraphicsContext saveGraphicsState];
+        [path addClip];
+        [[NSColor.whiteColor colorWithAlphaComponent:save ? 0.6 : 0.086] setFill];
+        NSRect highlight = NSMakeRect(0,self.isFlipped ? 0 : NSHeight(self.bounds)-1,NSWidth(self.bounds),1);
+        NSRectFillUsingOperation(highlight, NSCompositingOperationSourceOver);
+        [NSGraphicsContext restoreGraphicsState];
+    }
     NSString *label = self.accessibilityLabel;
     NSDictionary *style = @{
-        NSFontAttributeName: [NSFont systemFontOfSize:narrow && !test && !save ? 11 : 12 weight:NSFontWeightMedium],
-        NSForegroundColorAttributeName: color(save ? 0x241900 : tlsRetry ? 0xf4f3f1 : test ? 0xe7eaee : retry ? 0xfcc748 : 0xa2a6b0)
+        NSFontAttributeName: self.labelFont,
+        NSKernAttributeName: @(-0.01 * self.labelFont.pointSize),
+        NSForegroundColorAttributeName: color(save ? 0x281c0b : tlsRetry || retry ? 0xf4f3f1 : test ? 0xf1f1f4 : 0xffd17d)
     };
     NSSize size = [label sizeWithAttributes:style];
     [label drawAtPoint:NSMakePoint(round(NSMidX(self.bounds)-size.width/2),
@@ -88,9 +112,13 @@
 @property NSMutableArray<NSNumber *> *choices;
 @property NSMutableDictionary<NSString *, NSButton *> *buttons;
 @property NSFont *mono;
+@property NSFont *footerFont;
+@property NSFont *actionFont;
+@property NSFont *trustFont;
 @property NSScrollView *output;
 @property id edit;
 @property id attempt;
+@property id offer;
 @property id session;
 @property(weak) WKWebView *web;
 @property NSInteger menuIndex;
@@ -98,6 +126,31 @@
 @end
 
 static GKControls *controls;
+
+static NSMenu *behavior_menu(id target,NSInteger row,NSNumber *current) {
+    NSMenu *menu = [NSMenu new];
+    for (NSString *title in @[@"Wait until it finishes",@"Keep running"]) {
+        // A boxed comparison is an int: JSON would carry 0 or 1, which the host refuses.
+        NSNumber *keep = menu.numberOfItems ? @YES : @NO;
+        NSMenuItem *item = [menu addItemWithTitle:title action:@selector(choose:) keyEquivalent:@""];
+        item.target = target;
+        item.tag = row;
+        item.representedObject = keep;
+        item.state = [current isEqual:keep];
+    }
+    return menu;
+}
+
+// Encodes the value behind a real menu entry the way send: does, so a test can
+// hand it to the host. The views need the main thread, which tests do not have.
+bool behavior_choice(size_t entry,char *text,size_t size) {
+    @autoreleasepool {
+        NSMenuItem *item = behavior_menu(nil,0,@NO).itemArray[entry];
+        NSData *data = [NSJSONSerialization dataWithJSONObject:@[item.representedObject] options:0 error:NULL];
+        return [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]
+            getCString:text maxLength:size encoding:NSUTF8StringEncoding];
+    }
+}
 
 @implementation GKControls
 - (BOOL)isFlipped { return YES; }
@@ -213,9 +266,9 @@ static GKControls *controls;
         [self send:@{@"action":kind,@"attempt":self.attempt}];
         return;
     }
-    if ([kind isEqual:@"save"] || [kind isEqual:@"test"]) {
+    if ([@[@"save",@"test",@"trust"] containsObject:kind]) {
         if (![self.session isKindOfClass:NSString.class]) return;
-        id session = self.session, edit = self.edit;
+        id session = self.session, edit = self.edit, offer = self.offer ?: NSNull.null;
         NSMutableArray *steps = [NSMutableArray new];
         for (NSUInteger j=0;j<self.lines.count;j++)
             [steps addObject:@{@"line":self.lines[j].raw,@"keep":self.choices[j]}];
@@ -227,7 +280,7 @@ static GKControls *controls;
                 if (!error && ![reply isKindOfClass:NSString.class]) return;
                 NSData *data = error ? nil : [reply dataUsingEncoding:NSUTF8StringEncoding];
                 id draft = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
-                [self send:@{@"action":kind,@"editId":edit,@"session":session,
+                [self send:@{@"action":kind,@"editId":edit,@"session":session,@"offer":offer,
                     @"draft":[draft isKindOfClass:NSDictionary.class] ? draft : @{},@"rows":steps}];
             }];
         return;
@@ -239,16 +292,7 @@ static GKControls *controls;
         [self insert:@"" keep:NO at:self.lines.count];
     } else if (i>=self.lines.count) return;
     else if ([kind isEqual:@"choice"]) {
-        NSMenu *menu = [NSMenu new];
-        for (NSString *title in @[@"Wait until it finishes",@"Keep running"]) {
-            NSNumber *keep = @(menu.numberOfItems>0);
-            NSMenuItem *item = [menu addItemWithTitle:title action:@selector(choose:) keyEquivalent:@""];
-            item.target = self;
-            item.tag = i;
-            item.representedObject = keep;
-            item.state = [self.choices[i] isEqual:keep];
-        }
-        [menu popUpMenuPositioningItem:nil atLocation:NSZeroPoint inView:button];
+        [behavior_menu(self,i,self.choices[i]) popUpMenuPositioningItem:nil atLocation:NSZeroPoint inView:button];
     } else if ([kind isEqual:@"menu"]) {
         if (previous != i) self.menuIndex = i;
     } else if (previous == i) {
@@ -286,6 +330,7 @@ static GKControls *controls;
         self.output = nil;
     }
     self.attempt = form[@"attempt"];
+    self.offer = form[@"offer"];
     BOOL revealed = NO;
     if (![form[@"session"] isEqual:self.session] && form[@"session"] != NSNull.null) return;
     NSMutableSet *unused = [NSMutableSet setWithArray:self.buttons.allKeys];
@@ -334,15 +379,22 @@ static GKControls *controls;
         if (rect.size.width > 240 || rect.size.height > 64) continue;
         NSButton *btn = self.buttons[key];
         if (!btn) {
-            BOOL native = [@[@"test",@"save",@"retry",@"output"] containsObject:kind];
+            BOOL native = [@[@"test",@"trust",@"save",@"retry",@"output"] containsObject:kind];
             btn = [(native ? GKAction.class : NSButton.class) buttonWithTitle:@"" target:self action:@selector(press:)];
             btn.transparent = !native;
             btn.identifier = kind;
+            if ([kind isEqual:@"save"]) {
+                [btn addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+                    options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
+                    owner:btn userInfo:nil]];
+            }
             btn.tag = i;
-            NSDictionary *labels = @{@"save":@"Save",@"test":@"Test connection",@"retry":@"Try again",
+            NSDictionary *labels = @{@"save":@"Save",@"test":@"Test connection",@"trust":@"Check and trust",@"retry":@"Try again",
                 @"output":@"Show output",@"disconnect":@"Disconnect",@"choice":@"Command behavior",
                 @"add":@"Add command",@"menu":@"Command actions",@"up":@"Move up",@"down":@"Move down",@"remove":@"Remove"};
-            btn.accessibilityLabel = [kind isEqual:@"test"] && i == 1 ? @"Turn off TLS and retry" : labels[kind];
+            btn.accessibilityLabel = labels[kind];
+            if ([kind isEqual:@"test"] && i == 1) btn.accessibilityLabel = @"Turn off TLS and retry";
+            if ([kind isEqual:@"test"] && i == 2) btn.accessibilityLabel = @"Use require instead";
             if ([kind isEqual:@"output"]) btn.toolTip=@"Output may contain secrets.";
             if ([kind isEqual:@"disconnect"]) btn.toolTip=@"Disconnect";
             self.buttons[key] = btn;
@@ -352,6 +404,8 @@ static GKControls *controls;
         [unused removeObject:key];
         btn.enabled = ![item[@"disabled"] boolValue];
         if ([btn isKindOfClass:GKAction.class]) {
+            ((GKAction *)btn).labelFont = ([kind isEqual:@"test"] && !i) || [kind isEqual:@"save"]
+                ? self.footerFont : [kind isEqual:@"trust"] ? self.trustFont : self.actionFont;
             if (rect.size.height < 16 || rect.size.width < btn.accessibilityLabel.length * 5) btn.enabled = NO;
             btn.needsDisplay = YES;
         }
@@ -369,7 +423,7 @@ static GKControls *controls;
 }
 @end
 
-void layout_controls(void *ptr,const void *bytes,size_t size,const void *font,size_t len,void (*invoke)(const void *,size_t)) {
+void layout_controls(void *ptr,const void *bytes,size_t size,const void *font,size_t len,const void *uiFont,size_t uiLen,void (*invoke)(const void *,size_t)) {
     @autoreleasepool {
         NSDictionary *form = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:bytes length:size] options:0 error:NULL];
         WKWebView *web = (__bridge WKWebView *)ptr;
@@ -390,6 +444,19 @@ void layout_controls(void *ptr,const void *bytes,size_t size,const void *font,si
                     CFRelease(descriptor);
                 }
                 if (!controls.mono) controls.mono = [NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightRegular];
+                NSData *ui = [NSData dataWithBytes:uiFont length:uiLen];
+                CTFontDescriptorRef face = CTFontManagerCreateFontDescriptorFromData((__bridge CFDataRef)ui);
+                NSFont *(^labelFont)(CGFloat,int) = ^NSFont *(CGFloat size,int weight) {
+                    if (!face) return [NSFont systemFontOfSize:size weight:weight > 600 ? NSFontWeightSemibold : NSFontWeightMedium];
+                    CTFontDescriptorRef drawn = CTFontDescriptorCreateCopyWithVariation(face,(__bridge CFNumberRef)@('wght'),weight);
+                    NSFont *result = CFBridgingRelease(CTFontCreateWithFontDescriptor(drawn,size,NULL));
+                    CFRelease(drawn);
+                    return result;
+                };
+                controls.footerFont = labelFont(12.5,540);
+                controls.actionFont = labelFont(12,540);
+                controls.trustFont = labelFont(12.5,630);
+                if (face) CFRelease(face);
                 [root addSubview:controls];
                 void (^clear)(NSNotification *) = ^(NSNotification *note) {
                     [controls.output removeFromSuperview];
@@ -522,10 +589,7 @@ bool exercise_control(const char *action,uint16_t port) {
             [controls.lines[0] insertText:lines replacementRange:NSMakeRange(0,0)];
             ok = controls.lines.count == 2 && !controls.choices[0].boolValue && !controls.choices[1].boolValue;
         } else if ([key isEqual:@"keep"] && n==2) {
-            NSMenuItem *item = [NSMenuItem new];
-            item.tag = 1;
-            item.representedObject = @YES;
-            [controls choose:item];
+            [controls choose:behavior_menu(controls,1,controls.choices[1]).itemArray[1]];
             ok = YES;
         } else if ([key isEqual:@"check"] && n==3) {
             GKLine *line = controls.lines[2];

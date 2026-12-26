@@ -2,7 +2,8 @@ use super::*;
 use crate::{connection::Fields, profiles::Step};
 use std::fs;
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::net::UnixListener;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU16, Ordering};
 
@@ -28,7 +29,7 @@ fn fixture_port() -> u16 {
 fn fixture_root() -> PathBuf {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../.scratch/state")
-        .join(Uuid::new_v4().to_string());
+        .join(format!("opening-fixture-{}", Uuid::new_v4()));
     let home = path.join("fixture home");
     fs::DirBuilder::new()
         .recursive(true)
@@ -52,6 +53,7 @@ pub(crate) fn fixture() -> (PathBuf, Connection) {
     fs::write(root.join("fixture home/port"), port.to_string()).unwrap();
     let conn = Connection {
         pinned: false,
+        change_user: None,
         fields: Fields {
             name: "Billing".into(),
             host: "127.0.0.1".into(),
@@ -103,6 +105,17 @@ fn helper() {
         0
     );
     let kind = std::env::var("FIXTURE_KIND").unwrap();
+    if kind == "socket" {
+        let dir = PathBuf::from(std::env::var_os("TMPDIR").unwrap());
+        let _socket = UnixListener::bind(dir.join("s".repeat(42))).unwrap();
+        assert_eq!(std::env::current_dir().unwrap().parent(), home.parent());
+        let meta = dir.symlink_metadata().unwrap();
+        assert!(meta.is_dir());
+        assert_eq!(meta.uid(), unsafe { libc::geteuid() });
+        assert_eq!(meta.mode() & 0o777, 0o700);
+        fs::write(home.join("tmpdir"), dir.as_os_str().as_encoded_bytes()).unwrap();
+        return;
+    }
     if kind == "detached" {
         assert_eq!(unsafe { libc::setsid() }, std::process::id() as i32);
     }
@@ -272,6 +285,95 @@ fn startup_failure_hang_and_unanswered_address_have_terminal_outcomes() {
 }
 
 #[test]
+fn a_setup_command_can_bind_a_socket_under_tmpdir() {
+    let (root, conn) = fixture();
+    assert!(root.as_os_str().len() >= 66);
+    let home = root.join("fixture home");
+    let list = setup(&[
+        ("FIXTURE_KIND=socket fixture", false),
+        ("FIXTURE_KIND=route fixture", true),
+    ]);
+    let attempt = Attempt::start(root, list, conn, |_| Ok(()));
+    wait(|| matches!(stage(&attempt), Stage::Ready | Stage::Failed(_)));
+    assert_eq!(
+        stage(&attempt),
+        Stage::Ready,
+        "{}",
+        attempt.state.lock().unwrap().output()
+    );
+    let dir = fs::read_to_string(home.join("tmpdir")).unwrap();
+    assert_eq!(dir.len(), 33);
+    assert!(!Path::new(&dir).exists());
+}
+
+#[test]
+fn a_command_never_reuses_a_directory_or_follows_a_link() {
+    let root = fixture_root();
+    let id = Uuid::new_v4().as_u64_pair().1;
+    let temp = PathBuf::from(format!("/private/tmp/gkc-{id:016x}"));
+    fs::DirBuilder::new().mode(0o700).create(&temp).unwrap();
+    assert!(CommandDirs::create(&root, id).is_err());
+    fs::remove_dir(&temp).unwrap();
+    symlink(root.join("fixture home"), &temp).unwrap();
+    assert!(CommandDirs::create(&root, id).is_err());
+    let cwd = root.join(format!("command-{id:016x}"));
+    fs::create_dir(&cwd).unwrap();
+    clean_commands(&root);
+    assert!(!cwd.exists() && temp.is_symlink() && root.join("fixture home/zsh").exists());
+    fs::remove_file(temp).unwrap();
+    let dirs = CommandDirs::create(&root, id).unwrap();
+    fs::set_permissions(&dirs.temp, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = dirs.temp.clone();
+    drop(dirs);
+    assert!(!cwd.exists() && !path.exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn cleanup_waits_for_mounted_volumes_and_a_readable_mount_table() {
+    let root = fixture_root();
+    let dirs = CommandDirs::create(&root, Uuid::new_v4().as_u64_pair().1).unwrap();
+    let file = dirs.temp.join("file");
+    fs::write(&file, []).unwrap();
+    dirs.remove_unmounted(&[]);
+    for path in [
+        &dirs.temp,
+        &dirs.cwd,
+        &dirs.temp.join("volume"),
+        &dirs.cwd.join("volume"),
+        &Path::new("/tmp")
+            .join(dirs.temp.file_name().unwrap())
+            .join("volume"),
+        &Path::new("/System/Volumes/Data").join(dirs.cwd.strip_prefix("/").unwrap()),
+    ] {
+        let mut mount: libc::statfs = unsafe { std::mem::zeroed() };
+        for (c, byte) in mount
+            .f_mntonname
+            .iter_mut()
+            .zip(path.as_os_str().as_bytes())
+        {
+            *c = *byte as libc::c_char;
+        }
+        dirs.remove_unmounted(&[mount]);
+        assert!(file.is_file() && dirs.cwd.is_dir());
+    }
+    drop(dirs);
+    assert!(!file.exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "killed by the restart test"]
+fn running_command() {
+    let root = PathBuf::from(std::env::var_os("OPENING_ROOT").unwrap());
+    let _launch = crate::launch::Launch::acquire(&root).unwrap();
+    let account = Account::resolve(&root).unwrap();
+    let line = r#"touch "$TMPDIR/file" && ln -s "$HOME" "$TMPDIR/link" && echo "$TMPDIR" > "$HOME/dir" && sleep 15"#;
+    let _group = Group::spawn(&account, 1, line, &root).unwrap();
+    thread::sleep(Duration::from_secs(15));
+}
+
+#[test]
 fn ordered_rows_use_fresh_login_shells_and_keep_two_groups_until_disconnect() {
     let (root, conn) = fixture();
     let home = root.join("fixture home");
@@ -403,4 +505,81 @@ fn conflict_unsupported_shell_and_cancel_never_reach_the_driver() {
     let addr = listener_address(root.join("fixture home/first"));
     drop(attempt);
     assert!(TcpStream::connect(addr).is_err());
+}
+
+#[test]
+fn only_a_form_test_carries_a_check_and_hands_over_what_the_server_showed() {
+    use crate::connection::Presented;
+    use crate::trust::{Check, Refusal};
+    let missing = || Box::new(Presented::Missing("Example Cloud Root CA".into()));
+    for check in [
+        None,
+        Some(Check::Chosen),
+        Some(Check::Read),
+        Some(Check::Proof),
+    ] {
+        let (root, conn) = fixture();
+        let server = TcpListener::bind(("127.0.0.1", conn.fields.port)).unwrap();
+        let list = setup(&[("true", false)]);
+        let attempt = Attempt::ask(root.clone(), list, conn, check, move |_, asked| {
+            assert_eq!(asked, check);
+            Err(Refusal {
+                cause: Cause::Untrusted,
+                certificate: Some(missing()),
+            })
+        });
+        wait(|| attempt.finished());
+        assert_eq!(
+            attempt.state.lock().unwrap().stage,
+            Stage::Failed(Failure::Probe(Cause::Untrusted, true))
+        );
+        assert_eq!(*attempt.certificate.lock().unwrap(), Some(missing()));
+        drop(server);
+        drop(attempt);
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "runs an agent for the service, see service/ask.rs"]
+fn agent() {
+    // The runner's own words went elsewhere. The agent speaks on the output it was given.
+    unsafe {
+        libc::dup2(4, 1);
+        libc::close(4);
+    }
+    watch_agent(std::env::args_os().skip_while(|arg| arg != "--").skip(1));
+}
+
+#[test]
+fn the_environment_is_the_one_the_persons_terminal_has() {
+    let root = fixture_root();
+    let home = root.join("fixture home");
+    let stop = AtomicBool::new(false);
+    fs::write(
+        home.join(".zshrc"),
+        "echo 'Welcome=back'; echo oops >&2\nexport TOKEN='a=b\nsecond line' EMPTY=\nPRIVATE=not-exported\n",
+    )
+    .unwrap();
+    let env = environment(&root, &stop).unwrap();
+    assert_eq!(env["TOKEN"], "a=b\nsecond line");
+    assert_eq!(env["EMPTY"], "");
+    assert_eq!(env["HOME"], home.to_str().unwrap());
+    assert_eq!(env["FIXTURE_LOGIN"], "yes");
+    assert!(env["PATH"].contains("/usr/bin"));
+    for name in ["PRIVATE", "Welcome", "CARGO_MANIFEST_DIR"] {
+        assert!(!env.contains_key(name), "{name}");
+    }
+    // A startup file that hangs, one that floods, and an app that quits.
+    let at = Instant::now();
+    fs::write(home.join(".zshrc"), "sleep 30\n").unwrap();
+    assert!(environment(&root, &stop).is_err());
+    fs::write(home.join(".zshrc"), "yes\n").unwrap();
+    assert!(environment(&root, &stop).is_err());
+    fs::write(home.join(".zshrc"), "sleep 30\n").unwrap();
+    stop.store(true, Ordering::Release);
+    assert!(environment(&root, &stop).is_err());
+    assert!(at.elapsed() < Duration::from_secs(15));
+    fs::write(home.join("unsupported"), "").unwrap();
+    assert!(environment(&root, &AtomicBool::new(false)).is_err());
 }

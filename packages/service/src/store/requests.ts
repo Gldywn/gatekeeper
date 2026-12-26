@@ -225,7 +225,7 @@ export function markExecuting(
   return { ...row, state: "executing", attemptId };
 }
 
-// Only the executing plugin calls this when its final checks stopped SQL before runQuery.
+// The host calls this when its final checks stopped the SQL before it was sent.
 // A return to review drops the settlement window the approval added: the lease ends by the
 // proposal's expiry, and an overdue proposal expires. Settling a failure keeps the window.
 export function withdrawExecution(
@@ -241,7 +241,8 @@ export function withdrawExecution(
     .prepare(
       `UPDATE requests SET state = 'leased', attempt_id = NULL, access = NULL, armed_mode = NULL,
        lease_expires_at = CASE WHEN ? THEN min(lease_expires_at, expires_at) ELSE lease_expires_at END,
-       policy_json = json_remove(policy_json, '$.approval.confirmed', '$.reservation')
+       policy_json = json_remove(policy_json, '$.approval.confirmed', '$.approval.withoutAutoStop',
+         '$.reservation', '$.sensitivity')
        WHERE id = ? AND lease_id = ? AND state = 'executing'`,
     )
     .run(Number(review), id, leaseId);
@@ -260,23 +261,20 @@ export function resolve(
   id: string,
   leaseId: string,
   outcome: Outcome,
-  autoHold?: import("@gatekeeper/shared").AutoHold,
-  sensitivity?: import("@gatekeeper/shared").SensitivityRecord,
   heavy = false,
+  findings?: import("@gatekeeper/shared").ReviewFindings,
 ): GatekeeperRequest {
   const row = requireLease(ctx, id, leaseId);
   const prior = row.policy as { sensitivity?: unknown } | null;
-  // While executing, the /executing record describes this approval and later analysis must not
-  // replace it. From leased (a rejection, or after a withdrawn attempt) this result's applies.
-  const replace = row.state !== "executing" && Boolean(sensitivity || prior?.sensitivity);
+  // From leased, only the terminal decision counts. Ignore earlier withdrawn attempts.
+  const replace = row.state !== "executing" && (prior?.sensitivity || findings);
   const declinedBy = outcome.status === "rejected" ? outcome.declinedBy : undefined;
   const reasonTyped = outcome.status === "rejected" && !!outcome.typedReason;
   const policy =
-    autoHold || replace || declinedBy || heavy
+    replace || declinedBy || heavy
       ? {
           ...(prior ?? {}),
-          ...(autoHold ? { autoHold } : {}),
-          ...(replace ? { sensitivity } : {}),
+          ...(replace ? { sensitivity: findings } : {}),
           ...(declinedBy ? { declinedBy } : {}),
           ...(reasonTyped ? { reasonTyped } : {}),
           ...(heavy ? { heavy: true } : {}),
@@ -304,7 +302,14 @@ export function resolve(
             typedReason: outcome.typedReason,
             gatekeeperWarnings: outcome.gatekeeperWarnings,
           }
-        : { error: outcome.error };
+        : { databaseMessage: outcome.databaseMessage, error: outcome.error };
+  // A missing archive also closes sharing, without changing the dispatch decision.
+  const hidden =
+    outcome.status === "failed"
+      ? outcome.error === null || (row.withheld && outcome.error !== "execution_unknown")
+      : outcome.status === "approved" &&
+        row.withheld !== undefined &&
+        (row.withheld || !outcome.archive);
   const now = ctx.now();
   ctx.db.transaction(() => {
     const info = ctx.db
@@ -315,11 +320,11 @@ export function resolve(
       )
       .run(
         state,
-        JSON.stringify(result),
+        hidden ? null : JSON.stringify(result),
         policy == null ? null : JSON.stringify(policy),
         now,
         // -1 when the host cut the rows: knownCount reads it as unknown, so the history never
-        // parses the rows to learn that, here or in an older server.
+        // parses the rows to learn that.
         "rowCount" in result ? (result.rowCount ?? -1) : null,
         "affectedRows" in result ? result.affectedRows : null,
         id,
@@ -347,11 +352,21 @@ export function resolve(
             : null
           : outcome.status === "rejected"
             ? (outcome.reason ?? null)
-            : outcome.error,
+            : hidden
+              ? null
+              : outcome.error,
     });
   })();
   notifyDecision(ctx);
-  return { ...row, state, result, policy, decidedAt: now, leaseId: null, leaseExpiresAt: null };
+  return {
+    ...row,
+    state,
+    result: hidden ? null : result,
+    policy,
+    decidedAt: now,
+    leaseId: null,
+    leaseExpiresAt: null,
+  };
 }
 
 /** Withdraw a request the agent no longer wants (owner-checked). */
@@ -398,8 +413,6 @@ export function getForSession(ctx: StoreContext, id: string, sessionId: string):
   return row;
 }
 
-// Lightweight status of the session's in-flight and recently-decided requests
-// (states only), so an agent can poll all its proposals in one call.
 export function listSessionRequests(
   ctx: StoreContext,
   sessionId: string,
@@ -474,6 +487,10 @@ export function sweep(ctx: StoreContext): void {
   // Take the write lock before reading counts. A concurrent heartbeat could otherwise
   // invalidate the snapshot before the first update and abort the entire purge.
   const purge = ctx.db.transaction(() => {
+    ctx.db
+      .prepare(`UPDATE requests SET result_json=json_remove(result_json,'$.databaseMessage')
+      WHERE state='failed' AND withheld=0 AND result_json GLOB '{"databaseMessage":*' AND decided_at < ?`)
+      .run(now - ctx.resultTtl);
     // Rows nested past SQLite's 1000-level JSON cap would fail this whole SELECT on every
     // sweep; such a result is still purged, with unknown counts.
     const expiredResults = ctx.db

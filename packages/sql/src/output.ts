@@ -1,5 +1,4 @@
 import { engineFor } from "./engine";
-import { analyzeSql } from "./inspect";
 import {
   type Columns,
   clientColumns,
@@ -9,9 +8,7 @@ import {
   type SchemaContext,
 } from "./schema";
 
-// What leaves the database for the agent, as opposed to everything the statement mentions:
-// the reviewer's flags read this, while Auto mode keeps judging the whole query
-// (`analyzeSql`, `sensitiveLiterals`), filters included.
+// What leaves the database for the agent, as opposed to everything the statement mentions.
 export function analyzeOutput(
   sql: string,
   databaseType: string,
@@ -20,9 +17,9 @@ export function analyzeOutput(
   return engineFor(databaseType).output(sql, columns);
 }
 
-// The reviewer's annotation: the statement's tables, and the person and client data among the
+// The reviewer's annotation: the statement's tables, and the personal and company data among the
 // names of what it returns. Output that does not parse counts as untraced.
-export function outputSchema(tables: string[], output: QueryOutput | null): SchemaContext {
+function outputSchema(tables: string[], output: QueryOutput | null): SchemaContext {
   const names = output?.names ?? [];
   return {
     tables,
@@ -32,11 +29,14 @@ export function outputSchema(tables: string[], output: QueryOutput | null): Sche
   };
 }
 
-// What the statement text alone shows: no table columns, so a SELECT * stays untraced here.
-// The Audit Trail reads this instead of querying the database it audits.
-export function textSchema(sql: string, databaseType: string): SchemaContext | null {
-  const parsed = analyzeSql(sql, databaseType);
-  return parsed
-    ? outputSchema(parsed.tables.map(formatRef), analyzeOutput(sql, databaseType))
+// SELECT * stays untraced until the inspection supplies the column names.
+export function textSchema(
+  sql: string,
+  databaseType: string,
+  columns?: Columns,
+): SchemaContext | null {
+  const tables = engineFor(databaseType).tables(sql);
+  return tables
+    ? outputSchema(tables.map(formatRef), analyzeOutput(sql, databaseType, columns))
     : null;
 }

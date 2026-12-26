@@ -1,15 +1,23 @@
 .flow {
-  width: min(518px, 100% - 32px);
   max-height: calc(100% - 16px);
   font-size: 13px;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  /* Never a grid: WebKit stretches a modal dialog laid out as one to its maximum height. */
+  display: flex;
+  flex-direction: column;
+}
+.flow > * {
+  flex: none;
+}
+.flow > :is(.flowbody, .formbody) {
+  flex: 1 1 auto;
 }
 .flowbody {
   display: grid;
   padding: 17px 8px;
   gap: 13px;
   grid-template-columns: minmax(0, 1fr);
+  /* A block that clips its content could shrink in an auto row. Here the body scrolls. */
+  grid-auto-rows: max-content;
   overflow: auto;
   scrollbar-width: thin;
 }
@@ -92,7 +100,7 @@
 }
 .snippet {
   gap: 8px;
-  margin-top: 7px;
+  margin-top: var(--field-gap);
   border-radius: 7px;
   padding: 8px 10px;
   background: var(--sunken);
@@ -122,14 +130,11 @@
   }
 }
 
-.flow:has(footer) {
-  grid-template-rows: auto minmax(0, 1fr) auto;
-}
 .flow footer {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px 16px;
+  border-top: 1px solid var(--hair);
 }
 .flow footer .plain:first-child {
   margin: 0;
@@ -158,9 +163,6 @@ button.lined {
   color: inherit;
   border: 0;
   padding-block: 12px;
-}
-button.lined:enabled:hover {
-  background: var(--hi);
 }
 .lined + .lined {
   border-top: 1px solid var(--edge);
@@ -197,13 +199,10 @@ button.lined:enabled:hover {
 }
 .lined code {
   display: block;
-  margin-top: 3px;
+  margin-top: 4px;
 }
 .flowbody p {
   margin: 0;
-}
-.servicebox .flowbody {
-  gap: 11px;
 }
 .servicebox .app-version {
   text-align: center;
@@ -225,7 +224,7 @@ button.lined:enabled:hover {
 }
 .servicebox .good {
   display: flex;
-  gap: 4px;
+  gap: 6px;
   align-items: center;
   color: var(--ok);
 }
@@ -267,15 +266,11 @@ button.lined:enabled:hover {
   border-bottom: 1px solid var(--edge);
   padding-bottom: 12px;
 }
-.access .flowbody {
-  gap: 12px;
-}
 .flow .harness-badge {
   flex: none;
 }
 .flow .tabs button:focus-visible,
 .lined:focus-visible {
-  outline: 2px solid var(--amber);
   outline-offset: -2px;
 }
 .context {

@@ -1,10 +1,11 @@
 import logo from "../../ui/src/assets/gatekeeper-logo.svg?url";
 import { externalLinkIcon, xCircleIcon } from "../../ui/src/icons";
-import { relief, spinner } from "./appearance";
+import { relief, spinner, updateAvailable } from "./appearance";
 import { confirmChange, type Message } from "./profile";
 import { delay, seal } from "./readiness";
 import type { Snapshot } from "./review";
 import { type Running, waitForQuery } from "./service";
+import { menuBlocked, showConfirmation } from "./sheet";
 
 export const causes = {
   download: "The update couldn’t be downloaded.",
@@ -75,10 +76,11 @@ const dom: Ui = {
     // Like the readiness shield: a quick update goes straight to the relaunch.
     const timer = setTimeout(() => {
       document.body.append(dialog);
-      dialog.showModal();
+      showConfirmation(dialog);
     }, delay);
     return () => {
       clearTimeout(timer);
+      dialog.close();
       dialog.remove();
     };
   },
@@ -143,7 +145,7 @@ function notes() {
 
 async function offerUpdate(main: HTMLElement, checked = false) {
   const accepted = await decorated(
-    "An update is available.",
+    updateAvailable,
     notes(),
     "Install and restart",
     "Later",
@@ -152,11 +154,13 @@ async function offerUpdate(main: HTMLElement, checked = false) {
     },
   );
   if (!accepted) return;
-  main.inert = true;
+  // An open modal does not inherit inert from main.
+  const surface = main.querySelector<HTMLElement>(".sheet-host[open]") ?? main;
+  surface.inert = true;
   try {
     await installUpdate(dom);
   } finally {
-    main.inert = false;
+    surface.inert = false;
   }
 }
 
@@ -195,7 +199,7 @@ export async function showMisplaced() {
   if (quit) await shell({ action: "quit" });
 }
 
-// Agent setup hands out the relay's path, which disappears with a disk image.
+// Connect an agent hands out the relay's path, which disappears with a disk image.
 export async function allowSetup(
   misplaced: () => Promise<boolean> = misplacedHere,
   explain: () => Promise<unknown> = showMisplaced,
@@ -299,9 +303,7 @@ export function updater(screen: Screen) {
 }
 
 export function screen(main: HTMLElement, version: string): Screen {
-  const busy = () =>
-    !!document.querySelector("dialog[open], [inert]") ||
-    !!main.querySelector(".profile, [data-deny-input]");
+  const busy = () => menuBlocked() || !!main.querySelector(".profile, [data-deny-input]");
   return {
     shell,
     busy,
@@ -313,7 +315,7 @@ export function screen(main: HTMLElement, version: string): Screen {
       }, 1000);
     },
     checking(cancel) {
-      if (document.querySelector("dialog[open], [inert]")) return;
+      if (menuBlocked()) return;
       const dialog = document.createElement("dialog");
       dialog.className = "confirm-change current";
       dialog.setAttribute("aria-labelledby", "checking");
@@ -324,15 +326,19 @@ export function screen(main: HTMLElement, version: string): Screen {
         if (!cancel()) event.preventDefault();
       };
       document.body.append(dialog);
-      dialog.showModal();
+      showConfirmation(dialog);
       return () => {
         dialog.close();
         dialog.remove();
       };
     },
-    offer: (checked) => offerUpdate(main, checked),
-    current: () =>
-      decorated(
+    offer: (checked) => {
+      main.toggleAttribute("data-update", true);
+      return offerUpdate(main, checked);
+    },
+    current: () => {
+      main.removeAttribute("data-update");
+      return decorated(
         "You’re running the latest version of Gatekeeper.",
         `Version ${version}`,
         "OK",
@@ -341,7 +347,8 @@ export function screen(main: HTMLElement, version: string): Screen {
           dialog.classList.add("current");
           dialog.insertAdjacentHTML("afterbegin", relief);
         },
-      ),
+      );
+    },
     failed: (checked) => failed("download", checked),
     misplaced: showMisplaced,
   };

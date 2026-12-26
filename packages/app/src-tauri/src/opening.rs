@@ -1,18 +1,27 @@
 //! Only the native host owns an opening. A driver gets the prepared route alone.
 
 use crate::{
-    connection::{Cause, Connection, Tls},
+    connection::{Cause, Connection, Presented, Tls},
     executor::Probes,
+    launch::check_dir,
     profiles::Setup,
+    trust::{Check, Refusal},
 };
-use std::ffi::CString;
+use std::collections::BTreeMap;
+use std::ffi::{CStr, CString, OsStr, OsString};
+use std::fs;
 use std::io::{self, Read};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::os::{
     fd::AsRawFd,
-    unix::{fs::DirBuilderExt, net::UnixStream},
+    unix::{
+        ffi::OsStrExt,
+        fs::{DirBuilderExt, MetadataExt},
+        net::UnixStream,
+    },
 };
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -198,6 +207,75 @@ fn exited(pid: i32) -> Result<Option<bool>, ()> {
     }
 }
 
+/// Runs one agent of Ask in this process's own group. The whole group ends when the agent leaves,
+/// or when the service lets go of descriptor 3, even by crashing.
+pub fn watch_agent(mut command: impl Iterator<Item = OsString>) {
+    use std::os::fd::FromRawFd;
+    unsafe {
+        // The agent must not inherit the descriptor that ends it.
+        if libc::getpgrp() != libc::getpid() || libc::fcntl(3, libc::F_SETFD, libc::FD_CLOEXEC) != 0
+        {
+            return;
+        }
+        let mut socket = UnixStream::from_raw_fd(3);
+        let Some(program) = command.next() else {
+            return;
+        };
+        let Ok(mut agent) = std::process::Command::new(program).args(command).spawn() else {
+            return;
+        };
+        thread::spawn(move || {
+            let _ = agent.wait();
+            libc::killpg(libc::getpid(), libc::SIGKILL);
+        });
+        while matches!(socket.read(&mut [0]), Err(e) if e.kind() == io::ErrorKind::Interrupted) {}
+        libc::killpg(libc::getpid(), libc::SIGKILL);
+    }
+}
+
+// How long the person's startup files may take before Ask goes on without their agents.
+const ENVIRONMENT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
+
+/// What the person's own terminal gives a program, read once from their login shell.
+pub(crate) fn environment(root: &Path, stop: &AtomicBool) -> Result<BTreeMap<String, String>, ()> {
+    let account = Account::resolve(root)?;
+    // Startup files can print anything, but not this.
+    let mark = Uuid::new_v4().simple().to_string();
+    let line = format!(
+        "/usr/bin/awk 'BEGIN {{ printf \"{mark}\"; for (k in ENVIRON) printf \"%s=%s{mark}\", k, ENVIRON[k] }}' </dev/null"
+    );
+    let group = Group::spawn(&account, 1, &line, root)?;
+    let until = Instant::now() + ENVIRONMENT;
+    let mut text = Vec::new();
+    loop {
+        // Asked before the last read, which then finds the last writes.
+        let over = exited(group.pid)?.is_some();
+        let mut buf = [0; LIMIT];
+        while let Ok(n @ 1..) = (&group.output).read(&mut buf) {
+            text.extend_from_slice(&buf[..n]);
+            // No environment is that long, and it must fit one message to the service.
+            if text.len() > 256 * 1024 {
+                return Err(());
+            }
+        }
+        if over {
+            break;
+        }
+        if Instant::now() >= until || stop.load(Ordering::Acquire) {
+            return Err(());
+        }
+        group.wait_for_output();
+    }
+    let text = String::from_utf8_lossy(&text);
+    let mut values: Vec<_> = text.split(&mark).skip(1).collect();
+    values.pop().ok_or(())?;
+    Ok(values
+        .into_iter()
+        .filter_map(|value| value.split_once('='))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect())
+}
+
 // A separate leader owns no command or target. Its inherited socket is
 // the only lifetime signal. If the owner disappears, even a silent tunnel
 // that never writes to stdout must lose its listener.
@@ -235,13 +313,112 @@ fn reap(pid: i32) {
     }
 }
 
+struct CommandDirs {
+    cwd: PathBuf,
+    temp: PathBuf,
+}
+
+impl CommandDirs {
+    fn temp(id: &str) -> PathBuf {
+        PathBuf::from(format!("/private/tmp/gkc-{id}"))
+    }
+
+    fn create(root: &Path, id: u64) -> io::Result<Self> {
+        // Shells may load configuration from ancestors of the working directory.
+        // Keep it out of shared temp space and use its name for crash recovery.
+        let id = format!("{id:016x}");
+        let cwd = root.join(format!("command-{id}"));
+        let temp = Self::temp(&id);
+        let mut builder = fs::DirBuilder::new();
+        builder.mode(0o700).create(&cwd)?;
+        if let Err(e) = builder.create(&temp) {
+            let _ = fs::remove_dir(&cwd);
+            return Err(e);
+        }
+        let dirs = Self { cwd, temp };
+        check_dir(&dirs.cwd)?;
+        check_dir(&dirs.temp)?;
+        Ok(dirs)
+    }
+
+    fn remove_unmounted(&self, mounts: &[libc::statfs]) {
+        // A mount can name the same private directory through a different parent.
+        let names = [self.temp.file_name(), self.cwd.file_name()];
+        if mounts.is_empty() {
+            return;
+        }
+        for mount in mounts {
+            let bytes = mount.f_mntonname.map(|c| (c as u8).to_ascii_lowercase());
+            let Ok(name) = CStr::from_bytes_until_nul(&bytes) else {
+                return;
+            };
+            let path = Path::new(OsStr::from_bytes(name.to_bytes()));
+            if !path.is_absolute() || path.iter().any(|part| names.contains(&Some(part))) {
+                return;
+            }
+        }
+        // A tool can change the mode. The sticky parent prevents another user
+        // from replacing a directory we own between this check and removal.
+        match self.temp.symlink_metadata() {
+            Ok(meta) if meta.is_dir() && meta.uid() == unsafe { libc::geteuid() } => {
+                if fs::remove_dir_all(&self.temp).is_err() {
+                    return;
+                }
+            }
+            Ok(_) => (),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(_) => return,
+        }
+        let _ = fs::remove_dir_all(&self.cwd);
+    }
+}
+
+impl Drop for CommandDirs {
+    fn drop(&mut self) {
+        // remove_dir_all may cross mounts. Leave a spare slot to detect a growing table.
+        let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
+        if count <= 0 {
+            return;
+        }
+        let capacity = count as usize + 1;
+        let Ok(bytes) = i32::try_from(capacity * size_of::<libc::statfs>()) else {
+            return;
+        };
+        let mut mounts = vec![unsafe { std::mem::zeroed() }; capacity];
+        let read = unsafe { libc::getfsstat(mounts.as_mut_ptr(), bytes, libc::MNT_NOWAIT) };
+        if read > 0 && read <= count {
+            self.remove_unmounted(&mounts[..read as usize]);
+        }
+    }
+}
+
+// The installation lock excludes a live host. Never search shared temp space.
+pub(crate) fn clean_commands(root: &Path) {
+    let Ok(entries) = root.read_dir() else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if let Some(id) = name.to_str().and_then(|s| s.strip_prefix("command-"))
+            && id.len() == 16
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            && entry.file_type().is_ok_and(|t| t.is_dir())
+        {
+            drop(CommandDirs {
+                cwd: entry.path(),
+                temp: CommandDirs::temp(id),
+            });
+        }
+    }
+}
+
 struct Group {
     number: usize,
     pid: i32,
     leader: i32,
     _lifetime: UnixStream,
     output: UnixStream,
-    dir: PathBuf,
+    _dirs: CommandDirs,
     stopping: Option<Instant>,
 }
 
@@ -258,7 +435,7 @@ impl Group {
                 err: i32,
             ) -> i32;
         }
-        let dir = root.join(Uuid::new_v4().to_string());
+        let dirs = CommandDirs::create(root, Uuid::new_v4().as_u64_pair().1).map_err(|_| ())?;
         let shell = account.shell.to_str().ok_or(())?;
         let home = account.home.to_str().ok_or(())?;
         let args = std::iter::once(shell)
@@ -274,7 +451,7 @@ impl Group {
             format!("SHELL={shell}"),
             "PATH=/usr/bin:/bin:/usr/sbin:/sbin".into(),
             "LANG=en_US.UTF-8".into(),
-            format!("TMPDIR={}", dir.display()),
+            format!("TMPDIR={}", dirs.temp.display()),
         ]
         .into_iter()
         .map(CString::new)
@@ -287,7 +464,7 @@ impl Group {
                 .chain([std::ptr::null()])
                 .collect::<Vec<_>>()
         };
-        let cwd = CString::new(dir.as_os_str().as_encoded_bytes()).map_err(|_| ())?;
+        let cwd = CString::new(dirs.cwd.as_os_str().as_encoded_bytes()).map_err(|_| ())?;
         let executable = std::env::current_exe().map_err(|_| ())?;
         let binary = CString::new(executable.as_os_str().as_encoded_bytes()).map_err(|_| ())?;
         #[cfg(not(test))]
@@ -307,10 +484,6 @@ impl Group {
         if guard.as_raw_fd() <= 2 || writer.as_raw_fd() <= 2 {
             return Err(());
         }
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&dir)
-            .map_err(|_| ())?;
         let leader = unsafe {
             spawn_setup(
                 cwd.as_ptr(),
@@ -323,7 +496,6 @@ impl Group {
             )
         };
         if leader <= 1 {
-            let _ = std::fs::remove_dir(dir);
             return Err(());
         }
         let pid = unsafe {
@@ -342,7 +514,6 @@ impl Group {
                 libc::killpg(leader, libc::SIGKILL);
             }
             reap(leader);
-            let _ = std::fs::remove_dir(dir);
             return Err(());
         }
         Ok(Self {
@@ -351,7 +522,7 @@ impl Group {
             leader,
             _lifetime: lifetime,
             output,
-            dir,
+            _dirs: dirs,
             stopping: None,
         })
     }
@@ -431,8 +602,6 @@ impl Drop for Group {
         self.signal(libc::SIGKILL);
         reap(self.pid);
         reap(self.leader);
-        // A setup tool can leave files in its private TMPDIR.
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -441,17 +610,51 @@ pub(crate) struct Attempt {
     pub total: usize,
     probes: Arc<Probes>,
     pub state: Arc<Mutex<Progress>>,
+    // What a refused server showed to a test in the form.
+    pub certificate: Arc<Mutex<Option<Box<Presented>>>>,
+    pub change_user: Arc<Mutex<Option<String>>>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl Attempt {
-    pub fn launch(root: PathBuf, setup: Setup, conn: Connection, disposable: bool) -> Self {
+    /// `check` belongs to a test in the form, which ends with its answer. An opening has none, so
+    /// nothing an agent asks for can read a certificate.
+    pub fn launch(root: PathBuf, setup: Setup, conn: Connection, check: Option<Check>) -> Self {
         let probes = Arc::new(Probes::default());
         let driver = probes.clone();
-        let mut attempt = Self::spawn(root, setup, conn, disposable, move |route| {
-            driver.test(route)
+        let mut attempt = Self::ask(root, setup, conn, check, move |route, check| match check {
+            Some(check) => driver.check(route, check),
+            None => driver.test(route).map(|()| None).map_err(Refusal::from),
         });
         attempt.probes = probes;
+        attempt
+    }
+
+    pub(crate) fn ask(
+        root: PathBuf,
+        setup: Setup,
+        conn: Connection,
+        check: Option<Check>,
+        answer: impl FnOnce(Connection, Option<Check>) -> Result<Option<String>, Refusal>
+        + Send
+        + 'static,
+    ) -> Self {
+        let certificate = Arc::new(Mutex::new(None));
+        let shown = certificate.clone();
+        let change_user = Arc::new(Mutex::new(None));
+        let user = change_user.clone();
+        let mut attempt = Self::spawn(root, setup, conn, check.is_some(), move |route| {
+            answer(route, check)
+                .map(|name| {
+                    *user.lock().unwrap_or_else(PoisonError::into_inner) = name;
+                })
+                .map_err(|refusal| {
+                    *shown.lock().unwrap_or_else(PoisonError::into_inner) = refusal.certificate;
+                    refusal.cause
+                })
+        });
+        attempt.certificate = certificate;
+        attempt.change_user = change_user;
         attempt
     }
 
@@ -503,6 +706,8 @@ impl Attempt {
             id: Uuid::new_v4(),
             total,
             probes: Arc::default(),
+            certificate: Arc::default(),
+            change_user: Arc::default(),
             state,
             worker: Some(worker),
         }

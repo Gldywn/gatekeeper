@@ -1,17 +1,8 @@
-import type { RiskClass } from "../../../sql/src/classify";
-import { countsRows, statementReceipt } from "../../../sql/src/inspect";
+import { statementReceipt } from "../../../sql/src/inspect";
+import type { RiskClass } from "../../../sql/src/risk";
 import { parseStopNote } from "../../../sql/src/stop";
-import { canEncrypt } from "../archive-availability";
+import { EXECUTION_UNKNOWN, escapeHtml, escapeName, factsLine, formatCount } from "../html";
 import {
-  capitalize,
-  EXECUTION_UNKNOWN,
-  escapeHtml,
-  escapeName,
-  formatCount,
-  sessionDisplayName,
-} from "../html";
-import {
-  agentBadge,
   checkIcon,
   chevronDown,
   clockIcon,
@@ -26,23 +17,18 @@ import {
   xIcon,
 } from "../icons";
 import type { HistItem } from "../types";
-import { approvalHtml } from "./auto";
+import { approvalLabel } from "./auto";
 import { mention } from "./connection";
 import { flyoutMenu } from "./controls";
-import { recordedClass } from "./inbox";
+import { recordedClass, sessionHtml } from "./inbox";
 import { accessMatrix, heavyBadge, requestTitle, riskBadge, sqlBlockHtml } from "./queue";
 
 // An agent cancellation is stored as an expiry; this note is what tells the two apart.
 export const CANCELLED_NOTE = "cancelled by the agent";
-// The rows ran but the broker never took the result.
-export const NOT_DELIVERED_NOTE = "result not delivered";
-export const NO_ENCRYPTION =
-  "This version of Beekeeper gives plugins no encryption, so rows can be neither kept nor opened here. Update Beekeeper to 6.2 or later.";
 
 // Which list a decided request was opened from: the Queue's Recently resolved says when it was
 // resolved, the Audit Trail when it was recorded.
-export type DetailSource = "hist" | "audit";
-type Parts = (items: string[], kind?: "meta" | "dt-sub") => string;
+type DetailSource = "hist" | "audit";
 
 // The decided request, result first: what happened and who decided, what the query did (and
 // its rows, once opened), then what was asked, folded, as the pending card showed it.
@@ -50,16 +36,18 @@ export function detailHtml(
   item: HistItem,
   source: DetailSource,
   databaseType: string,
-  requestOpen = false,
-  loadingRows = false,
-  messages?: { unknown: string; missing: string; sentCount?: number | null; parts?: Parts },
+  requestOpen: boolean,
+  // How many rows the agent was sent, null when the record does not say.
+  sentCount: number | null,
+  findings = "",
+  shared = true,
 ): string {
-  const cls = recordedClass(item, databaseType);
+  const cls = recordedClass(item);
   return `
       <div class="detail-flat ${cls === "read" ? "" : cls}">
-        ${statusHtml(item, source, messages?.unknown, messages?.parts)}${resultHtml(item, databaseType, cls, loadingRows, messages?.missing, messages?.sentCount)}
+        ${statusHtml(item, source)}${resultHtml(item, databaseType, cls, sentCount, shared)}
         ${requestFoldHtml(item, requestOpen, databaseType)}
-        <div class="rq-body" id="detail-rq"${requestOpen ? "" : " hidden"}>${requestHtml(item, databaseType, cls, messages?.parts)}</div>
+        <div class="rq-body" id="detail-rq"${requestOpen ? "" : " hidden"}>${requestHtml(item, databaseType, cls, findings)}</div>
       </div>`;
 }
 
@@ -82,39 +70,16 @@ interface Outcome {
   message?: { text: string; tone?: "err" | "reason" };
 }
 
-function outcome(item: HistItem, unknown?: string): Outcome {
-  const approver =
-    item.approval?.source === "automatic"
-      ? "Approved automatically"
-      : item.approval?.source === "human"
-        ? "Approved by you"
-        : "Approver not recorded";
+export function outcome(item: HistItem): Outcome {
+  const approver = item.approval ? approvalLabel(item.approval) : "Approver not recorded";
   if (item.status === "approved") {
     return { cls: "ok", icon: checkIcon, label: "Completed", attr: approver };
-  }
-  if (item.status === "rejected" && item.declinedBy === "gate") {
-    return {
-      cls: "mut",
-      icon: xCircleIcon,
-      label: "Not run",
-      attr: "",
-      message: { text: item.sent ?? item.reason ?? "Execution was blocked." },
-    };
-  }
-  if (item.status === "rejected" && item.autoDenied) {
-    return {
-      cls: "no",
-      icon: xCircleIcon,
-      label: "Declined",
-      attr: "Declined by the load check",
-      message: item.sent ? { text: item.sent } : undefined,
-    };
   }
   if (item.status === "rejected") {
     // The words the person typed, when the record says there were some.
     const typed = item.reason ?? "";
     // Only a decline recorded as a person's names its author and can read as your words: an
-    // unmarked one may be the gate's own, with the gate's own sentence as its reason.
+    // unmarked one is the service's own refusal, with its own sentence as the reason.
     const yours = item.declinedBy === "human";
     // The box shows what the agent received: the words typed, then any load check hints.
     const said = item.sent || typed;
@@ -133,28 +98,12 @@ function outcome(item: HistItem, unknown?: string): Outcome {
     };
   }
   if (item.status === "failed") {
-    const note = item.note?.trim() || "The query failed at execution.";
     if (item.note === EXECUTION_UNKNOWN) {
       return failed("Execution outcome unknown", approver, {
-        text:
-          unknown ??
-          "The execution lease expired before the outcome was recorded. The query may have changed data.",
+        text: "Check the database before trying again.",
       });
     }
-    if (item.outcome === NOT_DELIVERED_NOTE) {
-      return failed("Result delivery unconfirmed", approver, {
-        text: "The database returned successfully. Delivery to the server could not be confirmed.",
-      });
-    }
-    if (item.outcome === "lease lost") {
-      return {
-        cls: "mut",
-        icon: xCircleIcon,
-        label: "Not run",
-        attr: approver,
-        message: { text: "Execution could not be authorized." },
-      };
-    }
+    const note = item.note.trim() || "The query failed at execution.";
     // A stop request is one more fact, never the claimed cause of the error after it.
     const stop = parseStopNote(note);
     return {
@@ -184,8 +133,8 @@ function failed(label: string, attr: string, message: Outcome["message"]): Outco
   return { cls: "fail", icon: xCircleIcon, label, attr, message };
 }
 
-function statusHtml(item: HistItem, source: DetailSource, unknown?: string, parts?: Parts): string {
-  const o = outcome(item, unknown);
+function statusHtml(item: HistItem, source: DetailSource): string {
+  const o = outcome(item);
   const when = `${source === "audit" ? "Recorded" : "Resolved"} ${escapeHtml(
     new Date(item.resolvedAt).toLocaleString(undefined, {
       month: "short",
@@ -198,20 +147,13 @@ function statusHtml(item: HistItem, source: DetailSource, unknown?: string, part
   const message = o.message
     ? `<div class="dt-msg${o.message.tone ? ` ${o.message.tone}` : ""}"><span class="q">Message</span>${escapeHtml(o.message.text)}</div>`
     : "";
-  // An auto-denied request's attribution already names the load check.
-  const heavy =
-    item.heavy && !item.autoDenied
-      ? `<div class="dt-sub dt-heavy">${gaugeIcon}<span>Flagged heavy by the load check</span></div>`
-      : "";
-  return `<div class="dt-status ${o.cls}"><span class="dt-st">${o.icon}${o.label}</span></div>${parts ? parts(sub, "dt-sub") : `<div class="dt-sub">${sub.join(" &middot; ")}</div>`}${heavy}${o.line ? `<div class="dt-sub">${escapeHtml(o.line)}</div>` : ""}${message}`;
+  const heavy = item.heavy
+    ? `<div class="dt-sub dt-heavy">${gaugeIcon}<span>Flagged heavy by the load check</span></div>`
+    : "";
+  return `<div class="dt-status ${o.cls}"><span class="dt-st">${o.icon}${o.label}</span></div>${factsLine(sub, "dt-sub")}${heavy}${o.line ? `<div class="dt-sub">${escapeHtml(o.line)}</div>` : ""}${message}`;
 }
 
 const rowsHtml = (n: number) => `<b>${formatCount(n)}</b> ${n === 1 ? "row" : "rows"}`;
-
-// The result block alone, for rows that arrive after the detail is on screen.
-export function detailResultHtml(item: HistItem, databaseType: string): string {
-  return resultHtml(item, databaseType, recordedClass(item, databaseType), false);
-}
 
 // One receipt for reads and writes alike. DDL reports a conventional zero that measures
 // nothing, and a write's empty result set says nothing either: neither is counted.
@@ -219,29 +161,22 @@ function resultHtml(
   item: HistItem,
   databaseType: string,
   cls: RiskClass,
-  loading: boolean,
-  missing?: string,
-  sentCount?: number | null,
+  sentCount: number | null,
+  shared: boolean,
 ): string {
   if (item.status !== "approved") {
     return "";
   }
   const receipt = statementReceipt(item.sql, databaseType);
-  const head = receipt?.op
+  const head = receipt
     ? `<code class="kw">${receipt.op}</code>${receipt.tables.length ? " on " : ""}${receipt.tables.map((t) => `<code class="name">${escapeName(t)}</code>`).join(", ")} completed`
     : "Query completed";
   const r = item.result;
   const parts: string[] = [];
-  if (
-    r?.affectedRows != null &&
-    (item.verdict !== undefined || countsRows(item.sql, databaseType))
-  ) {
+  if (r?.affectedRows != null) {
     parts.push(`<b>affecting</b> ${rowsHtml(r.affectedRows)}`);
   }
-  if (
-    r?.rowCount != null &&
-    (cls === "read" || r.rowCount > 0 || (item.verdict !== undefined && r.affectedRows != null))
-  ) {
+  if (r?.rowCount != null && (cls === "read" || r.rowCount > 0 || r.affectedRows != null)) {
     parts.push(`<b>returning</b> ${rowsHtml(r.rowCount)}`);
   }
   const line = `<p class="dt-fact">${head}${parts.length ? `, ${parts.join(" and ")}` : ""}.</p>`;
@@ -254,74 +189,65 @@ function resultHtml(
     sentCount != null
       ? sentCount > 0
       : !cutByHost && (Boolean(r?.rowCount) || (r?.rowCount == null && cls === "read"));
-  // Whatever kept them from showing (decided before rows were kept, a key this Beekeeper no
-  // longer has, a failed read), one sentence: the reader can do nothing different about any.
-  // A Beekeeper without Web Crypto is the exception, which updating it fixes.
+  // Whatever kept them from showing (decided before rows were kept, a lost key, a failed read),
+  // one sentence: the reader can do nothing different about any.
   const body = rows
-    ? resultGrid()
-    : loading
-      ? resultGrid(true)
-      : owed
-        ? `<p class="dt-fact dt-quiet">${missing !== undefined ? escapeHtml(missing) : canEncrypt() ? "These rows are not available." : NO_ENCRYPTION}</p>`
-        : "";
+    ? resultGrid(true)
+    : owed
+      ? '<p class="dt-fact dt-quiet">These rows are not available.</p>'
+      : "";
   // The kept result is what the agent was sent, so a cut says how many rows that was.
   const sent = sentCount ?? rows;
-  const cap = cutByHost
-    ? `<p class="dt-fact dt-quiet">${sent ? `Only the first ${formatCount(sent)} rows were sent to the agent.` : "No rows were sent to the agent."} The total is unknown.</p>`
-    : r?.truncated && sentCount === 0
-      ? '<p class="dt-fact dt-quiet">No rows were sent to the agent.</p>'
-      : sent && r?.truncated
-        ? `<p class="dt-fact dt-quiet">Only the first ${formatCount(sent)} rows were sent to the agent${sentCount === undefined ? " to avoid context pollution" : ""}.</p>`
-        : "";
+  const cap = !shared
+    ? r?.truncated
+      ? '<p class="dt-fact dt-quiet">The result was truncated.</p>'
+      : ""
+    : cutByHost
+      ? `<p class="dt-fact dt-quiet">${sent ? `Only the first ${formatCount(sent)} rows were sent to the agent.` : "No rows were sent to the agent."} The total is unknown.</p>`
+      : r?.truncated && sentCount === 0
+        ? '<p class="dt-fact dt-quiet">No rows were sent to the agent.</p>'
+        : sent && r?.truncated
+          ? `<p class="dt-fact dt-quiet">Only the first ${formatCount(sent)} rows were sent to the agent.</p>`
+          : "";
   return `<div class="dt-result">${line}${cap}${body}</div>`;
 }
 
-// The rows: Copy, Export and Enlarge left, Tabulator's pager mounted right (views/detail.ts), the
-// position written beside it; no footer under the grid. While they load, the same frame with its
-// tools inert and a few breathing bars, so nothing moves when the grid arrives.
-function resultGrid(loading = false): string {
-  const copy = flyoutMenu(
+// The rows: Copy, Export and Enlarge left, Tabulator's pager mounted right (app/src/results.ts),
+// the position written beside it. No footer under the grid.
+export const resultGrid = (detail = false) =>
+  `<div class="res"${detail ? ' id="detail-grid"' : ""}><div class="res-bar"><span class="res-tools">${flyoutMenu(
     "copy",
     "result",
     `<span class="flyout-ico" data-flyout-ico>${copyIcon}</span>`,
     "Copy",
     [{ fmt: "md", icon: markdownIcon, name: "Markdown" }],
-  );
-  const exportMenu = flyoutMenu("export", "result", downloadIcon, "Export", [
+  )}${flyoutMenu("export", "result", downloadIcon, "Export", [
     { fmt: "csv", icon: tableIcon, name: "CSV" },
     { fmt: "json", icon: jsonIcon, name: "JSON" },
-  ]);
-  const enlarge = `<button class="flyout res-zoom" type="button" data-result-zoom aria-label="Enlarge the results" title="Enlarge">${maximizeIcon}</button>`;
-  if (loading) {
-    return `<div class="res loading" id="detail-grid" aria-busy="true"><div class="res-bar"><span class="res-tools" inert>${copy}${exportMenu}${enlarge}</span></div><div class="res-skel" role="status" aria-label="Loading rows"><i></i><i></i><i></i></div></div>`;
-  }
-  return `<div class="res" id="detail-grid"><div class="res-bar"><span class="res-tools">${copy}${exportMenu}${enlarge}</span><span class="res-pg"><span class="res-count" data-grid-count></span><span class="res-pager" data-grid-pager></span></span></div><div class="gk-grid" data-result-grid></div></div>`;
-}
+  ])}<button class="flyout res-zoom" type="button" data-result-zoom aria-label="Enlarge the results" title="Enlarge">${maximizeIcon}</button></span><span class="res-pg"><span class="res-count" data-grid-count></span><span class="res-pager" data-grid-pager></span></span></div><div class="gk-grid" data-result-grid></div></div>`;
 
-// The held rows over the whole tab: the request named as in its fold, the Queue's own count while
-// its tab is out of sight, then the result bar and grid moved in below (views/detail.ts).
+// The held rows over the whole window: the request named as in its fold, the Queue's own count
+// while its tab is out of sight, then the result bar and grid moved in below (app/src/results.ts).
 export function resultsDialogHtml(item: HistItem, pending: number, databaseType: string): string {
   const what = requestTitle(item, databaseType);
   return `<div class="detail-card results-card" role="dialog" aria-modal="true" aria-labelledby="resultsTitle"><div class="panel-head"><span class="panel-head-ico">${tableIcon}</span><span class="panel-title" id="resultsTitle">${what}</span><button class="results-queue" type="button" data-results-queue${pending ? "" : " hidden"}>Queue<span class="n">${pending}</span></button><button class="detail-close" type="button" data-results-close aria-label="Close" title="Close">${xIcon}</button></div></div>`;
 }
 
-function requestHtml(item: HistItem, databaseType: string, cls: RiskClass, parts?: Parts): string {
-  const harness = item.session?.harness?.trim() || null;
-  const task = item.session?.sessionLabel?.trim();
+function requestHtml(
+  item: HistItem,
+  databaseType: string,
+  cls: RiskClass,
+  findings: string,
+): string {
   const meta = [
     escapeHtml(item.id),
     item.session?.sessionId ? escapeHtml(item.session.sessionId) : "",
-    item.connection
-      ? typeof item.connection === "string"
-        ? `on ${escapeHtml(item.connection)}`
-        : `on${mention(item.connection)}`
-      : "",
+    item.connection ? `on${mention(item.connection)}` : "",
   ].filter(Boolean);
-  return `<div class="pd-who">${agentBadge(harness)}<span class="pd-name">${escapeHtml(sessionDisplayName(item.session, item.id))}</span>${task ? `<span class="pd-task" title="${escapeHtml(capitalize(task))}">${escapeHtml(capitalize(task))}</span>` : ""}</div>
-        <div class="top">${riskBadge(cls)}${heavyBadge(item.heavy)}<span class="intent">${requestTitle(item, databaseType)}</span></div>
-        ${parts ? parts(meta) : `<div class="meta">${meta.join(" &middot; ")}</div>`}
+  return `<div class="pd-who">${sessionHtml(item.session, item.session?.sessionId || item.id, "pd-name")}</div>
+        <div class="top">${riskBadge(cls)}${heavyBadge(item.heavy)}</div>
+        ${factsLine(meta)}
         <div class="cs-matrix" id="detail-cm">${accessMatrix(item.sql, databaseType, cls)}</div>
-        <div class="cs-legend" id="detail-cs"></div>
-        ${sqlBlockHtml(item.sql, cls === "unknown", databaseType, null, { bodyId: "detail-sqlbody" })}
-        ${approvalHtml(item.approval, item.evaluation, item.autoHold)}`;
+        ${findings}
+        ${sqlBlockHtml(item.sql, cls === "unknown", databaseType, null, { bodyId: "detail-sqlbody" })}`;
 }

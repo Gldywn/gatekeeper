@@ -31,8 +31,16 @@ describe("result grid", () => {
     expect(tip.textContent).toBe(value);
   });
 
+  it("keeps similar headings distinct and bounds long aliases", () => {
+    const width = (name: string) => columnDef("0", name).minWidth;
+    expect(width("id")).toBe(80);
+    expect(width("customer_id")).toBe(119);
+    expect(width("customer_email")).toBe(140);
+    expect(width("x".repeat(200))).toBe(256);
+  });
+
   it("titles a column with a text node, whatever name the query gave it", () => {
-    const def = columnDef(markup, [{ [markup]: 1 }]);
+    const def = columnDef(markup);
     const title = (def.titleFormatter as () => FakeNode)();
     expect(title.textContent).toBe(markup);
   });

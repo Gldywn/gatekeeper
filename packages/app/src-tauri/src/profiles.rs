@@ -7,7 +7,8 @@ use uuid::Uuid;
 #[cfg(test)]
 mod tests;
 
-use crate::connection::{Cause, Certificate, Connection, Fields, Tls};
+use crate::connection::{Certificate, Connection, Fields, Signer, Tls};
+use crate::trust::{Choice, Refusal, Trial, Trust};
 
 // Only the native editor owns these values. Connection is also the driver payload.
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -43,6 +44,9 @@ struct Profile {
     #[serde(alias = "prepared", deserialize_with = "saved_connection")]
     connection: Connection,
     setup: Option<Setup>,
+    // Says that a person trusted this authority, and what it called itself. An older build ignores
+    // it and sees an ordinary certificate file.
+    trusted: Option<Signer>,
 }
 
 // Earlier builds saved a read role that no longer exists. Drop it here only,
@@ -60,8 +64,10 @@ impl Serialize for Profile {
         use serde::ser::SerializeStruct;
         // An older reader requires "connection" and ignores unknown profile
         // fields. It must not bypass setup on a protected destination.
-        let mut record =
-            serializer.serialize_struct("Profile", if self.setup.is_some() { 4 } else { 3 })?;
+        let mut record = serializer.serialize_struct(
+            "Profile",
+            3 + usize::from(self.setup.is_some()) + usize::from(self.trusted.is_some()),
+        )?;
         record.serialize_field("destination_revision", &self.destination_revision)?;
         record.serialize_field("edit_id", &self.edit_id)?;
         if let Some(setup) = &self.setup {
@@ -70,6 +76,9 @@ impl Serialize for Profile {
         } else {
             record.serialize_field("connection", &self.connection)?;
         }
+        if let Some(signer) = &self.trusted {
+            record.serialize_field("trusted", signer)?;
+        }
         record.end()
     }
 }
@@ -77,12 +86,33 @@ impl Serialize for Profile {
 #[derive(Clone, Deserialize, Serialize)]
 struct Preference {
     id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tag_id: Option<Uuid>,
     #[serde(default = "protected")]
     read_only: bool,
     #[serde(default)]
     settings: Settings,
     #[serde(flatten)]
     extra: BTreeMap<String, Value>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub(crate) struct Tag {
+    id: Uuid,
+    pub(crate) name: String,
+    pub(crate) color: Color,
+}
+
+fn capitalized(text: &str) -> Result<String, ()> {
+    let mut chars = text.trim().chars();
+    let first = chars.next().ok_or(())?;
+    Ok(format!("{}{}", first.to_uppercase(), chars.as_str()))
+}
+
+fn valid_tag(name: &str) -> bool {
+    !name.is_empty() && name.trim() == name && name.chars().count() <= 16
+        && !name.contains(['(', ')', ','])
+        && !name.contains(|c: char| c.is_control() || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
 }
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
@@ -112,8 +142,6 @@ impl Color {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Settings {
-    #[serde(default)]
-    color: Color,
     schema_access: bool,
     // Older builds still require these fields when opening a saved directory.
     pii_flagging: bool,
@@ -121,6 +149,8 @@ struct Settings {
     recently_resolved: u8,
     #[serde(default)]
     auto_stop_minutes: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    setup_step: Option<u8>,
     #[serde(flatten)]
     extra: BTreeMap<String, Value>,
 }
@@ -128,12 +158,12 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            color: Color::default(),
             schema_access: false,
             pii_flagging: true,
             client_flagging: true,
             recently_resolved: 20,
             auto_stop_minutes: 0,
+            setup_step: None,
             extra: BTreeMap::new(),
         }
     }
@@ -142,6 +172,8 @@ impl Default for Settings {
 // Keep the ordered preferences out of the destination. One Keychain update commits both.
 #[derive(Clone, Default, Deserialize, Serialize)]
 struct Directory {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<Tag>,
     #[serde(default)]
     archive_created: bool,
     profiles: BTreeMap<Uuid, Profile>,
@@ -158,23 +190,23 @@ pub struct Profiles {
     history_key: Option<[u8; 32]>,
     directory: Directory,
     imported: Option<(Uuid, Connection)>,
+    trust: Trust,
 }
 
 pub enum Response {
     Done(Value),
-    Probe(Connection),
+    Probe(Box<Trial>),
 }
 
 impl Response {
-    pub fn finish(self, test: impl FnOnce(Connection) -> Result<(), Cause>) -> Value {
+    /// What a command that tests nothing answered.
+    #[cfg(test)]
+    pub(crate) fn finish<T>(self, unexpected: impl FnOnce(Connection) -> T) -> Value {
         match self {
             Self::Done(value) => value,
-            Self::Probe(conn) => {
-                let local = conn.fields.local();
-                match test(conn) {
-                    Ok(()) => json!({"connected":true}),
-                    Err(cause) => json!({"connected":false,"cause":cause,"local":local}),
-                }
+            Self::Probe(trial) => {
+                unexpected(trial.connection);
+                unreachable!()
             }
         }
     }
@@ -241,12 +273,18 @@ impl Vault {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Draft {
     fields: Fields,
-    #[serde(default)]
-    color: Color,
+    tag_id: Option<Uuid>,
     edit_id: Option<Uuid>,
     token: Option<Uuid>,
     password: Option<String>,
     ca: Option<Certificate>,
+    // An authority proven in this form. The window never sends its certificate.
+    trusted: Option<Uuid>,
+    test_id: Option<Uuid>,
+    #[serde(default)]
+    forget_ca: bool,
+    offer: Option<Uuid>,
+    proposed: Option<String>,
     read_only: bool,
     confirmed: bool,
 }
@@ -260,13 +298,49 @@ struct Draft {
 )]
 enum Command {
     Profiles {},
-    Settings { edit_id: Uuid, settings: Settings },
-    UseUrl { url: String },
-    Discard { token: Uuid },
+    Tags {},
+    SaveTag {
+        id: Option<Uuid>,
+        name: String,
+        color: Color,
+    },
+    DeleteTag {
+        id: Uuid,
+    },
+    Settings {
+        edit_id: Uuid,
+        settings: Settings,
+    },
+    UseUrl {
+        url: String,
+    },
+    Discard {
+        token: Uuid,
+    },
     Test(Draft),
+    Trust(Draft),
     Save(Draft),
-    Remove { edit_id: Uuid },
-    Forget { edit_id: Uuid },
+    Remove {
+        edit_id: Uuid,
+    },
+    Forget {
+        edit_id: Uuid,
+    },
+}
+
+impl Command {
+    // The host asks for a real click on `trust` alone, so no other command may carry an offer.
+    fn parse(body: &Value) -> Result<Self, ()> {
+        let command = Self::deserialize(body).map_err(|_| ())?;
+        let consistent = match &command {
+            Self::Trust(draft) => draft.offer.is_some(),
+            Self::Test(draft) | Self::Save(draft) => {
+                draft.offer.is_none() && draft.proposed.is_none()
+            }
+            _ => true,
+        };
+        consistent.then_some(command).ok_or(())
+    }
 }
 
 fn decode(value: &str) -> Result<String, ()> {
@@ -281,6 +355,19 @@ fn decode(value: &str) -> Result<String, ()> {
         .decode_utf8()
         .map(|s| s.into_owned())
         .map_err(|_| ())
+}
+
+/// The closest mode that is never weaker than what the URL asks, and whether it is the same one.
+fn url_tls(key: &str, value: &str) -> (Tls, bool) {
+    match (key, value) {
+        ("sslmode", "disable") | ("ssl", "false" | "0") => (Tls::Disable, true),
+        // libpq reads ssl=true as sslmode=require.
+        ("sslmode", "require") | ("ssl", "true" | "1") => (Tls::Require, true),
+        ("sslmode", "allow" | "prefer") => (Tls::Require, false),
+        ("sslmode", "verify-full") => (Tls::VerifyFull, true),
+        // verify-ca, and any value nobody can judge.
+        _ => (Tls::VerifyFull, false),
+    }
 }
 
 impl Connection {
@@ -298,7 +385,7 @@ impl Connection {
         self.same_login(other) && self.fields.tls == other.fields.tls
     }
 
-    fn same_destination(&self, other: &Self) -> bool {
+    pub(crate) fn same_destination(&self, other: &Self) -> bool {
         self.same_endpoint(other) && self.fields.database == other.fields.database
     }
 }
@@ -308,8 +395,58 @@ fn protected() -> bool {
 }
 
 impl Directory {
+    fn tag(&self, pref: &Preference) -> Option<&Tag> {
+        let id = pref.tag_id?;
+        self.tags.iter().find(|t| t.id == id)
+    }
+
+    fn label(&self, pref: &Preference) -> String {
+        let name = &self.profiles[&pref.id].connection.fields.name;
+        match (self.tag(pref), pref.read_only) {
+            (None, false) => name.clone(),
+            (None, true) => format!("{name} (read-only)"),
+            (Some(tag), false) => format!("{name} ({})", tag.name),
+            (Some(tag), true) => format!("{name} ({}, read-only)", tag.name),
+        }
+    }
+
+    // A literal name in an existing directory can already look like a protected label.
+    // Let the person fix one collision at a time without blocking unrelated edits.
+    fn conflict(&self, before: &Directory) -> Option<String> {
+        self.preferences.iter().find_map(|p| {
+            let label = self.label(p);
+            let name = &self.profiles[&p.id].connection.fields.name;
+            if before.preferences.iter().any(|old| {
+                old.id == p.id
+                    && before.profiles[&old.id].connection.fields.name == *name
+                    && before.label(old) == label
+            }) {
+                return None;
+            }
+            self.preferences
+                .iter()
+                .any(|other| {
+                    let literal = &self.profiles[&other.id].connection.fields.name;
+                    let target = self.label(other);
+                    other.id != p.id
+                        && (target == label
+                            || (literal != name && (*literal == label || *name == target)))
+                })
+                .then_some(label)
+        })
+    }
+
     fn summaries(&self) -> Result<Vec<Value>, ()> {
         if self.profiles.len() != self.preferences.len() {
+            return Err(());
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        let mut names = std::collections::BTreeSet::new();
+        if self
+            .tags
+            .iter()
+            .any(|t| !ids.insert(t.id) || !names.insert(&t.name) || !valid_tag(&t.name))
+        {
             return Err(());
         }
         let mut seen = std::collections::BTreeSet::new();
@@ -319,6 +456,7 @@ impl Directory {
                 let item = self.profiles.get(&pref.id).ok_or(())?;
                 let c = &item.connection;
                 if !seen.insert(pref.id)
+                    || pref.tag_id.is_some_and(|id| !ids.contains(&id))
                     || !c.fields.valid()
                     || item.setup.as_ref().is_some_and(|setup| !setup.valid())
                 {
@@ -329,12 +467,14 @@ impl Directory {
                 view["destinationRevision"] = json!(item.destination_revision);
                 view["editId"] = json!(item.edit_id);
                 view["readOnly"] = json!(pref.read_only);
+                view["tag"] = json!(self.tag(pref));
                 view["settings"] = json!(Settings {
                     extra: BTreeMap::new(),
                     ..pref.settings.clone()
                 });
                 view["hasPassword"] = json!(!c.password.is_empty());
                 view["caName"] = json!(c.ca.as_ref().map(|ca| &ca.name));
+                view["trusted"] = json!(item.trusted);
                 Ok(view)
             })
             .collect()
@@ -364,12 +504,17 @@ impl Profiles {
             Vault(root.join(format!("synthetic-{installation}"))),
             Vault(root.join(format!("synthetic-{installation}-archive"))),
         );
-        let directory = match vault.read()? {
+        let mut directory = match vault.read()? {
             Some(data) => {
                 serde_json::from_slice::<Directory>(&data).map_err(|_| OpenError::Other)?
             }
             None => Directory::default(),
         };
+        directory.relay.refresh_models();
+        // Flatten preserves unknown settings. A former connection color must not survive as one.
+        for pref in &mut directory.preferences {
+            pref.settings.extra.remove("color");
+        }
         directory.summaries().map_err(|()| OpenError::Other)?;
         Ok(Self {
             vault,
@@ -377,6 +522,7 @@ impl Profiles {
             history_key: None,
             directory,
             imported: None,
+            trust: Trust::default(),
         })
     }
 
@@ -393,37 +539,50 @@ impl Profiles {
             .strip_prefix('[')
             .and_then(|v| v.strip_suffix(']'))
             .unwrap_or(&host);
-        let database = decode(url.path().strip_prefix('/').ok_or(())?)?;
+        let database = decode(url.path().strip_prefix('/').ok_or(())?)?
+            .trim_matches([' ', '\t'])
+            .to_owned();
         let mut fields = Fields {
             name: database.clone(),
             database,
             host: host.to_owned(),
             server_name: String::new(),
             port: url.port().unwrap_or(5432),
-            user: decode(url.username())?,
+            user: decode(url.username())?.trim_matches([' ', '\t']).to_owned(),
             tls: Tls::VerifyFull,
         };
         let mut ignored = Vec::new();
-        let mut tls_seen = false;
+        let mut asked = None;
+        let mut names_ca = false;
         for (key, value) in url.query_pairs() {
-            if key == "sslmode" && matches!(value.as_ref(), "disable" | "verify-full") {
-                if tls_seen {
-                    return Err(());
+            if matches!(key.as_ref(), "ssl" | "sslmode") {
+                let (tls, exact) = url_tls(&key, &value);
+                asked = Some(match asked {
+                    // One option turns TLS on and another turns it off.
+                    Some(seen) if (seen == Tls::Disable) != (tls == Tls::Disable) => {
+                        return Err(());
+                    }
+                    Some(Tls::VerifyFull) => Tls::VerifyFull,
+                    _ => tls,
+                });
+                if exact {
+                    continue;
                 }
-                tls_seen = true;
-                if value == "disable" {
-                    fields.tls = Tls::Disable;
-                }
-            } else {
-                if key.is_empty()
-                    || key.len() > 64
-                    || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                {
-                    return Err(());
-                }
-                ignored.push(key.into_owned());
             }
+            names_ca |= key == "sslrootcert";
+            if key.is_empty()
+                || key.len() > 64
+                || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            {
+                return Err(());
+            }
+            ignored.push(key.into_owned());
         }
+        // With a CA file, libpq checks the server even in require.
+        if names_ca && asked != Some(Tls::Disable) {
+            asked = Some(Tls::VerifyFull);
+        }
+        fields.tls = asked.unwrap_or(fields.tls);
         let password = url.password().map(decode).transpose()?.unwrap_or_default();
         if !fields.valid() || password.contains('\0') {
             return Err(());
@@ -433,6 +592,7 @@ impl Profiles {
                 Uuid::new_v4(),
                 Connection {
                     pinned: false,
+                    change_user: None,
                     fields: fields.clone(),
                     password,
                     ca: None,
@@ -483,12 +643,21 @@ impl Profiles {
             .map(|p| p.destination_revision)
     }
 
-    pub(crate) fn color(&self, id: Uuid) -> Option<Color> {
+    pub(crate) fn color(&self, id: Uuid) -> Color {
+        self.tag(id).map(|t| t.color).unwrap_or_default()
+    }
+
+    pub(crate) fn tag(&self, id: Uuid) -> Option<&Tag> {
+        self.directory
+            .tag(self.directory.preferences.iter().find(|p| p.id == id)?)
+    }
+
+    pub(crate) fn label(&self, id: Uuid) -> Option<String> {
         self.directory
             .preferences
             .iter()
             .find(|p| p.id == id)
-            .map(|p| p.settings.color)
+            .map(|p| self.directory.label(p))
     }
 
     pub(crate) fn read_only(&self, id: Uuid) -> bool {
@@ -515,9 +684,19 @@ impl Profiles {
     }
 
     pub(crate) fn targets(&self) -> Value {
-        Value::Array(self.directory.profiles.iter().map(|(id,p)| json!({
-            "profileId":id, "destinationRevision":p.destination_revision, "name":p.connection.fields.name,"schemaAccess":self.shares_schema(*id),"readOnly":self.read_only(*id)
-        })).collect())
+        Value::Array(
+            self.directory
+                .preferences
+                .iter()
+                .map(|pref| {
+                    let p = &self.directory.profiles[&pref.id];
+                    json!({"profileId":pref.id, "destinationRevision":p.destination_revision,
+                "name":p.connection.fields.name,
+                "tag":self.directory.tag(pref).map(|t| &t.name),
+                "schemaAccess":pref.settings.schema_access,"readOnly":pref.read_only})
+                })
+                .collect(),
+        )
     }
 
     pub(crate) fn registry(&self) -> &crate::service::Registry {
@@ -561,12 +740,27 @@ impl Profiles {
     }
 
     fn commit(&mut self, next: Directory, selected: Option<Uuid>) -> Result<Value, ()> {
+        let profiles = self.persist(next)?;
+        self.imported = None;
+        self.trust = Trust::default();
+        Ok(json!({"profiles":profiles,"profileId":selected}))
+    }
+
+    // A shared tag can change while the editor still owns a URL token or a successful test.
+    fn persist(&mut self, next: Directory) -> Result<Vec<Value>, ()> {
         let profiles = next.summaries()?;
         self.vault
             .write(&serde_json::to_vec(&next).map_err(|_| ())?)?;
         self.directory = next;
-        self.imported = None;
-        Ok(json!({"profiles":profiles,"profileId":selected}))
+        Ok(profiles)
+    }
+
+    fn save_tags(&mut self, next: Directory, id: Uuid) -> Result<Value, ()> {
+        if let Some(conflict) = next.conflict(&self.directory) {
+            return Ok(json!({"conflict":conflict}));
+        }
+        let profiles = self.persist(next)?;
+        Ok(json!({"profiles":profiles,"profileId":null,"tags":self.directory.tags,"id":id}))
     }
 
     pub(crate) fn prepare(
@@ -574,9 +768,35 @@ impl Profiles {
         body: &Value,
         running: impl Fn(Uuid) -> bool,
     ) -> Result<Response, ()> {
-        let command = Command::deserialize(body).map_err(|_| ())?;
+        let command = Command::parse(body)?;
         match command {
             Command::Profiles {} => Ok(json!(self.directory.summaries()?)),
+            Command::Tags {} => Ok(json!(self.directory.tags)),
+            Command::SaveTag { id, name, color } => {
+                let mut next = self.directory.clone();
+                let name = capitalized(&name)?;
+                let id = if let Some(id) = id {
+                    let tag = next.tags.iter_mut().find(|t| t.id == id).ok_or(())?;
+                    *tag = Tag { id, name, color };
+                    id
+                } else {
+                    let id = Uuid::new_v4();
+                    next.tags.push(Tag { id, name, color });
+                    id
+                };
+                self.save_tags(next, id)
+            }
+            Command::DeleteTag { id } => {
+                let mut next = self.directory.clone();
+                let index = next.tags.iter().position(|t| t.id == id).ok_or(())?;
+                next.tags.remove(index);
+                for pref in &mut next.preferences {
+                    if pref.tag_id == Some(id) {
+                        pref.tag_id = None;
+                    }
+                }
+                self.save_tags(next, id)
+            }
             Command::Settings {
                 edit_id,
                 mut settings,
@@ -595,12 +815,19 @@ impl Profiles {
                     .find(|p| p.id == id)
                     .ok_or(())?
                     .settings;
+                if settings.setup_step.is_some()
+                    && (prior.setup_step.is_none() || !matches!(settings.setup_step, Some(2 | 3)))
+                {
+                    return Err(());
+                }
                 settings.extra = std::mem::take(&mut prior.extra);
                 *prior = settings;
                 next.profiles.get_mut(&id).ok_or(())?.edit_id = Uuid::new_v4();
                 self.commit(next, Some(id))
             }
-            Command::UseUrl { url } => self.use_url(url),
+            Command::UseUrl { url } => Ok(self
+                .use_url(url)
+                .unwrap_or_else(|()| json!({"invalid":"url"}))),
             Command::Discard { token } => {
                 if self.imported.as_ref().is_some_and(|(id, _)| *id == token) {
                     self.imported = None;
@@ -619,14 +846,28 @@ impl Profiles {
                 } else {
                     let p = next.profiles.get_mut(&id).ok_or(())?;
                     p.connection.password.clear();
+                    p.connection.change_user = None;
                     p.edit_id = Uuid::new_v4();
                 }
                 self.commit(next, None)
             }
             Command::Test(draft) => return self.apply(draft, true, None, running),
+            Command::Trust(draft) => return self.apply(draft, true, None, running),
             Command::Save(draft) => return self.apply(draft, false, None, running),
         }
         .map(Response::Done)
+    }
+
+    pub(crate) fn settle(
+        &mut self,
+        trial: Trial,
+        outcome: Result<Option<String>, Refusal>,
+    ) -> Value {
+        self.trust.settle(trial, outcome)
+    }
+
+    pub(crate) fn forget_trials(&mut self) {
+        self.trust = Trust::default();
     }
 
     pub(crate) fn prepare_editor(
@@ -635,8 +876,10 @@ impl Profiles {
         setup: Option<Setup>,
         running: impl Fn(Uuid) -> bool,
     ) -> Result<Response, ()> {
-        match Command::deserialize(body).map_err(|_| ())? {
-            Command::Test(draft) => self.apply(draft, true, Some(setup), running),
+        match Command::parse(body)? {
+            Command::Test(draft) | Command::Trust(draft) => {
+                self.apply(draft, true, Some(setup), running)
+            }
             Command::Save(draft) => self.apply(draft, false, Some(setup), running),
             _ => Err(()),
         }
@@ -651,29 +894,33 @@ impl Profiles {
     ) -> Result<Response, ()> {
         let Draft {
             mut fields,
-            color,
+            tag_id,
             edit_id,
             token,
             password,
             ca,
+            trusted,
+            test_id,
+            forget_ca,
+            offer,
+            proposed,
             read_only,
             confirmed,
         } = draft;
         if !test {
-            let mut chars = fields.name.trim().chars();
-            let first = chars.next().ok_or(())?;
-            fields.name = format!("{}{}", first.to_uppercase(), chars.as_str());
+            fields.name = capitalized(&fields.name)?;
         }
-        if !fields.valid()
-            || ca.as_ref().is_some_and(|cert| {
-                cert.pem.is_empty()
-                    || cert.pem.len() > 262144
-                    || cert.pem.contains('\0')
-                    || cert.name.len() > 255
-                    || cert.name.contains(char::is_control)
-            })
-        {
-            return Err(());
+        if let Some(field) = fields.invalid_field() {
+            return Ok(Response::Done(json!({"invalid":field})));
+        }
+        if ca.as_ref().is_some_and(|cert| {
+            cert.pem.is_empty()
+                || cert.pem.len() > 262144
+                || cert.pem.contains('\0')
+                || cert.name.len() > 255
+                || cert.name.contains(char::is_control)
+        }) {
+            return Ok(Response::Done(json!({"invalid":"ca"})));
         }
         let id = edit_id
             .map(|key| self.directory.lookup(key))
@@ -689,11 +936,37 @@ impl Profiles {
             return Err(());
         }
         let old = previous.map(|p| &p.connection);
+        // The form hides the verification settings in require. Keep them for a return to
+        // verify-full without carrying a trusted name to a different address.
+        if fields.tls == Tls::Require {
+            if ca.is_some() || trusted.is_some() || !fields.server_name.is_empty() {
+                return Err(());
+            }
+            if let Some(saved) = old
+                && saved.fields.host == fields.host
+                && saved.fields.port == fields.port
+            {
+                fields.server_name.clone_from(&saved.fields.server_name);
+            }
+        }
+        // An empty one proves nothing, so it never counts for a proof.
+        let typed = password.as_ref().is_some_and(|p| !p.is_empty());
+        let (ca, signer) = self.trust.authority(
+            Choice {
+                ca,
+                trusted,
+                forget: forget_ca,
+            },
+            previous.map(|p| (&p.connection, p.trusted.as_ref())),
+            edit_id.map(|_| id),
+            &fields,
+        )?;
         let mut conn = Connection {
             pinned: false,
+            change_user: None,
             fields,
             password: String::new(),
-            ca: ca.or_else(|| old.and_then(|c| c.ca.clone())),
+            ca,
         };
         let mut reused = false;
         conn.password = match (password, token, old) {
@@ -717,24 +990,34 @@ impl Profiles {
             _ => return Err(()),
         };
         if conn.password.len() > 16384 || conn.password.contains('\0') {
-            return Err(());
+            return Ok(Response::Done(json!({"invalid":"password"})));
         }
         if !confirmed && !reused && !conn.password.is_empty() && conn.password.chars().count() < 8 {
             return Ok(Response::Done(json!({"weak":true})));
         }
         if test {
-            return Ok(Response::Probe(conn));
+            let profile = edit_id.map(|_| id);
+            let trial = match offer {
+                Some(offer) => self
+                    .trust
+                    .prove(offer, proposed, profile, conn, setup, typed)?,
+                None => self
+                    .trust
+                    .test(profile, conn, setup, typed, signer.as_ref()),
+            };
+            return Ok(Response::Probe(Box::new(trial)));
         }
-        if self
-            .directory
-            .profiles
-            .iter()
-            .any(|(key, p)| *key != id && p.connection.fields.name == conn.fields.name)
-        {
-            return Err(());
-        }
-        let revision = previous
-            .filter(|p| p.connection.same_destination(&conn) && p.setup == setup)
+        let unchanged =
+            previous.filter(|p| p.connection.same_destination(&conn) && p.setup == setup);
+        conn.change_user = match test_id {
+            Some(test) => self
+                .trust
+                .change_user(test, edit_id.map(|_| id), &conn, &setup)?,
+            None => unchanged
+                .filter(|p| p.connection.password == conn.password)
+                .and_then(|p| p.connection.change_user.clone()),
+        };
+        let revision = unchanged
             .map(|p| p.destination_revision)
             .unwrap_or_else(Uuid::new_v4);
         if previous.is_some_and(|p| p.destination_revision != revision) && running(id) {
@@ -746,26 +1029,35 @@ impl Profiles {
             Profile {
                 connection: conn,
                 setup,
+                trusted: signer,
                 destination_revision: revision,
                 edit_id: Uuid::new_v4(),
             },
         );
+        // Settings::default also decodes old connections, which keep Never.
+        let fresh = Settings {
+            auto_stop_minutes: 5,
+            // Closing the permissions screen counts as completing it.
+            setup_step: self.directory.profiles.is_empty().then_some(2),
+            ..Settings::default()
+        };
         if let Some(pref) = next.preferences.iter_mut().find(|p| p.id == id) {
+            pref.tag_id = tag_id;
             pref.read_only = read_only;
             if previous.is_none_or(|p| p.destination_revision != revision) {
-                pref.settings = Settings::default();
+                pref.settings = fresh;
             }
-            pref.settings.color = color;
         } else {
             next.preferences.push(Preference {
                 id,
+                tag_id,
                 read_only,
-                settings: Settings {
-                    color,
-                    ..Settings::default()
-                },
+                settings: fresh,
                 extra: BTreeMap::new(),
             });
+        }
+        if next.conflict(&self.directory).is_some() {
+            return Err(());
         }
         self.commit(next, Some(id)).map(Response::Done)
     }

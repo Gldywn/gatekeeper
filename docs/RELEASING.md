@@ -11,6 +11,7 @@ release. The repository keeps that plugin build, patched once and numbered 1.3.2
 `gatekeeper-1.3.2.zip`, with the file set of the release's `gatekeeper-1.3.1.zip`. The
 workflows that built and published them (`release-plugin.yml`, `publish-server.yml`,
 `publish-registry.yml`) are gone from `main`, with the plugin and server sources.
+The server's npm page still loads both `docs/assets/gatekeeper-lockup-*.png` files from `main`.
 
 ## The app's version
 
@@ -22,7 +23,7 @@ bumps five files from one source of truth: the root `package.json`, the app's
 the embedded service all use the Cargo version. The service checks that the
 host sends that version at startup.
 
-`packages/shared` and `server.json` stay at 1.3.1. Nothing bumps them any more. The plugin's
+`packages/shared` stays at 1.3.1. Nothing bumps it any more. The plugin's
 skills stay at the `v1.3.1` tag.
 
 Tags continue the repository's series: `v1.4.0` follows `v1.3.1`. Every `feat:` or `fix:`
@@ -63,16 +64,21 @@ provide your Apple Account and [Team ID](https://developer.apple.com/help/glossa
 Enter an [app-specific password](https://support.apple.com/en-us/102654)
 only at Apple's secure prompt.
 
+To rehearse notarization before merging, run `release.sh` without `--upload` from
+the Release PR commit where `Cargo.toml` and `package.json` have the same version.
 Use a fresh checkout of the commit to release. Run `pnpm install --frozen-lockfile`
 at its root to use the same pinned dependencies as CI. The script compares the
 lockfile with the copy in the default pnpm virtual store. Keep the checkout
 unchanged until the script exits.
 From the repository root in zsh, select the identity by its certificate hash
-from the first command and enter the saved profile name.
+from the first command. Enter the saved profile name and the absolute path to the
+updater private key. Keep the key outside the checkout. The signer asks for its
+password before submission and again to sign the update, with three attempts each time.
+Press Return for an empty password.
 
 ```zsh
 security find-identity -v -p codesigning
-read 'identity?Developer ID Application hash: ' && read 'profile?Keychain profile: ' && GATEKEEPER_SIGNING_IDENTITY="$identity" GATEKEEPER_NOTARY_PROFILE="$profile" packages/app/scripts/release.sh
+read 'identity?Developer ID Application hash: ' && read 'profile?Keychain profile: ' && read -r 'key?Updater key path: ' && GATEKEEPER_SIGNING_IDENTITY="$identity" GATEKEEPER_NOTARY_PROFILE="$profile" GATEKEEPER_UPDATER_KEY="$key" packages/app/scripts/release.sh
 ```
 
 The script uses the same bundle build as CI. It requires a Developer ID signature.
@@ -103,14 +109,15 @@ The script prints each submission ID before waiting for Apple. If notarization
 fails or Apple reports issues, the terminal shows the available summary and issues.
 Keep `release.log` and both `*.notary.json` reports in the private run directory
 under `.scratch/`. Only use `Gatekeeper.dmg` after the script prints
-`Verified`. Keep `Gatekeeper.zip` local. It is the submission to Apple.
+`Verified`. Compare the Team ID beside `Verified` with the previous release's Team ID.
+Keep `Gatekeeper.zip` local. It is the submission to Apple.
 The command above prepares the files without uploading them to GitHub.
 
 ### Build a disk image for this Mac only
 
 To use the app on the Mac that builds it before notarization is available, run the script
 with `--local`. It needs the same clean checkout, Developer ID identity and Finder
-permission, but no notary profile.
+permission, but no notary profile or updater key.
 
 ```zsh
 read 'identity?Developer ID Application hash: ' && GATEKEEPER_SIGNING_IDENTITY="$identity" packages/app/scripts/release.sh --local
@@ -124,8 +131,7 @@ contacts Apple only for the signature timestamps, builds no plugin files and ref
 macOS requires notarization only for files marked with the `com.apple.quarantine` attribute,
 which browsers and AirDrop add. Never share this image: another Mac would block it. The app
 uses the same data and Keychain items and checks for updates. Like a
-[local install](#run-the-latest-main-before-a-release), it shows
-the commit beside its version and sends no [usage data](USAGE-DATA.md).
+[local install](#run-the-latest-main-before-a-release), it sends no [usage data](USAGE-DATA.md).
 
 ### Run the latest main before a release
 
@@ -138,7 +144,7 @@ On first use and after reviewing lockfile changes, run `pnpm install --frozen-lo
 From the repository root, `pnpm run app:install` builds and signs the checked-out commit,
 asks Gatekeeper to quit, replaces it in Applications and reopens it with your connections and history.
 It refuses unknown or newer builds and keeps the previous copy if the app or service fails to start.
-The app shows its commit, sends no [usage data](USAGE-DATA.md) and still receives published updates.
+The app sends no [usage data](USAGE-DATA.md) and still receives published updates.
 
 ## PostgreSQL TLS roots
 
@@ -149,6 +155,51 @@ platform `roots.mjs` checks the version and SHA-256 of the PEM file. When changi
 Node, compare the certificates added and removed before changing that digest.
 Run the [native TLS test](DEVELOPMENT.md#mac-app) after rebuilding. A custom CA
 replaces the embedded roots for that connection.
+
+### Roots a provider publishes
+
+Some providers sign their servers with private roots and publish them. The app ships these files:
+
+| File | Source | Taken on | SHA-256 |
+| --- | --- | --- | --- |
+| `rds.amazonaws.com.pem` | The [global bundle](https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem) that [Amazon documents](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html) for RDS and Aurora | 2026-12-25 | `90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b` |
+| `supabase.co.pem` and `supabase.com.pem`, the same file twice | The [2021 root](https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt), at the address [Supabase's dashboard](https://github.com/supabase/supabase/blob/master/apps/studio/hooks/custom-content/custom-content.json) gives. [Supabase's CLI](https://github.com/supabase/cli/blob/b42c8917509717ebfa434c47cdb520ad511d306b/apps/cli/src/command-internal/supabase-ca-templates/prod-ca-2021.ts) holds the same certificate. | 2026-12-25 | `700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7` |
+
+They live in `packages/app/src-tauri/roots`, unchanged. Nothing in such a root limits the names it
+can sign, so the file name does. It is the only domain the file counts for, and the app adds the file to
+the Node roots for a name under that domain alone. `roots.mjs` holds the same SHA-256. The build
+stops if a file is changed, missing or not listed there.
+
+Compare each file with the published one before each minor release. Amazon's changes when it opens a
+region, or replaces or withdraws a root. If nobody does it, a server signed by a newer root is refused
+until the person chooses its CA file, and a withdrawn root stays trusted for names under the domain.
+Nothing else changes. Amazon's roots expire from 2061 on.
+
+**Supabase's root expires on 26 April 2031.** Databases and dedicated poolers answer under `supabase.co`,
+shared poolers under `supabase.com`. Supabase's CLI also holds a root from 2025, valid until 1 September 2035, in
+[the same folder](https://github.com/supabase/cli/tree/develop/apps/cli/src/command-internal/supabase-ca-templates).
+The app does not ship that one. It has the same name as the 2021 root and another key, and we know of no
+server that uses it. OpenSSL looks for a root by name. When the certificate below it has no authority key
+identifier, OpenSSL can pick the wrong root of the two and refuse a good server. So before adding the 2025
+root, check that Supabase's intermediate certificate has that identifier. Never take the staging root.
+
+Download the new file from the address above to `new.pem`, then list what was added or removed, here for Amazon:
+
+```bash
+fingerprints() (
+  file=$(realpath "$1") && dir=$(mktemp -d) && cd "$dir" || exit
+  split -p 'BEGIN CERTIFICATE' "$file"
+  for cert in x*; do openssl x509 -in "$cert" -noout -subject -fingerprint -sha256 | paste - -; done | sort
+)
+diff <(fingerprints packages/app/src-tauri/roots/rds.amazonaws.com.pem) <(fingerprints new.pem)
+```
+
+Every added root must be a self-signed CA of that provider. Ask why a root disappeared before
+removing it, because servers can still use it. Then replace the file, its digest in both places and the date, and
+run the Rust suite and the native TLS test. They check that each root loads, is a CA and has a strong enough key.
+
+A new provider takes one file named after its domain and its digest. Check first that nobody but the
+provider gives out names under that domain.
 
 ## Kev helper
 
@@ -181,9 +232,9 @@ signed bundle and writes the ZIP in that order. `kev:check --signed` proves the 
 this Mac. Stapling adds a file, so run `kev:archive` again on the stapled bundle before
 publishing its ZIP: it verifies that bundle the same way before pinning it.
 
-`packages/app/kev/release.json` names the published helper. While it holds `null`, the app lists
-Kev-4B as Unavailable. After publishing the ZIP, copy the `pin.json` that `kev:archive` wrote
-and add the `url` of the release asset.
+`packages/app/kev/release.json` names the published helper. It currently holds `null`, so the app
+shows Coming soon for the local model. After publishing the ZIP, copy the `pin.json` that
+`kev:archive` wrote and add the `url` of the release asset.
 
 The helper keeps Python's extension modules under `Contents/Resources/python`, next to the
 packages that load them. `syspolicy_check notary-submission` warns once for each of them that
@@ -212,12 +263,9 @@ Python tree moves into a framework bundle under `Contents/Frameworks`.
 - **Signing stays on the owner's Mac.** The Developer ID identity and the notarization
   credentials live in the owner's login keychain and never enter the repository or CI. The
   release script signs, notarizes and staples the app and its disk image. With
-  `--upload` it attaches the disk image and frozen plugin to the draft.
-  The signed update archive is still pending.
+  `--upload` it attaches the disk image, frozen plugin and signed update to the draft.
 - **The updater reads GitHub.** Installed copies read `latest.json` from this repository's
   latest release. A published app release is meant to become the latest release.
-
-Leave the Release PR open until the release script also produces the signed update archive and `latest.json`.
 
 ## The Beekeeper Studio plugin in app releases
 
@@ -237,8 +285,8 @@ manifest with the standalone file.
 For a release, sign in with GitHub CLI and append `--upload` to the
 `packages/app/scripts/release.sh` command above. The script checks that the tag
 for the root `package.json` version points to the built commit and that the
-release is a draft. It uploads `Gatekeeper.dmg`, `manifest.json` and
-`gatekeeper-1.3.2.zip` together. It never publishes the draft or replaces assets.
+release is an empty draft. It uploads the three downloads before either manifest,
+with `latest.json` last. It never publishes the draft or replaces assets.
 
 Use **Gatekeeper** as the release title. Include these lines in the release notes.
 
@@ -262,10 +310,10 @@ indicator shows the app's version as a newer release.
 - **`latest.json`.** It names the `version` and one platform, `darwin-aarch64`, with the
   archive's `url` and the content of its `.sig` file as `signature`. The `url` must start
   with `https://github.com/Gldywn/gatekeeper/releases/download/`: the app fetches nothing else.
-- **The archive.** `Gatekeeper.app.tar.gz` holds the stapled app as its only top-level entry,
-  with regular files and folders only. Sign it with
-  `tauri signer sign --app-version <version>`: the app refuses a signature that names
-  another version than `latest.json`.
+- **The archive.** `release.sh` packs only the stapled app, with regular files and folders
+  only. It runs `tauri signer sign --app-version <version>` and writes `latest.json`.
+  The updater plugin verifies the signature and version offline. The script checks
+  the tag URL, then verifies the unpacked app's identifier, team and notarization.
 - **The updater key.** `plugins.updater.pubkey` in `packages/app/src-tauri/tauri.conf.json`
   contains the public key for minisign key ID `77B521D79EE0AE8B`. The private key
   never leaves the owner's Mac. Losing it means installed copies never update again and
@@ -285,7 +333,7 @@ These need a human with account access. None of them are in the repo.
       release-please cannot open its Release PR.
 - [ ] **Owner's Mac.** A Developer ID Application identity in the login keychain, a
       `notarytool` keychain profile, and the updater signing key. The release script reads the
-      identity and profile names from the environment. It never stores them.
+      identity, profile name and key path from the environment. It never stores them.
 - [ ] **Disable `release-plugin`, `publish-server` and `publish-registry`** in the Actions tab
       (each workflow's menu -> Disable workflow). Their files are gone from `main`,
       but a manual run can still pick an older tag, such as `v1.3.1`, whose copy of the
@@ -302,13 +350,17 @@ These need a human with account access. None of them are in the repo.
    It must change only `package.json`, `CHANGELOG.md`, `.release-please-manifest.json`, the
    app's `Cargo.toml` and `Cargo.lock` and the two skills' `SKILL.md`, with the same version
    in all of them.
-3. Merge it. release-please creates the draft release and its tag.
-4. From that tag on the owner's Mac, run the release script with `--upload`.
-   Check that the draft includes the disk image, both plugin files and the update assets.
-5. Publish the draft as the latest release, not a prerelease.
+3. For a minor release, compare the [roots a provider publishes](#roots-a-provider-publishes) first.
+   Run the macOS workflow on `main` (Actions -> macOS -> Run workflow) and wait until it passes.
+   It never starts by itself. If another commit lands on `main`, run it again.
+4. Merge the Release PR. release-please creates the draft release and its tag.
+5. From that tag on the owner's Mac, run the release script with `--upload`.
+   Wait for success. Check that the draft contains `Gatekeeper.dmg`, `gatekeeper-1.3.2.zip`,
+   `manifest.json`, `Gatekeeper.app.tar.gz` and `latest.json`.
+6. Publish the draft as the latest release, not a prerelease.
 
-If a step needs a retry, delete the draft's assets and run the script again; the draft and
-its tag stay.
+If an upload fails, keep the draft unpublished. Delete all its assets and rerun the
+script. Keep the draft and its tag.
 
 ### Forcing a version when nothing bumped
 
@@ -342,10 +394,7 @@ Complete these steps once the first desktop release is available.
    which installs the frozen plugin. Change it only through a pull request to that repository.
 3. Set `macReleased` to `true` in [Install.astro](../landing/src/components/Install.astro)
    to enable the Mac download link.
-4. Update the [plugin guide](PLUGIN.md) to name build 1.3.2 and `gatekeeper-1.3.2.zip` for installation and updates.
-   Set the example plugin version in the [platform report](../.github/ISSUE_TEMPLATE/platform_report.yml) to 1.3.2.
-   The plugin’s Settings still show 1.3.1. Keep the npm server and both skills at 1.3.1.
-5. When reading Mac signups under `waitlist/`, skip `waitlist/windows/`.
+4. When reading Mac signups under `waitlist/`, skip `waitlist/windows/`.
 
 ## Landing survey
 

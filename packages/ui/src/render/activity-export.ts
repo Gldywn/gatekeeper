@@ -1,66 +1,36 @@
-import type { ActivityEntry, SensitivityRecord } from "@gatekeeper/shared";
-import { textSchema } from "../../../sql/src/output";
+import type { ActivityEntry } from "@gatekeeper/shared";
 import { escapeHiddenJson, markBlankRuns, visibleControls } from "../../../sql/src/sanitize";
-import { type SchemaContext, sensitivityOf } from "../../../sql/src/schema";
 import { csvFormulaGuard, csvQuote } from "../csv";
-import { activityLatency, capitalize, EXECUTION_UNKNOWN, outcomeMeta } from "../html";
+import { activityLatency, capitalize, EXECUTION_UNKNOWN, outcomeLabel } from "../html";
 import { mdText as markdownText } from "../markdown";
 import { approvalLabel } from "./auto";
+import { recordedFlags } from "./findings";
 
 const mdText = (text: string) => markdownText(visibleControls(text));
 
-// The decision's recorded flags when the broker sends a well-formed record, else what the
-// SQL text shows. Either way the trail never queries the database it audits.
-export function entryFlags(e: ActivityEntry, text: SchemaContext | null): SensitivityRecord | null {
-  const r = e.sensitivity;
-  if (
-    r &&
-    typeof r.pii === "boolean" &&
-    typeof r.value === "boolean" &&
-    typeof r.client === "boolean"
-  ) {
-    return r;
-  }
-  return text ? sensitivityOf(text) : null;
-}
-
-// Spelled-out sensitivity labels for the export, from the same flags the row chips read.
-// Presence only, never which columns, so the export stays as PII-safe as the trail.
-export function activityFlagLabels(flags: SensitivityRecord): string[] {
-  const labels: string[] = [];
-  if (flags.pii) {
-    labels.push("PII");
-  }
-  if (flags.value) {
-    labels.push("sensitive value");
-  }
-  if (flags.client) {
-    labels.push("client-data");
-  }
-  return labels;
+export function activityFlagLabels(entry: ActivityEntry): string[] {
+  return recordedFlags(entry.sensitivity).map(({ label, source }) =>
+    source ? `${source}: ${label}` : label,
+  );
 }
 
 // Keep only ordering and summary facts in memory. Fetch SQL as the writer consumes it.
 export type ActivityRef = Pick<
   ActivityEntry,
-  "id" | "sessionId" | "createdAt" | "decidedAt" | "state" | "declinedBy" | "error"
+  "id" | "sessionId" | "createdAt" | "decidedAt" | "state" | "error"
 >;
+type Connection = string | { name: string; tag: string | null; readOnly: number };
 type Load = (id: string) => ActivityEntry;
 type Flags = (entry: ActivityEntry) => string[];
 type Clock = { locale: string; timeZone: string };
 
-function recordedOrInferred(e: ActivityEntry): string[] {
-  const found = entryFlags(e, null) ?? entryFlags(e, textSchema(e.sql, "postgresql"));
-  return found ? activityFlagLabels(found) : [];
-}
-
 export function activityFile(
   format: "md" | "csv" | "json",
   entries: ActivityRef[],
-  connection: string,
+  connection: Connection,
   load: Load,
   clock: Clock,
-  flags: Flags = recordedOrInferred,
+  flags: Flags = activityFlagLabels,
 ): Generator<string> {
   if (format === "md") return activityMarkdownDays(entries, connection, load, clock, flags);
   if (format === "csv") return activityCsv(entries, load, flags);
@@ -79,7 +49,7 @@ function codeFence(sql: string): string {
 // each day, each session in the order it first appears that day, and each of its decisions.
 function* activityMarkdownDays(
   entries: ActivityRef[],
-  connectionName: string,
+  connection: Connection,
   load: Load,
   { locale, timeZone }: Clock,
   flags: Flags,
@@ -102,8 +72,14 @@ function* activityMarkdownDays(
   }
   const keys = [...days.keys()];
   const lines: string[] = ["# Gatekeeper Audit Trail", ""];
-  if (connectionName) {
-    lines.push(`- Connection: ${mdText(connectionName)}`);
+  if (connection) {
+    lines.push(
+      `- Connection: ${mdText(typeof connection === "string" ? connection : connection.name)}`,
+    );
+    if (typeof connection !== "string") {
+      if (connection.tag) lines.push(`- Tag: ${mdText(connection.tag)}`);
+      lines.push(`- Read-only connection: ${connection.readOnly ? "Yes" : "No"}`);
+    }
   }
   if (keys.length === 1) {
     lines.push(`- Day: ${keys[0]}`);
@@ -145,11 +121,10 @@ function* activityMarkdownDays(
   if (!entries.length) yield lines.join("\n");
 }
 
-// The outcome word every export writes, as the trail shows it: a statement the gate refused to run
-// was not run, not declined.
+// The outcome word every export writes, as the trail shows it.
 function statusLabel(e: ActivityRef): string {
   if (e.state === "failed" && e.error?.trim() === EXECUTION_UNKNOWN) return "unconfirmed";
-  return e.state === "rejected" && e.declinedBy === "gate" ? "not run" : outcomeMeta(e.state).label;
+  return outcomeLabel(e.state);
 }
 
 // One decision under its session: its time, outcome and intent, the facts recorded with it, then
@@ -166,7 +141,7 @@ function entryMarkdown(
     `#### ${time.format(ts)} · ${intent ? `${status} · ${mdText(capitalize(intent))}` : status}`,
   ];
   if (entryFlags?.length) {
-    lines.push(`- Flags: ${entryFlags.join(", ")}`);
+    lines.push(`- Flags: ${entryFlags.map(mdText).join(", ")}`);
   }
   const latency = activityLatency(e);
   if (latency !== "—") {
@@ -206,6 +181,7 @@ const CSV_HEADER = [
   "rows_changed",
   "reason",
   "error",
+  "approval",
   "sql",
 ];
 
@@ -246,6 +222,7 @@ function* activityCsv(entries: ActivityRef[], load: Load, flags: Flags) {
       e.affectedRows ?? null,
       e.reason?.trim() ?? "",
       e.error?.trim() ?? "",
+      e.approval ? approvalLabel(e.approval) : "",
       readableSql(e.sql),
     ]
       .map(csvField)

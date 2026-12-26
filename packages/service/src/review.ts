@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type { AccessMode } from "@gatekeeper/shared";
+import type { AccessMode, ReviewFindings } from "@gatekeeper/shared";
 import { z } from "zod";
 import { agentMessage, planLoad } from "../../sql/src/load.js";
 import { rank } from "../../sql/src/risk.js";
 import { LEASE_MS } from "./config.js";
-import type { ModelReviews } from "./models.js";
+import { concerns, policy as modelPolicy } from "./decision.js";
+import { type ModelReviews, modelName } from "./models.js";
 import { learn, observation, rules } from "./permissions.js";
 import { postgresRoutines, postgresVerdict } from "./postgres-input.js";
 import { currentMode, reject } from "./queue.js";
@@ -34,15 +35,38 @@ const attempt = binding.extend({
   access: z.enum(["read", "write", "destructive"]),
   modeGeneration: z.string().uuid().optional(),
 });
-const flags = z
-  .object({
-    sensitivity: z
-      .object({ pii: z.boolean(), value: z.literal(false), client: z.boolean() })
-      .strict()
-      .optional(),
-    heavy: z.boolean(),
-  })
-  .strict();
+const humanDecision = binding.extend({
+  heavy: z.boolean().optional(),
+  observation: observation.optional(),
+  marks: z
+    .array(z.enum(["personal_data", "client_data"]))
+    .max(2)
+    .optional(),
+  check: z
+    .object({
+      model: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/),
+      concerns: z
+        .array(z.enum(concerns as [string, ...string[]]))
+        .max(concerns.length)
+        .nullable(),
+      reason: z.literal("size").optional(),
+    })
+    .strict()
+    .optional(),
+});
+
+// The card can outlive the service's in-memory check after a hold. Freeze its answer,
+// never a later result or a fresh comparison against today's cutoffs.
+function findings({
+  marks = [],
+  check,
+}: Pick<z.infer<typeof humanDecision>, "marks" | "check">): ReviewFindings | undefined {
+  if (!marks.length && !check) return;
+  return {
+    marks,
+    ...(check && { check: { ...check, name: modelName(check.model), policy: modelPolicy } }),
+  };
+}
 const result = z
   .object({
     status: z.literal("approved"),
@@ -59,19 +83,17 @@ export const maintain = z
   .object({
     command: z.literal("maintain"),
     leases: z.array(lease).max(256),
-    reviews: z.boolean().optional(),
   })
   .strict();
 export const review = z
   .object({
     command: z.literal("review"),
     action: z.discriminatedUnion("kind", [
-      binding.extend({
+      humanDecision.extend({
         kind: z.literal("approve"),
-        flags: flags.optional(),
-        observation: observation.optional(),
         // The second click on a statement the classifier could not read.
         confirmed: z.literal(true).optional(),
+        withoutAutoStop: z.literal(true).optional(),
         // The mode the person approved a change, or confirmed an unknown statement, in.
         modeGeneration: z.string().uuid().optional(),
       }),
@@ -81,11 +103,9 @@ export const review = z
         kind: z.literal("auto"),
         source: z.literal("automatic"),
       }),
-      binding.extend({
+      humanDecision.extend({
         kind: z.literal("reject"),
-        heavy: z.boolean().optional(),
         reason: z.string().max(2000).optional(),
-        observation: observation.optional(),
       }),
       attempt.extend({ kind: z.literal("dispatch") }),
       attempt.extend({ kind: z.literal("withdraw"), permissionHold: z.boolean().optional() }),
@@ -97,10 +117,18 @@ export const review = z
           .optional(),
         outcome: z.union([
           result,
+          result
+            .omit({ rows: true, fields: true })
+            .extend({ sentCount: z.number().int().min(0).max(10000) }),
+          z.object({ status: z.literal("failed") }).strict(),
           z
             .object({
               status: z.literal("failed"),
               error: z.string().max(200),
+              databaseMessage: z
+                .string()
+                .max(16 * 1024)
+                .optional(),
               sqlstate: z
                 .string()
                 .regex(/^[A-Z0-9]{5}$/)
@@ -119,8 +147,8 @@ export function maintainLeases(
   ctx: StoreContext,
   reviewer: (id: string) => string,
   leases: z.infer<typeof maintain>["leases"],
+  now: number,
 ) {
-  const now = ctx.now();
   const renew = ctx.db.prepare(`UPDATE requests SET lease_expires_at =
     MAX(lease_expires_at, CASE WHEN state='executing'
     THEN @until ELSE MIN(expires_at,@until) END)
@@ -181,7 +209,8 @@ export function decideReview(
       .digest("hex");
   const handedOff = (row.policy as { handedOff?: boolean } | null)?.handedOff === true;
   const live = ctx.db
-    .prepare(`SELECT 1 FROM current_targets WHERE request_id=? AND allowed`)
+    .prepare(`SELECT channel FROM current_targets WHERE request_id=? AND allowed`)
+    .pluck()
     .get(id);
   if (
     row.leaseHolder !== child ||
@@ -200,6 +229,7 @@ export function decideReview(
     throw Error();
   const policy = row.policy as {
     memory?: string;
+    sensitivity?: ReviewFindings;
     permissionHold?: string;
     approval?: { source: string; decision?: { permissionRevision: string | null } };
   } | null;
@@ -241,9 +271,8 @@ export function decideReview(
           gatekeeperWarnings: hints.length ? hints : undefined,
           declinedBy: action.source,
         },
-        undefined,
-        undefined,
         action.heavy,
+        findings(action),
       );
       if (read && action.observation && action.reason === undefined)
         learn(ctx, action, id, "reject", action.observation);
@@ -283,8 +312,11 @@ export function decideReview(
     const approval =
       action.kind === "auto"
         ? { source, decision: automatic() }
-        : { source, ...(verdict === "unknown" && { confirmed: true as const }) };
-    const flags = action.kind === "approve" ? action.flags : undefined;
+        : {
+            source,
+            ...(verdict === "unknown" && { confirmed: true as const }),
+            ...(action.withoutAutoStop && { withoutAutoStop: true as const }),
+          };
     const bound = {
       requestId: id,
       leaseId,
@@ -300,8 +332,10 @@ export function decideReview(
       id,
       leaseId,
       approval,
-      flags?.sensitivity,
-      flags?.heavy,
+      action.kind === "approve"
+        ? findings(action)
+        : findings({ check: { model: approval.decision!.model, concerns: [] } }),
+      action.kind === "approve" && action.heavy,
     );
     if (
       action.kind === "approve" &&
@@ -354,12 +388,23 @@ export function decideReview(
       )
     )
       throw Error();
+    const withheld =
+      live === "relay"
+        ? undefined
+        : !ctx.db
+            .prepare(`SELECT 1 FROM sessions s
+      JOIN conversations c ON c.id=s.conversation_id AND c.agent=s.harness
+      WHERE s.session_id=? AND c.profile_id=? AND c.destination_revision=? AND c.share_results=1`)
+            .get(row.sessionId, profileId, destinationRevision);
     ctx.db
-      .prepare(
-        "UPDATE requests SET policy_json=json_set(policy_json,'$.handedOff',json('true')) WHERE id=?",
-      )
-      .run(id);
-    return { attemptId: action.attemptId, deadline: Math.min(row.leaseExpiresAt, row.expiresAt) };
+      .prepare(`UPDATE requests SET policy_json=json_set(policy_json,'$.handedOff',json('true')),
+      withheld=? WHERE id=?`)
+      .run(withheld === undefined ? null : Number(withheld), id);
+    return {
+      attemptId: action.attemptId,
+      deadline: Math.min(row.leaseExpiresAt, row.expiresAt),
+      withheld,
+    };
   }
   if (action.kind === "withdraw") {
     if (handedOff) throw Error();
@@ -381,34 +426,52 @@ export function decideReview(
   const archive = action.archive === undefined ? undefined : Buffer.from(action.archive, "base64");
   if (
     archive &&
-    (!handedOff ||
+    ((!handedOff && (outcome.status !== "failed" || action.access === "read")) ||
       archive.length < 28 ||
       archive.length > 9 * 1024 * 1024 ||
       archive.toString("base64") !== action.archive)
   )
     throw Error();
+  const hidden = row.withheld !== undefined && (row.withheld || !archive);
   if (outcome.status === "approved") {
+    const sent = "sentCount" in outcome ? outcome.sentCount : outcome.rows.length;
     if (
       !handedOff ||
+      hidden !== "sentCount" in outcome ||
       Buffer.byteLength(JSON.stringify(outcome)) > 8 * 1024 * 1024 ||
       // A read is rolled back: it changed nothing it could count.
       (outcome.affectedRows !== undefined && action.access === "read") ||
-      outcome.rows.some((r) => r.length !== outcome.fields.length) ||
+      ("rows" in outcome && outcome.rows.some((r) => r.length !== outcome.fields.length)) ||
       (outcome.truncated
-        ? outcome.rowCount !== null && outcome.rowCount <= outcome.rows.length
-        : outcome.rowCount !== outcome.rows.length)
+        ? outcome.rowCount !== null && outcome.rowCount <= sent
+        : outcome.rowCount !== sent)
     )
       throw Error();
-    resolve(ctx, id, leaseId, { ...outcome, archive });
+    resolve(ctx, id, leaseId, { rows: [], fields: [], ...outcome, archive });
     // The short-lived result is swept independently of history and may have
     // been cut before the very first row. Keep this fact even if sealing failed.
     ctx.db
       .prepare(`UPDATE requests SET policy_json=json_set(policy_json,
       '$.sentCount', ?, '$.truncated', json(?)) WHERE id=?`)
-      .run(outcome.rows.length, JSON.stringify(outcome.truncated), id);
+      .run(sent, JSON.stringify(outcome.truncated), id);
   } else {
+    if (!("error" in outcome)) {
+      if (!hidden) throw Error();
+      resolve(ctx, id, leaseId, { status: "failed", error: null, archive });
+      return {};
+    }
+    if (
+      (hidden && outcome.sqlstate) ||
+      (outcome.databaseMessage !== undefined &&
+        (row.withheld !== false ||
+          !archive ||
+          !outcome.sqlstate ||
+          outcome.error === "execution_unknown"))
+    )
+      throw Error();
+    // A terminal failure still has a decision, even if the connection failed before dispatch.
     if (!handedOff) withdrawExecution(ctx, id, leaseId);
-    resolve(ctx, id, leaseId, { ...outcome, archive });
+    resolve(ctx, id, leaseId, { ...outcome, archive }, false, policy?.sensitivity);
     if (outcome.sqlstate && handedOff && outcome.error !== "execution_unknown")
       ctx.db
         .prepare("UPDATE requests SET policy_json=json_set(policy_json,'$.sqlstate',?) WHERE id=?")

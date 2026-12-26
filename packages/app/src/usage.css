@@ -53,7 +53,7 @@
   border: none;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--s1);
   padding: 4px 0;
   margin: 3px 0 0;
   font: 540 12.5px / 1.35 var(--font-ui);
@@ -105,7 +105,6 @@
 }
 .mac .invitation .choices button:focus-visible,
 .mac .more-data:focus-visible {
-  outline: 2px solid var(--honey);
   outline-offset: 3px;
 }
 .mac #listQueue.with-prompt > :is(.ix-group:first-child, .em-hive-wrap) {
@@ -161,7 +160,6 @@
   text-wrap: balance;
 }
 .mac .alerts .warning:focus-visible {
-  outline: 2px solid var(--honey);
   outline-offset: 3px;
 }
 .mac :is(.usage, .alerts) .warning {
@@ -171,50 +169,25 @@
 .mac :is(.usage, .alerts) .warning[hidden] {
   display: none;
 }
-.mac dialog.usage-detail {
-  position: fixed;
-  inset: 46px 0 0;
-  width: min(506px, 100% - 40px);
-  max-height: calc(100dvh - 74px);
-  --pad: 23px;
-}
 .mac .usage-detail:not([open]) {
   display: none;
 }
-.mac .usage-detail::backdrop {
-  background: #08090dbf;
-  backdrop-filter: blur(4px);
-}
-.mac .usage-detail .panel-head {
-  height: 80px;
-  gap: 11px;
-}
-.mac .usage-detail .panel-title {
-  font-size: 22px;
-}
 .mac .usage-detail .crest {
-  width: 39px;
-  height: 42px;
   overflow: hidden;
   display: grid;
   place-content: center;
 }
 .mac .usage-detail .crest svg {
-  width: 133px;
+  width: 120px;
   height: auto;
 }
 .mac .usage-detail .crest .prisms > :is(ellipse, use) {
   display: none;
 }
-.mac .usage-detail .flowbody {
-  gap: 19px;
-  padding-bottom: 21px;
-}
 .mac .usage-detail .flowbody > section {
   min-width: 0;
 }
 .mac .usage-detail h2 {
-  margin-bottom: 9px;
   align-items: baseline;
   flex-wrap: wrap;
 }
@@ -290,9 +263,6 @@
   .mac .invitation .choices {
     margin-top: 16px;
   }
-  .mac dialog.usage-detail {
-    --pad: 17px;
-  }
 }
 .usage-detail .signals {
   background: linear-gradient(124deg, #28292f, #222329);
@@ -301,14 +271,14 @@
     0 1px 3px #0003;
   border-radius: 13px;
   border: 1px solid #ffffff0c;
-  padding: 2px 16px;
+  padding: 2px var(--card-inset);
   container-type: inline-size;
 }
 .signal-line {
   position: relative;
   display: grid;
   grid-template-columns: 19px minmax(0, 1fr) max-content;
-  gap: 11px;
+  gap: 12px;
   align-items: center;
   min-height: 43px;
   color: #edecf1;
@@ -356,7 +326,6 @@
   color: #ffd17d;
 }
 .signal-line .explain:focus-visible {
-  outline: 1.5px solid #ffd17d;
   outline-offset: -3px;
 }
 .signal-line [role="tooltip"]:not([hidden]) {

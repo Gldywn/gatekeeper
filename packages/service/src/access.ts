@@ -1,8 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 
-type Channel = "https" | "relay";
-
 function digest(secret: string) {
   return createHash("sha256").update(secret).digest();
 }
@@ -10,20 +8,30 @@ function digest(secret: string) {
 // One service owns the registry, in the store's `registrations` table. The manager gets the
 // secret only at issuance.
 export class AccessRegistry {
-  private readonly changes = new Set<(id: string, revoked: boolean) => void>();
+  private readonly changes = new Set<(id: string) => void>();
 
   constructor(
     private readonly db: Database.Database,
     private readonly revokeTransaction: (remove: () => void) => void = (remove) => remove(),
   ) {}
 
-  register(channel: Channel) {
+  register() {
     const registrationId = randomUUID();
     const secret = randomBytes(32).toString("base64url");
     this.db
-      .prepare("INSERT INTO registrations (id, channel, digest) VALUES (?, ?, ?)")
-      .run(registrationId, channel, digest(secret));
+      .prepare("INSERT INTO registrations (id, channel, digest) VALUES (?, 'relay', ?)")
+      .run(registrationId, digest(secret));
     return { registrationId, secret };
+  }
+
+  registerAsk() {
+    const registrationId = randomUUID();
+    // The existing unique, non-null column can hold the public ID. Its 36 bytes
+    // cannot equal a relay digest, and no credential is issued.
+    this.db
+      .prepare("INSERT INTO registrations (id, channel, digest) VALUES (?, 'ask', ?)")
+      .run(registrationId, Buffer.from(registrationId));
+    return { registrationId };
   }
 
   list() {
@@ -36,11 +44,11 @@ export class AccessRegistry {
     const secret = randomBytes(32).toString("base64url");
     if (
       !this.db
-        .prepare("UPDATE registrations SET digest = ? WHERE id = ?")
+        .prepare("UPDATE registrations SET digest = ? WHERE id = ? AND channel = 'relay'")
         .run(digest(secret), registrationId).changes
     )
       return;
-    for (const change of this.changes) change(registrationId, false);
+    for (const change of this.changes) change(registrationId);
     return secret;
   }
 
@@ -48,18 +56,18 @@ export class AccessRegistry {
     this.revokeTransaction(() =>
       this.db.prepare("DELETE FROM registrations WHERE id = ?").run(registrationId),
     );
-    for (const change of this.changes) change(registrationId, true);
+    for (const change of this.changes) change(registrationId);
   }
 
-  authenticate(channel: Channel, secret: string | undefined) {
+  authenticate(secret: string | undefined) {
     if (!secret || !/^[\w-]{43}$/.test(secret)) return;
     return this.db
-      .prepare("SELECT id FROM registrations WHERE channel = ? AND digest = ?")
+      .prepare("SELECT id FROM registrations WHERE channel = 'relay' AND digest = ?")
       .pluck()
-      .get(channel, digest(secret)) as string | undefined;
+      .get(digest(secret)) as string | undefined;
   }
 
-  onChange(change: (id: string, revoked: boolean) => void) {
+  onChange(change: (id: string) => void) {
     this.changes.add(change);
     return () => this.changes.delete(change);
   }

@@ -10,13 +10,19 @@ import { pgEngine } from "../../sql/src/pg/engine.js";
 import { loadPgParser } from "../../sql/src/pg/parse.js";
 import { AccessRegistry } from "./access.js";
 import { type Launch, nativeHost, serveAdmin } from "./admin.js";
+import { Ask } from "./ask/ask.js";
 import * as config from "./config.js";
-import type { listenHttp } from "./http.js";
 import { requirePrivateDir } from "./private.js";
-import { createTemporaryTables, expireMetadata, invalidate } from "./queue.js";
+import { askTarget, createTemporaryTables, expireMetadata, invalidate } from "./queue.js";
 import { ServiceSessions } from "./sessions.js";
 import { listenSocket } from "./socket.js";
-import { checkStoreFile, migrate, queueTransaction, type StoreContext } from "./store/db.js";
+import {
+  announce,
+  checkStoreFile,
+  migrate,
+  queueTransaction,
+  type StoreContext,
+} from "./store/db.js";
 import { sweep } from "./store/requests.js";
 import { heartbeatSession, markSessionLeft, upsertSession } from "./store/sessions.js";
 import { instructions, registerTools } from "./tools.js";
@@ -42,17 +48,42 @@ function databasePath(dir: string) {
   return path;
 }
 
-// The transports suite drives these sessions over each listener.
 export function appSessions(
   ctx: StoreContext,
   version: string,
   { ready, agents }: Pick<ReturnType<typeof nativeHost>, "ready" | "agents">,
 ) {
   const present = new Map<string, () => boolean>();
-  const sessions = new ServiceSessions((active, registrationId) => {
-    const sessionId = `sess_${randomUUID()}`;
-    const server = new McpServer({ name: "gatekeeper-app", version }, { instructions });
-    const authorized = () => sessions.registrationFor(sessionId) === registrationId && active();
+  const sessions = new ServiceSessions((registrationId, ask) => {
+    const granted = () => {
+      const agent = agents.get(registrationId);
+      return !!(ask && agent && askTarget(ctx, registrationId, ask, agent.harness));
+    };
+    if (
+      ask
+        ? !granted()
+        : !ctx.db
+            .prepare("SELECT 1 FROM registrations WHERE id=? AND channel='relay'")
+            .get(registrationId)
+    )
+      return;
+    // A conversation keeps its session, so that an agent started again can read the requests of
+    // the one before it.
+    const kept = ask
+      ? (ctx.db
+          .prepare("SELECT session_id FROM sessions WHERE conversation_id=?")
+          .pluck()
+          .get(ask.conversationId) as string | undefined)
+      : undefined;
+    if (kept && sessions.registrationFor(kept)) return;
+    const sessionId = kept ?? `sess_${randomUUID()}`;
+    const server = new McpServer(
+      { name: "gatekeeper-app", version },
+      // Well above the largest valid call, 50 permission changes or about 300 values.
+      { instructions: ask ? undefined : instructions, maxToolInputElements: 1000 },
+    );
+    const authorized = () =>
+      sessions.registrationFor(sessionId) === registrationId && (!ask || granted());
     server.server.oninitialized = () => {
       const client = server.server.getClientVersion();
       if (!client || present.has(sessionId) || !authorized()) return;
@@ -63,7 +94,14 @@ export function appSessions(
           ...agents.get(registrationId),
           harnessVersion: client.version,
         });
+        if (ask) {
+          ctx.db
+            .prepare("UPDATE sessions SET conversation_id=? WHERE session_id=?")
+            .run(ask.conversationId, sessionId);
+          ctx.db.prepare("INSERT INTO session_targets VALUES (?,?)").run(sessionId, ask.generation);
+        }
         present.set(sessionId, authorized);
+        announce(ctx);
       } catch {
         void server.close();
       }
@@ -75,6 +113,7 @@ export function appSessions(
         ctx.db.prepare("DELETE FROM session_targets WHERE session_id=?").run(sessionId);
         expireMetadata(ctx);
         ctx.db.prepare("DELETE FROM metadata WHERE session_id=?").run(sessionId);
+        announce(ctx);
       } catch {
         console.error("[gatekeeper] session heartbeat failed");
       }
@@ -85,6 +124,7 @@ export function appSessions(
       sessionId,
       registrationId,
       () => ready() && present.has(sessionId) && authorized(),
+      ask,
     );
     return { server, sessionId, finalize };
   }, ready);
@@ -95,11 +135,14 @@ export function appSessions(
       queueTransaction(ctx, () => {
         // Refresh live sessions before retention runs after a long sleep.
         if (now >= nextHeartbeat) {
-          for (const [id, active] of present) if (active()) heartbeatSession(ctx, id);
+          // Presence alone is no news for the host.
+          for (const [id, active] of present)
+            if (active()) ctx.written += heartbeatSession(ctx, id);
         }
         sweep(ctx);
       });
       if (now >= nextHeartbeat) nextHeartbeat = now + config.SESSION_HEARTBEAT_MS;
+      announce(ctx);
     } catch {
       console.error("[gatekeeper] sweep failed");
     }
@@ -113,8 +156,9 @@ export async function startAppService(options: {
   key: KeyObject;
   version: string;
   control: Duplex;
-  testHttps?: typeof listenHttp;
   launch: Launch;
+  /** Seals the text of the conversations. It opens no result. */
+  askKey: Buffer;
   queueBusy?: () => void;
 }) {
   const { stateDir, socketDir, key, version, control } = options;
@@ -125,6 +169,8 @@ export async function startAppService(options: {
   let listener: Awaited<ReturnType<typeof listenSocket>> | undefined;
   let admin: Promise<void> | undefined;
   let app: ReturnType<typeof appSessions> | undefined;
+  let ask: Ask | undefined;
+  let tick: (() => void) | undefined;
   let timer: NodeJS.Timeout | undefined;
   let unsubscribe: (() => void) | undefined;
   let closing: Promise<void> | undefined;
@@ -133,7 +179,7 @@ export async function startAppService(options: {
   async function stop() {
     lost = true;
     clearInterval(timer);
-    if (app) process.off("SIGCONT", app.resume);
+    if (tick) process.off("SIGCONT", tick);
     unsubscribe?.();
     control.off("end", disconnected);
     control.off("finish", disconnected);
@@ -145,6 +191,7 @@ export async function startAppService(options: {
         closed,
         admin,
         listener?.close(),
+        ask?.close(),
         app?.sessions.disconnect(),
       ]);
       if (ctx) for (const wake of ctx.waiters) wake();
@@ -174,6 +221,7 @@ export async function startAppService(options: {
       key.asymmetricKeyType !== "ed25519"
     )
       throw new Error("Private signing key required.");
+    if (options.askKey.length !== 32) throw new Error("Conversation key required.");
     for (const dir of [stateDir, socketDir]) {
       if (!isAbsolute(dir) || realpathSync(dir) !== dir) throw new Error("Absolute path required.");
       requirePrivateDir(dir);
@@ -187,6 +235,7 @@ export async function startAppService(options: {
       now: Date.now,
       waiters: new Set(),
       decisionPending: false,
+      written: 0,
       ttl: config.PROPOSAL_TTL_MS,
       resultTtl: config.RESULT_TTL_MS,
       retention: config.RETENTION_MS,
@@ -223,20 +272,23 @@ export async function startAppService(options: {
 
     const parser = await loadPgParser();
     registerEngines({ postgresql: pgEngine });
-    const host = nativeHost(store, control, options.launch, !!options.testHttps, parser);
+    const host = nativeHost(store, control, options.launch, parser);
     app = appSessions(store, version, host);
     const { sessions, resume } = app;
-    // HTTPS authenticates each request and can refresh its proof without reconnecting.
-    unsubscribe = accesses.onChange(
-      (id, revoked) => void sessions.disconnect(id, revoked ? undefined : "relay"),
-    );
+    unsubscribe = accesses.onChange((id) => void sessions.disconnect(id));
     const socketPath = join(socketDir, "relay.sock");
     listener = await listenSocket(sessions, socketPath, accesses, key);
     if (lost || !control.readable || !control.writable) throw new Error("Channel closed.");
-    admin = serveAdmin(host, control, sessions, accesses, options.testHttps);
+    const turns = new Ask(store, host.ready, sessions, options.askKey, stateDir);
+    ask = turns;
+    admin = serveAdmin(host, control, sessions, accesses, turns);
     void admin.catch(disconnected);
-    process.on("SIGCONT", resume);
-    timer = setInterval(resume, config.SWEEP_INTERVAL_MS).unref();
+    tick = () => {
+      resume();
+      turns.wake();
+    };
+    process.on("SIGCONT", tick);
+    timer = setInterval(tick, config.SWEEP_INTERVAL_MS).unref();
     return { socketPath, close };
   } catch (error) {
     if (

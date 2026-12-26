@@ -38,7 +38,8 @@ npx skills add https://github.com/Gldywn/gatekeeper/tree/v1.3.1
 Read before changing:
 
 - data flow or behaviour: `docs/ARCHITECTURE.md`
-- the relay, the service or the store: `docs/ARCHITECTURE.md`, Compatibility. A relay of the
+- the relay, the service or the store: `docs/ARCHITECTURE.md`, Compatibility. From the first
+  public release on, a relay of the
   previous minor version must keep working with the next service.
 - what PostgreSQL enforces on a read, and what survives rollback: `docs/APP-READS.md`
 - trust boundaries and data handling: `SECURITY.md`
@@ -49,7 +50,7 @@ Read before changing:
 ## Toolchain
 
 pnpm only (the version in `packageManager`), Node >= 22. Never npm, yarn or bun.
-Dependencies are exact-pinned and quarantined for 7 days (`.npmrc`, `pnpm-workspace.yaml`).
+Dependencies are exact-pinned and quarantined for 7 days (`pnpm-workspace.yaml`).
 Ask before adding or bumping one.
 For `packages/app`, review every `Cargo.lock` change before building (`SECURITY.md`, Supply-chain policy).
 
@@ -83,34 +84,35 @@ and record the rules the operator sets in `packages/ui/DESIGN.md`.
 
 ## Seeing a UI change
 
-Agents judge UI work in the fixture preview: the app's real window code and stylesheets in a
-browser, over a fixture host that stands in for the native host and its service, fed with
-synthetic data (`packages/app/preview/`, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)). It
-starts no service and touches no machine-wide state. It listens on port 5199 and
-refuses a taken port, so a second worktree adds `--port 5200` (any free port) and uses that
-port in its URLs.
+The app draws its window in WebKit, under its own content policy. Only a WebKit capture proves
+how a screen looks: another browser lays out, mixes colours and applies styles differently.
 
-1. `pnpm --filter @gatekeeper/app preview:fixtures`, then open
-   `http://127.0.0.1:5199/preview/index.html` in a browser you can capture.
-2. Render before calling it done. Capture the change in `preview/frame.html?w=1000&h=760` and
-   `preview/frame.html?w=440&h=760`, the native proof's sizes, with the scenario that
-   exercises it (`agents=20`, `queue=0`, `history=0`, `profiles=0`, `open=settings`...).
-   Capture once the rows are in and the reveal animation is over; a capture right after a load
-   can show the page still fading in. A case the fixtures do not cover gets its own synthetic
-   fixture in `preview/fixtures.ts`.
-3. Check alignment on a magnified capture (a CSS transform on the page), against the
-   elements next to it: a count on its label's baseline, an icon centred in its button, row
-   edges on one line. Magnifying shows alignment; it does not test browser zoom or reflow.
-4. Drive interactions in the page (clicks, a narrow frame) and read the DOM state back.
+`pnpm --filter @gatekeeper/app capture` draws the screens listed in
+`packages/app/captures/screens.json` with the app's own engine and policy, at 1200 x 800,
+1000 x 760 and 440 x 760, and fails on what a program can judge (blocked styles, empty space,
+clipped content, cut or off-centre marks). See
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#window-captures). It runs on macOS, opens no visible
+window, starts no service and uses no network.
+
+1. Work in the fixture preview: the app's real window code and stylesheets in a browser, over a
+   fixture host fed with synthetic data (`packages/app/preview/`). Run
+   `pnpm --filter @gatekeeper/app preview:fixtures`, then open
+   `http://127.0.0.1:5199/preview/index.html`. A second worktree adds `--port <free port>`.
+2. Before calling it done, capture the screens you changed, before and after, at the three
+   sizes, and look at the images. A state the list does not hold gets its line in `screens.json`,
+   and its synthetic fixture in `preview/fixtures.ts` if there is none.
+3. Check alignment on the captures, enlarged, against the elements next to it: a count on its
+   label's baseline, an icon centred in its button, row edges on one line.
+4. Drive interactions in the preview (clicks, a narrow frame) and read the DOM state back.
    Check keyboard paths with real key presses and `document.activeElement`:
    a scripted click or Escape proves nothing about the keyboard.
 5. For a substantive UI change, compare the behaviour with `origin/main` so nothing is lost
    (features, keyboard paths, live updates), and have an agent of another model family
    cross-read the diff before committing.
 
-The preview does not draw what the native host draws (the window frame, the connection
-editor's native fields, menus, alerts) and runs no service. The native pass (`pnpm run
-native-pass`, [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#native-read-proof)) checks the real app.
+Neither shows what the native host draws (the window frame, the connection editor's native
+fields, menus, alerts), and neither runs a service. The native pass (`pnpm run native-pass`,
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#native-read-proof)) checks the real app.
 
 ## Conventions
 
@@ -143,6 +145,36 @@ Example: the plugin used to rewrite PostgreSQL (`sql/pg/syntax.ts`) so that node
 a third-party reconstruction of each SQL dialect, could read it. Each unsupported spelling
 meant one more rewrite; the fix was to parse PostgreSQL with its own grammar (`packages/sql/src/pg/`).
 
+## Rare cases: write the limit, do not build it
+
+Before building for a particular case, in a feature, a fix or a review, estimate how many
+users can meet it. This holds for every part of Gatekeeper and every database engine.
+
+- Fewer than about one in ten: do not build it, add a line to [docs/LIMITS.md](docs/LIMITS.md).
+  A review finding on such a case ends the same way, with a line and no code.
+- Give the estimate with its source. Without a source, list the conditions that must all be
+  true and say that it is an estimate.
+- The exception: however rare it is, a case must not let a change run without approval, lose
+  data or leak a credential. There, make the app refuse or wait for a person with one general
+  rule, without supporting the case. Judge this on what the case does by itself in ordinary
+  use, not on what someone with rights on the database could prepare on purpose: reading a
+  foreign table changes nothing by itself, only a view that writes, set up on the other
+  server, would.
+- An issue from someone who needs the case reopens the question.
+
+Example: Auto mode holds a read of a foreign table, a case that takes an extension, a server, a
+user mapping and a foreign table to meet. Under this rule it would have been one line in the
+document, and it stays only because it was already built.
+
+## Solve it for everyone, not for the case in front of us
+
+A real case shows a problem. It does not set the solution. Before proposing a fix, describe it without the tool, the provider or the setup where the problem was met. If it no longer makes sense that way, it is too specific. Do not propose it.
+
+- Never build on what another tool prints, or on how its command is written.
+- Between a clever guess and one clear choice for the person, take the choice.
+
+Example: behind a tunnel, a certificate can carry several names. The app shows them and the person picks one. Looking for the right one in what the tunnel command prints was refused, because it depends on that command.
+
 ## No exception lists
 
 Engine-specific lists of function names, argument positions or dialect spellings grow with
@@ -152,10 +184,13 @@ every new query shape. Do not build one, and do not extend one to answer a findi
   never from a name.
 - Where that rule cannot decide, frame the limit instead of enumerating: fall back to the safe
   default (manual review in Auto mode, the untraced line on the reviewer's flags), document the
-  limit where it lives, and pin it with a test.
-- Answer a review finding of the form "case X is not handled" by checking that X lands on the
-  safe default. If it does, X is the documented limit, not a bug. If it does not (a silent
-  all-clear, an automatic run), fix the default path, never X alone.
+  limit where it lives, and pin it with a test. A rare case, as defined above, only gets its
+  line in `docs/LIMITS.md`.
+- Answer a review finding of the form "case X is not handled" with the estimate above first. A
+  rare X gets that line, even where Auto mode runs the read, unless it breaks the exception
+  above. For any other X, check that it lands on the safe default. If it does, X is the
+  documented limit, not a bug. If it does not (a silent all-clear, an automatic run), fix the
+  default path, never X alone.
 - Not exception lists: the grammar's own finite facts (operators, statement kinds), decoding
   the AST a parser actually produces, and a short fail-closed allow-list at a security gate
   (`classify.ts`). That allow-list grows only by an operator decision, never as a review fix.

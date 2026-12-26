@@ -22,7 +22,7 @@ export interface TerminalResult {
   error?: string;
   /** True when the result rows are no longer available to the agent. */
   purged?: boolean;
-  /** True when the plugin or the host capped the forwarded rows (see rowCount for the real total). */
+  /** True when the host cut the rows (see rowCount for the real total). */
   truncated?: boolean;
   /** The true number of rows the query returned, even if `rows` was capped below it. Absent
    * when the host stopped reading at its own cap and the total is unknown. */

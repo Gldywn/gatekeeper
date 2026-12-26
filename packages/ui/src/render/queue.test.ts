@@ -4,14 +4,16 @@ import { classifyQuery } from "../../../sql/src/classify";
 import { engineFor } from "../../../sql/src/engine";
 import { formatSql } from "../../../sql/src/format";
 import type { LoadResult } from "../../../sql/src/load";
+import { kw } from "../../../sql/src/load-plan";
 import { helpCircleIcon } from "../icons";
+import { SCROLL_NOTE } from "../overflow-cue";
 import type { Card, RunState, SessionMeta } from "../types";
 import {
   accessMatrix,
-  cardHtml,
+  cardGate,
   loadInner,
-  paintLegend,
-  popX,
+  renderCard,
+  reviewName,
   runningActions,
   sensitiveLegend,
   sqlBlockHtml,
@@ -52,11 +54,8 @@ const card: Card = {
   intent: "check a user's email",
   createdAt: T - 12_000,
   expiresAt: T + 90_000,
-  leaseId: "lease-1",
-  leaseExpiresAt: T + 90_000,
   sessionId: "s1",
   session,
-  state: "ready",
   endSeen: true,
   schema: {
     tables: ["audit.users"],
@@ -66,7 +65,13 @@ const card: Card = {
   },
 };
 
-const denyDrafts = new Map<string, string>([["q_ab12", "use a bind param"]]);
+// As the app draws it, with the gate its mode and connection give.
+const cardHtml = (
+  card: Card,
+  databaseType: string,
+  mode: Parameters<typeof cardGate>[2] = "read",
+  readOnly = false,
+) => renderCard(card, databaseType, cardGate(card.sql, databaseType, mode, readOnly));
 
 // clock()/relAge() read Date.now(); freeze it so the lease and age render stably.
 beforeAll(() => {
@@ -79,17 +84,21 @@ afterAll(() => {
 
 describe("render/queue", () => {
   it("renders a ready card: request, tables, legend, SQL, then the decision with its expiry", () => {
-    const html = cardHtml(card, "postgresql", denyDrafts);
+    const html = cardHtml(card, "postgresql");
     expect(html).toContain('<div class="card " data-card="q_ab12">');
     expect(html).toContain('<span class="intent">Check a user\'s email</span>');
-    expect(html).toContain('<div class="meta">q_ab12 &middot; Requested 12s ago</div>');
+    expect(html).toContain(
+      '<div class="meta parts"><code>q_ab12</code><span><span class="sr-only">s1 </span>Requested 12s ago</span></div>',
+    );
     // Tables by role, before the SQL; the read's table comes from the column analysis.
     expect(html).toContain('<div class="cs-matrix" id="cm-q_ab12"><table class="mx">');
-    expect(html).toContain('<th scope="row" class="nm">audit.users</th><td class="mk on read">');
+    expect(html).toContain(
+      '<th scope="row" class="nm"><code class="name">audit.<wbr><strong>users</strong></code></th><td class="mk on read">',
+    );
     // The legend names each category the SQL marks, with its count and a mark that says it
     // opens; focus names its objects. The value the agent typed is never one of them.
     expect(html).toContain(
-      `<span class="lg-slot"><button class="lg pii" type="button" aria-describedby="lg-pii-q_ab12"><span class="sw">Possible PII</span><span class="ct">1</span><span class="lg-hint">${helpCircleIcon}</span></button><span class="lg-pop" id="lg-pii-q_ab12" role="tooltip">email</span></span>`,
+      `<span class="lg-slot"><button class="lg pii" type="button" aria-describedby="lg-pii-q_ab12"><span class="sw">Personal data</span><span class="ct">1</span><span class="lg-hint">${helpCircleIcon}</span></button><span class="lg-pop" id="lg-pii-q_ab12" role="tooltip">email</span></span>`,
     );
     expect(html).toContain(
       '<span class="lg-pop" id="lg-client-q_ab12" role="tooltip">company_name</span>',
@@ -98,13 +107,12 @@ describe("render/queue", () => {
     expect(html).not.toContain("sensitive-val");
     expect(html).not.toContain(UNTRACED_NOTE);
     expect(html.indexOf('id="cs-q_ab12"')).toBeLessThan(html.indexOf('<pre class="sql">'));
-    expect(html).toContain('<span class="pii-col" title="Possible PII">email</span>');
+    expect(html).toContain('<span class="pii-col" title="Possible personal data">email</span>');
     expect(html).toContain(
       "data-copy-sql=\"&quot;SELECT email, company_name FROM audit.users WHERE email = 'jane@acme.io'&quot;\"",
     );
-    // The decision closes the card: actions, the open deny draft, then the expiry.
+    // The decision closes the card: actions, then the expiry.
     expect(html).toContain('<div class="dbar"><div class="actions">');
-    expect(html).toContain('value="use a bind param"');
     expect(html).toContain(
       '<span class="nb-due">Expires in <span class="lease">1:30</span></span>',
     );
@@ -114,67 +122,59 @@ describe("render/queue", () => {
     );
   });
 
-  const noDrafts = new Map<string, string>();
   function ready(id: string, sql: string): Card {
     return {
       id,
       sql,
       createdAt: T - 1000,
       expiresAt: T + 90_000,
-      leaseId: "l",
-      leaseExpiresAt: T + 90_000,
       sessionId: "s1",
       session,
-      state: "ready",
       endSeen: true,
     };
   }
 
   it("leaves a read card unchanged: no badge, plain enabled Approve", () => {
-    const html = cardHtml(ready("q1", "SELECT 1"), "postgresql", noDrafts, "read");
+    const html = cardHtml(ready("q1", "SELECT 1"), "postgresql", "read");
     expect(html).toContain('class="card "');
     expect(html).not.toContain("risk-badge");
     expect(html).toContain('data-approve="q1" >Approve</button>');
   });
 
-  it("uses the run hint only for a direct approval, with other blockers first", () => {
-    const write = { ...ready("q2", "UPDATE logs SET id = 1"), endSeen: false };
-    const held = cardHtml(write, "postgresql", noDrafts, "write", false, false);
-    expect(held).toContain("Scroll to the end of the statement to run it.");
+  it("hides the scroll hint until it is measured, and lets another blocker speak first", () => {
+    const write = ready("q2", "UPDATE logs SET id = 1");
+    const gate = cardGate(write.sql, "postgresql", "write", false);
+    const held = renderCard(write, "postgresql", {
+      ...gate,
+      approveEnabled: false,
+      note: SCROLL_NOTE,
+    });
+    expect(held).toContain('id="gate-q2" hidden>');
+    expect(held).toContain(SCROLL_NOTE);
     expect(held).toContain('data-approve="q2" aria-describedby="gate-q2" disabled');
     expect(held).toContain("More below");
-    const blocked = cardHtml(write, "postgresql", noDrafts, "read", false, false);
+    const blocked = cardHtml(write, "postgresql", "read");
+    expect(blocked).toContain('id="gate-q2"><svg');
     expect(blocked).toContain("Write mode is required");
-    expect(blocked).not.toContain("Scroll to the end");
-    const confirm = cardHtml(write, "postgresql", noDrafts, "write", false, true);
-    expect(confirm).not.toContain("Scroll to the end");
-    expect(confirm).toContain('data-approve="q2" >Approve write</button>');
-    const reopened = cardHtml({ ...write, sqlPinned: true }, "postgresql", noDrafts, "write");
+    expect(blocked).not.toContain("More below");
+    const reopened = cardHtml({ ...write, sqlPinned: true }, "postgresql", "write");
     expect(reopened).toContain('<pre class="sql pinned">');
   });
 
   it("renders a write card in write mode: amber badge, Approve write, the table under Write", () => {
-    const html = cardHtml(
-      ready("q2", "INSERT INTO logs (id) VALUES (1)"),
-      "postgresql",
-      noDrafts,
-      "write",
-    );
+    const html = cardHtml(ready("q2", "INSERT INTO logs (id) VALUES (1)"), "postgresql", "write");
     expect(html).toContain('class="card write"');
     expect(html).toContain('<span class="risk-badge write">Write</span>');
-    expect(html).toContain('<th scope="row" class="nm">logs</th>');
+    expect(html).toContain(
+      '<th scope="row" class="nm"><code class="name"><strong>logs</strong></code></th>',
+    );
     expect(html).toContain('<td class="mk on write">');
     expect(html).toContain('data-approve="q2" >Approve write</button>');
     expect(html).not.toContain("nb-msg");
   });
 
   it("blocks a write card in read mode, the reason written above a disabled Approve", () => {
-    const html = cardHtml(
-      ready("q3", "INSERT INTO logs (id) VALUES (1)"),
-      "postgresql",
-      noDrafts,
-      "read",
-    );
+    const html = cardHtml(ready("q3", "INSERT INTO logs (id) VALUES (1)"), "postgresql", "read");
     expect(html).toContain('class="card write blocked"');
     expect(html).toContain('<div class="nb-msg" id="gate-q3">');
     expect(html).toContain("Write mode is required to approve this query.");
@@ -188,7 +188,6 @@ describe("render/queue", () => {
     const html = cardHtml(
       ready("q4", "DELETE FROM users WHERE id = 1"),
       "postgresql",
-      noDrafts,
       "destructive",
     );
     expect(html).toContain('class="card destructive"');
@@ -199,7 +198,7 @@ describe("render/queue", () => {
   });
 
   it("blocks a destructive card in write mode with the destructive-mode note", () => {
-    const html = cardHtml(ready("q5", "DROP TABLE users"), "postgresql", noDrafts, "write");
+    const html = cardHtml(ready("q5", "DROP TABLE users"), "postgresql", "write");
     expect(html).toContain('class="card destructive blocked"');
     expect(html).toContain("Destructive mode is required to approve this query.");
     expect(html).toContain("disabled>Approve destructive</button>");
@@ -207,15 +206,15 @@ describe("render/queue", () => {
 
   // A row per table, with the role cells it plays: Read, Write, Delete.
   const roles = (html: string, table: string) => {
-    const row = html.match(new RegExp(`<tr><th scope="row" class="nm">${table}</th>(.*?)</tr>`));
-    return [...(row?.[1].matchAll(/<td class="mk( on (\w+))?">/g) ?? [])].map((m) => m[2] ?? "-");
+    const rows = html.matchAll(/<tr><th scope="row" class="nm">(.*?)<\/th>(.*?)<\/tr>/g);
+    const row = [...rows].find(([, name]) => name.replace(/<[^>]+>/g, "") === table);
+    return [...(row?.[2].matchAll(/<td class="mk( on (\w+))?">/g) ?? [])].map((m) => m[2] ?? "-");
   };
 
   it("shows both the written and the read table of a mixed INSERT ... SELECT", () => {
     const html = cardHtml(
       ready("q6", "INSERT INTO audit SELECT * FROM users"),
       "postgresql",
-      noDrafts,
       "write",
     );
     expect(roles(html, "audit")).toEqual(["-", "write", "-"]);
@@ -224,15 +223,10 @@ describe("render/queue", () => {
 
   it("labels every removal Delete and every other change Write", () => {
     for (const sql of ["DROP TABLE users", "DELETE FROM users WHERE id = 1", "TRUNCATE users"]) {
-      const html = cardHtml(ready("q10", sql), "postgresql", noDrafts, "destructive");
+      const html = cardHtml(ready("q10", sql), "postgresql", "destructive");
       expect(roles(html, "users"), sql).toEqual(["-", "-", "delete"]);
     }
-    const update = cardHtml(
-      ready("q11", "UPDATE users SET name = 'x'"),
-      "postgresql",
-      noDrafts,
-      "write",
-    );
+    const update = cardHtml(ready("q11", "UPDATE users SET name = 'x'"), "postgresql", "write");
     expect(roles(update, "users")).toEqual(["-", "write", "-"]);
   });
 
@@ -240,20 +234,15 @@ describe("render/queue", () => {
     const html = cardHtml(
       ready("q8", "SELECT * INTO staging_copy FROM crm.people"),
       "postgresql",
-      noDrafts,
       "destructive",
     );
     expect(roles(html, "staging_copy")).toEqual(["-", "write", "-"]);
+    expect(html).toContain("<strong>staging_<wbr>copy</strong>");
     expect(roles(html, "crm.people")).toEqual(["read", "-", "-"]);
   });
 
   it("keeps a multi-statement query blocked even in destructive mode", () => {
-    const html = cardHtml(
-      ready("q7", "SELECT 1; DROP TABLE t"),
-      "postgresql",
-      noDrafts,
-      "destructive",
-    );
+    const html = cardHtml(ready("q7", "SELECT 1; DROP TABLE t"), "postgresql", "destructive");
     expect(html).toContain("blocked");
     expect(html).toContain("A single, non-empty SQL statement is required.");
     expect(html).toContain("disabled");
@@ -263,7 +252,6 @@ describe("render/queue", () => {
     const html = cardHtml(
       ready("q8", "INSERT INTO logs (id) VALUES (1)"),
       "postgresql",
-      noDrafts,
       "write",
       true,
     );
@@ -278,12 +266,10 @@ describe("render/queue", () => {
   it("guesses no class for a statement no parser read, whatever the mode", () => {
     const sql = "SELECT * FROM t WHERE";
     for (const mode of ["read", "write", "destructive"] as const) {
-      const html = cardHtml(ready("q12", sql), "postgresql", noDrafts, mode, true);
+      const html = cardHtml(ready("q12", sql), "postgresql", mode, true);
       expect(html, mode).toContain('class="card unknown"');
-      expect(html, mode).toContain('<span class="risk-badge unknown">Unknown</span>');
-      expect(html, mode).toContain(
-        "Gatekeeper cannot read this statement. Its tables, sensitive data and load were not checked. Waiting for your review.",
-      );
+      expect(html, mode).not.toContain("risk-badge");
+      expect(html, mode).toContain("<span>Gatekeeper cannot read this statement.</span>");
       expect(html, mode).toContain(
         '<button class="btn approve" type="button" data-approve="q12" >Approve</button>',
       );
@@ -291,15 +277,10 @@ describe("render/queue", () => {
       expect(html, mode).not.toMatch(/classification is a guess|Destructive mode is required/);
     }
     // A batch it cannot read stays blocked, and a parsed statement carries no note.
-    const batch = cardHtml(
-      ready("q13", `${sql}; DROP TABLE t`),
-      "postgresql",
-      noDrafts,
-      "destructive",
-    );
+    const batch = cardHtml(ready("q13", `${sql}; DROP TABLE t`), "postgresql", "destructive");
     expect(batch).toContain('class="card unknown blocked"');
     expect(batch).toContain("A single, non-empty SQL statement is required.");
-    expect(cardHtml(card, "postgresql", denyDrafts)).not.toContain("cannot read this statement");
+    expect(cardHtml(card, "postgresql")).not.toContain("cannot read this statement");
   });
 
   // Where a server setting decides how a backslash ends a string, nothing may colour the rest as
@@ -307,7 +288,7 @@ describe("render/queue", () => {
   it("shows a statement no parser read as written", () => {
     const hidden = "SELECT '\\' DROP TABLE users -- '";
     const body = /<code class="sql-body"[^>]*>([\s\S]*?)<\/code>/.exec(
-      cardHtml(ready("q15", hidden), "postgresql", noDrafts),
+      cardHtml(ready("q15", hidden), "postgresql"),
     )?.[1];
     expect(body).toBe(hidden);
   });
@@ -332,7 +313,7 @@ describe("render/queue", () => {
     // A parsed statement is formatted as before.
     expect(sqlBody("SELECT 1\n\n\n\nFROM t", false, "postgresql")).not.toContain("blank lines");
     const sql = `SELECT \`a\` FROM t${"\n".repeat(300)}KILL 52`;
-    const card = cardHtml(ready("q16", sql), "postgresql", noDrafts);
+    const card = cardHtml(ready("q16", sql), "postgresql");
     expect(card).toContain("FROM t\n[299 blank lines]\nKILL 52");
     expect(copiedSql(card)).toBe(sql);
   });
@@ -355,20 +336,20 @@ describe("render/queue", () => {
 
     // A parsed statement is laid out anew, and the CRLF inside its literal is kept.
     const parsedSql = "SELECT id,\r\n  'a\r\nb' AS note\r\nFROM t\r\n";
-    const card = cardHtml(ready("q17", parsedSql), "postgresql", noDrafts);
+    const card = cardHtml(ready("q17", parsedSql), "postgresql");
     expect(copied(card)).toBe(parsedSql);
     expect(shown(card)).toBe("SELECT\n  id,\n  'a\r\nb' AS note\nFROM t");
 
     // A statement no parser read is shown as sent, every line break its own.
     const unread = "SELECT *\r\nFROM t\r\n\r\nWHERE x = 1\nAND y = 2\rKILL 52\r\n";
-    const unreadCard = cardHtml(ready("q18", unread), "postgresql", noDrafts);
+    const unreadCard = cardHtml(ready("q18", unread), "postgresql");
     expect(unreadCard).toContain('class="card unknown"');
     expect(copied(unreadCard)).toBe(unread);
     expect(shown(unreadCard)).toBe(unread);
     // Runs of blank lines keep their marker, with the break the run ended on.
-    expect(
-      shown(cardHtml(ready("q19", "SELECT 1\r\n\r\n\r\n\r\nKILL 52"), "postgresql", noDrafts)),
-    ).toBe("SELECT 1\r\n[3 blank lines]\r\nKILL 52");
+    expect(shown(cardHtml(ready("q19", "SELECT 1\r\n\r\n\r\n\r\nKILL 52"), "postgresql"))).toBe(
+      "SELECT 1\r\n[3 blank lines]\r\nKILL 52",
+    );
 
     // A lone CR keeps its own line on screen: PostgreSQL ends the comment there and runs the DROP.
     const lone = "SELECT 1 -- note\rDROP TABLE t";
@@ -377,7 +358,7 @@ describe("render/queue", () => {
     expect(text(loneBody)).toBe(lone);
     // The display's tokenizer reads past the CR, so the parsed path keeps the break as well.
     const batch = "SELECT 1 -- x\r; DROP TABLE t";
-    const batchCard = cardHtml(ready("q21", batch), "postgresql", noDrafts, "destructive");
+    const batchCard = cardHtml(ready("q21", batch), "postgresql", "destructive");
     expect(batchCard).toContain('-- x<span class="cr">&#13;</span>; DROP TABLE t');
     expect(copied(batchCard)).toBe(batch);
     expect(sqlBody("SELECT 'a\rb' FROM t", false, "postgresql")).toContain(
@@ -434,7 +415,7 @@ describe("render/queue", () => {
     expect(classifyQuery(sql, databaseType).class).not.toBe("unknown");
     const layout = formatSql(sql, engineFor(databaseType).scan);
     expect(layout !== null).toBe(laidOut);
-    const html = cardHtml(ready("q22", sql), databaseType, noDrafts);
+    const html = cardHtml(ready("q22", sql), databaseType);
     const out = (/<code class="sql-body"[^>]*>([\s\S]*?)<\/code>/.exec(html)?.[1] ?? "")
       .replace(/<[^>]+>/g, "")
       .replace(/&#39;/g, "'")
@@ -453,7 +434,7 @@ describe("render/queue", () => {
     const shown = (sql: string, databaseType: string) =>
       (
         /<code class="sql-body"[^>]*>([\s\S]*?)<\/code>/.exec(
-          cardHtml(ready("q23", sql), databaseType, noDrafts),
+          cardHtml(ready("q23", sql), databaseType),
         )?.[1] ?? ""
       ).replace(/<[^>]+>/g, "");
     // N'x' keeps this one from being laid out.
@@ -474,7 +455,7 @@ describe("render/queue", () => {
     const body = (html: string) => /<code class="sql-body"[^>]*>([\s\S]*?)<\/code>/.exec(html)?.[1];
     const text = (html: string) => html.replace(/<[^>]+>/g, "");
 
-    const card = cardHtml(ready("q22", sql), "postgresql", noDrafts, "destructive");
+    const card = cardHtml(ready("q22", sql), "postgresql", "destructive");
     const unread = sqlBlockHtml(sql, true, "postgresql");
     for (const html of [card, unread]) {
       expect(text(body(html) ?? "")).toContain(marked);
@@ -504,17 +485,17 @@ describe("render/queue", () => {
 
     // A visible character beyond ASCII is part of the name too: no keyword is coloured in it.
     const dotted = "SELECT ssn FROM users u·WHERE·false";
-    for (const engine of ["postgresql"]) {
-      const html = cardHtml(ready("q24", dotted), engine, noDrafts);
-      expect(body(html), engine).not.toMatch(/<span class="kw">WHERE/);
-      expect(text(body(html) ?? ""), engine).toContain("u·WHERE·false");
-    }
+    const html = cardHtml(ready("q24", dotted), "postgresql");
+    expect(body(html)).not.toMatch(/<span class="kw">WHERE/);
+    expect(text(body(html) ?? "")).toContain("u·WHERE·false");
   });
 
   // A name read from the SQL shows its hidden characters as the SQL block does.
   it("marks a hidden character in every name it shows", () => {
-    const card = cardHtml(ready("q23", 'DELETE FROM "inv\u00a0oices"'), "postgresql", noDrafts);
-    expect(card).toContain('<th scope="row" class="nm">inv[U+00A0]oices</th>');
+    const card = cardHtml(ready("q23", 'DELETE FROM "inv\u00a0oices"'), "postgresql");
+    expect(card).toContain(
+      '<th scope="row" class="nm"><code class="name"><strong>inv[U+00A0]oices</strong></code></th>',
+    );
     const legend = sensitiveLegend(
       { tables: [], pii: ["e\u200bmail"], client: [], complete: true },
       "q23",
@@ -524,16 +505,25 @@ describe("render/queue", () => {
       {
         id: "q23",
         result: {
-          lines: [["DELETE without WHERE removes every row of ", { code: "inv\u00a0oices" }]],
-          notes: [],
+          lines: [
+            [
+              "Without a ",
+              kw("WHERE"),
+              " filter, ",
+              kw("DELETE"),
+              " removes every row from ",
+              { code: "inv\u00a0oices" },
+            ],
+          ],
           estimates: [],
           heavy: true,
-          complete: true,
         },
       },
       true,
     );
-    expect(note).toContain('<code class="name">inv[U+00A0]oices</code>');
+    expect(note).toContain(
+      '<code class="name" title="inv[U+00A0]oices"><strong>inv[U+00A0]oices</strong></code>',
+    );
   });
 
   // An HTML attribute cannot carry every character: its parser turns U+0000 into U+FFFD and a CR
@@ -556,24 +546,17 @@ describe("render/queue", () => {
 });
 
 describe("render/queue running row", () => {
-  const noDrafts = new Map<string, string>();
   const base: Card = {
     id: "req_0123456789ab",
     sql: "SELECT 1",
     createdAt: T - 60_000,
     expiresAt: T + 90_000,
-    leaseId: "l",
-    leaseExpiresAt: T + 90_000,
     sessionId: "s1",
     session: null,
-    state: "executing",
   };
   const tagged: RunState = {
     startedAt: T - 4_000,
     limitMs: 0,
-    engine: "postgresql",
-    tag: "/* gatekeeper req_0123456789ab a1b2c3d4e5f6 */",
-    ended: false,
   };
   const card = (run: Partial<RunState>, state: Card["state"] = "executing"): Card => ({
     ...base,
@@ -582,7 +565,7 @@ describe("render/queue running row", () => {
   });
 
   it("shows a live Stop in Approve's place with the elapsed clock, and no expiry clock", () => {
-    const html = cardHtml(card({}), "postgresql", noDrafts);
+    const html = cardHtml(card({}), "postgresql");
     expect(html).toContain('class="card  running"');
     expect(html).toContain(
       '<button class="btn stop" type="button" data-stop="req_0123456789ab"><span class="sq" aria-hidden="true"></span>Stop</button>',
@@ -593,50 +576,33 @@ describe("render/queue running row", () => {
   });
 
   it("reads as long from 45 s", () => {
-    expect(cardHtml(card({ startedAt: T - 44_000 }), "postgresql", noDrafts)).not.toContain(
-      "running long",
-    );
-    expect(cardHtml(card({ startedAt: T - 45_000 }), "postgresql", noDrafts)).toContain(
+    expect(cardHtml(card({ startedAt: T - 44_000 }), "postgresql")).not.toContain("running long");
+    expect(cardHtml(card({ startedAt: T - 45_000 }), "postgresql")).toContain(
       'class="card  running long"',
     );
   });
 
   it("counts down to the auto-stop until a stop is requested", () => {
+    expect(runningActions("q", tagged)).toContain("Auto-stop off");
     const limited = runningActions("q", { ...tagged, limitMs: 300_000, startedAt: T - 192_000 });
     expect(limited).toContain('Auto-stop in<span class="clock autostop-clock">1:48</span>');
     const requested = runningActions("q", {
       ...tagged,
       limitMs: 300_000,
-      stop: { by: "operator", atMs: 1, state: "pending", inFlight: true, attempts: 1 },
+      stop: { state: "pending" },
     });
     expect(requested).not.toContain("Auto-stop in");
+    expect(requested).not.toContain("Auto-stop off");
     expect(requested).toContain(
       'disabled><span class="sq" aria-hidden="true"></span>Stopping&hellip;',
     );
-  });
-
-  it("disables Stop with the standard warning where it is unavailable", () => {
-    const html = runningActions("q", {
-      startedAt: T,
-      limitMs: 300_000,
-      unavailable: "PostgreSQL or MySQL is required to stop a query.",
-      ended: false,
-    });
-    expect(html).toContain('data-stop="q" disabled>');
-    expect(html).toContain('<span class="approve-pop warn" role="tooltip">');
-    expect(html).toContain("PostgreSQL or MySQL is required to stop a query.</span>");
-    expect(html).not.toContain("Auto-stop in");
   });
 
   it("shows a failed stop as an error note with the database's raw text", () => {
     const html = runningActions("q", {
       ...tagged,
       stop: {
-        by: "operator",
-        atMs: 1,
         state: "idle",
-        inFlight: false,
-        attempts: 1,
         error: "permission <denied>",
       },
     });
@@ -644,53 +610,25 @@ describe("render/queue running row", () => {
     expect(html).toContain('<div class="cs-unparsed stop-error" role="status">');
     expect(html).toContain("<span>Stop could not be confirmed.</span>");
     expect(html).toContain('<span class="stop-raw">permission &lt;denied&gt;</span>');
-    const byLimit = runningActions("q", {
-      ...tagged,
-      stop: { by: "limit", atMs: 1, state: "idle", inFlight: false, attempts: 1, error: "x" },
-    });
-    expect(byLimit).toContain("<span>Auto-stop could not be confirmed.</span>");
-  });
-
-  it("names the other transient states in the UI face", () => {
-    const html = cardHtml({ ...base, state: "approving" }, "postgresql", noDrafts);
-    expect(html).toContain('<span class="busy"><span class="spin"></span>Approving&hellip;</span>');
-    expect(html).not.toContain('class="lease');
   });
 });
 
 describe("the pending card's order", () => {
-  it("puts the analysis note above the SQL and Auto mode's note between the SQL and the bar", () => {
+  it("puts what no parser read above the SQL", () => {
     const base = {
       id: "q_o",
       createdAt: T - 1000,
       expiresAt: T + 90_000,
-      leaseId: "l",
-      leaseExpiresAt: T + 90_000,
       sessionId: "s1",
       session,
-      state: "ready" as const,
     };
     const unparsed = cardHtml(
       { ...base, sql: "SELECT regexp_replace(code, 'a\\'b', '', 'g') FROM audit.parts" },
       "postgresql",
-      new Map(),
     );
     expect(unparsed.indexOf("cannot read this statement")).toBeLessThan(
       unparsed.indexOf('<pre class="sql">'),
     );
-    const held = cardHtml(
-      {
-        ...base,
-        sql: "SELECT 1",
-        autoStatus: "Needs review: Evaluation timed out. Approve manually",
-      },
-      "postgresql",
-      new Map(),
-    );
-    const sql = held.indexOf('<pre class="sql">');
-    const note = held.indexOf("Held on this machine before evaluation");
-    expect(sql).toBeLessThan(note);
-    expect(note).toBeLessThan(held.indexOf('<div class="dbar">'));
   });
 
   it("lists a read's tables from the column analysis once it lands", () => {
@@ -713,26 +651,22 @@ describe("sensitive names the SQL does not spell out", () => {
         sql: "SELECT * FROM public.users",
         createdAt: T - 1000,
         expiresAt: T + 90_000,
-        leaseId: "l",
-        leaseExpiresAt: T + 90_000,
         sessionId: "s1",
         session,
-        state: "ready",
         schema: { tables: ["public.users"], pii: ["email"], client: [], complete: true },
       },
       "postgresql",
-      new Map(),
     );
     expect(html).toContain('<span class="lg-pop" id="lg-pii-q_s" role="tooltip">email</span>');
   });
 });
 
 describe("sensitiveLegend", () => {
-  it("heads the flags with the limit when part of the output could not be traced", () => {
+  it("qualifies the flags with the limit when part of the output could not be traced", () => {
     const html = sensitiveLegend({ tables: [], pii: ["email"], client: [], complete: false }, "q");
     expect(html.indexOf(UNTRACED_NOTE)).toBeGreaterThan(-1);
-    expect(html.indexOf(UNTRACED_NOTE)).toBeLessThan(html.indexOf('class="lg pii"'));
-    expect(html).toContain('<div class="cs-unparsed">');
+    expect(html.indexOf(UNTRACED_NOTE)).toBeGreaterThan(html.indexOf('class="lg pii"'));
+    expect(html).toContain('<span class="column-warning">');
   });
 
   it("says the limit even with nothing flagged, and nothing at all for a traced clean output", () => {
@@ -743,141 +677,71 @@ describe("sensitiveLegend", () => {
   });
 });
 
-describe("popX", () => {
-  it("opens from the entry's own left edge when the names fit", () => {
-    expect(popX(120, 400, 150)).toBe(120);
-  });
-
-  it("slides left only as far as the legend's right edge requires", () => {
-    expect(popX(300, 400, 150)).toBe(250);
-  });
-
-  it("starts at the legend's left edge when the names are wider than the legend", () => {
-    expect(popX(120, 300, 360)).toBe(0);
-    expect(popX(-4, 400, 150)).toBe(0);
-  });
-});
-
-describe("paintLegend", () => {
-  // A fake host that holds one entry per painted aria-describedby and records what took focus.
-  function fakeHost() {
-    const focused: string[] = [];
-    type Entry = { getAttribute: () => string; focus: () => void };
-    let entries: Entry[] = [];
-    const doc = { activeElement: null as unknown };
-    const el = {
-      ownerDocument: doc,
-      set innerHTML(html: string) {
-        entries = [...html.matchAll(/aria-describedby="([^"]+)"/g)].map(([, id]) => ({
-          getAttribute: () => id,
-          focus: () => focused.push(id),
-        }));
-      },
-      contains: (n: unknown) => entries.includes(n as Entry),
-      querySelector: (s: string) =>
-        s === ".lg"
-          ? (entries[0] ?? null)
-          : (entries.find((e) => s === `[aria-describedby="${e.getAttribute()}"]`) ?? null),
-    };
-    return { el: el as unknown as HTMLElement, doc, focused, entry: (i: number) => entries[i] };
-  }
-  const both = { tables: [], pii: ["email"], client: ["company_name"], complete: true };
-
-  afterAll(() => vi.unstubAllGlobals());
-
-  it("keeps a focused entry on its category across a repaint, else on the first one left", () => {
-    vi.stubGlobal("CSS", { escape: (s: string) => s });
-    const h = fakeHost();
-    paintLegend(h.el, both, "q1");
-    h.doc.activeElement = h.entry(1);
-    paintLegend(h.el, both, "q1");
-    expect(h.focused).toEqual(["lg-client-q1"]);
-    h.doc.activeElement = h.entry(0);
-    paintLegend(h.el, { ...both, pii: [] }, "q1");
-    expect(h.focused).toEqual(["lg-client-q1", "lg-client-q1"]);
-  });
-
-  it("leaves the focus alone when it is elsewhere", () => {
-    const h = fakeHost();
-    paintLegend(h.el, both, "q1");
-    h.doc.activeElement = {};
-    paintLegend(h.el, both, "q1");
-    expect(h.focused).toEqual([]);
-  });
-});
-
 describe("the heavy query on the pending card", () => {
   const big = { code: "big", ref: "public.big" };
   const heavy = (over: Partial<LoadResult> = {}): LoadResult => ({
-    lines: [["Reads every row of ", big, " without a ", { code: "WHERE", kw: true }, " clause"]],
-    notes: [["daily", " is a view with no row estimate"]],
+    lines: [["Without a ", kw("WHERE"), " filter, the query reads every row in ", big]],
     estimates: [{ table: "big", ref: "public.big", rows: 41_213_877 }],
     heavy: true,
-    complete: false,
     ...over,
   });
   const base = {
     createdAt: T - 1000,
     expiresAt: T + 90_000,
-    leaseId: "l",
-    leaseExpiresAt: T + 90_000,
     sessionId: "s1",
     session,
-    state: "ready" as const,
   };
 
-  it("adds a neutral badge after the class badge, never instead of it", () => {
+  it("names a heavy query once below the title and keeps the class badge", () => {
     const read = cardHtml(
       { ...base, id: "q_r", sql: "SELECT * FROM public.big", loadResult: heavy() },
       "postgresql",
-      new Map(),
     );
-    expect(read).toMatch(
-      /<div class="top">\s*<span class="heavy-slot" id="hb-q_r"><span class="risk-badge heavy">/,
-    );
+    expect(read).not.toContain("risk-badge heavy");
+    expect(read.match(/Heavy query/g)).toHaveLength(1);
     const write = cardHtml(
       { ...base, id: "q_w", sql: "UPDATE public.big SET a = 1", loadResult: heavy() },
       "postgresql",
-      new Map(),
       "write",
     );
-    expect(write.indexOf("risk-badge write")).toBeLessThan(write.indexOf("risk-badge heavy"));
-    const light = cardHtml({ ...base, id: "q_l", sql: "SELECT 1" }, "postgresql", new Map());
-    expect(light).toContain('<span class="heavy-slot" id="hb-q_l"></span>');
+    expect(write).toContain("risk-badge write");
+    expect(write).not.toContain("risk-badge heavy");
+    const light = cardHtml({ ...base, id: "q_l", sql: "SELECT 1" }, "postgresql");
+    expect(light).not.toContain("Heavy query");
     expect(light).toContain('<div class="card-load" id="cl-q_l"></div>');
   });
 
-  it("states each finding as a sentence above the SQL, without the notes", () => {
+  it("states each finding as a sentence above the SQL", () => {
     const html = loadInner({ id: "q", result: heavy() }, true);
     expect(html).toContain(
-      '<p>Reads every row of <code class="name">big</code> without a <code class="kw">WHERE</code> clause.</p>',
+      `<p>Without a <code class="kw">WHERE</code> filter, the query reads every row in <span class="punctuated">${reviewName("big")}.</span></p>`,
     );
-    expect(html).not.toContain("daily");
-    expect(html).not.toContain("Heavy query");
+    expect(html).toContain("Heavy query</span>");
     expect(loadInner({ id: "q", result: undefined }, true)).toBe("");
     expect(loadInner({ id: "q", result: heavy({ lines: [], heavy: false }) }, true)).toBe("");
   });
 
-  it("makes several findings separate points, with no glyph of its own", () => {
+  it("groups multiple findings under one Heavy query label", () => {
     const html = loadInner(
       {
         id: "q",
         result: heavy({
           lines: [
             [
-              "Missing join condition pairs every row of ",
+              "Without a join condition, each row in ",
               { code: "a" },
-              " with every row of ",
+              " pairs with every row in ",
               { code: "i" },
             ],
-            ["Filter on ", { code: "code" }, " uses no index"],
+            ["Without an index on ", { code: "code" }, ", the query may scan all of ", big],
           ],
         }),
       },
       true,
     );
-    expect(html).toBe(
-      '<div class="cs-heavy" role="status"><ul><li>Missing join condition pairs every row of <code class="name">a</code> with every row of <code class="name">i</code>.</li><li>Filter on <code class="name">code</code> uses no index.</li></ul></div>',
+    expect(html.match(/Heavy query<\/span>/g)).toHaveLength(1);
+    expect(html).toContain(
+      `<p>Without a join condition, each row in ${reviewName("a")} pairs with every row in <span class="punctuated">${reviewName("i")}.</span></p><p>Without an index on <span class="punctuated">${reviewName("code")},</span> the query may scan all of <span class="punctuated">${reviewName("big")}.</span></p>`,
     );
   });
 
@@ -896,14 +760,16 @@ describe("the heavy query on the pending card", () => {
       { id: "q", result },
     );
     expect(html).toContain(
-      '<span class="est-tip" tabindex="0" data-ref="public.orders" aria-describedby="est-q-0">public.orders<span class="est-pop" id="est-q-0" role="tooltip">Estimated table rows <b>~3.1M</b></span></span>',
+      '<span class="est-tip" tabindex="0" data-ref="public.orders" aria-describedby="est-q-0"><code class="name">public.<wbr><strong>orders</strong></code><span class="est-pop" id="est-q-0" role="tooltip">Estimated table rows <b>~3.1M</b></span></span>',
     );
     // A recorded zero is a count, not an unknown.
     expect(html).toContain(
-      'data-ref="audit.orders" aria-describedby="est-q-1">audit.orders<span class="est-pop" id="est-q-1" role="tooltip">Estimated table rows <b>0</b>',
+      'data-ref="audit.orders" aria-describedby="est-q-1"><code class="name">audit.<wbr><strong>orders</strong></code><span class="est-pop" id="est-q-1" role="tooltip">Estimated table rows <b>0</b>',
     );
     // No estimate, nothing to open.
-    expect(html).toContain('<th scope="row" class="nm">public.items</th>');
+    expect(html).toContain(
+      '<th scope="row" class="nm"><code class="name">public.<wbr><strong>items</strong></code></th>',
+    );
   });
 
   it("attaches no estimate when two relations are written alike", () => {
@@ -922,12 +788,17 @@ describe("the heavy query on the pending card", () => {
     const view = { id: "q<1>", result: heavy() };
     const bare = loadInner(view, false);
     expect(bare).toContain(
-      '<span class="est-tip" tabindex="0" data-ref="public.big" aria-describedby="estr-q<1>-0"><code class="name">big</code>',
+      `<span class="est-tip" tabindex="0" data-ref="public.big" aria-describedby="estr-q<1>-0">${reviewName("big")}`,
     );
     expect(loadInner(view, true)).not.toContain("est-tip");
     // A name without a reference (an alias, a column) never carries an estimate.
     const alias = loadInner(
-      { id: "q", result: heavy({ lines: [["Filter on ", { code: "big" }, " uses no index"]] }) },
+      {
+        id: "q",
+        result: heavy({
+          lines: [["Without a filter on ", { code: "big" }, ", the query reads every row"]],
+        }),
+      },
       false,
     );
     expect(alias).not.toContain("est-tip");

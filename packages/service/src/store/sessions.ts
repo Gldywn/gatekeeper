@@ -1,6 +1,7 @@
-import { OPEN_STATES, type StoreContext } from "./db.js";
+import { randomUUID } from "node:crypto";
+import type { StoreContext } from "./db.js";
 import { type SessionRow, toSessionMeta } from "./rows.js";
-import type { SessionMeta, SessionRoster } from "./types.js";
+import type { SessionMeta } from "./types.js";
 
 /** Record or refresh an agent session's identity (harness, project) for grouping. */
 export function upsertSession(
@@ -35,10 +36,10 @@ export function upsertSession(
 }
 
 /** Presence ping: keep last_seen fresh while the agent's stream is open. */
-export function heartbeatSession(ctx: StoreContext, sessionId: string): void {
-  ctx.db
+export function heartbeatSession(ctx: StoreContext, sessionId: string): number {
+  return ctx.db
     .prepare("UPDATE sessions SET last_seen = ? WHERE session_id = ?")
-    .run(ctx.now(), sessionId);
+    .run(ctx.now(), sessionId).changes;
 }
 
 /** Record a clean disconnect so the roster shows the agent as gone at once. */
@@ -48,38 +49,13 @@ export function markSessionLeft(ctx: StoreContext, sessionId: string): void {
 
 /** An agent-set, session-level label shown in the roster (the task at hand). */
 export function setSessionLabel(ctx: StoreContext, sessionId: string, label: string): void {
+  const previous = getSession(ctx, sessionId)?.sessionLabel;
+  if (previous === label) return;
   ctx.db
     .prepare("UPDATE sessions SET session_label = ? WHERE session_id = ?")
     .run(label, sessionId);
-}
-
-/** Labeled sessions still active, each with its count of still-open requests. */
-export function listSessions(ctx: StoreContext): SessionRoster[] {
-  // Idle past the TTL (on last action, or last_seen if it never acted) drops
-  // from the roster; it returns on its next action.
-  const idleCutoff = ctx.now() - ctx.rosterIdleTtl;
-  const rows = ctx.db
-    .prepare(
-      `SELECT s.*,
-           (SELECT count(*) FROM requests r
-              WHERE r.session_id = s.session_id AND r.state IN ${OPEN_STATES}) AS pending_count,
-           (SELECT r2.intent FROM requests r2
-              WHERE r2.session_id = s.session_id
-              ORDER BY r2.created_at DESC LIMIT 1) AS last_intent
-         FROM sessions s
-         WHERE COALESCE(s.last_active, s.last_seen) >= @idleCutoff
-           AND s.session_label IS NOT NULL AND trim(s.session_label) != ''
-         ORDER BY s.created_at ASC`,
-    )
-    .all({ idleCutoff }) as (SessionRow & {
-    pending_count: number;
-    last_intent: string | null;
-  })[];
-  return rows.map((row) => ({
-    ...toSessionMeta(row),
-    pendingCount: row.pending_count,
-    lastIntent: row.last_intent,
-  }));
+  // Only a rename can invalidate decisions already loaded into the window.
+  if (previous) ctx.labelRevision = randomUUID();
 }
 
 export function getSession(ctx: StoreContext, sessionId: string): SessionMeta | null {

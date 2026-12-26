@@ -24,6 +24,13 @@
   width: 15px;
   height: 15px;
 }
+.open-row svg:last-child,
+.results-card .open-row svg:first-child {
+  display: none;
+}
+.results-card .open-row svg:last-child {
+  display: block;
+}
 .tabulator-row:hover .open-row,
 .reading .open-row {
   color: var(--honey);
@@ -41,7 +48,6 @@
 }
 .open-row:focus-visible,
 .row-values:focus-visible {
-  outline: 2px solid var(--honey);
   outline-offset: -2px;
 }
 .results-card .res:has(.row-reader) {
@@ -125,9 +131,6 @@
   color: white;
   background: #ffffff12;
 }
-.row-step button:focus-visible {
-  outline: 2px solid var(--honey);
-}
 .row-step button + button {
   border-left: 1px solid var(--edge);
   border-radius: 0 7px 7px 0;
@@ -151,7 +154,7 @@
 }
 .row-values dl > div {
   display: grid;
-  grid-template-columns: 94px minmax(0, 1fr) 26px;
+  grid-template-columns: 112px minmax(0, 1fr) 28px;
   gap: 8px;
   align-items: start;
   padding: 10px 0;
@@ -167,6 +170,7 @@
   user-select: text;
 }
 .row-values dt {
+  text-wrap: balance;
   font: 550 11px / 21px var(--font-mono);
   color: #adaeb9;
   letter-spacing: 0.025em;

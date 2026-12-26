@@ -1,7 +1,13 @@
 import wasm from "libpg-query/wasm/libpg-query.wasm?inline";
 
-// Beekeeper serves plugin pages from a scheme that cannot fetch the plugin's own files, so the
-// grammar travels inside the bundle. Needs Vite; the server's evals load the file from disk.
-export const wasmBytes = Uint8Array.from(atob(wasm.slice(wasm.indexOf(",") + 1)), (c) =>
-  c.charCodeAt(0),
-);
+// The window's content policy refuses every fetch, so the grammar travels inside the bundle. Needs
+// Vite: the evaluations load the file from disk.
+export function decodeGrammar(base64: string) {
+  // A callback per byte delays the first frame in WebKit.
+  const text = atob(base64);
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+  return bytes;
+}
+
+export const wasmBytes = decodeGrammar(wasm.slice(wasm.indexOf(",") + 1));

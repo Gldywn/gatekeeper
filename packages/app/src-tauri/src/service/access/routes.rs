@@ -67,6 +67,16 @@ impl Route {
             )
     }
 
+    // An open or failed route stays as it is until someone acts, except that a listener can end
+    // under an open one.
+    pub(super) fn moving(&self) -> bool {
+        match self.admission {
+            Admission::Failed => false,
+            Admission::Open => !self.ready(),
+            _ => true,
+        }
+    }
+
     pub(super) fn ready(&self) -> bool {
         self.admission == Admission::Open && self.attempt.state.lock().unwrap().ready()
     }
@@ -188,8 +198,10 @@ fn a_new_test_must_wait_for_the_previous_listener_to_stop() {
         r#"FIXTURE_KIND=slow exec "$HOME/helper" --ignored --exact opening::tests::helper --nocapture"#,
         true,
     )]);
-    let mut access = Access::default();
-    access.draft = Some(Attempt::start(root.clone(), commands, conn, |_| panic!()));
+    let mut access = Access {
+        draft: Some(Attempt::start(root.clone(), commands, conn, |_| panic!())),
+        ..Access::default()
+    };
     let file = root.join("fixture home/slow");
     wait(|| file.exists());
     let addr = std::fs::read_to_string(file).unwrap();
@@ -247,6 +259,7 @@ impl Access {
     }
 
     pub(in crate::service) fn stop_test(&mut self) {
+        self.trial = None;
         if let Some(test) = self.draft.take() {
             test.cancel();
             self.stopping.push(test);
@@ -420,7 +433,7 @@ impl Host {
         let conn = self.profiles.current(id, revision).ok_or(())?.clone();
         let commands = self.profiles.setup(id).ok_or(())?.clone();
         self.access.routes.remove(&key);
-        let attempt = Attempt::launch(self.root.clone(), commands, conn, false);
+        let attempt = Attempt::launch(self.root.clone(), commands, conn, None);
         self.access.routes.insert(
             key,
             Route {

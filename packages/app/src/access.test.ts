@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { type Agent, activeSessions, detail, list } from "./access";
+import { type Agent, activeSessions, detail, list, sessionEntries, sessionNumbers } from "./access";
 import { serviceSheet } from "./service";
 
 it("keeps login approval, stopped, startup failure and SQLite contention distinct", () => {
@@ -69,19 +69,90 @@ const agent: Agent = {
 };
 it("counts a session only against the grant it used", () => {
   const profile = { profileId: "p", destinationRevision: "active" };
-  const session = { label: null, active: 1, seen: 1, version: null };
+  const session = { sessionId: "s1", label: null, active: 1, seen: 1, version: null };
   const current = {
     ...agent,
     allowed: [{ ...profile, generation: "current" }],
     sessions: [
       { ...session, targets: ["old"] },
-      { ...session, targets: ["current"] },
+      { ...session, sessionId: "s2", targets: ["current"] },
     ],
   };
   expect(activeSessions(current, profile)).toHaveLength(1);
   expect(activeSessions(current, { ...profile, destinationRevision: "new" })).toHaveLength(0);
   expect(activeSessions(current)).toHaveLength(0);
 });
+it("names a single session and numbers unnamed sessions just like duplicate labels", () => {
+  const profile = { profileId: "p", destinationRevision: "r" };
+  const now = Date.now();
+  const session = {
+    sessionId: "s1",
+    label: 'a<"\u200b',
+    active: now,
+    seen: now,
+    version: null,
+    targets: ["g"],
+  };
+  const current = { ...agent, allowed: [{ ...profile, generation: "g" }], sessions: [session] };
+  for (const html of [sessionEntries(current, profile)[0], detail(current, [])]) {
+    expect(html).toContain('aria-label="Codex CLI 2" title="Codex CLI 2"');
+    expect(html).toContain(">a&lt;&quot;[U+200B]<");
+    expect(html).not.toContain("\u200b");
+  }
+  const unnamed = {
+    ...current,
+    sessions: ["s1", "s2"].map((sessionId) => ({ ...session, sessionId, label: null })),
+  };
+  const { numbers, refresh } = sessionNumbers();
+  refresh([unnamed], []);
+  const html = sessionEntries(unnamed, profile, numbers)[0];
+  expect(html).toContain('title="Codex CLI 2 #1"');
+  expect(html).toMatch(/>Codex CLI 2<\/span>.*aria-label="Session 1"> #1<\/span>/);
+  expect(html).toContain('aria-hidden="true" title="Codex CLI 2"');
+  expect(detail(unnamed, [], numbers)).toContain('title="Codex CLI 2 #2"');
+  refresh(
+    [{ ...unnamed, sessions: unnamed.sessions.map((s) => ({ ...s, label: s.sessionId })) }],
+    [],
+  );
+  expect(numbers.size).toBe(0);
+  const pair = ["s3", "s4"].map((sessionId) => ({ ...session, sessionId, label: "Invoices" }));
+  refresh([{ ...current, sessions: pair }], []);
+  expect([...numbers.values()]).toEqual([1, 2]);
+  refresh(
+    [{ ...current, sessions: pair.map((s) => ({ ...s, sessionId: `new-${s.sessionId}` })) }],
+    [],
+  );
+  expect([...numbers.values()]).toEqual([1, 2]);
+});
+
+it("keeps separate session names and idle times for one grant", () => {
+  const profile = { profileId: "p", destinationRevision: "r" };
+  const now = Date.now();
+  const live = {
+    sessionId: "s1",
+    label: "<task>",
+    active: now,
+    seen: now,
+    version: null,
+    targets: ["g"],
+  };
+  const current = {
+    ...agent,
+    allowed: [{ ...profile, generation: "g" }],
+    sessions: [
+      live,
+      { ...live, sessionId: "s2", active: now - 7 * 60000 },
+      { ...live, sessionId: "s3", label: "Other", targets: ["old"] },
+    ],
+  };
+  const { numbers, refresh } = sessionNumbers();
+  refresh([current], []);
+  const rows = sessionEntries(current, profile, numbers);
+  expect(rows).toHaveLength(2);
+  expect(rows[0]).toMatch(/&lt;task&gt;<\/span>.* #1<\/span>.*Active/);
+  expect(rows[1]).toMatch(/&lt;task&gt;<\/span>.* #2<\/span>.*Idle for 7 min/);
+});
+
 it("keeps a single access selectable and shows stale grants nowhere", () => {
   expect(list([agent]).match(/data-agent=/g)).toHaveLength(1);
   expect(
@@ -102,8 +173,8 @@ it("escapes untrusted session text and preserves unknown clients and idle labels
       ...agent,
       client: "report-bot",
       sessions: [
-        { label: "<b>Work", active: now, seen: now, version: "<script>" },
-        { label: "Other", active: now - 480000, seen: now, version: null },
+        { sessionId: "s1", label: "<b>Work", active: now, seen: now, version: "<script>" },
+        { sessionId: "s2", label: "Other", active: now - 480000, seen: now, version: null },
       ],
     },
     [],

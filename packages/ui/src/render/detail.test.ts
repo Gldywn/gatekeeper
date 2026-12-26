@@ -5,7 +5,7 @@ process.env.TZ = "UTC";
 import { describe, expect, it } from "vitest";
 import type { HistResult } from "../result";
 import type { HistItem } from "../types";
-import { CANCELLED_NOTE, detailHtml, resultsDialogHtml } from "./detail";
+import { CANCELLED_NOTE, detailHtml as render, resultsDialogHtml } from "./detail";
 
 const result: HistResult = {
   fields: [{ name: "email" }, { name: "company_name" }],
@@ -18,16 +18,16 @@ const result: HistResult = {
 };
 
 const item: HistItem = {
+  verdict: "read",
   id: "q_ab12",
   status: "approved",
   note: "2 rows returned",
   sql: "SELECT email, company_name FROM audit.users",
   resolvedAt: new Date("2026-01-01T09:30:00Z").getTime(),
-  connection: "prod-analytics",
+  connection: { name: "prod-analytics" },
   session: {
     sessionId: "s1",
     harness: "claude-code",
-    harnessVersion: null,
     project: "gatekeeper",
     sessionLabel: "audit review",
   },
@@ -37,6 +37,13 @@ const item: HistItem = {
 };
 
 const pg = "postgresql";
+const detailHtml = (
+  item: HistItem,
+  source: Parameters<typeof render>[1],
+  databaseType: string,
+  open = false,
+  sentCount: number | null = null,
+) => render(item, source, databaseType, open, sentCount);
 const fact = (html: string) => html.match(/<p class="dt-fact">(.*?)<\/p>/)?.[1] ?? null;
 const text = (html: string) => html.replace(/<[^>]+>/g, "");
 // What Copy SQL puts on the clipboard: the attribute unescaped, read as JSON.
@@ -78,11 +85,6 @@ describe("render/detail", () => {
         pg,
       );
       expect(text(fact(index) ?? "")).toBe("CREATE INDEX completed.");
-      const messages = {
-        unknown: "Check the database before trying again.",
-        missing: "These rows are not available.",
-        sentCount: 2,
-      };
       const cut = detailHtml(
         {
           ...item,
@@ -93,8 +95,7 @@ describe("render/detail", () => {
         source,
         pg,
         false,
-        false,
-        messages,
+        2,
       );
       expect(cut).toContain("Only the first 2 rows were sent to the agent.");
       expect(cut.indexOf("Only the first")).toBeLessThan(cut.indexOf("detail-grid"));
@@ -109,11 +110,9 @@ describe("render/detail", () => {
         source,
         pg,
         true,
-        false,
-        messages,
       );
       expect(uncertain).toContain("Execution outcome unknown");
-      expect(uncertain).toContain(messages.unknown);
+      expect(uncertain).toContain("Check the database before trying again.");
       expect(uncertain).not.toMatch(/retry|data-flyout-fmt/i);
     }
   });
@@ -122,7 +121,7 @@ describe("render/detail", () => {
     expect(html).toContain('<div class="dt-status ok"><span class="dt-st">');
     expect(html).toContain("Completed</span>");
     expect(html).toContain(
-      '<div class="dt-sub">Approved by you &middot; Resolved Jan 1, 09:30 AM</div>',
+      '<div class="dt-sub parts"><span>Approved by you</span><span>Resolved Jan 1, 09:30 AM</span></div>',
     );
     expect(text(fact(html) ?? "")).toBe("SELECT on audit.users completed, returning 2 rows.");
     // The held rows: Copy and Export left, the pager and its position right, no footer.
@@ -146,11 +145,12 @@ describe("render/detail", () => {
     expect(detailHtml(item, "hist", pg, true)).toContain(
       '<span class="rq-label">Hide request</span>',
     );
+    expect(html).toContain('<span class="pd-name" title="audit review">audit review</span>');
+    expect(html).not.toContain(">gatekeeper</span>");
+    expect(html.match(/List account contacts/g)).toHaveLength(1);
     expect(html).toContain(
-      '<span class="pd-name">gatekeeper</span><span class="pd-task" title="Audit review">Audit review</span>',
+      '<div class="meta parts"><code>q_ab12</code><span>s1</span><span>on <span',
     );
-    expect(html).toContain('<span class="intent">List account contacts</span>');
-    expect(html).toContain('<div class="meta">q_ab12 &middot; s1 &middot; on prod-analytics</div>');
     expect(html).toContain('<th scope="row" class="nm">audit.users</th><td class="mk on read">');
     expect(html).toContain('<code class="sql-body" dir="ltr" id="detail-sqlbody">');
   });
@@ -161,9 +161,7 @@ describe("render/detail", () => {
       "audit",
       pg,
     );
-    expect(html).toContain(
-      "Only the first 2 rows were sent to the agent to avoid context pollution.",
-    );
+    expect(html).toContain("Only the first 2 rows were sent to the agent.");
     expect(detailHtml(item, "hist", pg)).not.toContain("Only the first");
   });
 
@@ -189,8 +187,6 @@ describe("render/detail", () => {
       kept: true,
       result: { fields: [], rows: [], rowCount: null, truncated: false },
     };
-    const loading = detailHtml(rowless, "hist", pg, false, true);
-    expect(loading).not.toContain("were sent to the agent");
     const missing = detailHtml(rowless, "hist", pg);
     expect(missing).not.toContain("were sent to the agent");
     expect(missing).toContain("These rows are not available.");
@@ -268,24 +264,11 @@ describe("render/detail", () => {
     expect(detailHtml(zero, "audit", pg)).not.toContain("not available");
     const write = {
       ...item,
+      verdict: "write" as const,
       sql: "UPDATE invoices SET status = 'void' WHERE id = 1",
       result: { fields: [], rows: [], rowCount: null, affectedRows: 2, truncated: false },
     };
     expect(detailHtml(write, "audit", pg)).not.toContain("not available");
-  });
-
-  it("opens kept rows in the grid's own frame, its tools inert until they arrive", () => {
-    const html = detailHtml(
-      { ...item, kept: true, result: { ...result, rows: [], rowCount: 42 } },
-      "audit",
-      pg,
-      false,
-      true,
-    );
-    expect(html).toContain('<div class="res loading" id="detail-grid" aria-busy="true">');
-    expect(html).toContain('<span class="res-tools" inert>');
-    expect(html).toContain('<div class="res-skel" role="status" aria-label="Loading rows">');
-    expect(html).not.toContain("not available");
   });
 
   it("puts an execution error in the Message box, and a stop request on its own line", () => {
@@ -324,7 +307,7 @@ describe("render/detail", () => {
     for (const source of ["hist", "audit"] as const) {
       const yours = detailHtml({ ...typed, declinedBy: "human" }, source, pg);
       expect(yours).toContain(">Declined</span>");
-      expect(yours).toContain('<div class="dt-sub">Declined by you &middot; ');
+      expect(yours).toContain('<div class="dt-sub parts"><span>Declined by you</span><span>');
       expect(yours).toContain(
         '<div class="dt-msg reason"><span class="q">Message</span>use a bind param</div>',
       );
@@ -332,9 +315,11 @@ describe("render/detail", () => {
     expect(detailHtml(declined({ declinedBy: "human" }), "hist", pg)).toContain(
       '<div class="dt-msg"><span class="q">Message</span>You declined this proposal without giving a reason.</div>',
     );
-    // Before the author was recorded a decline may be the gate's own: no author, no tint.
+    // The service's own refusal has no author: no name, no tint.
     const unmarked = detailHtml(typed, "hist", pg);
-    expect(unmarked).toContain('<div class="dt-sub">Resolved Jan 1, 09:30 AM</div>');
+    expect(unmarked).toContain(
+      '<div class="dt-sub parts"><span>Resolved Jan 1, 09:30 AM</span></div>',
+    );
     expect(unmarked).toContain(
       '<div class="dt-msg"><span class="q">Message</span>use a bind param</div>',
     );
@@ -346,45 +331,8 @@ describe("render/detail", () => {
     );
   });
 
-  it("says a statement the gate refused to run was not run, in the gate's own words", () => {
-    const html = detailHtml(
-      {
-        ...item,
-        status: "rejected",
-        note: "Write mode is required to approve this query.",
-        reason: "Write mode is required to approve this query.",
-        declinedBy: "gate",
-        result: undefined,
-      },
-      "audit",
-      pg,
-    );
-    expect(html).toContain('<div class="dt-status mut">');
-    expect(html).toContain(">Not run</span>");
-    expect(html).toContain('<div class="dt-sub">Recorded Jan 1, 09:30 AM</div>');
-    expect(html).toContain(
-      '<div class="dt-msg"><span class="q">Message</span>Write mode is required to approve this query.</div>',
-    );
-  });
-
-  it("shows the text the agent received, and names the load check when it declined", () => {
+  it("shows the text the agent received", () => {
     const hints = "The query reads a table without a WHERE clause.";
-    const auto = detailHtml(
-      {
-        ...item,
-        status: "rejected",
-        note: "heavy query, auto-denied",
-        result: undefined,
-        sent: `Rejected automatically by the load check. ${hints}`,
-        autoDenied: true,
-      },
-      "hist",
-      pg,
-    );
-    expect(auto).toContain('<div class="dt-sub">Declined by the load check &middot; Resolved');
-    expect(auto).toContain(
-      `<div class="dt-msg"><span class="q">Message</span>Rejected automatically by the load check. ${hints}</div>`,
-    );
     const typed = detailHtml(
       {
         ...item,
@@ -425,12 +373,12 @@ describe("render/detail", () => {
       pg,
       true,
     );
-    expect(auto).toContain('<div class="dt-sub">Approved automatically &middot; Recorded');
+    expect(auto).toContain(
+      '<div class="dt-sub parts"><span>Approved automatically</span><span>Recorded',
+    );
     expect(auto).toMatch(/<div class="dt-sub dt-heavy"><svg[^>]*>.*<\/svg><span>Flagged heavy/);
     // The request line carries the card's badge after the class badge.
-    expect(auto).toMatch(
-      /<div class="top">.*<span class="risk-badge heavy">.*<span class="intent">/,
-    );
+    expect(auto).toMatch(/<div class="top">.*<span class="risk-badge heavy">/);
     const declined = detailHtml(
       { ...item, status: "rejected", declinedBy: "human", result: undefined, heavy: true },
       "hist",
@@ -438,22 +386,6 @@ describe("render/detail", () => {
     );
     expect(declined).toContain(line);
     expect(declined).toContain(badge);
-    // An auto-denied request already names the load check as who declined it.
-    const denied = detailHtml(
-      {
-        ...item,
-        status: "rejected",
-        result: undefined,
-        declinedBy: "load",
-        autoDenied: true,
-        heavy: true,
-      },
-      "hist",
-      pg,
-    );
-    expect(denied).toContain("Declined by the load check");
-    expect(denied).not.toContain(line);
-    expect(denied).toContain(badge);
     const light = detailHtml(item, "hist", pg, true);
     expect(light).not.toContain(line);
     expect(light).not.toContain(badge);
@@ -466,7 +398,9 @@ describe("render/detail", () => {
       pg,
     );
     expect(cancelled).toContain(">Cancelled</span>");
-    expect(cancelled).toContain('<div class="dt-sub">Withdrawn by the agent &middot; Resolved');
+    expect(cancelled).toContain(
+      '<div class="dt-sub parts"><span>Withdrawn by the agent</span><span>Resolved',
+    );
     expect(cancelled).toContain("The agent withdrew the proposal before execution.");
     const expired = detailHtml(
       { ...item, status: "expired", note: "expired", approval: undefined, result: undefined },
@@ -474,7 +408,9 @@ describe("render/detail", () => {
       pg,
     );
     expect(expired).toContain(">Expired</span>");
-    expect(expired).toContain('<div class="dt-sub">Not decided in time &middot; Resolved');
+    expect(expired).toContain(
+      '<div class="dt-sub parts"><span>Not decided in time</span><span>Resolved',
+    );
     expect(expired).toContain("The proposal expired before execution.");
     expect(expired).not.toContain("dt-fact");
     // Approved, then withdrawn before it ran, then expired: it says who approved, not that no one did.
@@ -483,7 +419,9 @@ describe("render/detail", () => {
       "hist",
       pg,
     );
-    expect(withdrawn).toContain('<div class="dt-sub">Approved by you &middot; Resolved');
+    expect(withdrawn).toContain(
+      '<div class="dt-sub parts"><span>Approved by you</span><span>Resolved',
+    );
     expect(
       detailHtml(
         { ...item, status: "expired", note: "expired", approval: undefined, result: undefined },
@@ -493,24 +431,14 @@ describe("render/detail", () => {
     ).toContain("Not decided in time");
   });
 
-  it("tells unconfirmed and not-run outcomes apart from a failure", () => {
-    const local = (note: string) => ({ ...item, status: "failed" as const, note, outcome: note });
-    const undelivered = detailHtml(
-      { ...local("result not delivered"), result: undefined },
-      "hist",
-      pg,
-    );
-    expect(undelivered).toContain(">Result delivery unconfirmed</span>");
+  it("tells an unknown outcome apart from a failure", () => {
     const unknown = detailHtml(
       { ...item, status: "failed", note: "execution_unknown", result: undefined },
       "audit",
       pg,
     );
     expect(unknown).toContain(">Execution outcome unknown</span>");
-    const lost = detailHtml({ ...local("lease lost"), result: undefined }, "hist", pg);
-    expect(lost).toContain(">Not run</span>");
-    expect(lost).toContain("Execution could not be authorized.");
-    // The same words as an execution error, local or in the trail, stay a failure with them.
+    // Any other words are an execution error.
     for (const note of ["blocked", "lease lost", "result not delivered"]) {
       for (const source of ["hist", "audit"] as const) {
         const raw = detailHtml({ ...item, status: "failed", note, result: undefined }, source, pg);
@@ -533,14 +461,15 @@ describe("render/detail", () => {
     expect(copied(detailHtml({ ...item, sql }, "audit", pg))).toBe(sql);
   });
 
-  it("names a write's affected rows, never its empty result set, and both for RETURNING", () => {
+  it("names a change's affected and returned rows, zero included", () => {
     const write = {
       ...item,
+      verdict: "write" as const,
       sql: "UPDATE invoices SET status = 'void' WHERE id = 1",
       result: { fields: [], rows: [], rowCount: 0, affectedRows: 2, truncated: false },
     };
     expect(text(fact(detailHtml(write, "hist", pg)) ?? "")).toBe(
-      "UPDATE on invoices completed, affecting 2 rows.",
+      "UPDATE on invoices completed, affecting 2 rows and returning 0 rows.",
     );
     const returning = {
       ...write,
@@ -556,34 +485,50 @@ describe("render/detail", () => {
     expect(text(fact(detailHtml(returning, "hist", pg)) ?? "")).toBe(
       "UPDATE on invoices completed, affecting 2 rows and returning 2 rows.",
     );
-    // A DROP reports a conventional zero that measures nothing.
+    // The host counts nothing for DDL.
     const drop = {
       ...write,
       sql: "DROP TABLE tmp_imports",
-      result: { ...write.result, affectedRows: 0 },
+      verdict: "destructive" as const,
+      result: { ...write.result, affectedRows: undefined },
     };
     expect(text(fact(detailHtml(drop, "hist", pg)) ?? "")).toBe("DROP on tmp_imports completed.");
-    // So does DDL the receipt cannot name, and a zero-row DELETE keeps its real zero.
+    // Nor for DDL the receipt cannot name, while a zero-row DELETE keeps its real zero.
     const create = { ...drop, sql: "CREATE TABLE example (id int)" };
     expect(text(fact(detailHtml(create, "hist", pg)) ?? "")).toBe("Query completed.");
-    const none = { ...drop, sql: "DELETE FROM sessions WHERE id = 0" };
+    const none = {
+      ...write,
+      sql: "DELETE FROM sessions WHERE id = 0",
+      result: { ...write.result, affectedRows: 0 },
+    };
     expect(text(fact(detailHtml(none, "hist", pg)) ?? "")).toBe(
-      "DELETE on sessions completed, affecting 0 rows.",
+      "DELETE on sessions completed, affecting 0 rows and returning 0 rows.",
     );
   });
 
   it("stays generic when the parse cannot vouch for the operation, and never invents a zero", () => {
     const cte = {
       ...item,
+      verdict: "write" as const,
       sql: "WITH r AS (SELECT id FROM invoices) UPDATE invoices SET x = 1 WHERE id IN (SELECT id FROM r)",
       result: { fields: [], rows: [], rowCount: 0, affectedRows: 3, truncated: false },
     };
     expect(text(fact(detailHtml(cte, "hist", pg)) ?? "")).toBe(
-      "Query completed, affecting 3 rows.",
+      "Query completed, affecting 3 rows and returning 0 rows.",
     );
     const unknown = detailHtml({ ...item, result: undefined }, "audit", pg);
     expect(text(fact(unknown) ?? "")).toBe("SELECT on audit.users completed.");
     expect(unknown).toContain("Approved by you");
+    expect(unknown).not.toContain("without auto-stop");
+    for (const status of ["approved", "failed"] as const) {
+      expect(
+        detailHtml(
+          { ...item, status, approval: { source: "human", withoutAutoStop: true } },
+          "audit",
+          pg,
+        ),
+      ).toContain("Approved by you without auto-stop");
+    }
     const noSource = detailHtml({ ...item, approval: undefined }, "audit", pg);
     expect(noSource).toContain("Approver not recorded");
   });

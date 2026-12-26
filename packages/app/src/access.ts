@@ -1,14 +1,20 @@
+import { visibleControls } from "../../sql/src/sanitize";
 import { escapeName } from "../../ui/src/html";
 import { agentBadge, botIcon, chevronRight } from "../../ui/src/icons";
 import { mention } from "../../ui/src/render/connection";
-import { heading } from "./appearance";
+import { sessionNameHtml } from "../../ui/src/render/inbox";
+import type { SessionMeta } from "../../ui/src/types";
+import { addBack, type Back, heading } from "./appearance";
 import { opening, type Route } from "./controls";
 import { tabs } from "./models";
+import { signal as light } from "./motion";
 import { confirmChange, type Profile } from "./profile";
 import { identity } from "./rail";
-import { revealTogether } from "./readiness";
+import { follow, latest, revealTogether } from "./readiness";
+import { concernsCertificate } from "./trust";
 
 type Session = {
+  sessionId: string;
   label: string | null;
   version: string | null;
   active: number;
@@ -16,6 +22,7 @@ type Session = {
   targets?: string[];
 };
 export type Agent = {
+  ask?: boolean;
   id: string;
   name: string;
   client: string;
@@ -57,7 +64,7 @@ function allowed(agent: Agent, profiles: Profile[]) {
     return grant ? [{ ...profile, generation: grant.generation }] : [];
   });
 }
-export function detail(agent: Agent, profiles: Profile[]) {
+export function detail(agent: Agent, profiles: Profile[], numbers = new Map<string, number>()) {
   const version = agent.sessions.find((s) => s.version)?.version;
   const recent = agent.sessions.length
     ? minutes(Math.max(...agent.sessions.map((s) => s.seen)))
@@ -69,12 +76,12 @@ export function detail(agent: Agent, profiles: Profile[]) {
     )
     .join("");
   const sessions = agent.sessions
-    .map(
-      (s) =>
-        `<div class="lined"><b>${escapeName(s.label || agent.name)}</b>${status(s.active)}</div>`,
-    )
+    .map((s) => {
+      const name = s.label?.trim() || agent.name;
+      return `<div class="lined">${agentBadge(agent.client, agent.name, name === agent.name)}<b>${sessionNameHtml(name, numbers.get(s.sessionId), "access-session")}</b>${status(s.active)}</div>`;
+    })
     .join("");
-  return `<section class="sheet flow access" aria-labelledby="heading">${heading("Agent access", "Agents")}
+  return `<section class="sheet flow access" aria-labelledby="heading">${heading("Agent access", { back: "Agents" })}
  <div class="flowbody"><div class="identity">${agentBadge(agent.client)}<b>${escapeName(agent.name)}${version ? ` <span class="client-version">${escapeName(version)}</span>` : ""}
  <small>${recent === null ? "" : recent ? `${recent} min ago` : "Just now"}</small></b><button type="button" class="plain danger revoke">Revoke access…</button></div>
  <b>Allowed connections</b>${rows ? `<div class="bunch">${rows}</div>` : ""}<b>Sessions</b>${sessions ? `<div class="bunch">${sessions}</div>` : "<p>No active sessions</p>"}</div></section>`;
@@ -83,36 +90,44 @@ export function detail(agent: Agent, profiles: Profile[]) {
 export function accesses(
   main: HTMLElement,
   profiles: Profile[],
-  connect: () => void,
+  connect: (top: number) => void,
   close: () => void,
   service: () => void,
   models: () => void,
   permissions: () => void,
+  numbers: Map<string, number>,
+  returnTo?: Back,
+  restore?: number,
 ) {
   let roster: Roster = { agents: [], lost: [] };
   let selected: string | undefined;
   let previous = "";
+  let top = restore ?? 0;
   let busy = false;
   let live = true;
   const invoke = async (action: string, id?: string) =>
     window.__TAURI__.core.invoke("shell", { action, id }) as Promise<Roster>;
   function exit(callback: () => void) {
     live = false;
-    clearInterval(timer);
+    stop?.();
     callback();
   }
   const find = (selector: string) => main.querySelector<HTMLButtonElement>(selector)!;
   function paint(focus?: string) {
     const agent = roster.agents.find((a) => a.id === selected);
     if (!agent) selected = undefined;
-    const content = agent ? detail(agent, profiles) : list(roster.agents, !!profiles.length);
+    const content = agent
+      ? detail(agent, profiles, numbers)
+      : list(roster.agents, !!profiles.length);
     const identity = JSON.stringify([content, roster.agents.map((a) => a.id), agent?.allowed]);
     if (previous === identity && !focus) return;
     previous = identity;
     const index = Array.from(main.querySelectorAll("button")).indexOf(
       document.activeElement as HTMLButtonElement,
     );
+    const scroll = main.querySelector(".flowbody")?.scrollTop ?? 0;
     main.innerHTML = content;
+    if (!agent && returnTo) addBack(main, { label: returnTo.label, go: () => exit(returnTo.go) });
     const back = () => {
       if (!agent) return exit(close);
       selected = undefined;
@@ -131,15 +146,17 @@ export function accesses(
       find(".service").onclick = () => exit(service);
       find(".models").onclick = () => exit(models);
       find(".permissions").onclick = () => exit(permissions);
-      find(".connect").onclick = () => exit(connect);
+      find(".connect").onclick = () => exit(() => connect(find(".flowbody").scrollTop));
       main.querySelectorAll<HTMLButtonElement>("[data-agent]").forEach((button, i) => {
         button.onclick = () => {
+          top = find(".flowbody").scrollTop;
           selected = roster.agents[i].id;
           paint(selected ? ".back" : ".close");
         };
       });
     }
-    (focus ? find(focus) : main.querySelectorAll("button")[index])?.focus();
+    find(".flowbody").scrollTop = focus ? (agent ? 0 : top) : scroll;
+    (focus ? find(focus) : main.querySelectorAll("button")[index])?.focus({ preventScroll: true });
   }
   async function remove(
     button: HTMLButtonElement,
@@ -176,21 +193,67 @@ export function accesses(
       busy = false;
     }
   }
-  let reading = false;
-  async function refresh() {
-    if (busy || reading || !live) return;
-    reading = true;
-    try {
-      const next = await invoke("accesses");
-      if (!live || busy) return;
+  const refresh = latest(async () => {
+    if (busy || !live) return;
+    const next = await invoke("accesses");
+    if (!live || busy) return;
+    roster = next;
+    paint();
+  });
+  let stop: (() => void) | undefined;
+  void revealTogether(main, async () => {
+    const next = await invoke("accesses");
+    return () => {
       roster = next;
-      paint(previous ? undefined : ".close");
-    } finally {
-      reading = false;
+      paint(restore === undefined ? ".close" : ".connect");
+      stop = follow(() => void refresh());
+    };
+  }).catch(close);
+}
+
+// A restart can leave the window with an empty snapshot until the host
+// reclaims pending requests. Only pin numbers already shown on a request.
+export function sessionNumbers() {
+  const pinned = new Map<string, { number: number; expiresAt: number }>();
+  const numbers = new Map<string, number>();
+  function refresh(agents: Agent[], reviews: { session: SessionMeta | null; expiresAt: number }[]) {
+    const groups = new Map<string, Set<string>>();
+    function add(id: string, client: string | null, label: string) {
+      const key = JSON.stringify([client, visibleControls(label).replace(/[ \t\r\n]+/g, " ")]);
+      const group = groups.get(key) ?? new Set<string>();
+      group.add(id);
+      groups.set(key, group);
+    }
+    for (const agent of agents)
+      for (const s of agent.sessions) add(s.sessionId, agent.client, s.label?.trim() || agent.name);
+    const pending = new Map<string, number>();
+    for (const { session: s, expiresAt } of reviews) {
+      if (!s) continue;
+      add(s.sessionId, s.harness, s.sessionLabel?.trim() || s.project || s.sessionId);
+      pending.set(s.sessionId, Math.max(pending.get(s.sessionId) ?? 0, expiresAt));
+    }
+    const now = Date.now();
+    for (const [id, pin] of pinned) if (pin.expiresAt <= now) pinned.delete(id);
+    const showing = new Set<string>();
+    for (const group of groups.values())
+      if (group.size > 1) for (const id of group) showing.add(id);
+    for (const id of pending.keys()) if (pinned.has(id)) showing.add(id);
+    for (const id of numbers.keys()) if (!showing.has(id)) numbers.delete(id);
+
+    const taken = new Set(numbers.values());
+    for (const pin of pinned.values()) taken.add(pin.number);
+    let next = 1;
+    for (const id of showing) {
+      const pin = pinned.get(id);
+      while (taken.has(next)) next++;
+      const number = pin?.number ?? numbers.get(id) ?? next++;
+      numbers.set(id, number);
+      const expiresAt = pending.get(id);
+      if (expiresAt)
+        pinned.set(id, { number, expiresAt: Math.max(pin?.expiresAt ?? 0, expiresAt) });
     }
   }
-  const timer = setInterval(() => void refresh().catch(() => {}), 1000);
-  void refresh().catch(() => exit(close));
+  return { numbers, refresh };
 }
 
 export function activeSessions(
@@ -205,24 +268,47 @@ export function activeSessions(
   return grant ? agent.sessions.filter((s) => s.targets?.includes(grant.generation)) : [];
 }
 
+export function sessionEntries(
+  agent: Agent,
+  profile?: Pick<Profile, "profileId" | "destinationRevision">,
+  numbers = new Map<string, number>(),
+) {
+  return activeSessions(agent, profile).map((s) => {
+    const name = s.label?.trim() || agent.name;
+    return `<span class="agent-chip" data-harness="${escapeName(agent.client)}">${agentBadge(agent.client, agent.name, name === agent.name)}${sessionNameHtml(name, numbers.get(s.sessionId), "ac-name")}${status(s.active, "ac-meta")}</span>`;
+  });
+}
+
+// A renamed, reordered or additional session must not look like the agent waking up.
+const idle = new WeakMap<Element, Set<string>>();
+function signalActivity(group: HTMLElement, agents: Agent[], profile?: Profile) {
+  const before = idle.get(group);
+  const resting = new Set<string>();
+  let index = 0;
+  for (const agent of agents) {
+    const sessions = activeSessions(agent, profile);
+    const awake = sessions.findIndex((s) => !minutes(s.active));
+    if (sessions.length && awake < 0) resting.add(agent.id);
+    if (awake >= 0 && before?.has(agent.id)) light(group.children[index + awake], "facets");
+    index += sessions.length;
+  }
+  idle.set(group, resting);
+}
+
 export function presence(
   main: HTMLElement,
   roster: Roster,
+  numbers: Map<string, number>,
   profile: Profile | undefined,
-  edit: () => void,
+  edit: (retest?: boolean) => void,
 ) {
   const link = document.querySelector<HTMLButtonElement>(".setup-link");
   const strip = main.querySelector<HTMLElement>(".agents-strip");
   if (!strip || !link) return;
-  const active = roster.agents.flatMap((a) => {
-    const sessions = activeSessions(a, profile);
-    if (!sessions.length) return [];
-    const latest = Math.max(...sessions.map((s) => s.active));
-    return [
-      `<span class="agent-chip" data-harness="${escapeName(a.client)}">${agentBadge(a.client)}<span class="ac-name">${escapeName(a.name)}</span>${status(latest, "ac-meta")}</span>`,
-    ];
-  });
-  const label = roster.agents.length ? "Sessions" : "Agent setup";
+  const active = roster.agents.flatMap((agent) => sessionEntries(agent, profile, numbers));
+  const connected = roster.agents.some((a) => !a.ask);
+  const label = connected ? "Agents" : "Connect an agent";
+  link.classList.toggle("invite", !connected);
   link.disabled = !profile && !roster.agents.length;
   if (link.textContent !== label) link.innerHTML = botIcon + label;
   if (active.length) {
@@ -232,12 +318,16 @@ export function presence(
     if (!group) {
       group = document.createElement("div");
       group.className = "agent-group";
+      group.tabIndex = 0;
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", "Agents");
       strip.append(group);
     }
     const html = active.join("");
     if (group.dataset.html !== html) {
       group.dataset.html = html;
       group.innerHTML = html;
+      signalActivity(group, roster.agents, profile);
     }
   } else {
     strip.querySelector(".agent-group")?.remove();
@@ -247,8 +337,10 @@ export function presence(
     (r) => r.id === profile?.profileId && r.revision === profile.destinationRevision,
   );
   if (profile && route && route.phase.state !== "ready") {
-    main.querySelector(".context:not(.opening)")?.remove();
-    const bar = opening(main.querySelector(".gk")!, route, profile, edit);
+    main.querySelector(".gk .context:not(.opening)")?.remove();
+    const bar = opening(main.querySelector(".gk")!, route, profile, () =>
+      edit(concernsCertificate(route.phase.cause)),
+    );
     const cancel = bar?.querySelector<HTMLButtonElement>(".stop-setup");
     if (cancel)
       cancel.onclick = () =>
@@ -258,5 +350,5 @@ export function presence(
         });
     return;
   }
-  main.querySelector(".context")?.remove();
+  main.querySelector(".gk .context")?.remove();
 }

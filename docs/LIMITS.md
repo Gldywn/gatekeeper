@@ -1,0 +1,115 @@
+# Known limits
+
+These are cases few people meet, and Gatekeeper does not handle them yet. If you need one,
+[open an issue](https://github.com/Gldywn/gatekeeper/issues/new?template=feature_request.yml).
+
+## Connecting
+
+New connections start in `verify-full` by default. The certificate checks below do not apply in `require`.
+
+| Case | What happens today |
+| --- | --- |
+| A connection pooler refuses the startup options the app sends | The connection fails. [Use a direct connection](APP-READS.md#what-enforces-it). |
+| A connection pooler drops those options, as Supabase's shared pooler does | After a lost connection, a transaction can [stay open on the server](EXECUTOR.md#stop-and-timeouts). Auto-stop still works. |
+| A pooler signs in under another user, as Supabase's shared pooler does for `postgres.abcdefgh` | Keep the full login in **User**. Choose **Test connection**, check the name beside **Connected** (for example, `postgres`) and choose **Save**. Repeat after changing the password, destination or setup commands. If **Save** fails and the name disappears, test again before retrying. |
+| PostgreSQL reports different session and current users at login, or a pooler alternates between users | Gatekeeper refuses each change unless both names match the one saved for changes. Use a connection with one consistent user. |
+| The database reports a different name that cannot be shown in full | Gatekeeper cannot save it for changes. This includes names longer than 63 bytes, names with leading or trailing spaces and names with invisible characters or combining marks. |
+| The server listens only on a Unix socket | The app cannot connect. |
+| **Before connecting** pins the address to an IP and a proxy routes by TLS server name | In `require`, the app sends no server name. The proxy may refuse the connection or route it to a different server. Choose `verify-full`, which sends it. |
+| A pasted URL has an `sslmode` that only one tool knows, such as `no-verify` | The form takes `verify-full` and lists `sslmode`. Choose the mode yourself. |
+| The server requires Kerberos or a client certificate | The app cannot connect. |
+| The server's certificate comes from a CA you added to macOS Keychain | The app does not look there. Choose the CA file in the connection form. |
+| Your Amazon RDS or Aurora server is in GovCloud, in China or in a region Amazon opened after this version of the app | The app does not ship its CA. Choose [the CA file from Amazon](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html). |
+| Your provider signs with a CA the app does not ship, and a pooler without channel binding stands in front of the database, such as PgBouncer | **Check and trust** cannot confirm the server. Choose the CA file. |
+| Your provider signs with a CA the app does not ship, and PostgreSQL still stores your password as MD5 | **Check and trust** cannot confirm the server. Choose the CA file, or set the password again with SCRAM. |
+| You mistype the database name before **Check and trust** | The app only says that it couldn't verify the server. Check that name too. |
+| Google Cloud SQL, reached by IP address | The app reports a wrong name. Choose [the CA file of the instance](https://docs.cloud.google.com/sql/docs/postgres/manage-ssl-instance), then enter in **Server name** the DNS name [Google gives for the instance](https://docs.cloud.google.com/sql/docs/postgres/configure-ssl-instance). Only with the default CA, which signs for one instance alone, can you also [read that name in its certificate](https://docs.cloud.google.com/sql/docs/postgres/troubleshooting#connect). |
+| Google Cloud SQL, without a DNS name in its certificate | The connection fails, even with the CA file. Start the [Cloud SQL Auth Proxy](https://docs.cloud.google.com/sql/docs/postgres/connect-auth-proxy) on your Mac. Set **Host** to `127.0.0.1`, **Port** to the port of the proxy and **TLS mode** to **disable**. The proxy encrypts the connection to Google. |
+| Google AlloyDB at its direct address | The connection fails. [Google doesn't support checking its certificate there](https://docs.cloud.google.com/alloydb/docs/choose-alloydb-connectivity). Start the [AlloyDB Auth Proxy](https://docs.cloud.google.com/alloydb/docs/auth-proxy/connect) on your Mac, with the same three settings. |
+| Heroku Postgres on a plan other than Essential or Advanced | The connection fails. [Heroku's certificates can't be verified there](https://help.heroku.com/3DELT3RK/why-can-t-my-third-party-utility-connect-to-heroku-postgres-with-ssl). Turn on [Enhanced Certificates](https://devcenter.heroku.com/articles/heroku-postgres-enhanced-certificates), a beta feature of Heroku. It gives you a new database URL and restarts your Heroku app. |
+| The CA signs with Ed25519 | The app cannot log in with a SCRAM password. |
+| You reach a server by IP address, its certificate gives that address only as its common name, and it does not send its CA certificate | The app reports a wrong name. Choosing the CA file still works. |
+| **Server name**, or **Host** when that is empty, ends with a dot, such as `db.example.com.` | The app reports a wrong name. Remove the dot. |
+| Behind a tunnel the certificate has only a wildcard, an IP address or a common name, more than 16 alternative names, or a name the app cannot read | The app can ask for a CA file you do not need. Enter the exact **Server name** from your provider first. |
+| **Host** is a loopback IP address and the certificate gives it only as a common name or a DNS name | The app reports a wrong name. Enter the same address in **Server name**. |
+| You already trusted a signer for the local address and the certificate now needs a different name | Enter **Server name** yourself and test again. Trust stays with the old address. |
+| You trust a signer, then change the **Before connecting** commands so that they lead to another server with the same address and name | The signer stays, like a CA file. The other server must hold a certificate from that signer for the same name. |
+| You go back to an older version, use it, then update again | A signer you trusted shows as a chosen file. |
+| Your login shell is neither zsh nor bash | A connection with **Before connecting** commands does not open. |
+| The database stops answering while nobody looks at Gatekeeper | For the first few seconds after you come back, the countdown beside the connection is too long. |
+| You restore Keychain without the matching Gatekeeper history | A saved Ask agent can no longer get access. Choose **Revoke access…** for that agent before asking again. |
+
+## What Auto mode does not see
+
+[PostgreSQL reads](APP-READS.md#auto-mode) and [Security](../SECURITY.md#desktop-app) describe these checks.
+
+| Case | What happens today |
+| --- | --- |
+| A read returns details about health or private life | The model skips these categories. Mark the columns in Permissions to require review. |
+| An extension keeps the rows of an ordinary table on another server | Auto mode can run the read as if the rows were local. |
+| A row security policy, an operator class, or the expression of an index, a constraint, extended statistics or a partition key calls a function you added | Auto mode does not check that function or the marks on the data it reads. |
+| A read gives the name of a type you added as text | Auto mode does not check the code of that type. |
+| A read shows the catalog's own copy of a value of a type an extension added, as `SELECT * FROM pg_attribute` can | Auto mode does not check the code of that type. |
+| A function reads a setting using a column or a call with no arguments, or runs only in a filter or sort | The check for hidden arguments does not cover it. |
+| Your login can read PostgreSQL's own table of column statistics, as a superuser can | A mark on a column does not cover the values copied there. The decision model still checks the read. |
+
+## Reads Auto mode always leaves to you
+
+- A read with more than 16 table references, or past another [lookup limit](APP-READS.md#permissions).
+- A read longer than 52,000 characters once its values are masked.
+- A stable function with only hidden arguments in a result, even `concat('a', 'b')` or `pg_get_indexdef('users_pkey'::regclass)`. Even `to_date('2026-01-01', 'YYYY-MM-DD')` in a step used only to filter rows can wait.
+- Some casts with a length or a precision, such as `varchar(10)` or `timestamp(0)`.
+- `TABLESAMPLE`, XML expressions such as `xmlforest` and SQL/JSON expressions such as `JSON_VALUE`.
+- A table written with its database name, such as `shop.public.orders`.
+- A name that is longer than 63 bytes, has invisible characters or uses Unicode escapes.
+- `AT TIME ZONE` on PostgreSQL 13 and 14.
+- Every read, if the database has an added cast between two built-in types.
+- A read that uses a column of a type an extension added, such as `citext` or `hstore`.
+- A read that uses a range type you created, or a domain with a `CHECK`.
+- A read that names a pseudo-type, such as `'x'::unknown` or `NULL::record`.
+- A read that compares two rows or two bare strings, or an array element or a field with a bare
+  string, such as `(a, b) = (1, 2)`, `'a' = 'b'` or `tags[1] = 'x'`, if an extension adds that
+  operator.
+- A read with an operator or a function that an extension also adds, if the database turns ordinary
+  values into the type of that extension by itself.
+
+## Large databases and renamed tables
+
+| Case | What happens today |
+| --- | --- |
+| Your login can read more than 64,000 tables and views | **Permissions** shows Unavailable instead of the list. |
+| Your login can read more than 5,000 tables and views, or their structure including enum labels and `CHECK` constraints exceeds 8 MiB | With **Schema access** on, the agent gets an incomplete list and is told so. |
+| An enum is wrapped more than once, as in an array of domains over an enum | `get_schema` returns the column type without its labels. |
+| A `CHECK` lists values in another form, such as `status IS NULL OR status IN ('new', 'paid')`, or a column has two lists | `get_schema` returns the column type without the values. |
+| A `CHECK` list is on a partition or a table that inherits from another, on the elements of an array, on a domain under another domain or on the table behind a view | `get_schema` returns the column type without the values. |
+| Another `CHECK` refuses some labels of an enum or some values of a list, such as `n > 1` beside `n IN (1, 2)` | `get_schema` returns the whole list. |
+| A `CHECK` converts a constant to another value, such as `1.6::int` | `get_schema` returns the constant as written. |
+| A table with a `CHECK` stays locked for more than five seconds, as during a migration that rewrites it | `get_schema` answers that the database is unavailable until the lock ends. |
+| You rename a marked table or column in the database | The mark [stays on the old name](APP-READS.md#permissions). Set it again in **Permissions**. |
+
+## Approving and running
+
+| Case | What happens today |
+| --- | --- |
+| A command PostgreSQL refuses inside a transaction, such as `VACUUM` or `CREATE INDEX CONCURRENTLY` | It always fails and changes nothing. |
+| The connection drops during a long query, behind a tunnel or on PostgreSQL 13 or earlier | The query can [keep running on the server](APP-READS.md#what-enforces-it) for a while. |
+| An agent has 32 open requests in one session | Gatekeeper refuses the next one until another is settled. |
+| A label with a tag or read-only protection matches another saved name or label | Gatekeeper refuses that target. Change the name or tag of the connection whose label includes the suffix. Give the new labels to your agents. |
+| You reuse a label for a different connection | New requests with that `target` go to the connection that now has the label. Access stays with each connection. |
+| Ask has sharing off and the connection fails between the final check and sending SQL | The agent learns only that the request settled. The Audit Trail can say “query failed” even if the statement never reached PostgreSQL. |
+| Another window covers Gatekeeper completely while you turn on Write or Destructive | The dialog can close. Open it again. |
+| Auto mode hands a read back to you, or the next read appears late, just as you click | **Approve** can be active at once, so that click approves the read. Changes are not affected. |
+| You change the decision model while the local one is still loading, with a request open | The app uses slightly more processor time until that request is settled. |
+
+## Asking an agent
+
+| Case | What happens today |
+| --- | --- |
+| Your login shell is neither zsh nor bash, or its startup files take more than ten seconds | Ask finds no agent. |
+| Your `codex` is only inside another app, not in the `PATH` of your terminal | Ask finds no agent. |
+| You install an agent, or change what your terminal gives it, while Gatekeeper is open | Restart Gatekeeper. |
+| Your organization adds its own hooks to Codex, or you turned on its tracing or telemetry | They run in Ask as in your terminal, and can see what you write and what the agent answers. |
+| You restore the history without the matching Keychain | Earlier questions and replies no longer open. Their requests stay in the Audit Trail. |
+| You remove a connection | Its conversations are no longer reachable. Their text stays sealed on this Mac. |
+| You leave a very long conversation while reading its earlier messages | You can come back at another place. Choose **Show earlier messages** again. Requests waiting there stay in Queue. |
+| Your agent stops, or reaches its usage limit, while it replies about a decision | The reply says so. The result stays in its card. Ask again to have it explained. |

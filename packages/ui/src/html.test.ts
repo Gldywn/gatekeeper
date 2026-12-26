@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { escapeHtml, escapeSql, relAge, withSqlKeywords } from "./html";
+import { escapeHtml, escapeSql, relAge } from "./html";
 
 describe("escapeSql", () => {
   // The HTML parser reads a raw CR as LF; the reference reaches the page as CR. Prose keeps its
@@ -8,14 +8,6 @@ describe("escapeSql", () => {
     const text = 'a\r\nb\rc\nd <&"> &#13;';
     expect(escapeSql(text)).toBe("a&#13;\nb&#13;c\nd &lt;&amp;&quot;&gt; &amp;#13;");
     expect(escapeHtml(text)).toBe("a\r\nb\rc\nd &lt;&amp;&quot;&gt; &amp;#13;");
-  });
-});
-
-describe("withSqlKeywords", () => {
-  it("escapes the prose, then styles whole SQL keywords only", () => {
-    expect(withSqlKeywords("adds DELETE, DROP <b> & SELECTED rows in a WHERE filter")).toBe(
-      'adds <code class="kw">DELETE</code>, <code class="kw">DROP</code> &lt;b&gt; &amp; SELECTED rows in a <code class="kw">WHERE</code> filter',
-    );
   });
 });
 

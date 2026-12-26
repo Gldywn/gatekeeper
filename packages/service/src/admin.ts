@@ -1,12 +1,12 @@
-import { createPrivateKey, randomUUID, X509Certificate } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { Duplex } from "node:stream";
 import { toUSVString } from "node:util";
 import { z } from "zod";
 import type { AccessRegistry } from "./access.js";
+import { type Ask, askCommand } from "./ask/ask.js";
 import { auditExport, auditInput } from "./audit-export.js";
-import { BROKER_HOST, LEASE_MS } from "./config.js";
-import type { listenHttp } from "./http.js";
+import { LEASE_MS } from "./config.js";
 import { collect, collected, complete } from "./metadata.js";
 import { ModelReviews, modelCommand } from "./models.js";
 import { editPermissions, permissionCommand, rules } from "./permissions.js";
@@ -19,6 +19,7 @@ import {
   currentMode,
   decide,
   drain,
+  grantAsk,
   interruptOpenings,
   lastCovered,
   listGrants,
@@ -27,8 +28,8 @@ import {
 } from "./queue.js";
 import { decideReview, maintain, maintainLeases, review } from "./review.js";
 import type { ServiceSessions } from "./sessions.js";
-import { listActivity, readArchive } from "./store/audit.js";
-import { digest, queueTransaction, type StoreContext } from "./store/db.js";
+import { historyItem, listActivity, readArchive } from "./store/audit.js";
+import { announce, digest, queueTransaction, type StoreContext } from "./store/db.js";
 import { feedback, feedbackCommand } from "./store/feedback.js";
 import { settleQueue } from "./store/requests.js";
 
@@ -36,10 +37,12 @@ const registrationId = z.string().uuid().toLowerCase();
 const id = z.string().uuid();
 const owner = z.object({ installationId: id, launchNonce: id, childGeneration: id }).strict();
 export type Launch = z.infer<typeof owner>;
-const value = z
-  .string()
-  .max(200)
-  .refine((s) => !!s.trim() && !s.includes("\0") && toUSVString(s) === s);
+const valueOfLength = (max: number) =>
+  z
+    .string()
+    .max(max)
+    .refine((s) => !!s.trim() && !s.includes("\0") && toUSVString(s) === s);
+const value = valueOfLength(200);
 const destination = { profileId: value, destinationRevision: value };
 const agent = z.object({ harness: value, project: value }).strict();
 const profiles = z.array(
@@ -47,6 +50,7 @@ const profiles = z.array(
     .object({
       ...destination,
       name: value,
+      tag: valueOfLength(32).nullish(),
       schemaAccess: z.boolean().optional(),
       readOnly: z.boolean().optional(),
     })
@@ -57,11 +61,9 @@ const command = z.discriminatedUnion("command", [
     .object({
       command: z.literal("attach"),
       profiles,
-      operations: z.array(z.string()),
       agents: z.record(registrationId, agent).default({}),
     })
     .strict(),
-  z.object({ command: z.literal("heartbeat") }).strict(),
   z.object({ command: z.literal("usage"), day: z.number().int().nonnegative() }).strict(),
   modelCommand,
   permissionCommand,
@@ -85,7 +87,7 @@ const command = z.discriminatedUnion("command", [
   z
     .object({
       command: z.literal("drain"),
-      preparing: value.optional(),
+      preparing: valueOfLength(256).optional(),
       keepPending: z.literal(true).optional(),
     })
     .strict(),
@@ -126,55 +128,54 @@ const command = z.discriminatedUnion("command", [
     .object({
       command: z.literal("history"),
       ...destination,
+      labelsFor: z.array(value).max(256).optional(),
       before: z.object({ decidedAt: z.number().int(), id: z.string() }).strict().optional(),
     })
     .strict(),
   z
     .object({
       command: z.literal("register"),
-      channel: z.enum(["https", "relay"]),
       agent: agent.optional(),
     })
     .strict(),
   z.object({ command: z.literal("list") }).strict(),
+  z.object({ command: z.literal("registerAsk"), agent }).strict(),
+  z
+    .object({
+      command: z.literal("grantAsk"),
+      registrationId,
+      conversationId: id,
+      share: z.boolean().optional(),
+      ...destination,
+    })
+    .strict(),
+  askCommand,
   z.object({ command: z.literal("roster") }).strict(),
   z.object({ command: z.literal("dismissSchema"), ...destination }).strict(),
   feedbackCommand,
   z.object({ command: z.literal("renew"), registrationId }).strict(),
   z.object({ command: z.literal("revoke"), registrationId }).strict(),
-  z.object({ command: z.literal("setIdentity"), cert: z.string(), key: z.string() }).strict(),
 ]);
 
-export function operations(https = false) {
-  return command.options
-    .map((op) => op.shape.command.value)
-    .filter((name) => https || name !== "setIdentity");
-}
-
-export function nativeHost(
-  ctx: StoreContext,
-  control: Duplex,
-  launch: Launch,
-  https: boolean,
-  parser: boolean,
-) {
+export function nativeHost(ctx: StoreContext, control: Duplex, launch: Launch, parser: boolean) {
   const identity = owner.parse(launch);
   const agents = new Map<string, z.infer<typeof agent>>();
   // Only this control stream witnessed these handoffs. A fresh service cannot adopt them.
   const sent = new Map<string, { leaseId: string; attemptId: string; holder: string }>();
-  const supported = operations(https);
   const message = z.object({ input: command, owner, ownerLease: id.optional() }).strict();
   let ownerLease: string | undefined;
   let accepting = true;
   let deadline = 0;
   let monotonic = 0;
   let wakeUntil = 0;
-  function heartbeat() {
+  // The host and its cards must lapse together: a Mac can sleep between two readings of a clock.
+  function renew(at: { wall: number; monotonic: number }) {
     wakeUntil = 0;
-    deadline = ctx.now() + LEASE_MS;
-    monotonic = performance.now() + LEASE_MS;
-    return { deadline };
+    deadline = at.wall + LEASE_MS;
+    monotonic = at.monotonic + LEASE_MS;
+    return deadline;
   }
+  const clocks = () => ({ wall: ctx.now(), monotonic: performance.now() });
   function ready() {
     if (deadline && (ctx.now() >= deadline || performance.now() >= monotonic)) deadline = -1;
     return deadline > 0 && control.readable && control.writable;
@@ -203,14 +204,7 @@ export function nativeHost(
     return packet.input;
   }
   function attach(input: Extract<z.infer<typeof command>, { command: "attach" }>) {
-    if (
-      !accepting ||
-      !control.readable ||
-      !control.writable ||
-      ready() ||
-      JSON.stringify(input.operations) !== JSON.stringify(supported)
-    )
-      return null;
+    if (!accepting || !control.readable || !control.writable || ready()) return null;
     queueTransaction(ctx, () => {
       // Only a review lease proves the previous child did not send the SQL.
       ctx.db.exec("UPDATE requests SET lease_expires_at = 0 WHERE state = 'leased'");
@@ -233,7 +227,7 @@ export function nativeHost(
     for (const [id, name] of Object.entries(input.agents)) agents.set(id, name);
     // Even on the same stream a buffered command from before sleep must stay fenced.
     ownerLease = randomUUID();
-    return { owner: identity, ownerLease, operations: supported, ...heartbeat() };
+    return { owner: identity, ownerLease, deadline: renew(clocks()) };
   }
   function update<T>(action: () => T) {
     return queueTransaction(ctx, () => {
@@ -264,7 +258,8 @@ export function nativeHost(
     ready: () => accepting && ready(),
     stopAdmission,
     attach,
-    heartbeat,
+    clocks,
+    renew,
     update,
     parser,
     reviewer,
@@ -277,10 +272,20 @@ export async function serveAdmin(
   control: Duplex,
   sessions: ServiceSessions,
   accesses: AccessRegistry,
-  testHttps?: typeof listenHttp,
+  ask: Ask,
 ) {
-  let https: { fingerprint: string; listener: Awaited<ReturnType<typeof listenHttp>> } | undefined;
-  const models = new ModelReviews();
+  // One notice of each kind stands for every change until the host asks again, so a stalled
+  // host never finds a queue of them.
+  const told = new Set<string>();
+  const notice = (line: string) => () => {
+    if (told.has(line) || !control.writable) return;
+    told.add(line);
+    control.write(line);
+  };
+  const ring = notice('{"changed":true}\n');
+  host.ctx.ring = ring;
+  ask.ring = notice('{"changed":"ask"}\n');
+  const models = new ModelReviews(ring);
   const audit = auditExport(host.ctx);
   async function run(input: z.infer<typeof command>) {
     if (input.command === "attach") {
@@ -305,8 +310,6 @@ export async function serveAdmin(
         if ("drained" in status) await sessions.disconnect();
         return status;
       }
-      case "heartbeat":
-        return host.heartbeat();
       case "usage": {
         const start = input.day * 86_400_000;
         return ctx.db
@@ -363,7 +366,7 @@ export async function serveAdmin(
         return host.update(() => {
           const row = claim(ctx, host.reviewer(), input, host.parser ? models : undefined);
           if (!row) return null;
-          const reply = { ...row, ...rules(ctx, input), parser: host.parser };
+          const reply = { ...row, ...rules(ctx, input) };
           // SQL, intent, relations and marks fit the host frame even when
           // escaped. The derived plan can repeat identifiers from the SQL.
           if (Buffer.byteLength(JSON.stringify(reply)) > MAX_INPUT) {
@@ -398,40 +401,38 @@ export async function serveAdmin(
       }
       case "history": {
         if (!hasProfile.get(input.profileId, input.destinationRevision)) return null;
+        if (input.labelsFor) {
+          // Use one already visible request per session. Never reveal another profile's labels.
+          return ctx.db
+            .prepare(`SELECT r.session_id AS sessionId, s.session_label AS label
+              FROM requests r JOIN sessions s USING(session_id)
+              WHERE r.id IN (SELECT value FROM json_each(?)) AND r.profile_id=?
+              AND r.released=1 AND r.decided_at IS NOT NULL`)
+            .all(JSON.stringify(input.labelsFor), input.profileId);
+        }
         const entries = listActivity(ctx, input, 21, input.before);
-        let remaining = 1024 * 1024 - 256;
+        let remaining = MAX_INPUT - 256;
         const page = [];
         for (const entry of entries.slice(0, 20)) {
-          const meta = ctx.db
-            .prepare(`SELECT json_extract(policy_json,'$.sentCount') AS sentCount,
-            json_extract(policy_json,'$.truncated') AS truncated, destination_revision != ? AS previous
-            FROM requests WHERE id=? AND released=1 AND profile_id=?`)
-            .get(input.destinationRevision, entry.id, input.profileId) as
-            | { sentCount: number | null; truncated: number | null; previous: number }
-            | undefined;
-          if (!meta) throw Error();
-          const item = {
-            ...entry,
-            sentCount: meta.sentCount,
-            truncated: meta.truncated === 1,
-            ...(meta.previous && { previousDestination: true }),
-          };
+          const item = historyItem(ctx, input, entry);
           remaining -= Buffer.byteLength(JSON.stringify(item)) + 1;
           if (remaining < 0) break;
           page.push(item);
         }
-        return { page, more: entries.length > page.length };
+        return { page, more: entries.length > page.length, labelRevision: ctx.labelRevision };
       }
       case "maintain": {
-        const deadlines = host.update(() => maintainLeases(ctx, host.reviewer, input.leases));
+        const at = host.clocks();
+        const deadlines = host.update(() =>
+          maintainLeases(ctx, host.reviewer, input.leases, at.wall),
+        );
         input.leases.forEach(({ requestId, attemptId, leaseId }, i) => {
           const entry = host.sent.get(requestId);
           if (!deadlines[i] && entry?.attemptId === attemptId && entry.leaseId === leaseId)
             host.sent.delete(requestId);
         });
         const active = new Set(input.leases.filter((_, i) => deadlines[i]).map((l) => l.leaseId));
-        const reviews = models.snapshot(active);
-        return input.reviews ? { deadlines, reviews } : deadlines;
+        return { deadline: host.renew(at), deadlines, reviews: models.snapshot(active) };
       }
       case "review": {
         const { action } = input;
@@ -448,8 +449,16 @@ export async function serveAdmin(
           models.drop(action.leaseId);
         return reply;
       }
+      case "grantAsk": {
+        const agent = host.agents.get(input.registrationId);
+        return agent ? host.update(() => grantAsk(ctx, input, agent.harness)) : null;
+      }
+      case "ask":
+        return ask.command(input.input);
+      case "registerAsk":
       case "register": {
-        const access = accesses.register(input.channel);
+        const access =
+          input.command === "registerAsk" ? accesses.registerAsk() : accesses.register();
         if (input.agent) host.agents.set(access.registrationId, input.agent);
         return access;
       }
@@ -477,7 +486,7 @@ export async function serveAdmin(
             WHERE t.session_id=? AND g.registration_id=? AND g.allowed`)
               .pluck()
               .all(session_id, registrationId);
-            return [{ registrationId, ...row, targets }];
+            return [{ registrationId, sessionId: session_id, ...row, targets }];
           }),
         };
       }
@@ -489,17 +498,6 @@ export async function serveAdmin(
         accesses.revoke(input.registrationId);
         host.agents.delete(input.registrationId);
         return {};
-      case "setIdentity": {
-        if (!testHttps) return null;
-        const cert = new X509Certificate(input.cert);
-        if (!cert.checkIP(BROKER_HOST) || !cert.checkPrivateKey(createPrivateKey(input.key)))
-          return null;
-        // A lost reply must not strand the host without the assigned port.
-        const fingerprint = cert.fingerprint256;
-        if (https && https.fingerprint !== fingerprint) return null;
-        https ??= { fingerprint, listener: await testHttps(sessions, accesses, input) };
-        return { url: https.listener.url };
-      }
     }
   }
 
@@ -508,13 +506,16 @@ export async function serveAdmin(
   try {
     for await (const line of lines(control, 21 * 1024 * 1024)) {
       if (!control.writable) break;
+      told.clear();
       let reply: unknown;
       try {
         reply = await run(host.parse(line));
       } catch {
-        // Parser and TLS diagnostics may contain credentials.
+        // Parser diagnostics may contain credentials.
         reply = null;
       }
+      // What the host wrote itself is no news to it, and a ring for it would never end.
+      announce(host.ctx, () => {});
       if (!control.writable) break;
       if (!control.write(`${JSON.stringify(reply)}\n`))
         await once(control, "drain", { signal: closed.signal });
@@ -523,6 +524,5 @@ export async function serveAdmin(
     control.destroy();
   } finally {
     models.clear();
-    await https?.listener.close();
   }
 }

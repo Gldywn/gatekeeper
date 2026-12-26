@@ -2,13 +2,17 @@ import { expect, it, vi } from "vitest";
 import { registerEngines } from "../../sql/src/engine";
 import { pgEngine } from "../../sql/src/pg/engine";
 import { loadPgParser } from "../../sql/src/pg/parse";
+import { agents, history, profiles, session } from "../preview/fixtures";
+import { sessionNumbers } from "./access";
 import { assessment } from "./assessment";
+import { historyList } from "./history";
 import { type ConnectionMode, connectionMark, nextCheck } from "./modes";
 import { positional } from "./result-row";
 import { formatted } from "./results";
 import {
   afterDecision,
   approvalCue,
+  approvalMoved,
   autoChecks,
   changeRequests,
   holdApproval,
@@ -116,9 +120,9 @@ it("waits for a confirmed takeover and ignores an older automatic snapshot", asy
     expect(judging(snapshot)).toEqual({ ...checking, automatic: false });
     expect(judging(second)?.automatic).toBe(true);
   }
-  const verdict = row("a", { decision: { ...checking, concerns: ["personal_disclosure"] } });
+  const verdict = row("a", { decision: { ...checking, concerns: ["identity"] } });
   requests.apply([verdict]);
-  expect(verdict.decision?.concerns).toEqual(["personal_disclosure"]);
+  expect(verdict.decision?.concerns).toEqual(["identity"]);
 });
 
 it("tells a run that won from a takeover that failed, and withdraws nothing for either", async () => {
@@ -164,11 +168,29 @@ it("delays only the visible check, once for a batch, and forgets quick or cancel
   }
 });
 
+it("shows a check on time however often the window reads", () => {
+  vi.useFakeTimers();
+  try {
+    const checks = autoChecks(vi.fn());
+    const read = row("a", { judging: checking });
+    for (let i = 0; i < 4; i++) {
+      checks.update([read]);
+      vi.advanceTimersByTime(50);
+    }
+    expect(checks.visible(read)).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it.each([
   ["model unavailable", { decision: { ...checking, concerns: null } }],
   ["Auto mode disabled", { judging: { ...checking, automatic: false } }],
   ["connection disabled without a verdict", { judging: undefined }],
-  ["permission hold", { decision: { ...checking, concerns: [] }, routineHold: "Review" }],
+  [
+    "function hold",
+    { decision: { ...checking, concerns: [] }, hold: { kind: "function", name: null } },
+  ],
 ] as const)("returns Approve on the first snapshot after %s", (_, changes) => {
   const button = { disabled: false, toggleAttribute: vi.fn() } as unknown as HTMLButtonElement;
   setApproval(button, row("a", { judging: checking }), false);
@@ -226,7 +248,27 @@ it("follows approval below, wrapping past expired and executing requests", () =>
   expect(nextWaiting(rows, { ...a, reference: "stale" }, a.id)).toBeUndefined();
 });
 
-it("holds an advanced change or unknown until 800 ms after paint and cancels on redraw", () => {
+it("ignores only the movement explained by scrolling when another request settles", () => {
+  const button = { top: 500, left: 80, scrollTop: 100, end: 200 };
+  const next = { ...button, top: 480, scrollTop: 120 };
+  expect(approvalMoved(button, next, true)).toBe(false);
+  expect(approvalMoved(button, { ...next, top: 300 }, true)).toBe(true);
+  expect(approvalMoved(button, next, false)).toBe(true);
+  expect(approvalMoved(button, { ...next, top: 500 }, true)).toBe(false);
+  expect(approvalMoved(button, { ...next, left: 60 }, true)).toBe(true);
+});
+
+it("holds Approve when a shorter scroll range pushes it down, but not during a bounce", () => {
+  const last = { top: 500, left: 80, scrollTop: 200, end: 200 };
+  const next = { ...last, top: 544, scrollTop: 156, end: 156 };
+  expect(approvalMoved(last, next, true)).toBe(true);
+  expect(approvalMoved({ ...last, end: 220 }, next, true)).toBe(true);
+  expect(approvalMoved({ ...last, end: 156 }, next, true)).toBe(false);
+  expect(approvalMoved(last, { ...next, end: 240 }, true)).toBe(false);
+  expect(approvalMoved({ ...last, end: 240 }, { ...next, end: 210 }, true)).toBe(false);
+});
+
+it("holds an arrived request or an advanced change until 800 ms after paint and cancels on redraw", () => {
   vi.useFakeTimers();
   let paint!: FrameRequestCallback;
   vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => {
@@ -236,14 +278,20 @@ it("holds an advanced change or unknown until 800 ms after paint and cancels on 
   vi.stubGlobal("cancelAnimationFrame", vi.fn());
   try {
     const resume = vi.fn();
-    expect(holdApproval(row("a", { verdict: "read" }), "a", resume)).toBeUndefined();
-    expect(holdApproval(row("a", { verdict: "write" }), "b", resume)).toBeUndefined();
-    for (const verdict of ["write", "destructive", "unknown"] as const) {
+    expect(holdApproval(row("a", { verdict: "read" }), "a", false, resume)).toBeUndefined();
+    expect(holdApproval(row("a", { verdict: "write" }), "b", true, resume)).toBeUndefined();
+    for (const [verdict, arrived] of [
+      ["write", false],
+      ["destructive", false],
+      ["unknown", false],
+      ["read", true],
+      ["write", true],
+    ] as const) {
       const current = row("a", { verdict });
-      const cancel = holdApproval(current, "a", resume)!;
+      const cancel = holdApproval(current, "a", arrived, resume)!;
       paint(0);
       cancel();
-      holdApproval(current, "a", resume);
+      holdApproval(current, "a", arrived, resume);
       vi.advanceTimersByTime(900);
       paint(0);
       vi.advanceTimersByTime(799);
@@ -296,6 +344,76 @@ it("always flags personal and client columns independently of the load estimate"
   expect(assessment(sql, null).schema?.complete).toBe(false);
 });
 
+it("holds the claim label and session numbers through rename, reorder and disconnect", () => {
+  const [agent] = agents(profiles());
+  const live = (id: string, label = "Quarterly revenue") => ({
+    ...agent.sessions[0],
+    sessionId: id,
+    label,
+  });
+  const pending = ["a", "b", "c"].map((id) =>
+    row(id, {
+      sessionId: id,
+      session: { ...session(0), sessionId: id, sessionLabel: "Quarterly revenue" },
+    }),
+  );
+  const { numbers, refresh } = sessionNumbers();
+  refresh([{ ...agent, sessions: [live("a"), live("b"), live("c")] }], pending);
+  expect([...numbers.values()]).toEqual([1, 2, 3]);
+  refresh([{ ...agent, sessions: [live("c"), live("b", "Changed")] }], pending);
+  const claims = localReviews(pending, pending[0], numbers);
+  expect(claims.map((c) => c.session?.sessionNumber)).toEqual([1, 2, 3]);
+  expect(claims[1].session?.sessionLabel).toBe("Quarterly revenue");
+  expect(reviewCard(claims[1])).toContain('<span class="sr-only">b </span>Requested');
+  refresh([], pending.slice(1));
+  expect([...numbers.values()]).toEqual([2, 3]);
+  refresh([], []);
+  expect(numbers.size).toBe(0);
+  refresh([], [...pending].reverse());
+  expect(pending.map((r) => numbers.get(r.sessionId))).toEqual([1, 2, 3]);
+  refresh(
+    [
+      { ...agent, sessions: [live("x")] },
+      { ...agent, name: "Claude Code 2", sessions: [live("y", "Quarterly  revenue")] },
+    ],
+    [],
+  );
+  expect([...numbers.values()]).toEqual([4, 5]);
+});
+
+it("refreshes older decisions after a rename and disconnect between polls", async () => {
+  const list = profiles();
+  const [older, recent] = history(list);
+  const invoke = vi
+    .fn()
+    .mockResolvedValueOnce({ page: [recent, older], more: false })
+    .mockResolvedValueOnce({
+      page: [{ ...recent, id: "newest" }, recent],
+      more: true,
+      labelRevision: "changed",
+    })
+    .mockResolvedValueOnce([{ sessionId: older.sessionId, label: "Renamed" }])
+    .mockResolvedValueOnce({ page: [recent], more: true, labelRevision: "changed" });
+  vi.stubGlobal("window", { __TAURI__: { core: { invoke } } });
+  try {
+    const trail = historyList(
+      new EventTarget() as HTMLElement,
+      { ...list[0], settings: { ...list[0].settings, recentlyResolved: 1 } },
+      () => older.id,
+    );
+    expect(older.project).toBe("Claude Code");
+    await trail.refresh(new Map());
+    expect(trail.find(older.id)?.sessionLabel).toBe(older.sessionLabel);
+    await trail.refresh(new Map());
+    expect(trail.find(older.id)?.sessionLabel).toBe("Renamed");
+    expect(invoke.mock.calls[2][1].labelsFor).toContain(older.id);
+    await trail.refresh(new Map());
+    expect(invoke).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("keeps the active profile and revision separate", () => {
   const a = row("a");
   expect(
@@ -306,15 +424,17 @@ it("keeps the active profile and revision separate", () => {
   ).toEqual([a]);
 });
 
+it("leaves out a request decided after the host was read", () => {
+  const a = row("a");
+  expect(localReviews([row("b"), a], a, undefined, (id) => id === "b")).toEqual([a]);
+});
+
 it("keeps the scroll check for every approvable class", async () => {
   expect(await loadPgParser()).toBe(true);
   for (const sql of ["SELECT 1", "SELECT (", "DELETE FROM sample", "UPDATE t SET i=0"]) {
     const html = reviewCard(
       {
         ...row("a", { sql }),
-        state: "ready",
-        leaseId: "a",
-        leaseExpiresAt: 1,
       },
       { mode: "destructive" },
     );
@@ -329,6 +449,11 @@ it("requires a fresh approval within the armed mode, including the second click 
   for (const mode of ["read", "write", "destructive"] as const) {
     for (const verdict of ["read", "write", "destructive", "unknown"] as const) {
       const html = reviewCard(card, { mode, verdict });
+      expect(html).not.toContain("approve-more");
+      const timed = reviewCard(card, { mode, verdict }, false, 5);
+      expect(timed).toContain('aria-label="More approval options"');
+      expect(timed.match(/data-approve=/g)).toHaveLength(1);
+      expect(timed).toMatch(/class="btn approve-more[^"]*"[^>]*disabled/);
       const allowed =
         verdict === "unknown" || verdict === "read" || mode === "destructive" || mode === verdict;
       expect(html.includes("sql-frame")).toBe(allowed);

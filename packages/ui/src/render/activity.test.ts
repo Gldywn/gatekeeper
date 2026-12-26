@@ -1,19 +1,16 @@
-// TZ is pinned before the module's Date rendering so clockTime()/toLocaleString()
-// are byte-stable on any machine (dev or CI).
+// Pin the time zone so the rendered times match on every machine.
 process.env.TZ = "UTC";
 
 import { describe, expect, it, vi } from "vitest";
-import { AUTO_POLICY } from "../../../sql/src/auto";
-import { textSchema } from "../../../sql/src/output";
 import { visibleControls } from "../../../sql/src/sanitize";
 import type { ActivityEntry } from "../types";
 import { activityDaysHtml, activityEntryHtml, activityGroupHtml } from "./activity";
-import { activityFile, activityFlagLabels, entryFlags } from "./activity-export";
+import { activityFile, activityFlagLabels } from "./activity-export";
 
 function render(
   format: "md" | "csv" | "json",
   entries: ActivityEntry[],
-  connection: string,
+  connection: Parameters<typeof activityFile>[2],
   flags?: Map<string, string[]>,
 ) {
   const byId = new Map(entries.map((e) => [e.id, e]));
@@ -41,6 +38,7 @@ const activityJson = (entries: ActivityEntry[], flags?: Map<string, string[]>) =
 const T = new Date("2026-01-01T09:30:00Z").getTime();
 
 const approved: ActivityEntry = {
+  verdict: "read",
   id: "q_ab12",
   createdAt: T - 5000,
   decidedAt: T,
@@ -57,6 +55,7 @@ const approved: ActivityEntry = {
 };
 
 const rejected: ActivityEntry = {
+  verdict: "destructive",
   id: "q_cd34",
   createdAt: T - 60_000,
   decidedAt: T - 30_000,
@@ -74,12 +73,16 @@ const rejected: ActivityEntry = {
 
 describe("render/activity", () => {
   it("renders an approved entry as a selectable row: what came of it, flags and time", () => {
-    const html = activityEntryHtml(approved, true, "postgresql");
-    expect(html).toContain('data-row="q_ab12" data-select="audit" aria-current="true"');
+    const html = activityEntryHtml(
+      { ...approved, sensitivity: { marks: ["personal_data"] } },
+      true,
+      "postgresql",
+    );
+    expect(html).toContain('data-row="q_ab12" aria-current="true"');
     expect(html).toContain('<span class="hstate approved" title="Approved"');
     expect(html).toContain('<span class="ix-title">List account contacts</span>');
     expect(html).toContain('<span class="ix-fact">3 rows</span>');
-    expect(html).toContain('<span class="act-flag pii">PII</span>');
+    expect(html).toContain('aria-label="Permissions: Personal data"');
     expect(html).toContain('<span class="act-time">09:30 AM</span>');
     // Under its session head the row drops who asked: the head names them once.
     expect(html).toContain('class="ix-row done grouped"');
@@ -99,7 +102,10 @@ describe("render/activity", () => {
   });
 
   it("shows no count or export in the session head", () => {
-    const html = activityGroupHtml("2026-01-01", "s1", [approved], null, "postgresql");
+    const html = activityGroupHtml("s1", [approved], null, "postgresql");
+    expect(html).toContain('aria-label="gatekeeper" title="gatekeeper"');
+    expect(html).toContain('class="act-sess-name" title="audit review">audit review</span>');
+    expect(html).not.toContain(">gatekeeper</span>");
     expect(html).not.toContain('class="act-sess-n"');
     expect(html).not.toContain("data-flyout-trigger");
   });
@@ -135,17 +141,29 @@ describe("render/activity", () => {
   it("renders a session-day CSV export: BOM, session_id first, the SQL as written", () => {
     const flags = new Map([["q_ab12", ["PII"]]]);
     expect(activityCsv([approved, rejected], flags)).toBe(
-      "﻿session_id,timestamp,status,latency_ms,intent,flags,heavy,request_id,rows_returned,rows_changed,reason,error,sql\r\n" +
-        "s1,2026-01-01T09:29:30.000Z,declined,,remove a user,,,q_cd34,,,read-only only,,DELETE FROM audit.users WHERE id = 1\r\n" +
-        "s1,2026-01-01T09:30:00.000Z,approved,5000,list account contacts,PII,,q_ab12,3,,,,SELECT email FROM audit.users\r\n",
+      "﻿session_id,timestamp,status,latency_ms,intent,flags,heavy,request_id,rows_returned,rows_changed,reason,error,approval,sql\r\n" +
+        "s1,2026-01-01T09:29:30.000Z,declined,,remove a user,,,q_cd34,,,read-only only,,,DELETE FROM audit.users WHERE id = 1\r\n" +
+        "s1,2026-01-01T09:30:00.000Z,approved,5000,list account contacts,PII,,q_ab12,3,,,,,SELECT email FROM audit.users\r\n",
     );
+  });
+
+  it("records a one-time exception in all three exports", () => {
+    const entry: ActivityEntry = {
+      ...approved,
+      approval: { source: "human", withoutAutoStop: true },
+    };
+    expect(activityCsv([entry])).toContain("Approved by you without auto-stop");
+    expect(activityMarkdownDays([entry], "", new Map())).toContain(
+      "Approved by you without auto-stop",
+    );
+    expect(JSON.parse(activityJson([entry]))[0].approval).toEqual(entry.approval);
   });
 
   it("carries the load check's flag into every export, and never writes it as false", () => {
     const heavy: ActivityEntry = { ...approved, heavy: true };
     expect(activityCsv([heavy, rejected]).split("\r\n").slice(1, 3)).toEqual([
-      "s1,2026-01-01T09:29:30.000Z,declined,,remove a user,,,q_cd34,,,read-only only,,DELETE FROM audit.users WHERE id = 1",
-      "s1,2026-01-01T09:30:00.000Z,approved,5000,list account contacts,,true,q_ab12,3,,,,SELECT email FROM audit.users",
+      "s1,2026-01-01T09:29:30.000Z,declined,,remove a user,,,q_cd34,,,read-only only,,,DELETE FROM audit.users WHERE id = 1",
+      "s1,2026-01-01T09:30:00.000Z,approved,5000,list account contacts,,true,q_ab12,3,,,,,SELECT email FROM audit.users",
     ]);
     const [older, newer] = JSON.parse(activityJson([heavy, rejected]));
     expect(newer.heavy).toBe(true);
@@ -197,20 +215,6 @@ describe("render/activity", () => {
         sql: "SELECT email FROM audit.users",
       },
     ]);
-  });
-
-  it("exports a statement the gate refused to run as not run, a person's decline as declined", () => {
-    const gate: ActivityEntry = { ...rejected, id: "q_gate", declinedBy: "gate" };
-    const human: ActivityEntry = { ...rejected, id: "q_human", declinedBy: "human" };
-    expect(
-      JSON.parse(activityJson([gate, human])).map((r: { status: string }) => r.status),
-    ).toEqual(["declined", "not run"]);
-    expect(activityCsv([gate])).toContain(",not run,");
-    expect(activityMarkdownDays([gate], "prod", new Map())).toContain("· Not run ·");
-    // The summary above the entries counts them the same way.
-    expect(activityMarkdownDays([gate, human], "prod", new Map())).toContain(
-      "- Queries: 2 (1 Not run · 1 Declined)",
-    );
   });
 
   it("uses a Markdown fence longer than any backtick run in the SQL", () => {
@@ -356,6 +360,7 @@ describe("render/activity", () => {
 
   it("names what an approved write affected, and says Completed when no count is known", () => {
     const base = {
+      verdict: "write" as const,
       id: "q_w1",
       createdAt: Date.UTC(2026, 0, 1, 9, 30),
       decidedAt: Date.UTC(2026, 0, 1, 9, 30, 2),
@@ -385,13 +390,13 @@ describe("render/activity", () => {
 
     // A read keeps its returned count, zero included.
     const read = activityEntryHtml(
-      { ...base, sql: "SELECT id FROM audit.users", rowCount: 5 },
+      { ...base, verdict: "read", sql: "SELECT id FROM audit.users", rowCount: 5 },
       false,
       "postgresql",
     );
     expect(read).toContain('<span class="ix-fact">5 rows</span>');
     const none = activityEntryHtml(
-      { ...base, sql: "SELECT id FROM audit.users", rowCount: 0 },
+      { ...base, verdict: "read", sql: "SELECT id FROM audit.users", rowCount: 0 },
       false,
       "postgresql",
     );
@@ -430,7 +435,7 @@ describe("render/activity", () => {
       "postgresql",
     );
     expect(failed).toContain('<span class="ix-fact">Failed</span>');
-    // In the trail these words can be an error the server recorded: only the reserved
+    // Any other words are an error the database gave: only the reserved
     // execution_unknown leaves the outcome unconfirmed there.
     const undelivered = activityEntryHtml(
       { ...approved, state: "failed", error: "result not delivered", rowCount: null },
@@ -448,167 +453,81 @@ describe("render/activity", () => {
     expect(cancelled).not.toContain("Expired");
   });
 
-  it("marks every row Auto mode touched, and colours the chip when it decided", () => {
-    const base = {
-      id: "q_a1",
-      createdAt: Date.UTC(2026, 0, 1, 9, 30),
-      decidedAt: Date.UTC(2026, 0, 1, 9, 30, 1),
-      sessionId: "sess_a",
-      harness: null,
-      project: null,
-      sessionLabel: null,
-      sql: "SELECT sku FROM audit.products",
-      intent: "Read the catalogue",
-      state: "approved" as const,
-      reason: null,
-      error: null,
-      rowCount: 3,
-      affectedRows: null,
-    };
-    const evaluation = {
-      provider: "typesafe" as const,
-      model: "jev-1.13.0",
-      policy: "auto-beta-4",
-      evaluatedAt: 1,
-      sqlDigest: "a".repeat(64),
-      eligible: true,
-      reasons: [],
-      probabilities: { read_only: 0.98 },
-    };
-    // Approved by Auto mode: the row's glyph is the bolt, not the green check.
-    const automatic = activityEntryHtml(
-      { ...base, approval: { source: "automatic", evaluation } },
-      false,
-      "postgresql",
-    );
-    expect(automatic).toContain('<span class="hstate auto" title="Approved automatically"');
-    expect(automatic).not.toContain('class="act-flag auto"');
-
-    // Evaluated, then approved by a human: the check stays green and a quiet bolt says Auto
-    // mode was involved; the evaluation itself opens with the detail.
-    const byHand = activityEntryHtml(
-      { ...base, approval: { source: "human", evaluation } },
-      true,
-      "postgresql",
-    );
-    expect(byHand).toContain('<span class="hstate approved"');
-    expect(byHand).toContain(
-      'class="act-flag auto" title="Evaluated by Auto mode, decided by you"',
-    );
-
-    // Stopped before evaluation, then declined by a human: marked, and the decline keeps its
-    // own glyph.
-    const held = activityEntryHtml(
-      { ...base, state: "rejected", autoHold: { sent: false, reason: "Sensitive source" } },
-      false,
-      "postgresql",
-    );
-    expect(held).toContain('class="act-flag auto"');
-    expect(held).toContain('<span class="hstate rejected"');
-
-    // An answer this plugin refused: the row says the evaluation did not finish, as the detail
-    // does, rather than "Evaluated by Auto mode".
-    const invalid = activityEntryHtml(
-      {
-        ...base,
-        state: "rejected",
-        evaluation,
-        autoHold: {
-          sent: true,
-          reason: "Invalid evaluator response",
-          failure: { stage: "response" },
-        },
-      },
-      false,
-      "postgresql",
-    );
-    expect(invalid).toContain('title="Auto mode did not finish evaluating this read"');
-
-    // An automatic approval a withdrawn attempt left behind does not hide the final failure.
-    const stale = activityEntryHtml(
-      {
-        ...base,
-        state: "rejected",
-        approval: { source: "automatic", evaluation },
-        autoHold: {
-          sent: true,
-          reason: "Evaluator or metadata unavailable",
-          failure: { stage: "network" },
-        },
-      },
-      false,
-      "postgresql",
-    );
-    expect(stale).toContain('title="Auto mode did not finish evaluating this read"');
-    expect(stale).not.toContain('title="Approved automatically"');
-  });
-
-  it("omits plugin evaluations and holds from app exports", () => {
-    const row: ActivityEntry = {
-      ...approved,
-      autoHold: { sent: false, reason: "Sensitive source" },
-      evaluation: {
-        provider: "typesafe",
-        model: "jev-1.13.0",
-        policy: AUTO_POLICY,
-        evaluatedAt: 1,
-        sqlDigest: "a".repeat(64),
-        eligible: false,
-        reasons: ["Potential personal disclosure"],
-        probabilities: {
-          personal_disclosure: 0.91,
-          organization_disclosure: 0.06,
-          secret_disclosure: 0.01,
-          insufficient_context: 0.3,
-        },
-      },
-    };
-    expect(activityMarkdownDays([row], "")).not.toMatch(/Evaluation:|Auto mode/);
-    expect(activityJson([row])).not.toMatch(/evaluation|autoHold/);
+  it("marks a row Auto mode approved with its bolt instead of the check", () => {
+    const row = (source: "automatic" | "human") =>
+      activityEntryHtml({ ...approved, approval: { source } }, false, "postgresql");
+    expect(row("automatic")).toContain('<span class="hstate auto" title="Approved automatically"');
+    expect(row("human")).toContain('<span class="hstate approved"');
   });
 });
 
 describe("audit flags without the database", () => {
-  const star = { ...approved, id: "q_star", sql: "SELECT * FROM audit.users" };
-
-  it("prefers the flags recorded with the decision, which a SELECT * text cannot show", () => {
-    const recorded = { pii: true, value: false, client: false };
-    expect(entryFlags({ ...star, sensitivity: recorded }, textSchema(star.sql, "postgresql"))).toBe(
-      recorded,
-    );
-    expect(activityEntryHtml({ ...star, sensitivity: recorded }, false, "postgresql")).toContain(
-      '<span class="act-flag pii">PII</span>',
-    );
+  it("does not reclassify old SQL, and never assigns a source to old flags", () => {
+    expect(activityFlagLabels(approved)).toEqual([]);
+    expect(activityEntryHtml(approved, false, "postgresql")).not.toContain("act-flags");
+    const entry = { ...approved, sensitivity: { pii: true, value: true, client: true } };
+    expect(activityFlagLabels(entry)).toEqual(["Personal data", "Sensitive value", "Company data"]);
+    const html = activityEntryHtml(entry, false, "postgresql");
+    expect(html).toContain('aria-label="Sensitive value"');
+    expect(html).not.toContain("Permissions");
   });
 
-  it("keeps the Value mark a decision recorded before literals stopped being flagged", () => {
-    const legacy = { pii: true, value: true, client: false };
-    const entry = { ...approved, sensitivity: legacy };
-    expect(entryFlags(entry, textSchema(entry.sql, "postgresql"))).toBe(legacy);
-    expect(activityEntryHtml(entry, false, "postgresql")).toContain(
-      '<span class="act-flag val">Value</span>',
-    );
-    expect(activityFlagLabels(legacy)).toEqual(["PII", "sensitive value"]);
+  it("combines sources on the row, keeps both in exports and hides unknown ids", () => {
+    const entry: ActivityEntry = {
+      ...approved,
+      sensitivity: {
+        marks: ["client_data"],
+        check: {
+          model: "demo",
+          name: "Demo",
+          policy: "v1",
+          concerns: ["organization_disclosure", "secret_disclosure", "constructor"],
+        },
+      },
+    };
+    const html = activityEntryHtml(entry, false, "postgresql");
+    expect(html).toContain('aria-label="Permissions + Demo: Company data"');
+    expect(html).toContain('data-tip="Permissions + Demo&#10;Company data"');
+    expect(html).toContain('aria-label="Demo: Secrets"');
+    expect(html).not.toContain("constructor");
+    expect(html.match(/class="review-icon /g)).toHaveLength(2);
+    expect(activityFlagLabels(entry)).toEqual([
+      "Permissions: Company data",
+      "Demo: Company data",
+      "Demo: Secrets",
+      "Demo: constructor",
+    ]);
   });
 
-  it("reads unrecorded entries from the SQL text alone", () => {
-    expect(entryFlags(approved, textSchema(approved.sql, "postgresql"))).toEqual({
-      pii: true,
-      value: false,
-      client: false,
-    });
-    expect(activityEntryHtml(star, false, "postgresql")).toContain(
-      '<span class="act-flags"></span>',
-    );
+  it("names the question that was answered in every export", () => {
+    for (const [policy, concerns, words] of [
+      [
+        "sql-v6",
+        ["personal_disclosure", "action_danger", "insufficient_context"],
+        ["Personal data", "Risky actions", "Unclear context"],
+      ],
+      [
+        "sql-v8",
+        ["identity", "money", "company", "secret", "unknown"],
+        ["Identity", "Finances and ID", "Company data", "Secrets", "Unknown content"],
+      ],
+    ] as const) {
+      const entry: ActivityEntry = {
+        ...approved,
+        sensitivity: {
+          marks: [],
+          check: { model: "demo", name: "Demo", policy, concerns: [...concerns] },
+        },
+      };
+      const labels = activityFlagLabels(entry);
+      expect(labels).toEqual(words.map((word) => `Demo: ${word}`));
+      const flags = new Map([[entry.id, labels]]);
+      for (const format of ["md", "csv", "json"] as const) {
+        const file = render(format, [entry], "", flags);
+        for (const label of labels) expect(file).toContain(label);
+      }
+    }
   });
-
-  it.each([{ pii: "yes" }, { pii: false, value: false }, null])(
-    "falls back to the SQL text when a broker sends a record it cannot read: %j",
-    (odd) => {
-      const entry = { ...approved, sensitivity: odd as never };
-      expect(entryFlags(entry, textSchema(entry.sql, "postgresql"))).toMatchObject({ pii: true });
-    },
-  );
 
   it("heads each day with its date tile, Today by name and its totals", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -632,4 +551,13 @@ describe("audit flags without the database", () => {
     expect(html).not.toContain('data-row="q_old"');
     expect(html).toContain('<div class="act-day-body"></div>');
   });
+});
+
+it("keeps the name, tag and protection separate in the Markdown header", () => {
+  const profile = { name: "Billing", tag: "Prod", readOnly: 1 };
+  expect(render("md", [approved], profile)).toContain(
+    "- Connection: Billing\n- Tag: Prod\n- Read-only connection: Yes",
+  );
+  for (const format of ["json", "csv"] as const)
+    expect(render(format, [approved], profile)).toBe(render(format, [approved], ""));
 });

@@ -1,8 +1,7 @@
 import type { AccessMode } from "@gatekeeper/shared";
 import { type RiskVerdict, rank } from "../risk.js";
 import { readPg } from "./parse.js";
-
-type Node = Record<string, unknown>;
+import type { Node } from "./scope.js";
 
 // Top-level statements that only read or only write rows; any other statement is destructive.
 const READ = new Set(["SelectStmt", "VariableShowStmt"]);

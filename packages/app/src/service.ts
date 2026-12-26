@@ -1,10 +1,11 @@
 import { escapeName } from "../../ui/src/html";
 import { alertTriangleIcon, checkIcon, shieldCheckIcon } from "../../ui/src/icons";
 import { switchInput } from "../../ui/src/render/controls";
-import { type Color, failure, heading, refreshIcon, spinner } from "./appearance";
+import { addBack, type Back, failure, heading, refreshIcon, spinner } from "./appearance";
 import { tabs } from "./models";
 import { confirmChange, type Message, runningHeading } from "./profile";
-import { delay } from "./readiness";
+import { delay, follow } from "./readiness";
+import type { Tag } from "./tags";
 import { usageCard, usageSettings } from "./usage";
 
 type Service = {
@@ -15,10 +16,10 @@ type Service = {
 };
 export const canManageAgents = (state: Service["state"]) =>
   state === "running" || state === "permission" || state === "login";
-export type Running = { running: string; color?: Color };
+export type Running = { running: string; tag?: Tag | null; readOnly?: boolean };
 // A running read holds both a service restart and an update.
 export const waitForQuery = (
-  { running: name, color }: Running,
+  { running: name, tag, readOnly }: Running,
   ask: (
     heading: Message,
     body: string,
@@ -26,7 +27,12 @@ export const waitForQuery = (
     cancel: string,
   ) => Promise<boolean> = confirmChange,
 ) =>
-  ask(runningHeading(name, color), "Wait for it to finish before restarting Gatekeeper.", "OK", "");
+  ask(
+    runningHeading(name, tag, readOnly),
+    "Wait for it to finish before restarting Gatekeeper.",
+    "OK",
+    "",
+  );
 export const serviceStatus = () =>
   window.__TAURI__.core.invoke("shell", { action: "service" }) as Promise<Service>;
 
@@ -87,6 +93,7 @@ export function service(
   models: () => void,
   permissions: () => void,
   restart = false,
+  returnTo?: Back,
 ) {
   let last = "",
     live = true,
@@ -98,12 +105,13 @@ export function service(
   function exit(callback: () => void) {
     if (busy) return;
     live = false;
-    clearInterval(timer);
+    stop();
     callback();
   }
   async function act(operation: "disable" | "permission" | "restart" | "retry") {
     if (busy) return;
     busy = true;
+    const sheet = find(".servicebox");
     let timer: ReturnType<typeof setTimeout> | undefined;
     const status = document.createElement("span");
     try {
@@ -122,12 +130,12 @@ export function service(
             ))
       )
         return;
-      main.inert = true;
+      sheet.inert = true;
       if (operation !== "permission") {
-        // The service sheet is inert until the host answers.
+        // A modal makes everything outside it inert. Keep the announcement inside.
         status.className = "sr-only";
         status.setAttribute("role", "status");
-        main.after(status);
+        sheet.after(status);
         timer = setTimeout(() => {
           const label = { restart: "Restarting…", disable: "Disabling…", retry: "Trying again…" }[
             operation
@@ -154,7 +162,7 @@ export function service(
     } catch {
       failed = true;
     } finally {
-      main.inert = false;
+      sheet.inert = false;
       busy = false;
       void refresh(true);
     }
@@ -173,11 +181,11 @@ export function service(
       for (const control of switches) control.disabled = false;
       toggle.focus();
       busy = false;
-      last = "";
-      void refresh();
+      if (reading) last = "";
+      void refresh(false, toggle);
     }
   }
-  async function refresh(focus = false) {
+  async function refresh(focus = false, changed?: HTMLInputElement) {
     if (!live || busy || reading) return;
     reading = true;
     try {
@@ -185,13 +193,30 @@ export function service(
       if (!live || busy) return;
       const { state, downloading } = status;
       const html = serviceSheet(state, version, failed, downloading, status, errors);
-      if (html === last && !focus) return;
+      if (html === last && !focus && !changed) return;
+      // Preserve the live switch through a fast save, but repaint on a rollback
+      // or any other change, including a new or cleared warning.
+      if (changed && !errors[changed.dataset.setting!]) {
+        const sound = changed.dataset.setting === "alertSound";
+        const enabled = sound ? status.sound?.enabled : status.usage;
+        const previous = sound
+          ? { ...status, sound: { enabled: !enabled, blocked: !!status.sound?.blocked } }
+          : { ...status, usage: !enabled };
+        if (
+          changed.checked === enabled &&
+          last === serviceSheet(state, version, failed, downloading, previous, errors)
+        ) {
+          last = html;
+          return;
+        }
+      }
       const index = Array.from(main.querySelectorAll("button")).indexOf(
         document.activeElement as HTMLButtonElement,
       );
       last = html;
       const switchFocused = (document.activeElement as HTMLElement | null)?.dataset.setting;
       main.innerHTML = html;
+      if (returnTo) addBack(main, { label: returnTo.label, go: () => exit(returnTo.go) });
       usageSettings(main, change);
       const sound = main.querySelector<HTMLInputElement>(".alerts .switch")!;
       sound.onchange = () =>
@@ -221,6 +246,6 @@ export function service(
       reading = false;
     }
   }
-  const timer = setInterval(() => void refresh(), 1000);
+  const stop = follow(() => void refresh());
   void refresh(true);
 }

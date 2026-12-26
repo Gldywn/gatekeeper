@@ -3,12 +3,12 @@
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
 
-/* Keep the marketing palette outside the plugin samples. */
+/* Keep the marketing palette outside the app samples. */
 :root {
   color-scheme: dark;
-  --g-plugin-text: var(--text);
-  --g-plugin-muted: var(--muted);
-  --g-plugin-faint: var(--faint);
+  --g-app-text: var(--text);
+  --g-app-muted: var(--muted);
+  --g-app-faint: var(--faint);
   --g-ground: #090a0d;
   --g-card: #111216;
   --g-well: #0a0b0e;
@@ -29,9 +29,9 @@
   }
 }
 .pv {
-  --text: var(--g-plugin-text);
-  --muted: var(--g-plugin-muted);
-  --faint: var(--g-plugin-faint);
+  --text: var(--g-app-text);
+  --muted: var(--g-app-muted);
+  --faint: var(--g-app-faint);
 }
 
 * {

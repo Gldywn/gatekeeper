@@ -11,14 +11,24 @@ import {
 } from "../../service/src/marks";
 import { escapeName } from "../../ui/src/html";
 import { agentBadge, chevronDown, chevronRight, historyIcon, keyIcon } from "../../ui/src/icons";
-import { failure, heading, lateSpinner } from "./appearance";
-import { askButton, askRow, askWindow, proposalHint } from "./ask";
-import { glyph, rowIcons, tableGrid, tabs } from "./models";
+import { description } from "../../ui/src/render/connection";
+import { dataMarks, reviewIcon } from "../../ui/src/render/findings";
+import { reviewName } from "../../ui/src/render/queue";
+import {
+  addBack,
+  type Back,
+  failure,
+  foreword,
+  heading,
+  lateSpinner,
+  setupStep,
+} from "./appearance";
+import { askButton, askRow, askWindow, type Connect, proposalHint } from "./ask";
+import { glyph, tableGrid, tabs } from "./models";
 import type { Profile } from "./profile";
 import { tray } from "./queue";
-import { identity } from "./rail";
+import { connectionContext, identity } from "./rail";
 import { revealTogether } from "./readiness";
-import { connectAgent } from "./setup";
 
 type Table = { schema: string; table: string; columns: string[] };
 type Settings = Rules & { hasMemory: boolean };
@@ -26,15 +36,16 @@ type Catalog = Settings & { tables: Table[] };
 type Action = () => void;
 export const labels = {
   always_ask: "Always ask",
-  personal_data: "Personal data",
-  client_data: "Client data",
+  personal_data: dataMarks.personal_data.label,
+  client_data: dataMarks.client_data.label,
 };
 const meanings = ["Standard checks", ...properties.map((p) => labels[p])];
+export const standardChecks = "Auto mode can run eligible reads.";
 const descriptions = [
-  "Auto mode can run eligible reads.",
+  standardChecks,
   "Agents need your approval every time.",
-  "Identifies a person.",
-  "Contains information about a client.",
+  "Contains information about a person.",
+  "Contains information about a company.",
 ];
 const meaning = (i: number) => `<span class="meaning m${i}">${meanings[i]}</span>`;
 const legend = `<dl class="key-guide">${descriptions.map((d, i) => `<dt>${meaning(i)}</dt><dd>${d}</dd>`).join("")}</dl>`;
@@ -43,8 +54,9 @@ const stack = (name: string, description: string) =>
 const mark = (icon: string) => `<span class="toolmark">${icon}</span>`;
 const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
 const code = (name: string) => `<code>${escapeName(name)}</code>`;
-const identifier = (name: string) =>
-  escapeName(/^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`);
+const quote = (name: string) =>
+  /^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`;
+const identifier = (name: string) => escapeName(quote(name)).replaceAll("_", "_<wbr>");
 export const qualified = ({ schema, table, column }: Target) =>
   `<code>${identifier(schema)}.${column ? `${identifier(table)}.<strong>${identifier(column)}</strong>` : `<strong>${identifier(table)}</strong>`}</code>`;
 const search = (text: string) =>
@@ -90,25 +102,50 @@ export type PermissionFinding = {
   refreshing?: boolean;
   hits: (Target & { property: Property })[];
 };
+const propertyIcons = {
+  always_ask: {
+    icon: glyph("M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0v3M12 14v3"),
+    label: labels.always_ask,
+    tone: "m1",
+  },
+  ...dataMarks,
+};
+
+function uncertainRead(hits: PermissionFinding["hits"], count: number) {
+  if (!count) return "Can’t tell which tables or columns this query reads.";
+  if (hits.every((h) => h.column))
+    return count === 1
+      ? "Can’t tell if this query reads this column."
+      : "Can’t tell which of these columns this query reads.";
+  if (hits.some((h) => h.column))
+    return "Can’t tell which of these tables or columns this query reads.";
+  return `Can’t tell which columns this query reads from ${count === 1 ? "this table" : "these tables"}.`;
+}
+
 export function permissionFinding(check?: PermissionFinding) {
   if (!check) return "";
-  const lines = check.hits.map(({ schema, table, column, property }) => {
-    const name = `<code>${[schema, table, ...(column ? [column] : [])].map(identifier).join(".")}</code>`;
-    return property === "always_ask"
-      ? `Reading ${name} always requires your approval.`
-      : `${labels[property]} ${name}`;
+  const targets = new Map<string, typeof check.hits>();
+  for (const hit of check.hits) {
+    const key = JSON.stringify([hit.schema, hit.table, hit.column]);
+    targets.set(key, [...(targets.get(key) ?? []), hit]);
+  }
+  const lines = Array.from(targets.values(), (hits) => {
+    const icons = hits.map((hit) => reviewIcon(propertyIcons[hit.property]));
+    const { schema, table, column } = hits[0];
+    const name = (column ? [schema, table, column] : [schema, table]).map(quote).join(".");
+    return `<span class="marked-name"><span class="review-icons">${icons.join("")}</span>${reviewName(name)}</span>`;
   });
-  if (check.unresolved) lines.push("Review required.");
+  if (check.unresolved) lines.unshift(uncertainRead(check.hits, targets.size));
   const icon = check.refreshing ? '<span class="spin" aria-hidden="true"></span>' : keyIcon;
   return lines.length || check.refreshing
-    ? `<div class="cs-auto fn" aria-busy="${!!check.refreshing}"><span class="source">${icon}Permissions</span><span class="finding">${lines.join("<br>")}</span></div>`
+    ? `<div class="cs-auto fn" aria-busy="${!!check.refreshing}"><span class="source">${icon}Permissions</span><span class="finding settings-found">${lines.join("")}</span></div>`
     : "";
 }
 
 export function symbol({ property, value }: Change) {
   const index = properties.indexOf(property);
-  const sign = `<circle cx="18.5" cy="18.5" r="6.6" fill="${value ? "#6de5a4" : "#ff646d"}" stroke="var(--ground,#27282f)" stroke-width="1.75"/><path d="M15.5 18.5h6${value ? "M18.5 15.5v6" : ""}" stroke="#17181c" stroke-width="2.1"/>`;
-  return `<span class="change-symbol m${index + 1}" aria-hidden="true">${rowIcons[[3, 0, 1][index]].replace("0 0 24 24", "0 0 26 26").replace("</svg>", `${sign}</svg>`)}</span>`;
+  const sign = `<circle cx="18.5" cy="18.5" r="6.2" fill="${value ? "#6de5a4" : "#ff646d"}" stroke="var(--ground,#27282f)" stroke-width="1.75"/><path d="M15.5 18.5h6${value ? "M18.5 15.5v6" : ""}" stroke="#17181c" stroke-width="2.1"/>`;
+  return `<span class="change-symbol m${index + 1}" aria-hidden="true">${propertyIcons[property].icon.replace("0 0 24 24", "0 0 26 26").replace("</svg>", `${sign}</svg>`)}</span>`;
 }
 const direction = (c: Change, verb = true) =>
   `<span class="proposal-mark m${properties.indexOf(c.property) + 1}">${symbol(c)}${verb ? (c.value ? "Turn on " : "Turn off ") : ""}${labels[c.property]}</span>`;
@@ -132,9 +169,11 @@ export function flyout(
   anchor.setAttribute("aria-expanded", "false");
   function position() {
     const box = anchor.getBoundingClientRect();
-    const reject = anchor.matches(".reject-more");
-    const below = reject ? innerHeight - box.bottom > 110 : box.top < 245;
-    const left = reject
+    const split = anchor.matches(".reject-more, .approve-more");
+    const below = split
+      ? (!anchor.matches(".approve-more") || innerWidth > 600) && innerHeight - box.bottom > 110
+      : box.top < 245;
+    const left = split
       ? anchor.previousElementSibling!.getBoundingClientRect().left
       : box.right - 282;
     panel.style.left = `${Math.max(8, Math.min(innerWidth - 296, left))}px`;
@@ -158,15 +197,36 @@ export function flyout(
   };
   return panel;
 }
-function groups(p: Proposal) {
+const tableKey = ({ schema, table }: Target) => JSON.stringify([schema, table]);
+
+export function byTable(changes: Change[]) {
   const tables = new Map<string, Change[]>();
-  for (const change of p.changes) {
-    const key = JSON.stringify([change.schema, change.table]);
+  for (const change of changes) {
+    const key = tableKey(change);
     const rows = tables.get(key) ?? [];
     rows.push(change);
     tables.set(key, rows);
   }
-  return [...tables.values()];
+  return tables;
+}
+
+export function ruleSummary(changes: Change[]) {
+  const columns = new Set(changes.flatMap((c) => (c.column ? [c.column] : [])));
+  const whole = changes.some((c) => !c.column);
+  const scope =
+    !whole && columns.size === 1
+      ? code([...columns][0])
+      : columns.size
+        ? count(columns.size, "column")
+        : "";
+  const flags = properties
+    .map((p, i) =>
+      changes.some((c) => c.property === p && c.value && (!whole || !c.column))
+        ? meaning(i + 1)
+        : "",
+    )
+    .join("");
+  return whole ? flags + scope : scope + flags;
 }
 const quoteMark =
   '<svg aria-hidden="true" viewBox="0 0 32 24" fill="currentColor"><path id="quote-mark" d="M14 1.5C6 3.5 1 9 1 16.3c0 4 2.8 6.7 6.7 6.7a6.4 6.4 0 0 0 .1-12.8c1.2-2.6 3.8-4.8 7.3-6.1z"/><use href="#quote-mark" x="16"/></svg>';
@@ -185,7 +245,7 @@ export function batch(p: Proposal) {
       : `You approved 3 reads held because ${name} was marked as ${labels[c.property].toLowerCase()}.`;
     return `<div class="bunch review"><div class="resource">${badge(p)}${stack("Remember mode", "1 change")}</div><p>${reason}</p><div class="delta">${qualified(c)}<div class="diff">${direction(c, false)}${shift(c)}</div></div><p class="missing" hidden>Unavailable</p>${actions("Reject proposal", "Accept change", true)}</div>`;
   }
-  const tables = groups(p);
+  const tables = [...byTable(p.changes).values()];
   const n = p.changes.length;
   const rows = tables
     .map(
@@ -209,40 +269,51 @@ export function permissionSettings(
   agents: Action,
   models: Action,
   close: Action,
-  // Without returnTo, current only preselects the connection in Ask your agent.
+  connect: Connect,
   current?: Profile,
-  returnTo?: Action,
-  returnLabel = "Settings",
+  returnTo?: Back,
+  direct = false,
+  next?: Action,
 ) {
   const find = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
     main.querySelector<T>(selector)!;
-  const connect = connectAgent(main, service);
   function sheet(style: string, title: string, content: string, back?: Action) {
     main.innerHTML = `<section class="sheet flow catalog ${style}" aria-labelledby="heading">${title}<div class="flowbody">${content}</div></section>`;
     find(".close").onclick = close;
     if (back) find(".back").onclick = back;
+    if (next) setupStep(main, 1, next);
     find(back ? ".back" : ".close").focus();
   }
   function commit(cancel: Action, save: () => Promise<Action>) {
     find(".commit .plain").onclick = cancel;
     const button = find(".commit .btn");
-    button.onclick = async () => {
+    const run = async (after?: Action) => {
       try {
-        await revealTogether(main, save);
+        if (await revealTogether(main, save)) after?.();
       } catch {
         find("[role=alert]").hidden = false;
         button.focus();
       }
     };
+    button.onclick = () => void run();
+    return run;
   }
   const lookup = (p: Proposal) =>
     profiles.find(
       (row) => row.profileId === p.profileId && row.destinationRevision === p.destinationRevision,
     );
+  let pendingScroll = 0;
+  let selectedProposal: string | undefined;
   function detail(p: Proposal, profile: Profile) {
+    pendingScroll = find(".flowbody").scrollTop;
+    selectedProposal = p.id;
     sheet(
       "proposal-detail",
-      heading(`Pending changes<small>${identity(profile)}</small>`, "Pending changes", mark(tray)),
+      heading("Pending changes", {
+        context: connectionContext(profile),
+        back: "Pending changes",
+        mark: mark(tray),
+      }),
       batch(p),
       pending,
     );
@@ -310,12 +381,16 @@ export function permissionSettings(
           ?.map((p, i) => {
             const profile = lookup(p);
             if (!profile) return "";
-            return `<button class="lined suggestion" data-index="${i}"><span class="proposal"><span class="rec-source">${identity(profile)}<span>${p.remember ? "Remember mode" : escapeName(p.agent)}</span>${badge(p)}</span>${p.remember ? `<span class="target">${qualified(p.changes[0])}</span><span class="why">${direction(p.changes[0])}</span>` : `<span class="target">${count(groups(p).length, "table")}</span>`}<span class="review-link">Review ${count(p.changes.length, "change")}${chevronRight}</span></span></button>`;
+            return `<button class="lined suggestion" data-index="${i}"><span class="proposal"><span class="rec-source">${identity(profile)}<span>${p.remember ? "Remember mode" : escapeName(p.agent)}</span>${badge(p)}</span>${p.remember ? `<span class="target">${qualified(p.changes[0])}</span><span class="why">${direction(p.changes[0])}</span>` : `<span class="target">${count(byTable(p.changes).size, "table")}</span>`}<span class="review-link">Review ${count(p.changes.length, "change")}${chevronRight}</span></span></button>`;
           })
           .join("");
         sheet(
           "suggestions",
-          heading("Pending changes<small>All databases</small>", "Permissions", mark(tray)),
+          heading("Pending changes", {
+            context: "All databases",
+            back: "Permissions",
+            mark: mark(tray),
+          }),
           items
             ? `<div class="bunch">${items}</div>`
             : `<p>${rows ? "No pending changes" : "Unavailable"}</p>`,
@@ -324,19 +399,24 @@ export function permissionSettings(
         main.querySelectorAll<HTMLButtonElement>(".suggestion").forEach((button) => {
           const p = rows![Number(button.dataset.index)];
           button.onclick = () => detail(p, lookup(p)!);
+          if (p.id === selectedProposal) button.focus({ preventScroll: true });
         });
+        find(".flowbody").scrollTop = pendingScroll;
       };
     });
   }
   const totals = new Map<Profile, number | null>();
+  let overviewTop = 0;
+  let selectedProfile: Profile | undefined;
   function overview() {
     const link = (icon: string, name: string, desc: string) =>
       `<button class="lined">${mark(icon)}${stack(name, desc)}<span class="count"></span>${chevronRight}</button>`;
     sheet(
       "permissions",
       heading("Settings"),
-      `${tabs("permissions")}<p class="explain">Choose which reads Auto mode can approve and which data Gatekeeper should flag as sensitive.</p><div class="bunch mailbox">${link(tray, "Pending changes", "Review recommendations across databases")}</div><section><h2>${tableGrid}Tables and columns${profiles.length ? askButton : ""}</h2><div class="bunch">${profiles.map((p) => `<button class="lined">${identity(p)}<span class="count">${lateSpinner}</span>${chevronRight}</button>`).join("")}</div></section>`,
+      `${tabs("permissions")}${foreword("Choose which reads <strong>Auto mode</strong> can approve and which data Gatekeeper should <strong>flag as sensitive</strong>.")}<div class="bunch mailbox">${link(tray, "Pending changes", "Review recommendations across databases")}</div><section><h2>${tableGrid}Tables and columns${profiles.length ? askButton : ""}</h2><div class="bunch">${profiles.map((p) => `<button class="lined">${identity(p)}<span class="count">${lateSpinner}</span>${chevronRight}</button>`).join("")}</div></section>`,
     );
+    if (returnTo) addBack(main, returnTo);
     find(".service").onclick = service;
     find(".agents").onclick = agents;
     find(".models").onclick = models;
@@ -346,18 +426,21 @@ export function permissionSettings(
         profile,
         choices: profiles,
         // Counts and polling stop while setup covers this screen, so it is rebuilt on return.
-        connect: (chosen) =>
+        connect: (chosen, reopen) =>
           connect(chosen, () => {
             overview();
-            ask(chosen);
+            reopen(find(".ask-button"));
           }),
       });
     const button = main.querySelector<HTMLButtonElement>(".ask-button");
     if (button)
       button.onclick = () => ask((current && profiles.find((p) => p === current)) || profiles[0]);
     const mailbox = find(".mailbox button");
-    mailbox.onclick = pending;
-    mailbox.focus();
+    mailbox.onclick = () => {
+      overviewTop = find(".flowbody").scrollTop;
+      selectedProfile = undefined;
+      pending();
+    };
     async function refresh() {
       const items = await list();
       if (!mailbox.isConnected) return;
@@ -369,7 +452,15 @@ export function permissionSettings(
     void refresh();
     const buttons = main.querySelectorAll<HTMLButtonElement>(".flowbody section .bunch button");
     buttons.forEach((button, i) => {
-      button.onclick = () => open(profiles[i], overview);
+      button.onclick = () => {
+        selectedProfile = profiles[i];
+        overviewTop = find(".flowbody").scrollTop;
+        open(profiles[i], overview);
+      };
+    });
+    find(".flowbody").scrollTop = overviewTop;
+    (selectedProfile ? buttons[profiles.indexOf(selectedProfile)] : mailbox).focus({
+      preventScroll: true,
     });
     // Bound simultaneous logins, including when many profiles use the same server.
     let index = 0;
@@ -403,11 +494,11 @@ export function permissionSettings(
         };
         sheet(
           "memories",
-          heading(
-            `Remember mode<small>${identity(profile)}</small>`,
-            escapeName(profile.name),
-            mark(historyIcon),
-          ),
+          heading("Remember mode", {
+            back: escapeName(description(profile)),
+            mark: mark(historyIcon),
+            context: connectionContext(profile),
+          }),
           rows
             ? group("Possible recommendations", false) + group("Muted recommendations", true)
             : "<p>Unavailable</p>",
@@ -448,8 +539,11 @@ export function permissionSettings(
       };
     });
   }
-  function open(profile: Profile, back: Action) {
-    const top = heading(identity(profile), back === returnTo ? returnLabel : "Permissions");
+  function open(profile: Profile, back: Action, label = "Permissions") {
+    const top = heading(identity(profile), {
+      back: label,
+      mark: "",
+    });
     sheet("tables", top, "", back);
     const body = find<HTMLElement>(".flowbody");
     void revealTogether(body, async () => {
@@ -458,7 +552,11 @@ export function permissionSettings(
         if (catalog) totals.set(profile, catalog.tables.length);
         if (!catalog) return sheet("tables", top, "<p>Unavailable</p>", back);
         let read = permissions(catalog.marks);
-        const schemas = [...new Set(catalog.tables.map((t) => t.schema))];
+        let marks = byTable(catalog.marks);
+        const ordered = [...catalog.tables].sort(
+          (a, b) => a.schema.localeCompare(b.schema) || a.table.localeCompare(b.table),
+        );
+        const schemas = [...new Set(ordered.map((t) => t.schema))];
         function tables() {
           const filter =
             schemas.length > 1
@@ -467,61 +565,61 @@ export function permissionSettings(
           sheet(
             "tables",
             top,
-            `${askRow(proposalHint)}<div class="tools">${search("Search tables or columns")}${filter}</div><section><h2></h2><div class="bunch"></div></section>${legend}`,
+            `${next ? "" : askRow(proposalHint)}<div class="tools">${search("Search tables or columns")}${filter}</div><section class="table-list"><h2><span></span><label><input type="checkbox">With rules</label></h2><div class="bunch"></div></section>${legend}`,
             back,
           );
           const ask = find(".ask-row");
-          ask.onclick = () => askWindow(ask, { kind: "permissions", profile, connect });
+          if (ask) ask.onclick = () => askWindow(ask, { kind: "permissions", profile, connect });
           const input = find<HTMLInputElement>("input");
           const select = find<HTMLSelectElement>("select");
-          const viewport = find<HTMLElement>(".flowbody");
-          const group = find<HTMLElement>(".flowbody > section .bunch");
-          function update() {
+          const group = find<HTMLElement>(".table-list .bunch");
+          const toggle = find<HTMLInputElement>(".table-list input");
+          const heading = find<HTMLElement>(".table-list h2");
+          toggle.parentElement!.hidden = !ordered.length;
+          function update(restore = 0) {
             const query = input.value;
             const schema = select?.value ? schemas[Number(select.value)] : "";
             const needle = query.toLowerCase();
-            const rows = catalog!.tables.filter(
+            const rows = ordered.filter(
               (t) =>
+                (!toggle.checked || marks.has(tableKey(t))) &&
                 (!schema || schema === t.schema) &&
                 (!needle ||
                   `${t.schema}.${t.table}`.toLowerCase().includes(needle) ||
                   t.columns.some((s) => s.toLowerCase().includes(needle))),
             );
-            find("h2").textContent =
-              query || schema || !rows.length
-                ? count(rows.length, query || schema ? "matching table" : "table")
-                : "Table settings";
+            heading.firstElementChild!.textContent = count(rows.length, "table");
+            heading.querySelector(".memory-link")?.remove();
             if (!query && !schema && catalog!.hasMemory) {
-              const h = find("h2");
-              h.insertAdjacentHTML(
+              heading.insertAdjacentHTML(
                 "beforeend",
                 `<button class="memory-link">${historyIcon}Remember mode${chevronRight}</button>`,
               );
               const button = find(".memory-link");
               button.onclick = () => {
                 const page = main.firstElementChild!;
-                const scroll = viewport.scrollTop;
+                const scroll = group.scrollTop;
                 memory(profile, (hasMemory) => {
                   catalog!.hasMemory = hasMemory;
                   if (!hasMemory) button.remove();
                   main.replaceChildren(page);
-                  viewport.scrollTop = scroll;
+                  group.scrollTop = scroll;
                   (hasMemory ? button : input).focus({ preventScroll: true });
                 });
               };
             }
             group.hidden = !rows.length;
             group.replaceChildren();
-            function append() {
+            function append(limit = 100) {
               const start = group.childElementCount;
               if (start >= rows.length) return;
               group.insertAdjacentHTML(
                 "beforeend",
                 rows
-                  .slice(start, start + 100)
+                  .slice(start, start + limit)
                   .map(
                     (t, i) =>
-                      `<button class="lined database-table" data-index="${start + i}">${tableGrid}${stack(qualified(t), summary(t))}${chevronRight}</button>`,
+                      `<button class="lined database-table" data-index="${start + i}">${tableGrid}${qualified(t)}<small>${ruleSummary(marks.get(tableKey(t)) ?? [])}</small>${chevronRight}</button>`,
                   )
                   .join(""),
               );
@@ -534,30 +632,33 @@ export function permissionSettings(
                 { once: true },
               );
             }
-            append();
-            viewport.onscroll = () => {
-              if (viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 360)
-                append();
+            append(Math.max(100, restore + 1));
+            group.scrollTop = 0;
+            group.onscroll = () => {
+              if (group.scrollHeight - group.scrollTop - group.clientHeight < 360) append();
             };
             group.onclick = (event) => {
               const button = (event.target as Element).closest<HTMLButtonElement>(
                 ".database-table",
               );
               if (!button) return;
-              const table = rows[Number(button.dataset.index)];
+              const index = Number(button.dataset.index);
+              const table = rows[index];
               const page = main.firstElementChild!;
-              const scroll = viewport.scrollTop;
+              const scroll = group.scrollTop;
+              const previous = marks;
               columns(table, () => {
-                button.querySelector("small")!.innerHTML = summary(table);
-                if (!catalog!.hasMemory) page.querySelector(".memory-link")?.remove();
                 main.replaceChildren(page);
-                viewport.scrollTop = scroll;
-                button.focus({ preventScroll: true });
+                if (previous !== marks) update(index);
+                group.scrollTop = scroll;
+                const current = group.children[index] ?? group.lastElementChild ?? toggle;
+                (current as HTMLElement).focus({ preventScroll: true });
               });
             };
           }
-          input.oninput = update;
-          if (select) select.onchange = update;
+          input.oninput = () => update();
+          toggle.onchange = () => update();
+          if (select) select.onchange = () => update();
           update();
         }
         function summary(t: Target) {
@@ -566,11 +667,11 @@ export function permissionSettings(
         function columns(table: Table, back: Action) {
           sheet(
             "columns",
-            heading(
-              `${qualified(table)}<small>${identity(profile)}</small>`,
-              escapeName(profile.name),
-              mark(tableGrid),
-            ),
+            heading(qualified(table), {
+              back: escapeName(description(profile)),
+              mark: mark(tableGrid),
+              context: connectionContext(profile),
+            }),
             `<div class="bunch"></div><div class="column-grid">${search("Search columns")}<div class="bunch"></div></div>`,
             back,
           );
@@ -597,7 +698,7 @@ export function permissionSettings(
                 : summary(base);
             return `<button class="lined adjust" aria-expanded="${open}">${stack(column ? code(column) : "Table settings", description)}${chevronDown}</button>${open ? editor(target, read) : ""}`;
           };
-          function render(focus?: Target) {
+          function render(focus?: Target, draft?: boolean[]) {
             const visible = table.columns
               .filter((c) => c.toLowerCase().includes(input.value.toLowerCase()))
               .map((column) => ({ ...base, column }));
@@ -616,40 +717,61 @@ export function permissionSettings(
                 if (active) find(".draft").scrollIntoView({ block: "nearest" });
               };
             });
+            const forward = next && find("footer .keep");
+            if (forward) {
+              forward.textContent = "Continue";
+              forward.onclick = next;
+              delete forward.dataset.gesture;
+            }
             const target = active;
             if (!target) return;
+            if (draft)
+              main.querySelectorAll<HTMLInputElement>(".draft input").forEach((input, i) => {
+                input.checked = draft[i];
+              });
             const collapse = () => {
               active = undefined;
               render(target);
             };
-            commit(collapse, async () => {
-              const changes = Array.from(
-                main.querySelectorAll<HTMLInputElement>(".draft input"),
-                (input, i) => ({ ...target, property: properties[i], value: input.checked }),
-              ).filter((c) => read(c, c.property) !== c.value);
-              if (changes.length) {
+            const changes = () =>
+              Array.from(main.querySelectorAll<HTMLInputElement>(".draft input"), (input, i) => ({
+                ...target,
+                property: properties[i],
+                value: input.checked,
+              })).filter((c) => read(c, c.property) !== c.value);
+            const persist = commit(collapse, async () => {
+              const draft = changes();
+              if (draft.length) {
                 const rules = await invoke<Settings>({
                   kind: "save",
                   ...destination(profile),
                   revision: catalog!.revision,
-                  changes,
+                  changes: draft,
                 });
                 catalog!.revision = rules.revision;
                 catalog!.hasMemory = rules.hasMemory;
                 read = permissions(rules.marks);
+                marks = byTable(rules.marks);
               }
               return collapse;
             });
+            if (forward) {
+              const sync = () => {
+                const dirty = changes().length > 0;
+                forward.dataset.gesture = dirty ? "save" : "continue";
+                forward.textContent = dirty ? "Save and continue" : "Continue";
+                forward.onclick = dirty ? () => void persist(next) : next;
+              };
+              find(".draft").onchange = sync;
+              sync();
+            }
           }
           input.oninput = () => {
             const draft = Array.from(
               main.querySelectorAll<HTMLInputElement>(".draft input"),
               (c) => c.checked,
             );
-            render();
-            main.querySelectorAll<HTMLInputElement>(".draft input").forEach((c, i) => {
-              c.checked = draft[i];
-            });
+            render(undefined, draft);
           };
           render();
         }
@@ -657,7 +779,7 @@ export function permissionSettings(
       };
     });
   }
-  if (current && returnTo) open(current, returnTo);
+  if (direct && current && returnTo) open(current, returnTo.go, returnTo.label);
   else overview();
 }
 
@@ -666,12 +788,12 @@ function editor(target: Target, read: ReturnType<typeof permissions>) {
     ? [
         "Pause your agents for approval before they read this column.",
         "Mark this column as personal data.",
-        "Mark this column as client data.",
+        "Mark this column as company data.",
       ]
     : [
         "Pause your agents for approval on every read. You can exclude individual columns.",
         "Mark all columns as personal data. You can exclude individual columns.",
-        "Mark all columns as client data. You can exclude individual columns.",
+        "Mark all columns as company data. You can exclude individual columns.",
       ];
   return `<div class="draft">${properties
     .map((p, i) => {
@@ -679,7 +801,7 @@ function editor(target: Target, read: ReturnType<typeof permissions>) {
         target.column && read({ ...target, column: undefined }, p)
           ? '<span class="inherit">On for table</span>'
           : "";
-      return `<label class="rule-row">${rowIcons[[3, 0, 1][i]]}${stack((i ? labels[p] : "Always ask for approval") + origin, descriptions[i])}<input type="checkbox" ${read(target, p) ? "checked" : ""}></label>`;
+      return `<label class="rule-row">${propertyIcons[p].icon}${stack((i ? labels[p] : "Always ask for approval") + origin, descriptions[i])}<input type="checkbox" ${read(target, p) ? "checked" : ""}></label>`;
     })
     .join("")}${actions("Cancel", "Save")}</div>`;
 }

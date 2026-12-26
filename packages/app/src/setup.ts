@@ -1,7 +1,8 @@
+import { connectionLabel } from "../../shared/src/connection";
 import { escapeHiddenJson } from "../../sql/src/sanitize";
 import { agentBadge, botIcon, checkIcon, copyIcon, xCircleIcon } from "../../ui/src/icons";
 import type { ConnectionName } from "../../ui/src/types";
-import { heading } from "./appearance";
+import { heading, setupStep } from "./appearance";
 import { askRow, askWindow, type Connect, instruction, setupHint, snippet } from "./ask";
 import type { Profile } from "./profile";
 import { identity } from "./rail";
@@ -24,7 +25,7 @@ function shell(value: string) {
 
 const config = "~/.config/opencode/opencode.json";
 export function instructions(client: Client, { reference, relay }: Link, profile: ConnectionName) {
-  const { name } = profile;
+  const name = connectionLabel(profile.name, profile.tag?.name, profile.readOnly ?? false);
   // A name with a hidden character, even one counted as a letter, goes quoted with its escapes.
   const quoted = escapeHiddenJson(JSON.stringify(name));
   const target =
@@ -73,23 +74,35 @@ export function setupIntro(client: Client) {
 // The page stays in memory while setup is open, so closing setup returns to it unchanged.
 // Without a running service setup cannot load, so the person goes to the service controls.
 export const connectAgent =
-  (main: HTMLElement, unavailable: () => void): Connect =>
+  (main: HTMLElement, unavailable: (resume: () => void) => void): Connect =>
   async (profile, reopen) => {
     const page = [...main.childNodes];
     const { state } = await serviceStatus().catch(() => ({ state: "unavailable" as const }));
     if (main.firstChild !== page[0]) return;
-    if (!canManageAgents(state)) return unavailable();
+    const body = main.querySelector(".flowbody");
+    const top = body?.scrollTop ?? 0;
     const back = () => {
       main.replaceChildren(...page);
       // A menu command closes setup and then this screen in one go: only a real return reopens.
       queueMicrotask(() => {
-        if (page[0]?.isConnected) reopen();
+        if (!page[0]?.isConnected) return;
+        reopen();
+        const restored = main.querySelector(".flowbody");
+        if (restored) restored.scrollTop = top;
       });
     };
-    await setup(main, profile, back).catch(back);
+    if (!canManageAgents(state)) return unavailable(back);
+    if (!(await setup(main, profile, back, back, "Ask your agent").catch(() => false))) back();
   };
 
-export async function setup(main: HTMLElement, profile: Profile, close: () => void) {
+export async function setup(
+  main: HTMLElement,
+  profile: Profile,
+  close: () => void,
+  back?: () => void,
+  label = "Agents",
+  done?: () => void,
+) {
   // Before anything changes, so Cancel leaves the previous page as it was.
   if (!(await allowSetup())) return false;
   function select(client: Client, first = false) {
@@ -107,7 +120,7 @@ export async function setup(main: HTMLElement, profile: Profile, close: () => vo
             `<button type="button" data-client="${id}" aria-pressed="${client === id}">${id === "other" ? botIcon : agentBadge(id)}${clients[id]}</button>`,
         )
         .join("");
-      const html = `<section class="sheet flow setup" aria-labelledby="heading">${heading("Connect an agent")}
+      const html = `<section class="sheet flow setup" aria-labelledby="heading">${heading("Connect an agent", { back: back ? label : undefined })}
         <div class="flowbody">
         <div class="connected">${identity(profile)}</div>
         <div class="tabs">${tabs}</div>
@@ -123,7 +136,9 @@ export async function setup(main: HTMLElement, profile: Profile, close: () => vo
         </div></section>`;
       return () => {
         main.innerHTML = html;
+        if (done) setupStep(main, 3, done);
         main.querySelector<HTMLButtonElement>(".close")!.onclick = close;
+        if (back) main.querySelector<HTMLButtonElement>(".back")!.onclick = back;
         for (const tab of main.querySelectorAll<HTMLButtonElement>("[data-client]")) {
           tab.onclick = () => {
             if (tab.dataset.client !== client) void select(tab.dataset.client as Client);
@@ -146,7 +161,9 @@ export async function setup(main: HTMLElement, profile: Profile, close: () => vo
             }, 1200);
           };
         });
-        main.querySelector<HTMLElement>(first ? ".close" : '[aria-pressed="true"]')?.focus();
+        main
+          .querySelector<HTMLElement>(first && !done ? ".close" : '[aria-pressed="true"]')
+          ?.focus();
       };
     });
   }

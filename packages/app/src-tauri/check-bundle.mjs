@@ -48,7 +48,7 @@ const code = readFileSync(service);
 for (const [bytes, present, absent] of [
   [main, "kev-4b-139fdd94", "GATEKEEPER_TEST_KEV"],
   [main, 'cdhash H"%@"', "ad hoc helper accepted"],
-  [code, "personal_disclosure: 0.57,", "personal_disclosure: 0,"],
+  [code, '"identity": 0.', "identity: 0,"],
 ]) {
   assert(bytes.includes(present), `Missing ${present}`);
   assert(!bytes.includes(absent), `Test code in the release: ${absent}`);
@@ -71,7 +71,14 @@ try {
     launchNonce: randomUUID(),
     childGeneration: randomUUID(),
   };
-  const input = { launch, stateDir: root, socketDir: root, seed: [...randomBytes(32)], version };
+  const input = {
+    launch,
+    stateDir: root,
+    socketDir: root,
+    seed: [...randomBytes(32)],
+    askKey: [...randomBytes(32)],
+    version,
+  };
   const replies = createInterface({ input: control });
   control.write(`${JSON.stringify(input)}\n`);
   const { value } = await replies[Symbol.asyncIterator]().next();

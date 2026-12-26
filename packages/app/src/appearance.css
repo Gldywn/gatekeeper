@@ -29,7 +29,7 @@
   .preferences button {
     transition:
       background-color 0.15s,
-      filter 0.15s;
+      color 0.15s;
   }
 }
 :root {
@@ -39,10 +39,15 @@
   --hair: #ffffff12;
   --ink: #f4f3f1;
   --sub: #aeafb9;
-  --pad: 26px;
+  --pad: 24px;
+  --compact-pad: 18px;
+  --card-inset: var(--s4);
+  --section-gap: 20px;
+  --field-gap: 6px;
+  --form-gap: 10px;
   --polish: inset 0 1px #ffffff0f, 0 1px 3px #0003;
 }
-body:has(.flow) {
+body:has(main > .flow) {
   background:
     radial-gradient(ellipse at 48% 25%, #262429 0, transparent 58%),
     linear-gradient(145deg, #191a1d, #0c0d10 60%);
@@ -55,31 +60,20 @@ body:has(.flow) {
 .sheet.flow,
 .preferences .settings-card {
   width: min(580px, 100% - 32px);
+  margin: auto;
+  overflow: hidden;
   padding: 0;
   background: linear-gradient(130deg, #1d1e23, #18191e 70%);
   border: 1px solid #ffffff24;
-  border-radius: 19px;
+  border-radius: var(--sheet-radius);
+  outline: 1px solid #000a;
   box-shadow:
-    0 0 0 1px #000a,
     inset 0 1px #ffffff0c,
     0 25px 64px #0007,
     0 5px 16px #0005;
   color: var(--ink);
   font: 13.5px / 1.4 var(--font-ui);
   letter-spacing: -0.01em;
-}
-.flow .panel-head,
-.preferences .panel-head {
-  margin: 0;
-  padding: 0 var(--pad);
-  height: 91px;
-  gap: 13px;
-  background: radial-gradient(ellipse at 66% -40%, #db842533, transparent 65%);
-  position: relative;
-  isolation: isolate;
-  border: 0;
-  overflow: hidden;
-  border-radius: inherit;
 }
 .relief {
   position: absolute;
@@ -89,49 +83,9 @@ body:has(.flow) {
   pointer-events: none;
   mask-image: radial-gradient(ellipse 47% 65% at 55% 11%, #000 0%, #000e 45%, transparent 100%);
 }
-.flow .panel-title,
-.preferences .panel-title {
-  font: 625 24px / 1.2 var(--font-ui);
-  letter-spacing: -0.042em;
-  color: var(--ink);
-}
-.panel-head-ico:has(img) {
-  transform: none;
-}
-.panel-head-ico img {
-  width: 39px;
-  height: 39px;
-  filter: drop-shadow(0 3px 4px #0003);
-}
-.flow .plain.close,
-.preferences .detail-close,
-.flow .plain.back {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 29px;
-  height: 29px;
-  padding: 0;
-  background: #ffffff0b;
-  border-radius: 50%;
-  border: 1px solid #ffffff12;
-  color: #c0c1c6;
-}
-.flow .plain.close,
-.preferences .detail-close {
-  margin-right: -5px;
-  margin-left: auto;
-}
-.flow .plain.back {
-  margin: 0 1px 0 -3px;
-}
-.flow .back svg {
-  width: 18px;
-  height: 18px;
-}
 .flow .flowbody {
-  padding: 0 var(--pad) 28px;
-  gap: 23px;
+  padding: 0 var(--pad) var(--pad);
+  gap: var(--section-gap);
 }
 .flow .tabs {
   border-radius: 0;
@@ -143,24 +97,26 @@ body:has(.flow) {
 }
 .flow .tabs button {
   flex: none;
-  padding: 6px 1px 15px;
+  --tab-inset: 6px;
+  padding: 6px var(--tab-inset) 15px;
+  margin-inline: calc(-1 * var(--tab-inset));
   gap: 8px;
   font-size: 13.5px;
   font-weight: 540;
   letter-spacing: -0.015em;
   color: var(--sub);
 }
-.flow .tabs button[aria-pressed] {
+.flow .tabs button[aria-pressed="true"] {
   background: none;
   box-shadow: none;
   color: var(--honey);
   position: relative;
   opacity: 1;
 }
-.flow .tabs button[aria-pressed]::after {
+.flow .tabs button[aria-pressed="true"]::after {
   content: "";
   position: absolute;
-  inset: auto 0 0;
+  inset: auto var(--tab-inset) 0;
   height: 2px;
   background: var(--honey);
   border-radius: 1px;
@@ -170,7 +126,7 @@ body:has(.flow) {
 .preferences .set-group-name {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   text-transform: none;
   font: 560 13px / 18px var(--font-ui);
   letter-spacing: 0;
@@ -186,11 +142,19 @@ body:has(.flow) {
   box-shadow: var(--polish);
 }
 .flow .bunch .lined {
-  padding: 13px 17px;
-  gap: 14px;
+  padding: var(--s3) var(--card-inset);
+  gap: var(--s3);
   min-height: 64px;
   color: var(--ink);
   font-size: 14px;
+}
+.bunch > button.lined:first-child {
+  border-top-left-radius: inherit;
+  border-top-right-radius: inherit;
+}
+.bunch > button.lined:last-child {
+  border-bottom-left-radius: inherit;
+  border-bottom-right-radius: inherit;
 }
 .flow .lined b {
   font-weight: 560;
@@ -208,13 +172,24 @@ body:has(.flow) {
   font-size: 12.5px;
   color: var(--sub);
 }
+.library .lined .recommended {
+  display: inline-block;
+  margin-left: var(--s2);
+  color: var(--ok);
+  font-size: 12px;
+}
+.library .lined .needs,
+.library .lined .current {
+  margin-right: -7px;
+}
 .library .lined .current {
   color: var(--honey);
   font-weight: 550;
-  margin-right: -7px;
+}
+.library .lined small + svg {
+  margin: 0;
 }
 .library .lined .current + svg {
-  margin: 0;
   color: var(--honey);
 }
 .library .bunch .soon {
@@ -227,8 +202,8 @@ body:has(.flow) {
 .flow .harness-badge {
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: var(--sheet-mark);
+  height: var(--sheet-mark);
   border-radius: 11px;
   flex: none;
   box-shadow:
@@ -254,23 +229,9 @@ body:has(.flow) {
   width: 21px;
   height: 21px;
 }
-.flow .panel-head .model-mark {
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
-}
-.flow .panel-head .model-mark svg {
-  width: 26px;
-  height: 26px;
-}
 .flow footer {
-  margin: 0;
   padding: 16px var(--pad);
-  border-color: var(--hair);
   background: #00000013;
-}
-.flow footer .plain:first-child {
-  margin: 0;
 }
 .flow .plain:not(.close, .back),
 .flow .btn,
@@ -327,7 +288,7 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   fill: currentColor;
 }
 .servicebox .bunch .lined:first-child {
-  padding-block: 21px;
+  padding-block: var(--card-inset);
 }
 .servicebox .lined > svg:first-child {
   width: 31px;
@@ -361,17 +322,10 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   text-wrap: pretty;
   letter-spacing: 0;
 }
-.model .flowbody {
-  gap: 21px;
-}
-.model .privacy {
-  max-width: 435px;
-  text-wrap: balance;
-  color: #c4c4cd;
-}
 .model .titles,
 .model .actions,
-.model .actions .danger {
+.model .key .get-key,
+.model .key .actions [role="status"] {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -379,8 +333,7 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
 .model .titles {
   min-height: 28px;
 }
-.model .titles b,
-.model .field b {
+.model .titles b {
   font-weight: 605;
   font-size: 15px;
   letter-spacing: -0.025em;
@@ -391,6 +344,69 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   border-radius: 8px;
   padding: 5px 10px;
   color: #d9d9df;
+}
+.mac header .app-settings {
+  padding: 6px;
+}
+.mac header .app-settings:enabled:hover {
+  background: var(--hi);
+  color: var(--ink);
+}
+.mac header .setup-link.invite:enabled {
+  background: linear-gradient(#ffdb92, #efb75c);
+  border-color: #ffda92;
+  color: #281b0a;
+  font-weight: 625;
+  position: relative;
+  isolation: isolate;
+  box-shadow:
+    inset 0 1px #fff8,
+    0 0 0 1px #402809,
+    0 0 0 2px #ffcf77b3,
+    0 0 16px #f7b34870;
+}
+.mac header .setup-link.invite:enabled:hover {
+  background: linear-gradient(#ffe4ac, #ffc76f);
+}
+.mac header .setup-link.invite:focus-visible {
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mac header .setup-link.invite:enabled:not(:focus-visible)::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    pointer-events: none;
+    border-radius: inherit;
+    opacity: 0;
+    z-index: -1;
+    border: 2px solid #ffdc92;
+    box-shadow: 0 0 8px 2px #ffbd5394;
+    animation: invitation-wave 4.2s ease-out infinite;
+  }
+  @keyframes invitation-wave {
+    0%,
+    20% {
+      transform: scale(1);
+      opacity: 0;
+    }
+    3%,
+    23% {
+      transform: scale(1.02, 1.1);
+      opacity: 1;
+    }
+    11%,
+    31% {
+      transform: scale(1.085, 1.32);
+      opacity: 0.92;
+    }
+    19.9%,
+    40%,
+    100% {
+      transform: scale(1.15, 1.48);
+      opacity: 0;
+    }
+  }
 }
 .model .titles .plain,
 .model .titles .btn {
@@ -403,15 +419,10 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
 }
 .model .field input {
   margin-top: 9px;
-}
-.model .field {
-  display: block;
-}
-.model .field input {
   display: block;
   width: 100%;
   height: 39px;
-  border: 1px solid #ec89847a;
+  border: 1px solid #ffffff30;
   border-radius: 9px;
   padding: 0 12px;
   color: var(--ink);
@@ -420,18 +431,12 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   letter-spacing: 2px;
 }
 .model .actions {
-  margin-top: 12px;
+  margin-top: var(--form-gap);
   justify-content: flex-end;
 }
 .model .actions > * {
   flex: none;
   margin: 0;
-}
-.model .actions p,
-.model .actions .danger {
-  margin-right: auto;
-  flex: 1;
-  font-size: 12.5px;
 }
 .model .cutoffs {
   border-top: 1px solid var(--hair);
@@ -445,13 +450,22 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
 }
 .model .cutoffs .lined {
   min-height: 42px;
-  padding: 6px 16px;
+  padding: 6px var(--card-inset);
   font-size: 13px;
-  gap: 10px;
+  gap: var(--s3);
 }
 .model .cutoffs .lined svg {
   margin: 0;
   color: #a6a8b4;
+}
+.model .cutoffs .lined:is(:hover, :focus-within) {
+  background: #ffffff05;
+}
+.model .cutoffs .lined:has(svg:hover) > :is(svg, span:first-of-type) {
+  color: var(--honey);
+}
+.model .cutoffs .lined svg:hover {
+  cursor: help;
 }
 .meter {
   width: 200px;
@@ -485,59 +499,41 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   text-align: right;
   font: inherit;
 }
-.model .lined input:focus {
-  border-color: #e4b468;
-  box-shadow: 0 0 0 2px #fac05a20;
-}
 .preferences .settings-card {
-  width: 100%;
-  max-width: 740px;
-  padding: 0 var(--pad) var(--pad);
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
 }
-.detail.preferences > .settings-card:not(.results-card) {
+.settings-body {
   padding: 0 var(--pad) var(--pad);
-  background: linear-gradient(130deg, #1d1e23, #18191e 70%);
-}
-.detail.preferences > .settings-card:not(.results-card) > .panel-head {
-  height: 76px;
-  margin: 0 calc(-1 * var(--pad));
-  padding: 0 var(--pad);
-  background: radial-gradient(ellipse at 66% -40%, #db842533, transparent 65%);
-}
-.preferences .settings-card::after {
-  display: none;
-}
-.preferences .panel-title {
-  font-size: 21px;
+  overflow: auto;
+  scrollbar-width: thin;
 }
 .preferences .set-group {
-  margin-top: 20px;
+  --group-heading: 28px;
+  margin-top: var(--group-heading);
   position: relative;
   overflow: visible;
 }
-.preferences .set-group:first-of-type {
-  margin-top: 33px;
-}
 .preferences .set-group + .set-group {
-  margin-top: 43px;
+  margin-top: calc(var(--group-heading) + var(--section-gap));
 }
 .preferences .set-group-head {
   position: absolute;
   bottom: 100%;
   left: 0;
 }
-.preferences .set-group-name {
-  margin-bottom: 7px;
-}
 .preferences .set-row {
   margin: 0;
-  padding: 10px 16px;
-  gap: 12px;
+  padding: 10px var(--card-inset);
+  gap: var(--s3);
   align-items: flex-start;
   background: none;
   border: 0;
   border-radius: 0;
+}
+.preferences .set-row:has(.set-select) {
+  flex-wrap: nowrap;
 }
 .preferences .set-row + .set-row {
   border-top: 1px solid var(--hair);
@@ -618,17 +614,16 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   background: white;
 }
 .confirm-change {
-  width: min(390px, 100% - 44px);
   padding: 24px;
   background: linear-gradient(145deg, #2c2d33, #212227);
-  border-color: #ffffff29;
+  border: 1px solid #ffffff29;
+  border-radius: 18px;
+  text-align: center;
+  color: var(--text);
+  overflow-wrap: anywhere;
   box-shadow:
     0 18px 56px #0008,
     inset 0 1px #ffffff12;
-}
-.confirm-change::backdrop {
-  background: #08090d99;
-  backdrop-filter: blur(4px);
 }
 .confirm-change img {
   width: 58px;
@@ -637,10 +632,14 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   filter: drop-shadow(0 3px 4px #0004);
 }
 .confirm-change h2 {
+  margin: 1px 0 8px;
   font-size: 19px;
+  line-height: 1.3;
   letter-spacing: -0.03em;
 }
 .confirm-change p {
+  margin: 0 auto 10px;
+  white-space: pre-line;
   font: 13.5px / 1.53 var(--font-ui);
   text-wrap: pretty;
   color: #d1d2db;
@@ -650,6 +649,7 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   color: var(--honey);
 }
 .confirm-change form {
+  display: flex;
   margin-top: 21px;
   gap: 11px;
 }
@@ -772,94 +772,283 @@ dialog.confirm-change form[method] button.danger {
   width: 36px;
   color: var(--honey);
 }
-#queue .cs-auto {
+:is(#queue, #detail) .review-lines:has(> :not(:empty)) {
+  --source-width: 114px;
+  margin-top: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--hair);
+  background: #ffffff06;
+}
+:is(#queue, #detail) .review-lines > :not(:empty) {
+  padding: 9px 12px;
+  margin: 0;
+}
+:is(#queue, #detail) .review-lines > :not(:empty) ~ :not(:empty) {
+  border-top: 1px solid var(--hair);
+}
+:is(#queue, #detail) .cs-auto,
+#queue .cs-heavy,
+#queue .cs-legend {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  flex-wrap: nowrap;
+  gap: var(--s3);
   color: var(--muted);
   font-size: 12.5px;
-  line-height: 1.45;
-  gap: 14px;
+  line-height: 19px;
 }
-#queue .cs-legend:not(:empty) {
-  margin-top: 10px;
-  column-gap: 14px;
-  align-items: center;
-}
-#queue .source {
-  color: #bec0cc;
+:is(#queue, #detail) .source {
+  flex: 0 0 var(--source-width);
   font-size: 12px;
-  width: 104px;
-  flex: none;
-}
-#queue .cs-legend .source svg {
-  color: #aaadbb;
-}
-#queue .finding {
-  color: #f3f1e9;
   font-weight: 550;
+  color: #c4c6d1;
 }
-#queue .cs-auto:has(.finding) .source {
+:is(#queue, #detail) .source svg {
+  flex: none;
+  color: inherit;
+}
+:is(#queue, #detail) .cs-auto:has(.finding) > .source {
   color: var(--honey);
 }
-.flow button:enabled:hover,
-.preferences button:enabled:hover {
-  filter: brightness(1.16);
+#queue .cs-heavy code.kw {
+  color: inherit;
+}
+:is(#queue, #detail) .finding {
+  color: var(--ink);
+  font-weight: 490;
+  min-width: 0;
+  text-wrap: pretty;
+}
+:is(#queue, #detail) .marked-name,
+:is(#queue, #detail) .concerns > *,
+#queue .column-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+:is(#queue, #detail) .settings-found,
+:is(#queue, #detail) .concerns,
+#queue .cs-heavy .finding {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+.m0 {
+  color: #bfc0cb;
+}
+.m1 {
+  color: var(--honey);
+}
+.m2 {
+  color: #ff998e;
+}
+.m3 {
+  color: #c9afff;
+}
+.review-icons,
+.review-icon {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  gap: 3px;
+  flex: none;
+}
+.review-icon svg,
+.column-warning svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  stroke-width: 2;
+}
+.review-icon {
+  position: relative;
+  cursor: help;
+}
+.review-icon:hover::after {
+  content: attr(data-tip);
+  position: absolute;
+  z-index: 4;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  translate: -50% 0;
+  background: #33343c;
+  color: var(--ink);
+  font: 500 12px / 1.35 var(--font-ui);
+  letter-spacing: normal;
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px solid #ffffff1f;
+  box-shadow: 0 4px 12px #08080b66;
+  white-space: pre;
+  pointer-events: none;
+  text-align: left;
+}
+.review-icon.below:hover::after {
+  bottom: auto;
+  top: calc(100% + 6px);
+}
+.concerns > span:not(:first-child) .review-icon:hover::after {
+  top: auto;
+  left: auto;
+  right: calc(100% + 6px);
+  bottom: 50%;
+  translate: 0 50%;
+  font-size: 11.5px;
+}
+.act-flags .review-icon {
+  height: 18px;
+}
+.act-flags .review-icon:hover::after {
+  left: auto;
+  right: 0;
+  translate: 0;
+}
+.ix-row.done:has(.review-icon:hover) {
+  z-index: 3;
+  position: relative;
+}
+.ix-row.done:focus-visible .act-flags {
+  outline: 1px solid var(--sub);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+#queue .column-warning {
+  grid-column: 2 / -1;
+  color: var(--ink);
+}
+.column-warning svg {
+  margin-top: 2px;
+  color: var(--honey);
+}
+.column-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+}
+#queue .lg {
+  gap: 4px;
+  font-size: 11.5px;
+}
+#queue .cs-legend {
+  display: grid;
+  grid-template-columns: var(--source-width) minmax(0, 1fr) auto;
+  column-gap: 8px;
+  row-gap: 6px;
+}
+#queue .cs-legend .feedback {
+  grid-area: 1 / 3;
+  align-self: center;
+}
+#queue .cs-legend :is(.receipts, .failure) {
+  grid-column: 1 / -1;
+}
+#queue .mx {
+  table-layout: fixed;
+}
+#queue .mx td.mk {
+  vertical-align: top;
+  line-height: 19px;
+}
+#queue .est-tip {
+  display: inline-block;
+  max-width: 100%;
+}
+#queue code.name {
+  font: 430 12px / 19px var(--font-mono);
+  color: #bcbecb;
+  background: #ffffff0f;
+  border-radius: 4px;
+  padding: 0 5px;
+}
+#queue .mx code.name {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+:is(#queue, #detail) .finding code.name {
+  unicode-bidi: isolate;
+  display: inline-flex;
+  vertical-align: top;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+}
+:is(#queue, #detail) .finding code.name > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Keep the end of the qualifier visible. Give it any space the final name leaves. */
+code.name > [dir="rtl"] {
+  flex: 1 0 4ch;
+  max-width: max-content;
+}
+code.name strong {
+  font-weight: 620;
+  color: var(--ink);
+}
+/* WebKit can break after an inline flex box even before a comma. */
+#queue .punctuated {
+  white-space: nowrap;
+}
+#queue .punctuated > :is(code.name, .est-tip) {
+  max-width: calc(100% - 0.5em);
+}
+.flow .tabs button:enabled:not([aria-pressed="true"]):hover {
+  color: var(--ink);
+}
+.mac
+  :is(
+    .panel-head .plain.close,
+    .panel-head .plain.back,
+    .cell .plain,
+    .bar .gear,
+    .detail-close,
+    .dismiss,
+    .profile .remove,
+    .row-values .plain
+  ):enabled:hover {
+  background-color: #ffffff15;
+}
+.mac
+  :is(
+    button.lined,
+    .model-link,
+    .draft-list button:not(.close),
+    .cell .select:not([aria-current])
+  ):enabled:hover {
   background-color: #ffffff09;
+}
+.sheet.flow .btn.approve:enabled:hover {
+  filter: none;
+  background: linear-gradient(#ffe1a3, #f8c46a);
 }
 @media (max-width: 600px) {
   :root {
-    --pad: 18px;
+    --pad: var(--compact-pad);
+    --card-inset: 14px;
+    --section-gap: var(--s4);
   }
   .sheet.flow {
     width: calc(100% - 24px);
-  }
-  .flow .panel-head {
-    height: 81px;
-    gap: 11px;
-  }
-  .flow .panel-title {
-    font-size: 22px;
-  }
-  .flow .relief,
-  .preferences .relief {
-    right: -3px;
-    width: 285px;
-    height: auto;
-    mask-image: radial-gradient(ellipse 42% 77% at 58% 17%, #000 0%, #000a 53%, transparent 100%);
-  }
-  .model .relief,
-  .preferences .relief {
-    right: 0;
-    width: 217px;
   }
   .flow .tabs {
     gap: 0;
     justify-content: space-between;
   }
-  .flow .tabs button {
-    font-size: 13px;
-    gap: 6px;
-  }
-  .flow .bunch .lined {
-    padding: 12px 14px;
-    gap: 12px;
-  }
-  .model .flowbody {
-    gap: 16px;
-    padding-bottom: 18px;
-  }
-  .model .actions:has(p) {
+  .model .key .actions {
     flex-wrap: wrap;
     row-gap: 9px;
   }
-  .model .actions p {
+  .model .actions .set-note {
     flex-basis: 100%;
   }
   .model .actions {
     gap: 7px;
   }
-  .model .actions .danger {
-    gap: 6px;
+  .library .lined .recommended {
+    display: block;
+    margin: 2px 0 0;
+  }
+  .library .lined .needs {
     font-size: 12px;
   }
   .model .actions button {
@@ -869,32 +1058,14 @@ dialog.confirm-change form[method] button.danger {
     padding-top: 13px;
   }
   .model .cutoffs .lined {
-    padding: 5px 13px;
+    padding-block: 5px;
     min-height: 40px;
   }
   .meter {
     width: 100px;
   }
-  .preferences .settings-card {
-    --pad: 13px;
-    border-radius: 15px;
-  }
-  .detail.preferences > .settings-card:not(.results-card) > .panel-head {
-    height: 67px;
-    gap: 9px;
-  }
-  .preferences .relief {
-    width: 180px;
-  }
-  .preferences .panel-title {
-    font-size: 17px;
-  }
-  .preferences .panel-head img {
-    width: 30px;
-    height: 30px;
-  }
   .preferences .set-row {
-    padding: 12px;
+    padding: var(--s3) var(--card-inset);
     gap: 9px;
   }
   .preferences .set-desc {
@@ -914,53 +1085,33 @@ dialog.confirm-change form[method] button.danger {
     width: 12px;
     height: 14px;
   }
-  #queue .cs-legend:not(:empty) {
+  :is(#queue, #detail) .review-lines > :not(:empty) {
+    padding: 8px;
+  }
+  :is(#queue, #detail) .cs-auto,
+  #queue .cs-heavy,
+  #queue .cs-legend {
+    font-size: 12px;
     column-gap: 8px;
   }
-  #queue .cs-auto {
-    gap: 8px;
+  :is(#queue, #detail) .review-lines:has(> :not(:empty)) {
+    --source-width: 108px;
   }
-  #queue .source {
-    width: 100px;
+  :is(#queue, #detail) .source {
+    gap: 4px;
     font-size: 11.5px;
+    letter-spacing: -0.02em;
   }
-  #queue .finding {
-    font-size: 12px;
+  #queue .lg {
+    font-size: 11px;
+    gap: 4px;
   }
-  #queue .cs-auto[role="status"] .finding {
-    line-height: 1lh;
-  }
-}
-.model .relief {
-  mask-image: radial-gradient(ellipse 38% 62% at 58% 11%, #000 0%, #000e 44%, transparent 100%);
-}
-.flow .panel-head,
-.preferences .panel-head {
-  border-radius: 0;
-}
-.flow .plain.close,
-.preferences .detail-close {
-  background: #292a2edd;
 }
 .model .titles .plain,
 .flow .tabs button {
   white-space: nowrap;
 }
-@media (min-width: 601px) {
-  .preferences .set-group:first-of-type {
-    margin-top: 27px;
-  }
-  .detail.preferences > .settings-card:not(.results-card) {
-    padding-bottom: 17px;
-  }
-  .model .privacy {
-    font-size: 13.5px;
-  }
-}
 @media (max-width: 600px) {
-  .preferences .set-group + .set-group {
-    margin-top: 49px;
-  }
   .model .value {
     width: 65px;
   }
@@ -970,55 +1121,11 @@ dialog.confirm-change form[method] button.danger {
   }
 }
 @media (min-width: 601px) {
-  .model:has(.typesafe) .relief {
-    width: 365px;
-    height: auto;
-    right: 9px;
-  }
   .preferences .set-row {
     padding-block: 9px;
   }
   .preferences .set-desc {
     line-height: 1.4;
-  }
-  .preferences .set-group + .set-group {
-    margin-top: 42px;
-  }
-  .detail.preferences > .settings-card:not(.results-card) {
-    padding-bottom: 15px;
-  }
-}
-#queue .cs-auto:not(:empty),
-#queue .cs-legend:not(:empty) {
-  padding: 10px 12px;
-  background: #ffffff06;
-  border: 1px solid #ffffff0f;
-  border-radius: 10px;
-}
-#queue .cs-auto:has(+ .cs-legend:not(:empty)) {
-  border-radius: 10px 10px 0 0;
-  background: linear-gradient(120deg, #ffffff0d, #ffffff07);
-  border-bottom: 0;
-}
-#queue .cs-auto + .cs-legend:not(:empty) {
-  margin-top: 0;
-  border-radius: 0 0 10px 10px;
-}
-#queue .cs-auto .source {
-  font-weight: 550;
-}
-#queue .cs-auto:not(:has(.finding)) .source svg {
-  color: #bfc0cb;
-}
-@media (max-width: 600px) {
-  #queue .cs-auto:not(:empty),
-  #queue .cs-legend:not(:empty) {
-    padding: 9px 8px;
-    column-gap: 7px;
-  }
-  #queue .source {
-    width: 100px;
-    gap: 4px;
   }
 }
 .confirm-change p + p {
@@ -1030,37 +1137,68 @@ dialog.confirm-change form[method] button.danger {
 }
 .flow .tabs {
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--s3);
 }
-.assurance {
-  display: grid;
-  grid-template-columns: 20px auto;
-  gap: 7px 10px;
-  color: #c1c2cb;
-  font-size: 13px;
-  line-height: 1.5;
-  text-wrap: pretty;
-}
-.assurance p {
-  grid-column: 2;
-}
-.assurance svg {
-  color: var(--honey);
-  width: 20px;
-  height: 20px;
-  grid-row: span 2;
-}
-.assurance span {
-  font-weight: 440;
-  color: #bfc1cb;
-}
-.model .actions .passed {
+.foreword {
+  --crystal-edge: 77px;
+  --crystal-width: 144px;
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 6px;
-  color: #94dbb3;
-  margin-right: auto;
-  font-size: 12px;
+  min-height: 90px;
+  overflow: hidden;
+  margin: calc(-1 * var(--section-gap)) calc(-1 * var(--pad)) -2px;
+  padding: var(--s3) calc(2 * var(--crystal-edge)) var(--s3) var(--pad);
+  background:
+    radial-gradient(
+      ellipse 180px 110px at calc(100% - var(--crystal-edge)) 50%,
+      #f7b34818,
+      transparent
+    ),
+    #ffffff06;
+  box-shadow: inset 0 -1px var(--hair);
+}
+.foreword p {
+  margin: 0;
+  font: 400 13.5px / 20px var(--font-ui);
+  color: #d9dae3;
+  text-wrap: pretty;
+}
+.foreword p strong,
+.first-step .safe p strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+.foreword span {
+  position: absolute;
+  right: var(--crystal-edge);
+  transform: translateX(50%);
+  display: grid;
+  place-items: center;
+  color: var(--honey);
+  pointer-events: none;
+}
+.foreword svg {
+  grid-area: 1 / 1;
+  width: var(--crystal-width);
+}
+.foreword svg + svg {
+  width: calc(var(--crystal-width) / 6);
+  color: #ffe4ae;
+  filter: drop-shadow(0 0 5px #f7b34866);
+}
+@media (max-width: 600px) {
+  .foreword {
+    --crystal-edge: 50px;
+    --crystal-width: 120px;
+    min-height: 84px;
+    padding-block: 14px;
+    padding-right: 92px;
+  }
+  .foreword p {
+    font-size: 13px;
+    line-height: 19px;
+  }
 }
 @media (max-width: 600px) {
   .model .use-row .btn {
@@ -1069,18 +1207,6 @@ dialog.confirm-change form[method] button.danger {
 }
 .sheet.flow .use-row .btn {
   min-width: 100px;
-}
-.flow .panel-head,
-.detail.preferences > .settings-card:not(.results-card) > .panel-head {
-  background: radial-gradient(ellipse at 68% -45%, #da992638, transparent 71%);
-}
-.flow .panel-head .relief,
-.detail.preferences .panel-head .relief {
-  width: 405px;
-  height: auto;
-  right: -40px;
-  top: -3px;
-  mask-image: radial-gradient(ellipse 52% 62% at 56% 0%, black 2%, #000b 45%, transparent 100%);
 }
 .flow .bunch .add-row {
   color: var(--honey);
@@ -1125,20 +1251,14 @@ dialog.confirm-change form[method] button.danger {
 .use-row {
   padding: 16px;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--s3);
 }
 .use-row {
   border-top: 1px solid var(--hair);
   min-height: 68px;
   background: #0001;
 }
-.model .use-row .privacy {
-  text-wrap: pretty;
-  font-size: 13px;
-  line-height: 1.5;
-  max-width: 365px;
-}
-.use-row > *:last-child {
+.use-row > :not(.privacy) {
   flex: none;
   min-width: 94px;
   justify-content: center;
@@ -1158,7 +1278,7 @@ dialog.confirm-change form[method] button.danger {
 }
 .resource-name,
 .commands {
-  gap: 12px;
+  gap: var(--s3);
 }
 .resource-name > svg {
   color: #b4b6c4;
@@ -1175,7 +1295,8 @@ dialog.confirm-change form[method] button.danger {
   font-size: 12.5px;
   margin: 3px 0 0;
 }
-.resource .link {
+.resource .link,
+.key .link {
   color: var(--honey);
   border: 0;
   background: none;
@@ -1192,8 +1313,41 @@ dialog.confirm-change form[method] button.danger {
 .model .key {
   padding: 14px 16px;
 }
-.model .key .actions {
-  margin-top: 10px;
+.model .key .titles {
+  min-height: 21px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.model .key .get-key {
+  padding: 0;
+  gap: var(--s1);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.key .get-key:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.key input::placeholder {
+  font: 400 13px var(--font-ui);
+  color: #9699a5;
+  letter-spacing: 0;
+}
+.model .field input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.model #key-error:not(:empty) {
+  margin-top: var(--s2);
+  color: var(--danger);
+}
+.model .key .actions span[role="status"] {
+  gap: 6px;
+  color: var(--honey);
+  font-size: 13px;
+}
+.model .key .test[hidden],
+.model .key .actions span[role="status"]:empty {
+  display: none;
 }
 .sheet.flow .btn:disabled {
   background: #ffffff0b;
@@ -1201,43 +1355,21 @@ dialog.confirm-change form[method] button.danger {
   color: #9596a0;
   opacity: 1;
 }
-#queue .cs-auto.fn {
-  border-radius: 10px 10px 0 0;
-  border-bottom: 0;
-}
-#queue .cs-auto.fn + .cs-auto {
-  margin-top: 0;
-  border-radius: 0 0 10px 10px;
-}
-#queue .cs-auto.fn .source svg {
-  color: var(--honey);
-}
 @media (max-width: 600px) {
-  .flow .panel-head .relief,
-  .detail.preferences .panel-head .relief {
-    width: 300px;
-    right: -44px;
-  }
-  .model .panel-head .relief,
-  .detail.preferences .panel-head .relief {
-    width: 231px;
-    right: -26px;
-  }
   .flow .tabs {
-    gap: 6px;
+    gap: var(--s2);
   }
   .flow .tabs button {
+    --tab-inset: var(--s1);
     font-size: 12.5px;
-    gap: 4px;
-    padding-inline: 0;
+    gap: 6px;
   }
   .flow .tabs button svg {
     width: 15px;
     height: 15px;
   }
   .servicebox .bunch .lined:first-child {
-    gap: 8px;
-    padding: 16px 12px;
+    column-gap: 10px;
   }
   .flow.servicebox .lined > .plain {
     padding-inline: 8px;
@@ -1252,6 +1384,12 @@ dialog.confirm-change form[method] button.danger {
   .use-row {
     padding: 13px;
     gap: 8px;
+  }
+  .use-row {
+    flex-wrap: wrap;
+  }
+  .use-row > :not(.privacy) {
+    margin-left: auto;
   }
   .model .resource-name {
     gap: 7px;
@@ -1270,25 +1408,15 @@ dialog.confirm-change form[method] button.danger {
     padding-inline: 9px;
     font-size: 12px;
   }
-  .model .use-row .privacy {
-    font-size: 12.5px;
-  }
   .model .key {
     padding: 13px;
+  }
+  .model .key .get-key {
+    font-size: 12px;
   }
   .model .key .actions button {
     padding-inline: 8px;
   }
-}
-.model .key:not(:has(.danger)) .field input {
-  border-color: #ffffff30;
-}
-.flow .panel-head .panel-title small {
-  font: 440 12.5px / 1.35 var(--font-ui);
-  display: block;
-  color: var(--sub);
-  margin-top: 5px;
-  letter-spacing: 0;
 }
 .flow.servicebox .lined > .plain {
   margin: 0;
@@ -1297,28 +1425,8 @@ dialog.confirm-change form[method] button.danger {
   margin: 0;
   white-space: nowrap;
 }
-#queue .cs-auto .finding code {
-  font: 12px var(--font-mono);
-}
 .model-mark.openai {
   background: linear-gradient(145deg, #40434a, #292a31);
-}
-#queue .cs-auto.fn + .cs-auto:has(+ .cs-legend:not(:empty)) {
-  border-radius: 0;
-}
-.preferences #settingsTitle small {
-  display: block;
-  margin-top: 3px;
-  font: 480 13px / 1.3 var(--font-ui);
-  color: #c3c4ce;
-  letter-spacing: 0;
-}
-.flow.library .flowbody {
-  gap: 16px;
-}
-.library .assurance p {
-  font-size: 12.5px;
-  line-height: 1.45;
 }
 .library h2 {
   margin-bottom: 5px;
@@ -1334,7 +1442,22 @@ dialog.confirm-change form[method] button.danger {
   margin: 0 2px 10px;
   text-wrap: pretty;
 }
-:is(.model, .confirm-change) .privacy b {
+.model .privacy {
+  display: flex;
+  gap: var(--s2);
+  color: #c4c4cd;
+}
+.model .privacy span {
+  max-width: 365px;
+}
+.model .privacy > svg {
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  flex: none;
+  color: var(--sub);
+}
+.model .privacy b {
   display: block;
   font-weight: 560;
   color: var(--ink);
@@ -1345,10 +1468,7 @@ dialog.confirm-change form[method] button.danger {
     min-height: 56px;
     padding-block: 9px;
   }
-  .library .flowbody {
-    padding-bottom: 20px;
-  }
-  .model .use-row .privacy {
+  .model .privacy {
     font-size: 12px;
     line-height: 1.44;
   }
@@ -1387,92 +1507,6 @@ dialog.confirm-change form[method] button.danger {
 .mac aside .cell[data-color] .select[aria-current] .mark::after {
   transform: scale(0.92);
   background: linear-gradient(145deg, color-mix(in srgb, var(--tone) 61%, white), var(--tone));
-}
-.mac .panel-head .tone-selector {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  gap: 4px;
-  width: 47px;
-  height: 29px;
-  padding: 0;
-  border: 1px solid #ffffff21;
-  border-radius: 9px;
-  color: #ceced8;
-  background: #ffffff0b;
-  cursor: pointer;
-}
-.mac .tone-selector i,
-#palette button {
-  display: grid;
-  place-items: center;
-  clip-path: polygon(50% 0, 94% 24%, 94% 76%, 50% 100%, 6% 76%, 6% 24%);
-  width: 19px;
-  height: 20px;
-  background: linear-gradient(140deg, color-mix(in srgb, var(--tone) 70%, white), var(--tone));
-}
-.mac .tone-selector svg {
-  width: 13px;
-  height: 13px;
-}
-#palette {
-  position: fixed;
-  inset: auto;
-  margin: 0;
-  padding: 13px;
-  box-sizing: border-box;
-  width: 236px;
-  background: linear-gradient(150deg, #33343d, #27272f);
-  border-radius: 14px;
-  border: 1px solid #ffffff28;
-  box-shadow:
-    0 12px 30px #0009,
-    0 1px 5px #0006;
-  color: #eeeef2;
-}
-#palette header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  font: 13px / 1.3 var(--font-ui);
-  background: none;
-  border: none;
-  height: auto;
-  padding: 0 2px 10px;
-}
-#palette header strong {
-  font-weight: 560;
-}
-#palette header span {
-  font-size: 12px;
-  color: #c4c5d0;
-}
-#palette div {
-  display: flex;
-  justify-content: space-between;
-}
-#palette button {
-  height: 32px;
-  width: 32px;
-  padding: 0;
-  border: 0;
-  cursor: pointer;
-  color: #15161b;
-}
-#palette button:is(:hover, :focus-visible) {
-  filter: brightness(1.16);
-}
-#palette button svg {
-  width: 16px;
-  height: 16px;
-  stroke-width: 3;
-}
-#palette button[aria-pressed="false"] svg {
-  display: none;
-}
-.profile .panel-title {
-  font-size: 21px;
 }
 .profile .field > span {
   font-size: 12px;
@@ -1555,11 +1589,7 @@ dialog.confirm-change form[method] button.danger {
   font-size: 17px;
   letter-spacing: -0.035em;
 }
-.mac .bar .chip-path {
-  font-size: 12.5px;
-}
-.mac .bar .gear,
-.mac .bar .sa-hint {
+.mac .bar .gear {
   border-radius: 8px;
   background: #ffffff09;
   color: #c5c6cf;
@@ -1658,6 +1688,18 @@ dialog.confirm-change form[method] button.danger {
 .mac .ix-row.done .ix-side {
   font-size: 11.5px;
 }
+.mac .detail-close {
+  padding: 0;
+}
+.mac .pane-close,
+.mac .results-card > .panel-head > .detail-close {
+  flex: none;
+  width: var(--close-size);
+  height: var(--close-size);
+}
+.mac #queue .pane-close {
+  margin-block: -6px;
+}
 .mac .pane-close,
 .mac .results-card .detail-close,
 .mac .about .dismiss {
@@ -1667,6 +1709,7 @@ dialog.confirm-change form[method] button.danger {
   color: #c0c1c6;
 }
 .mac #queue .pd-who {
+  padding-right: 0;
   margin-bottom: 15px;
 }
 .mac #queue .intent,
@@ -1695,7 +1738,7 @@ dialog.confirm-change form[method] button.danger {
 .mac #queue .dbar .btn {
   border-radius: 8px;
 }
-.mac #queue .dbar button.approve {
+.mac #queue .dbar button:is(.approve, .approve-more) {
   background: var(--golden);
   color: #281c0b;
   box-shadow: var(--button);
@@ -1773,6 +1816,9 @@ dialog.confirm-change form[method] button.danger {
   height: 68px;
   padding-inline: 20px;
 }
+.mac .results-card > .panel-head {
+  padding-right: var(--s3);
+}
 .mac .results-card .panel-title {
   font-size: 19px;
   letter-spacing: -0.035em;
@@ -1832,9 +1878,6 @@ dialog.confirm-change form[method] button.danger {
   .mac .conn-chip .chip-name {
     font-size: 14px;
   }
-  .mac .bar .chip-path {
-    font-size: 11px;
-  }
   .mac .app-top .context {
     padding-inline: 10px;
     font-size: 12px;
@@ -1871,7 +1914,7 @@ dialog.confirm-change form[method] button.danger {
     padding: 9px;
   }
   .mac .results-card .panel-head {
-    padding-inline: 14px;
+    padding-left: 14px;
     height: 55px;
   }
   .mac .results-card .relief {
@@ -1880,6 +1923,7 @@ dialog.confirm-change form[method] button.danger {
 }
 .mac .engine-list {
   display: block;
+  overflow: auto;
 }
 .engine-list h2 {
   margin-left: var(--pad);
@@ -1897,49 +1941,36 @@ dialog.confirm-change form[method] button.danger {
 }
 .engine-list .engine {
   font-size: 12.5px;
-  gap: 14px;
+  padding-inline: var(--card-inset);
+  gap: var(--s3);
 }
 .engine-list .engine b {
   font-weight: 550;
 }
 .engine-list .engine:first-child {
   background: #ffffff03;
-  box-shadow: none;
 }
 .engine-list footer {
   justify-content: flex-end;
   padding: 13px 16px;
 }
-.mac .profile {
-  --pad: 22px;
-}
-.profile.flow .panel-head {
-  height: 69px;
-  gap: 11px;
-}
-.profile .panel-head img {
-  width: 33px;
-  height: 33px;
-}
-.profile .panel-head > span:last-child {
-  color: #d3d4dc;
-  font-weight: 500;
-  letter-spacing: 0;
+.mac .engine-list .more-data {
+  margin: 0 auto 0 0;
+  border-radius: var(--s1);
 }
 .profile .formbody {
-  padding: 0 var(--pad) 14px;
-  gap: 9px;
+  padding: 0 var(--pad) var(--s4);
+  gap: var(--form-gap);
   line-height: 1.32;
 }
-.profile .formbody > .field,
-.profile .formrow .field,
-.profile .credentials .field {
-  gap: 4px;
+.model .actions .set-note {
+  align-self: flex-start;
+  margin-right: auto;
 }
-.profile .formbody .set-note {
-  font-style: normal;
+.profile .formbody .set-note,
+.model .key .set-note {
+  font: 400 11.5px / 1.32 var(--font-ui);
   color: var(--sub);
-  margin-top: -4px;
 }
 .profile :is(.field > .confirm-input, .choice, .saved, .paste, .command .terminal) {
   background: #121318;
@@ -1975,7 +2006,7 @@ dialog.confirm-change form[method] button.danger {
   color: var(--danger);
 }
 .profile .before {
-  padding: 11px 13px;
+  padding: var(--s3) var(--card-inset);
 }
 .profile .before .toolrow {
   border: 0;
@@ -1984,18 +2015,8 @@ dialog.confirm-change form[method] button.danger {
 .profile .commands {
   display: block;
 }
-.profile:has(.command) .formbody {
-  gap: 7px;
-  padding-bottom: 10px;
-}
-.profile:has(.command) .before {
-  padding-block: 8px;
-}
 .profile .command {
   margin-top: 7px;
-}
-.profile:has(.command) .panel-head {
-  height: 64px;
 }
 .mac #detail .pd-who .harness-badge {
   color: #a0cdfc;
@@ -2010,7 +2031,7 @@ dialog.confirm-change form[method] button.danger {
 }
 .profile .toolrow .set-desc {
   color: var(--sub);
-  margin-top: 2px;
+  margin-top: 4px;
 }
 .profile .switch {
   width: 34px;
@@ -2037,24 +2058,19 @@ dialog.confirm-change form[method] button.danger {
 .profile.flow footer .test {
   margin-right: auto;
 }
-.profile.flow footer .plain.danger {
-  color: var(--danger);
-  padding-inline: 7px;
+.profile.flow footer .plain.remove {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+.profile.flow footer .cancel {
+  min-width: 66px;
 }
 .profile .testresult {
   padding: 8px 13px;
 }
-.profile:has(.testresult, .paste) .formbody {
-  gap: 7px;
-}
-.profile:has(.paste) .field {
-  line-height: 1.22;
-}
 .profile:has(.paste) .rule {
   font-size: 11.5px;
-}
-.profile:has(.paste) .before {
-  padding-block: 8px;
 }
 .profile .saved,
 .profile .warning.failure {
@@ -2070,11 +2086,11 @@ dialog.confirm-change form[method] button.danger {
   color: var(--ink);
 }
 .access .flowbody {
-  gap: 12px;
+  gap: 10px;
 }
 .access .identity {
-  padding: 14px;
-  gap: 10px;
+  padding: var(--s3) var(--card-inset);
+  gap: var(--s3);
 }
 .access .identity .harness-badge {
   background: linear-gradient(140deg, #324963, #232f43);
@@ -2085,7 +2101,7 @@ dialog.confirm-change form[method] button.danger {
   fill: currentColor;
 }
 .access .flowbody > b {
-  margin-top: 9px;
+  margin-top: calc(var(--section-gap) - 10px);
   font-size: 13px;
   color: #c1c2ca;
   font-weight: 560;
@@ -2094,12 +2110,20 @@ dialog.confirm-change form[method] button.danger {
   border: 0;
   background: none;
 }
+.access .lined .harness-badge {
+  width: 15px;
+  height: 15px;
+  color: #a0cdfc;
+  background: none;
+  box-shadow: none;
+}
+.access .lined .harness-badge svg {
+  width: 100%;
+  height: 100%;
+}
 .access .lined .activity {
   margin-left: auto;
   flex-shrink: 0;
-}
-.setup .flowbody {
-  gap: 17px;
 }
 .setup .connected {
   font-size: 13px;
@@ -2111,12 +2135,6 @@ dialog.confirm-change form[method] button.danger {
   background: none;
   color: inherit;
 }
-.setup .tabs button[aria-pressed="false"] {
-  color: var(--sub);
-}
-.setup .tabs button[aria-pressed="false"]::after {
-  display: none;
-}
 .setup .snippet {
   padding: 10px 12px;
   border-radius: 10px;
@@ -2125,9 +2143,6 @@ dialog.confirm-change form[method] button.danger {
   font-size: 13px;
 }
 @media (max-width: 600px) {
-  .mac .profile {
-    --pad: 15px;
-  }
   .profile .formrow.port {
     grid-template-columns: 1fr 1.3fr 58px;
     gap: 8px;
@@ -2156,18 +2171,9 @@ dialog.confirm-change form[method] button.danger {
   .profile .command .more {
     grid-column: 4;
   }
-  .profile .before {
-    padding-inline: 10px;
-  }
   .profile .formbody .field > .confirm-input {
     padding-inline: 8px;
     font-size: 12px;
-  }
-  .setup .tabs button {
-    gap: 4px;
-  }
-  .access .identity {
-    padding: 12px;
   }
 }
 .engine-list .engine:first-child svg {
@@ -2185,13 +2191,16 @@ dialog.confirm-change form[method] button.danger {
   line-height: 1.15;
   padding: 0;
 }
-.mac .bar .chip-path {
-  font-size: 11.5px;
-}
 .mac .agent-group {
+  min-width: 0;
   gap: 24px;
+  scrollbar-width: thin;
+  border-radius: var(--s1);
 }
 .mac .agent-chip .ac-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 30ch;
   color: #dcdee5;
 }
 .mac .agent-chip[data-harness="claude-code"] .harness-badge {
@@ -2223,8 +2232,13 @@ dialog.confirm-change form[method] button.danger {
   margin: 11px 8px 0;
 }
 .mac .request-title:has(+ #detailBody .rq-row[aria-expanded="true"]) {
-  padding-bottom: 12px;
+  padding-bottom: var(--s3);
   border-bottom: 1px solid var(--hair);
+}
+@container gk-inbox (width > 640px) {
+  .mac .request-title:has(+ #detailBody .rq-row[aria-expanded="true"]) {
+    padding-top: var(--s3);
+  }
 }
 .mac .request-title + #detailBody:has(.rq-row[aria-expanded="true"]) {
   mask-image: linear-gradient(transparent, black 16px);
@@ -2240,9 +2254,7 @@ dialog.confirm-change form[method] button.danger {
   letter-spacing: -0.035em;
 }
 .mac .request-title .pane-close {
-  position: static;
-  flex: none;
-  margin: 0;
+  margin: -1px 0;
 }
 .mac .request-title + #detailBody {
   padding-top: 6px;
@@ -2315,7 +2327,7 @@ dialog.confirm-change form[method] button.danger {
 .mac .profile .formbody .rule {
   font: 530 12px / 1.45 var(--font-ui);
   color: #c8c9d1;
-  gap: 12px;
+  gap: var(--s3);
 }
 .mac .profile .formbody .rule::before {
   flex: 0 0 20px;
@@ -2352,17 +2364,14 @@ dialog.confirm-change form[method] button.danger {
   .mac .bar {
     padding-block: 6px;
   }
-  .mac .agent-group:has(.agent-chip:nth-child(3)) {
-    justify-content: space-between;
-    gap: 6px;
+  .mac .agent-group:has(.agent-chip:nth-child(2)) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: 36px;
+    max-height: 80px;
+    gap: 8px;
     width: 100%;
-  }
-  .mac .agents-strip:has(.agent-chip:nth-child(3)) .strip-label {
-    display: none;
-  }
-  .mac .agent-group:has(.agent-chip:nth-child(3)) .agent-chip {
-    gap: 4px;
-    font-size: 11.5px;
+    scroll-snap-type: y mandatory;
   }
   .mac .request-title {
     font-size: 17px;
@@ -2384,7 +2393,6 @@ dialog.confirm-change form[method] button.danger {
     gap: 6px;
   }
 }
-.mac .chip-db,
 .mac .setup .connected svg {
   grid-row: span 2;
   color: var(--honey);
@@ -2408,34 +2416,6 @@ dialog.confirm-change form[method] button.danger {
 }
 .glow {
   opacity: 0.24;
-}
-@keyframes glint {
-  0%,
-  55%,
-  100% {
-    opacity: 0.42;
-  }
-  76% {
-    opacity: 0.95;
-  }
-}
-@keyframes shine {
-  0%,
-  68%,
-  100% {
-    opacity: 0.24;
-  }
-  84% {
-    opacity: 0.72;
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  :where(:not(.rest)) > .signal .facet {
-    animation: glint 4.8s ease-in-out infinite;
-  }
-  :where(:not(.rest)) > .signal .glow {
-    animation: shine 4.8s ease-in-out infinite;
-  }
 }
 .mac .agent-chip .activity,
 .mac .access .activity {
@@ -2504,13 +2484,18 @@ dialog.confirm-change form[method] button.danger {
   display: inline-block;
 }
 @media (max-width: 600px) {
-  .mac .agent-group:has(.agent-chip:nth-child(3)) .agent-chip {
+  .mac .agent-group:has(.agent-chip:nth-child(2)) .agent-chip {
     display: grid;
-    grid-template-columns: auto auto;
+    grid-template-columns: auto minmax(0, 1fr);
     gap: 3px 4px;
     height: auto;
+    font-size: 11.5px;
+    scroll-snap-align: start;
   }
-  .mac .agent-group:has(.agent-chip:nth-child(3)) .agent-chip .activity {
+  .mac .agent-chip {
+    max-width: 100%;
+  }
+  .mac .agent-group:has(.agent-chip:nth-child(2)) .agent-chip .activity {
     grid-column: 2;
   }
   .mac .parts > * + * {
@@ -2522,10 +2507,8 @@ dialog.confirm-change form[method] button.danger {
 }
 
 .setup-step pre > .command-word {
+  max-width: 100%;
   display: inline-block;
-}
-.confirm-change p {
-  white-space: pre-line;
 }
 .model .percent input[aria-invalid="true"] {
   border-color: var(--danger);
@@ -2568,9 +2551,6 @@ dialog.confirm-change form[method] button.danger {
 .model .resource .passed {
   color: #94dbb3;
 }
-.model .actions [role="status"]:empty {
-  display: none;
-}
 [data-color="Graphite"] {
   --tone: #bdbfca;
 }
@@ -2589,19 +2569,13 @@ dialog.confirm-change form[method] button.danger {
 [data-color="Iris"] {
   --tone: #c3a7ff;
 }
-#palette::backdrop {
-  background: transparent;
-}
+
 .profile .field:is(:has([name="database"]), :has([name="user"])) input {
   font-family: var(--font-mono);
 }
-/* A wait that ends at once shows nothing, as with the loading cover. */
+/* Skip very short waits unless reduced motion calls for the immediate state. */
 .spin.late {
   display: inline-block;
-}
-.spin.late,
-.checking-read {
-  animation: late 0.16s step-end;
 }
 .checking-read {
   display: grid;
@@ -2621,19 +2595,19 @@ dialog.confirm-change form[method] button.danger {
   border-width: 1.5px;
 }
 @media (prefers-reduced-motion: no-preference) {
+  .checking-read {
+    animation: late 0.16s step-end;
+  }
   .spin.late {
     animation:
       late 0.16s step-end,
       spin 0.7s linear infinite;
   }
-}
-@keyframes late {
-  from {
-    visibility: hidden;
+  @keyframes late {
+    from {
+      visibility: hidden;
+    }
   }
-}
-.model .actions .busy {
-  margin-right: auto;
 }
 /* Before the buttons, which stay where they are. */
 .commit .spin {

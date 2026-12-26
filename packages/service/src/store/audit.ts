@@ -1,21 +1,30 @@
 import { z } from "zod";
-import { autoHoldRecord } from "../hold.js";
+import { MAX_INPUT } from "../protocol.js";
 import type { StoreContext } from "./db.js";
 import { knownCount, outcomeFacts, type RawAudit, toAudit } from "./rows.js";
 import type { ActivityEntry, AuditEntry, Destination, RequestState } from "./types.js";
 
-// Parsed where the plugin posts it and where the trail reads it back, since any broker token
-// holder can write policy_json. Unknown keys are stripped, so nothing but the three flags is
-// ever stored, and a newer plugin's richer record still lands.
-export const sensitivityRecord = z.object({
+// Read back from policy_json. A malformed record reads as not recorded, never as an all-clear.
+const legacyRecord = z.object({
   pii: z.boolean(),
   value: z.boolean(),
   client: z.boolean(),
 });
-
-// Also parsed on the way in and on the way out: any token holder can write policy_json, and an
-// unknown value must read as not recorded, never as a person.
-export const declinedBy = z.enum(["human", "gate", "load"]);
+const id = z.string().min(1);
+const sensitivityRecord = z
+  .object({
+    marks: z.array(z.enum(["personal_data", "client_data"])),
+    check: z
+      .object({
+        model: id,
+        name: z.string().min(1),
+        policy: id,
+        concerns: z.array(id).nullable(),
+        reason: z.literal("size").optional(),
+      })
+      .optional(),
+  })
+  .or(legacyRecord);
 
 export function logAudit(
   ctx: StoreContext,
@@ -48,12 +57,11 @@ export function logAudit(
     });
 }
 
-/** Read the append-only audit trail, optionally scoped to one request. */
-export function readAudit(ctx: StoreContext, requestId?: string): AuditEntry[] {
-  const rows = requestId
-    ? ctx.db.prepare("SELECT * FROM audit WHERE request_id = ? ORDER BY id ASC").all(requestId)
-    : ctx.db.prepare("SELECT * FROM audit ORDER BY id ASC").all();
-  return (rows as RawAudit[]).map(toAudit);
+export function readAudit(ctx: StoreContext, requestId: string): AuditEntry[] {
+  const rows = ctx.db
+    .prepare("SELECT * FROM audit WHERE request_id = ? ORDER BY id ASC")
+    .all(requestId) as RawAudit[];
+  return rows.map(toAudit);
 }
 
 /** Where an older page of the activity view starts: strictly after this entry in
@@ -129,14 +137,10 @@ function activity(row: ActivityRow): ActivityEntry {
     affectedRows: facts.affectedRows,
     // A withdrawn reservation stays in the policy for learning, but never ran.
     approval: !ran && policy?.approval?.source === "automatic" ? undefined : policy?.approval,
-    evaluation: policy?.evaluation,
-    // Any token holder can write it: a malformed one reads as not recorded.
-    autoHold: autoHoldRecord.safeParse(policy?.autoHold).data,
-    // A malformed stored record reads as not recorded, never as an all-clear.
     sensitivity: sensitivityRecord.safeParse(policy?.sensitivity).data,
     kept: ran && row.kept === 1,
     declinedBy:
-      row.state === "rejected" ? declinedBy.safeParse(policy?.declinedBy).data : undefined,
+      row.state === "rejected" && policy?.declinedBy === "human" ? ("human" as const) : undefined,
     ...(row.state === "rejected" && policy?.declinedBy === "human" && policy?.reasonTyped === true
       ? { reasonTyped: true }
       : {}),
@@ -148,8 +152,7 @@ function activity(row: ActivityRow): ActivityEntry {
   };
 }
 
-/** A saved profile's released, decided requests, newest first, with scalar outcome facts and never
- *  the rows: Recently resolved reads this every few seconds, so counts come from their columns. */
+/** A saved profile's released decisions, newest first, with counts but never result rows. */
 export function listActivity(
   ctx: StoreContext,
   destination: Destination,
@@ -180,6 +183,56 @@ export function listActivity(
   return rows.map(activity);
 }
 
+/** An entry as the window shows it, with what the agent received. */
+export function historyItem(ctx: StoreContext, destination: Destination, entry: ActivityEntry) {
+  const meta = ctx.db
+    .prepare(`SELECT json_extract(policy_json,'$.sentCount') AS sentCount,
+      withheld IS NOT NULL AND decided_at IS NOT NULL AND result_json IS NULL AS unshared,
+      json_extract(policy_json,'$.truncated') AS truncated, destination_revision != ? AS previous
+      FROM requests WHERE id=? AND released=1 AND profile_id=?`)
+    .get(destination.destinationRevision, entry.id, destination.profileId) as
+    | { sentCount: number | null; truncated: number | null; previous: number; unshared: number }
+    | undefined;
+  if (!meta) throw Error();
+  return {
+    ...entry,
+    sentCount: meta.sentCount,
+    ...(meta.unshared && { shared: false }),
+    truncated: meta.truncated === 1,
+    ...(meta.previous && { previousDestination: true }),
+  };
+}
+
+/** Requests of one conversation, open ones included. What does not fit is left to ask again. */
+export function listRequests(
+  ctx: StoreContext,
+  profileId: string,
+  conversation: string,
+  ids: string[],
+) {
+  // Compare with the current destination, as in history. A conversation keeps its original one.
+  const destination = ctx.db
+    .prepare(
+      "SELECT profile_id AS profileId, destination_revision AS destinationRevision FROM profiles WHERE profile_id=?",
+    )
+    .get(profileId) as Destination | undefined;
+  if (!destination) return [];
+  const read =
+    ctx.db.prepare(`${ACTIVITY_COLUMNS} FROM requests r JOIN sessions s USING (session_id)
+    WHERE r.id=? AND s.conversation_id=?`);
+  let room = MAX_INPUT - 256;
+  const items = [];
+  for (const id of ids) {
+    const row = read.get(id, conversation) as ActivityRow | undefined;
+    if (!row) continue;
+    const item = historyItem(ctx, destination, activity(row));
+    room -= Buffer.byteLength(JSON.stringify(item)) + 1;
+    if (room < 0) break;
+    items.push(item);
+  }
+  return items;
+}
+
 // Exports share the list's scalar outcome projection. A model decision in the stored
 // policy can also hold private reservation details, so only export the attribution.
 export function exportReader(ctx: StoreContext, profileId: string) {
@@ -189,12 +242,17 @@ export function exportReader(ctx: StoreContext, profileId: string) {
   return (id: string): import("@gatekeeper/shared").ActivityEntry => {
     const row = read.get({ profileId, id }) as ActivityRow | undefined;
     if (!row) throw Error();
-    const { verdict: _verdict, evaluation: _evaluation, approval, ...entry } = activity(row);
+    const { verdict: _verdict, approval, ...entry } = activity(row);
     return {
       ...entry,
       approval:
         approval?.source === "automatic" || approval?.source === "human"
-          ? { source: approval.source, ...(approval.confirmed === true && { confirmed: true }) }
+          ? {
+              source: approval.source,
+              ...(approval.confirmed === true && { confirmed: true }),
+              ...(approval.source === "human" &&
+                approval.withoutAutoStop === true && { withoutAutoStop: true }),
+            }
           : undefined,
     };
   };

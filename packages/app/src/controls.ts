@@ -1,11 +1,17 @@
 import { escapeName } from "../../ui/src/html";
 import { chevronDown, terminalIcon, xCircleIcon } from "../../ui/src/icons";
 import type { Profile, SaveResult } from "./profile";
+import { type Presented, refusal, type Trusted } from "./trust";
 
 export type ConnectionFailure = {
   cause?:
     | "noTls"
     | "untrusted"
+    | "expired"
+    | "notYetValid"
+    | "weakSignature"
+    | "weakKey"
+    | "unproven"
     | "verification"
     | "unreachable"
     | "login"
@@ -13,8 +19,16 @@ export type ConnectionFailure = {
     | "busy"
     | "unknown";
   local?: boolean;
+  // Only a test in the form learns this.
+  certificate?: Presented | null;
 };
-export type TestResult = { connected: boolean } & ConnectionFailure;
+export type TestResult = {
+  connected: boolean;
+  testId?: string;
+  changeUser?: string;
+  trusted?: Trusted;
+  serverName?: string;
+} & ConnectionFailure;
 
 export type Route = {
   id: string;
@@ -22,15 +36,31 @@ export type Route = {
   attempt: string;
   phase: { state: string; number: number; total: number } & ConnectionFailure;
   hasOutput: boolean;
+  certificate?: Presented | null;
 };
 type Rows = { choices: boolean[]; menu: number; valid: boolean; editId: string | null };
-export type Reply = Route | SaveResult | TestResult | { error: true };
+export const fieldErrors = {
+  host: "Enter a host name or IP address without a port.",
+  serverName: "Enter the exact server name or IP address.",
+  port: "Enter a port from 1 to 65535.",
+  ca: "Choose a CA certificate in PEM format.",
+  url: "Enter a PostgreSQL URL with a user, host and database.",
+  name: "Check the connection name for tabs or extra characters.",
+  database: "Check the database name for tabs or extra characters.",
+  user: "Check the user name for tabs or extra characters.",
+  password: "Enter a shorter password.",
+};
+export type InvalidField = { invalid: keyof typeof fieldErrors };
+export type Reply = Route | SaveResult | TestResult | InvalidField | { error: true };
+// AppKit test buttons use 0 for the footer and a distinct tag for each TLS retry.
+export const retryModes = { 1: "disable", 2: "require" } as const;
+export type RetryMode = (typeof retryModes)[keyof typeof retryModes];
 type Editor = {
   form: HTMLElement;
   session: string;
   busy?: boolean;
   editId?: string;
-  read: (withoutTls?: boolean) => Promise<object>;
+  read: (retry?: RetryMode, proving?: boolean) => Promise<{ fields: object } | InvalidField>;
   rows: (value: Rows) => void;
   finish: (action: string, value: Reply) => void;
 };
@@ -66,9 +96,11 @@ export async function layout() {
       }
       const current = editor;
       const form = current?.form;
-      const nodes = Array.from(document.querySelectorAll<HTMLElement>("[data-control]"));
+      // Only the foreground sheet can lay AppKit controls over the webview.
+      const surface = document.querySelector(".sheet-host[open]") ?? document;
+      const nodes = surface.querySelectorAll<HTMLElement>("[data-control]");
       const areas: ReturnType<typeof area>[] = [];
-      if (!document.querySelector("dialog[open]")) {
+      if (!document.querySelector("dialog[open]:not(.sheet-host)")) {
         const body = form?.querySelector<HTMLElement>(".formbody");
         if (body) areas.push(area(body, "mask"));
         let clipped = !!body;
@@ -86,13 +118,16 @@ export async function layout() {
             areas.push(area(node, node.dataset.control!));
         }
       }
-      const attempt = document.querySelector<HTMLElement>("[data-attempt]")?.dataset.attempt;
+      const attempt = surface.querySelector<HTMLElement>("[data-attempt]")?.dataset.attempt;
+      // AppKit keeps the offer its button is for, so the draft cannot name another one.
+      const offer = surface.querySelector<HTMLElement>("[data-offer]")?.dataset.offer;
       const args = {
         action: "layout",
         areas,
         editId: current?.editId,
         session: current?.session,
         attempt,
+        offer,
       };
       const next = JSON.stringify(args);
       if (next !== previous) {
@@ -127,16 +162,23 @@ export async function controls() {
         current.session !== session ||
         current.busy ||
         !current.form.querySelector(
-          `[data-control="${action}"]${index ? '[data-index="1"]' : ""}:enabled`,
+          `[data-control="${action}"]${index ? `[data-index="${index}"]` : ":not([data-index])"}:enabled`,
         )
       )
         return null;
       current.busy = true;
       current.form.inert = true;
-      const snapshot = await current
-        .read(action === "test" && index === 1)
-        .catch(() => ({ editId: current.editId }));
+      const retry =
+        action === "test" && (index === 1 || index === 2) ? retryModes[index] : undefined;
+      const snapshot = await current.read(retry, action === "trust").catch(() => null);
       if (current !== editor || !current.form.isConnected) return null;
+      if (!snapshot || "invalid" in snapshot) {
+        // AppKit sends no reply for a null draft.
+        current.busy = false;
+        current.form.inert = false;
+        current.finish(action, snapshot ?? { error: true });
+        return null;
+      }
       return JSON.stringify(snapshot);
     },
   });
@@ -166,7 +208,7 @@ export async function controls() {
     if (
       editor?.form.isConnected &&
       editor.session === value.session &&
-      (action === "save" || action === "test")
+      ["save", "test", "trust"].includes(action)
     ) {
       editor.busy = false;
       editor.form.inert = false;
@@ -181,7 +223,7 @@ export async function controls() {
     subtree: true,
     childList: true,
     attributes: true,
-    attributeFilter: ["inert", "open", "hidden", "disabled", "data-control"],
+    attributeFilter: ["inert", "open", "hidden", "disabled", "data-control", "data-offer"],
   });
   schedule();
 }
@@ -226,7 +268,7 @@ export function connectionError(cause: ConnectionFailure["cause"], { host, serve
     case "busy":
       return "Too many connections. Try again later.";
     default:
-      return "Connection failed";
+      return refusal(cause) ?? "Connection failed";
   }
 }
 export function statusText(

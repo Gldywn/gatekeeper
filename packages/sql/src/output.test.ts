@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { analyzeOutput, textSchema } from "./output";
-import { recordedSensitivity } from "./schema";
 
 type Live = Record<string, string[]> | null;
-// [dialect, sql, live columns by table (null: SQL text alone), names, complete]; null names: no parse.
-type Case = [string, string, Live, string[] | null, boolean | null];
+// Null live columns mean SQL text alone. Null names mean the statement did not parse.
+type Case = [sql: string, live: Live, names: string[] | null, complete: boolean | null];
 
 const lookup = (live: Live) =>
   live
@@ -13,8 +12,8 @@ const lookup = (live: Live) =>
     : undefined;
 
 function check(cases: Case[]): void {
-  for (const [dialect, sql, live, names, complete] of cases) {
-    const out = analyzeOutput(sql, dialect, lookup(live));
+  for (const [sql, live, names, complete] of cases) {
+    const out = analyzeOutput(sql, "postgresql", lookup(live));
     if (names === null) {
       expect(out, sql).toBeNull();
       continue;
@@ -28,105 +27,52 @@ function check(cases: Case[]): void {
 describe("analyzeOutput", () => {
   it("leaves out what the statement only filters, joins, groups or orders on", () => {
     check([
-      [
-        "postgresql",
-        "SELECT id FROM crm.people WHERE profile->>'email' IS NOT NULL",
-        null,
-        ["id"],
-        true,
-      ],
-      ["postgresql", "SELECT id FROM t WHERE note = 'john@doe.com'", null, ["id"], true],
-      [
-        "postgresql",
-        "SELECT p.id FROM people p JOIN contacts c ON c.email = p.email",
-        null,
-        ["id"],
-        true,
-      ],
-      ["postgresql", "SELECT p.id FROM people p JOIN contacts c USING (email)", null, ["id"], true],
-      ["postgresql", "SELECT id FROM people GROUP BY id, email", null, ["id"], true],
-      [
-        "postgresql",
-        "SELECT id FROM people GROUP BY id HAVING min(email) IS NOT NULL",
-        null,
-        ["id"],
-        true,
-      ],
-      ["postgresql", "SELECT id FROM people ORDER BY email LIMIT 5 OFFSET 2", null, ["id"], true],
+      ["SELECT id FROM crm.people WHERE profile->>'email' IS NOT NULL", null, ["id"], true],
+      ["SELECT id FROM t WHERE note = 'john@doe.com'", null, ["id"], true],
+      ["SELECT p.id FROM people p JOIN contacts c ON c.email = p.email", null, ["id"], true],
+      ["SELECT p.id FROM people p JOIN contacts c USING (email)", null, ["id"], true],
+      ["SELECT id FROM people GROUP BY id, email", null, ["id"], true],
+      ["SELECT id FROM people GROUP BY id HAVING min(email) IS NOT NULL", null, ["id"], true],
+      ["SELECT id FROM people ORDER BY email LIMIT 5 OFFSET 2", null, ["id"], true],
     ]);
   });
 
   it("returns no content for a predicate, a count, a window's partition or an aggregate's filter", () => {
     check([
       [
-        "postgresql",
         "SELECT row_number() OVER (PARTITION BY email ORDER BY phone) AS n FROM people",
         null,
         ["n"],
         true,
       ],
+      ["SELECT min(id) FILTER (WHERE email IS NOT NULL) AS v FROM people", null, ["id", "v"], true],
       [
-        "postgresql",
-        "SELECT min(id) FILTER (WHERE email IS NOT NULL) AS v FROM people",
-        null,
-        ["id", "v"],
-        true,
-      ],
-      [
-        "postgresql",
         "SELECT string_agg(id::text, ',' ORDER BY email) AS ids FROM people",
         null,
         ["id", "ids"],
         true,
       ],
-      ["postgresql", "SELECT email IS NOT NULL FROM people", null, [], true],
-      [
-        "postgresql",
-        "SELECT email = 'known@example.invalid' AS matches FROM people",
-        null,
-        ["matches"],
-        true,
-      ],
+      ["SELECT email IS NOT NULL FROM people", null, [], true],
+      ["SELECT email = 'known@example.invalid' AS matches FROM people", null, ["matches"], true],
       // The label the agent sees still reads as personal, so it is a name like any other.
+      ["SELECT email IS NOT NULL AS has_email FROM people", null, ["has_email"], true],
+      ["SELECT NOT (email = 'known@example.invalid') AS ok FROM people", null, ["ok"], true],
+      ["SELECT email IS NOT NULL AND phone IS NOT NULL AS ok FROM people", null, ["ok"], true],
       [
-        "postgresql",
-        "SELECT email IS NOT NULL AS has_email FROM people",
-        null,
-        ["has_email"],
-        true,
-      ],
-      [
-        "postgresql",
-        "SELECT NOT (email = 'known@example.invalid') AS ok FROM people",
-        null,
-        ["ok"],
-        true,
-      ],
-      [
-        "postgresql",
-        "SELECT email IS NOT NULL AND phone IS NOT NULL AS ok FROM people",
-        null,
-        ["ok"],
-        true,
-      ],
-      [
-        "postgresql",
         "SELECT EXISTS (SELECT email FROM people WHERE phone IS NOT NULL) AS present",
         null,
         ["present"],
         true,
       ],
-      ["postgresql", "SELECT count(email) AS n FROM people", null, ["n"], true],
-      ["postgresql", "SELECT count(DISTINCT email) AS n FROM people", null, ["n"], true],
+      ["SELECT count(email) AS n FROM people", null, ["n"], true],
+      ["SELECT count(DISTINCT email) AS n FROM people", null, ["n"], true],
       [
-        "postgresql",
         "SELECT CASE WHEN email IS NOT NULL THEN id ELSE 0 END AS v FROM people",
         null,
         ["id", "v"],
         true,
       ],
       [
-        "postgresql",
         "SELECT CASE email WHEN 'known@example.invalid' THEN id ELSE 0 END AS v FROM people",
         null,
         ["id", "v"],
@@ -137,123 +83,99 @@ describe("analyzeOutput", () => {
 
   it("returns nothing for a write without RETURNING or a SELECT that stores its rows", () => {
     check([
-      [
-        "postgresql",
-        "UPDATE people SET email = 'known@example.invalid' WHERE phone = '123'",
-        null,
-        [],
-        true,
-      ],
-      ["postgresql", "INSERT INTO people (email) VALUES ('known@example.invalid')", null, [], true],
-      ["postgresql", "INSERT INTO archive (email) SELECT email FROM people", null, [], true],
-      ["postgresql", "SELECT email INTO staging_copy FROM people", null, [], true],
-      ["postgresql", "CREATE TABLE staging_copy AS SELECT email FROM people", null, [], true],
-      ["postgresql", "CREATE VIEW people_v AS SELECT email FROM people", null, [], true],
-      ["postgresql", "DELETE FROM people WHERE email IS NOT NULL", null, [], true],
+      ["UPDATE people SET email = 'known@example.invalid' WHERE phone = '123'", null, [], true],
+      ["INSERT INTO people (email) VALUES ('known@example.invalid')", null, [], true],
+      ["INSERT INTO archive (email) SELECT email FROM people", null, [], true],
+      ["SELECT email INTO staging_copy FROM people", null, [], true],
+      ["CREATE TABLE staging_copy AS SELECT email FROM people", null, [], true],
+      ["CREATE VIEW people_v AS SELECT email FROM people", null, [], true],
+      ["DELETE FROM people WHERE email IS NOT NULL", null, [], true],
     ]);
   });
 
   it("traces what the projection returns to its labels and sources", () => {
     check([
-      ["postgresql", "SELECT id, email FROM people", null, ["id", "email"], true],
-      ["postgresql", "SELECT p.email, p.phone FROM crm.people p", null, ["email", "phone"], true],
+      ["SELECT id, email FROM people", null, ["id", "email"], true],
+      ["SELECT p.email, p.phone FROM crm.people p", null, ["email", "phone"], true],
       [
-        "postgresql",
         "SELECT email AS contact, name AS company_name FROM people",
         null,
         ["email", "contact", "name", "company_name"],
         true,
       ],
       [
-        "postgresql",
         'SELECT p."Email" AS "Contact Email" FROM crm.people p',
         null,
         ["Email", "Contact Email"],
         true,
       ],
-      ["postgresql", "SELECT min(email) AS v FROM people", null, ["email", "v"], true],
-      ["postgresql", "SELECT lower(email) AS v FROM people", null, ["email", "v"], true],
+      ["SELECT min(email) AS v FROM people", null, ["email", "v"], true],
+      ["SELECT lower(email) AS v FROM people", null, ["email", "v"], true],
+      ["SELECT email || ':' || phone AS v FROM people", null, ["email", "phone", "v"], true],
       [
-        "postgresql",
-        "SELECT email || ':' || phone AS v FROM people",
-        null,
-        ["email", "phone", "v"],
-        true,
-      ],
-      [
-        "postgresql",
         "SELECT CASE WHEN id > 0 THEN email ELSE phone END AS v FROM people",
         null,
         ["email", "phone", "v"],
         true,
       ],
       [
-        "postgresql",
         "SELECT (SELECT c.email FROM contacts c WHERE c.phone = p.phone) AS contact FROM people p",
         null,
         ["email", "contact"],
         true,
       ],
       [
-        "postgresql",
         "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY salary) AS v FROM people",
         null,
         ["salary", "v"],
         true,
       ],
       [
-        "postgresql",
         "SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY salary) AS v FROM people",
         null,
         ["salary", "v"],
         true,
       ],
       [
-        "postgresql",
         "SELECT lag(email) OVER (ORDER BY id) AS previous FROM people",
         null,
         ["email", "previous"],
         true,
       ],
-      ["postgresql", "SELECT 'known@example.invalid' AS email FROM people", null, ["email"], true],
+      ["SELECT 'known@example.invalid' AS email FROM people", null, ["email"], true],
     ]);
   });
 
-  it("reads the keys a returned JSON accessor takes, in every dialect", () => {
+  it("reads the keys a returned JSON accessor takes", () => {
     check([
+      ["SELECT profile->>'email' AS e FROM people", null, ["profile", "email", "e"], true],
       [
-        "postgresql",
-        "SELECT profile->>'email' AS e FROM people",
-        null,
-        ["profile", "email", "e"],
-        true,
-      ],
-      [
-        "postgresql",
         "SELECT profile#>>'{contact,email}' AS e FROM people",
         null,
         ["profile", "contact", "email", "e"],
         true,
       ],
-      ["postgresql", "SELECT profile['email'] FROM crm.people", null, ["profile", "email"], true],
+      ["SELECT profile['email'] FROM crm.people", null, ["profile", "email"], true],
     ]);
   });
 
   // Only a function's own semantics tell a path from a key or a value: a JSON call reads no
   // literal and returns an untraced value that keeps its arguments' names.
-  it("leaves what a JSON function returns untraced, in every dialect", () => {
-    const e = (dialect: string, sql: string): Case => [dialect, sql, null, ["profile", "e"], false];
+  it("leaves what a JSON function returns untraced", () => {
     check([
-      e("postgresql", "SELECT jsonb_extract_path_text(profile, 'email') AS e FROM people"),
       [
-        "postgresql",
+        "SELECT jsonb_extract_path_text(profile, 'email') AS e FROM people",
+        null,
+        ["profile", "e"],
+        false,
+      ],
+      [
         "SELECT json_build_object('contact', email) AS payload FROM people",
         null,
         ["email", "payload"],
         false,
       ],
       [
-        "postgresql",
         "SELECT json_build_array(id, email) AS payload FROM people",
         null,
         ["id", "email", "payload"],
@@ -264,35 +186,26 @@ describe("analyzeOutput", () => {
 
   it("returns every value another function puts in its result", () => {
     check([
-      [
-        "postgresql",
-        "SELECT string_agg(id::text, email) AS v FROM people",
-        null,
-        ["id", "email", "v"],
-        true,
-      ],
-      ["postgresql", "SELECT array_agg(email) AS x FROM people", null, ["email", "x"], true],
+      ["SELECT string_agg(id::text, email) AS v FROM people", null, ["id", "email", "v"], true],
+      ["SELECT array_agg(email) AS x FROM people", null, ["email", "x"], true],
     ]);
   });
 
   it("keeps quoted PostgreSQL names that differ only by case apart", () => {
     check([
       [
-        "postgresql",
         'SELECT s."value" FROM (SELECT id AS "Value", email AS "value" FROM people) s',
         null,
         ["email", "value"],
         true,
       ],
       [
-        "postgresql",
         'SELECT "x".v FROM (SELECT id AS v FROM a) AS "X" CROSS JOIN (SELECT email AS v FROM b) AS "x"',
         null,
         ["email", "v"],
         true,
       ],
       [
-        "postgresql",
         'WITH "X" AS (SELECT email AS v FROM people), "x" AS (SELECT id AS v FROM people) SELECT v FROM "X"',
         null,
         ["email", "v"],
@@ -303,55 +216,27 @@ describe("analyzeOutput", () => {
 
   it("follows the name PostgreSQL gives an unaliased expression, else stays unknown", () => {
     check([
-      [
-        "postgresql",
-        "SELECT s.lower FROM (SELECT lower(email) FROM people) s",
-        null,
-        ["email", "lower"],
-        true,
-      ],
-      [
-        "postgresql",
-        "WITH x AS (SELECT min(email) FROM people) SELECT min FROM x",
-        null,
-        ["email", "min"],
-        true,
-      ],
-      [
-        "postgresql",
-        "SELECT s.email FROM (SELECT email::text FROM people) s",
-        null,
-        ["email"],
-        true,
-      ],
+      ["SELECT s.lower FROM (SELECT lower(email) FROM people) s", null, ["email", "lower"], true],
+      ["WITH x AS (SELECT min(email) FROM people) SELECT min FROM x", null, ["email", "min"], true],
+      ["SELECT s.email FROM (SELECT email::text FROM people) s", null, ["email"], true],
       // A quoted function keeps its case in the name PostgreSQL gives its result.
-      [
-        "postgresql",
-        'SELECT s."F" FROM (SELECT public."F"(email) FROM people) s',
-        null,
-        ["email", "F"],
-        true,
-      ],
+      ['SELECT s."F" FROM (SELECT public."F"(email) FROM people) s', null, ["email", "F"], true],
     ]);
   });
 
   it("treats a quoted or qualified function named not as a function", () => {
-    check([
-      ["postgresql", 'SELECT public."not"(email) AS v FROM people', null, ["email", "v"], true],
-    ]);
+    check([['SELECT public."not"(email) AS v FROM people', null, ["email", "v"], true]]);
   });
 
   it("returns a USING key once, holding either side's value", () => {
     check([
       [
-        "postgresql",
         "SELECT k FROM (SELECT code AS k FROM firms) a FULL JOIN (SELECT email AS k FROM people) b USING (k)",
         null,
         ["code", "email", "k"],
         true,
       ],
       [
-        "postgresql",
         "SELECT s.c FROM (SELECT * FROM a FULL JOIN b USING (id)) s(a, b, c)",
         { a: ["id", "code"], b: ["id", "email"] },
         ["email", "c"],
@@ -359,14 +244,12 @@ describe("analyzeOutput", () => {
       ],
       // The keys come first, in USING order, then each side's remaining columns.
       [
-        "postgresql",
         "SELECT s.b FROM (SELECT * FROM a JOIN b USING (id)) s(a, b, c)",
         { a: ["email", "id"], b: ["id", "code"] },
         ["email", "b"],
         true,
       ],
       [
-        "postgresql",
         "SELECT s.c FROM (SELECT * FROM a JOIN b USING (id, code)) s(a, b, c, d)",
         { a: ["email", "code", "id"], b: ["id", "code", "phone"] },
         ["email", "c"],
@@ -374,14 +257,12 @@ describe("analyzeOutput", () => {
       ],
       // NATURAL joins on the names both sides share, here id: c is b's email.
       [
-        "postgresql",
         "SELECT s.c FROM (SELECT * FROM a NATURAL JOIN b) s(a, b, c)",
         { a: ["id", "code"], b: ["id", "email"] },
         ["c", "email"],
         true,
       ],
       [
-        "postgresql",
         "SELECT a.* FROM a NATURAL JOIN b",
         { a: ["id", "email"], b: ["id"] },
         ["id", "email"],
@@ -389,7 +270,6 @@ describe("analyzeOutput", () => {
       ],
       // JOIN binds tighter than the comma: a stays first, then the joined b and c.
       [
-        "postgresql",
         "SELECT s.a FROM (SELECT * FROM a, b JOIN c USING (id)) s(a, b, c, d)",
         { a: ["email"], b: ["code", "id"], c: ["id", "phone"] },
         ["email", "a"],
@@ -400,41 +280,26 @@ describe("analyzeOutput", () => {
 
   it("expands a star or a whole row only over the relations it names, with live columns", () => {
     check([
-      ["postgresql", "SELECT * FROM people", { people: ["id", "email"] }, ["id", "email"], true],
+      ["SELECT * FROM people", { people: ["id", "email"] }, ["id", "email"], true],
       [
-        "postgresql",
         "SELECT * FROM people p JOIN firms f ON p.company_id = f.id",
         { people: ["id", "email", "company_id"], firms: ["id", "company_name"] },
         ["id", "email", "company_id", "company_name"],
         true,
       ],
       [
-        "postgresql",
         "SELECT p.* FROM people p JOIN firms f ON p.company_id = f.id",
         { people: ["id", "email"], firms: ["id", "company_name"] },
         ["id", "email"],
         true,
       ],
+      ["SELECT p.* FROM crm.people p", { "crm.people": ["id", "email"] }, ["id", "email"], true],
+      ["SELECT * FROM people", null, [], false],
+      ["SELECT count(*) AS n FROM people", { people: ["id", "email"] }, ["n"], true],
+      ["SELECT p FROM people p", { people: ["id", "email"] }, ["p", "id", "email"], true],
+      ["SELECT p FROM people p", null, ["p"], false],
+      ["SELECT p FROM people p", { people: ["id", "p", "email"] }, ["p"], true],
       [
-        "postgresql",
-        "SELECT p.* FROM crm.people p",
-        { "crm.people": ["id", "email"] },
-        ["id", "email"],
-        true,
-      ],
-      ["postgresql", "SELECT * FROM people", null, [], false],
-      ["postgresql", "SELECT count(*) AS n FROM people", { people: ["id", "email"] }, ["n"], true],
-      [
-        "postgresql",
-        "SELECT p FROM people p",
-        { people: ["id", "email"] },
-        ["p", "id", "email"],
-        true,
-      ],
-      ["postgresql", "SELECT p FROM people p", null, ["p"], false],
-      ["postgresql", "SELECT p FROM people p", { people: ["id", "p", "email"] }, ["p"], true],
-      [
-        "postgresql",
         "SELECT row_to_json(p) AS record FROM people p",
         { people: ["id", "email"] },
         ["id", "email", "record"],
@@ -445,110 +310,55 @@ describe("analyzeOutput", () => {
 
   it("follows CTEs, derived tables and positional renames to what the outer projection keeps", () => {
     check([
+      ["WITH x AS (SELECT email, id FROM people) SELECT id FROM x", null, ["id"], true],
+      ["WITH x AS (SELECT email AS e, id FROM people) SELECT e FROM x", null, ["email", "e"], true],
+      ["WITH unused AS (SELECT email FROM people) SELECT id FROM firms", null, ["id"], true],
       [
-        "postgresql",
-        "WITH x AS (SELECT email, id FROM people) SELECT id FROM x",
-        null,
-        ["id"],
-        true,
-      ],
-      [
-        "postgresql",
-        "WITH x AS (SELECT email AS e, id FROM people) SELECT e FROM x",
-        null,
-        ["email", "e"],
-        true,
-      ],
-      [
-        "postgresql",
-        "WITH unused AS (SELECT email FROM people) SELECT id FROM firms",
-        null,
-        ["id"],
-        true,
-      ],
-      [
-        "postgresql",
         "WITH x(company_name) AS (SELECT name FROM firms) SELECT company_name FROM x",
         null,
         ["name", "company_name"],
         true,
       ],
       [
-        "postgresql",
         "WITH x(a, b) AS (SELECT id, email FROM people) SELECT b FROM x",
         null,
         ["email", "b"],
         true,
       ],
+      ["SELECT f.b FROM (SELECT id, email FROM people) f(a, b)", null, ["email", "b"], true],
       [
-        "postgresql",
-        "SELECT f.b FROM (SELECT id, email FROM people) f(a, b)",
-        null,
-        ["email", "b"],
-        true,
-      ],
-      [
-        "postgresql",
         "SELECT f.b FROM (SELECT * FROM people) f(a, b)",
         { people: ["id", "email"] },
         ["email", "b"],
         true,
       ],
-      ["postgresql", "SELECT f.b FROM (SELECT * FROM people) f(a, b)", null, ["b"], false],
+      ["SELECT f.b FROM (SELECT * FROM people) f(a, b)", null, ["b"], false],
       [
-        "postgresql",
         "SELECT f.a FROM (SELECT * FROM people) f(a, b)",
         { people: ["email", "id"] },
         ["email", "a"],
         true,
       ],
-      [
-        "postgresql",
-        "SELECT s.e FROM (SELECT email AS e, phone FROM people) s",
-        null,
-        ["email", "e"],
-        true,
-      ],
+      ["SELECT s.e FROM (SELECT email AS e, phone FROM people) s", null, ["email", "e"], true],
       // A column passed through a star keeps its own name, so naming it is enough.
-      ["postgresql", "SELECT s.id FROM (SELECT * FROM people) s", null, ["id"], true],
+      ["SELECT s.id FROM (SELECT * FROM people) s", null, ["id"], true],
+      ["SELECT (SELECT p.email) AS contact FROM people p", null, ["email", "contact"], true],
+      ["SELECT (SELECT p.id FROM firms p) AS v FROM people p", null, ["id", "v"], true],
       [
-        "postgresql",
-        "SELECT (SELECT p.email) AS contact FROM people p",
-        null,
-        ["email", "contact"],
-        true,
-      ],
-      [
-        "postgresql",
-        "SELECT (SELECT p.id FROM firms p) AS v FROM people p",
-        null,
-        ["id", "v"],
-        true,
-      ],
-      [
-        "postgresql",
         "SELECT l.e FROM people p CROSS JOIN LATERAL (SELECT p.email AS e) l",
         null,
         ["email", "e"],
         true,
       ],
-      [
-        "postgresql",
-        "SELECT a FROM people p(a, b)",
-        { people: ["email", "id"] },
-        ["email", "a"],
-        true,
-      ],
+      ["SELECT a FROM people p(a, b)", { people: ["email", "id"] }, ["email", "a"], true],
       // PostgreSQL names a VALUES list's columns column1, column2...
       [
-        "postgresql",
         "SELECT v.x FROM people p CROSS JOIN LATERAL (VALUES (p.email)) v(x)",
         null,
         ["email", "x", "column1"],
         true,
       ],
       [
-        "postgresql",
         "WITH x AS (UPDATE billing.firms SET company_name = 'ACME' RETURNING id) SELECT * FROM x",
         null,
         ["id"],
@@ -560,23 +370,20 @@ describe("analyzeOutput", () => {
   it("labels a set operation by its first branch and drops what EXCEPT removes", () => {
     check([
       [
-        "postgresql",
         "SELECT email AS contact FROM a UNION SELECT phone AS ignored_alias FROM b",
         null,
         ["email", "phone", "contact"],
         true,
       ],
-      ["postgresql", "SELECT id FROM a UNION ALL SELECT id AS email FROM b", null, ["id"], true],
+      ["SELECT id FROM a UNION ALL SELECT id AS email FROM b", null, ["id"], true],
       [
-        "postgresql",
         "SELECT email AS contact FROM a INTERSECT SELECT phone AS ignored_alias FROM b",
         null,
         ["email", "phone", "contact"],
         true,
       ],
-      ["postgresql", "SELECT id FROM a EXCEPT SELECT email FROM b", null, ["id"], true],
+      ["SELECT id FROM a EXCEPT SELECT email FROM b", null, ["id"], true],
       [
-        "postgresql",
         "SELECT id FROM a EXCEPT SELECT email FROM b UNION SELECT phone AS ignored_alias FROM c",
         null,
         ["id", "phone"],
@@ -584,14 +391,12 @@ describe("analyzeOutput", () => {
       ],
       // INTERSECT binds tighter, so c belongs to the subtracted operand.
       [
-        "postgresql",
         "SELECT id FROM a EXCEPT SELECT phone FROM b INTERSECT SELECT email FROM c",
         null,
         ["id"],
         true,
       ],
       [
-        "postgresql",
         "SELECT s.contact FROM (SELECT email AS contact, id FROM a UNION ALL SELECT phone AS other, id FROM b) s",
         null,
         ["email", "phone", "contact"],
@@ -602,30 +407,21 @@ describe("analyzeOutput", () => {
 
   it("returns what RETURNING names, over the write's target", () => {
     check([
-      ["postgresql", "INSERT INTO people (id) VALUES (1) RETURNING email", null, ["email"], true],
+      ["INSERT INTO people (id) VALUES (1) RETURNING email", null, ["email"], true],
       [
-        "postgresql",
         "UPDATE people SET phone = '123' WHERE id = 1 RETURNING email AS contact",
         null,
         ["email", "contact"],
         true,
       ],
+      ["DELETE FROM people WHERE phone IS NOT NULL RETURNING email", null, ["email"], true],
       [
-        "postgresql",
-        "DELETE FROM people WHERE phone IS NOT NULL RETURNING email",
-        null,
-        ["email"],
-        true,
-      ],
-      [
-        "postgresql",
         "UPDATE people SET phone = '123' RETURNING *",
         { people: ["id", "email", "phone"] },
         ["id", "email", "phone"],
         true,
       ],
       [
-        "postgresql",
         "UPDATE people p SET id = 1 FROM firms f WHERE p.company_id = f.id RETURNING p.*",
         { people: ["id", "email"], firms: ["id", "company_name"] },
         ["id", "email"],
@@ -636,28 +432,20 @@ describe("analyzeOutput", () => {
 
   it("marks output it cannot trace as incomplete, keeping what it could", () => {
     check([
+      ["WITH RECURSIVE x AS (SELECT 1 UNION ALL SELECT 1 FROM x) SELECT * FROM x", null, [], false],
+      ["CALL p(1)", null, [], false],
+      ["SELECT * FROM generate_series(1, 3)", null, ["generate_series"], false],
       [
-        "postgresql",
-        "WITH RECURSIVE x AS (SELECT 1 UNION ALL SELECT 1 FROM x) SELECT * FROM x",
-        null,
-        [],
-        false,
-      ],
-      ["postgresql", "CALL p(1)", null, [], false],
-      ["postgresql", "SELECT * FROM generate_series(1, 3)", null, ["generate_series"], false],
-      [
-        "postgresql",
         "SELECT p.email, f.* FROM people p, my_func() f",
         { people: ["id", "email"] },
         ["email", "f"],
         false,
       ],
       // Naming a field does not say what a function body put in it.
-      ["postgresql", "SELECT f.v FROM my_func() f", null, ["v"], false],
-      ["postgresql", "SELECT f.id FROM my_func() f", null, ["id"], false],
-      ["postgresql", "SELECT 1 FROM (SELECT * FROM people) x", null, [], true],
+      ["SELECT f.v FROM my_func() f", null, ["v"], false],
+      ["SELECT f.id FROM my_func() f", null, ["id"], false],
+      ["SELECT 1 FROM (SELECT * FROM people) x", null, [], true],
       [
-        "postgresql",
         "SELECT s.known_slot FROM (SELECT 1 AS known_slot, p.* FROM people p) s",
         null,
         ["known_slot"],
@@ -665,7 +453,6 @@ describe("analyzeOutput", () => {
       ],
       // PostgreSQL's tree holds the parenthesized branch as an operand like any other.
       [
-        "postgresql",
         "SELECT id FROM people UNION ALL (SELECT email FROM contacts ORDER BY email LIMIT 1)",
         null,
         ["id", "email"],
@@ -677,7 +464,6 @@ describe("analyzeOutput", () => {
   it("recursion moves values between columns, so a recursive CTE's output stays unknown", () => {
     check([
       [
-        "postgresql",
         "WITH RECURSIVE x(a, b, n) AS (SELECT email, id, 1 FROM people UNION ALL SELECT b, a, n + 1 FROM x WHERE n < 2) SELECT b FROM x",
         null,
         ["b", "email", "a", "id", "n"],
@@ -691,24 +477,17 @@ describe("analyzeOutput", () => {
   it("returns null only when PostgreSQL's grammar cannot read the statement", () => {
     check([
       [
-        "postgresql",
         "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET a = 1 RETURNING email",
         null,
         ["email"],
         true,
       ],
       // A plan's rows are not traced.
-      ["postgresql", "EXPLAIN SELECT email FROM t", null, [], false],
-      ["postgresql", "VALUES ('a@b.co')", null, ["column1"], true],
-      [
-        "postgresql",
-        "WITH d AS (DELETE FROM t RETURNING email) SELECT count(*) FROM d",
-        null,
-        ["count"],
-        true,
-      ],
-      ["postgresql", "SELECT email FROM", null, null, null],
-      ["postgresql", "SELECT 'a\\' AS e FROM t", null, null, null],
+      ["EXPLAIN SELECT email FROM t", null, [], false],
+      ["VALUES ('a@b.co')", null, ["column1"], true],
+      ["WITH d AS (DELETE FROM t RETURNING email) SELECT count(*) FROM d", null, ["count"], true],
+      ["SELECT email FROM", null, null, null],
+      ["SELECT 'a\\' AS e FROM t", null, null, null],
     ]);
   });
 });
@@ -747,31 +526,6 @@ describe("textSchema", () => {
   });
 });
 
-describe("recordedSensitivity", () => {
-  it("records the flags of a fully traced output, never a sensitive value", () => {
-    expect(recordedSensitivity({ tables: [], pii: ["email"], client: [], complete: true })).toEqual(
-      {
-        pii: true,
-        value: false,
-        client: false,
-      },
-    );
-  });
-
-  it("records the flags found in an output it could not fully trace, and nothing when none", () => {
-    expect(
-      recordedSensitivity({ tables: [], pii: ["email"], client: [], complete: false }),
-    ).toEqual({ pii: true, value: false, client: false });
-    expect(
-      recordedSensitivity({ tables: [], pii: [], client: [], complete: false }),
-    ).toBeUndefined();
-    expect(
-      recordedSensitivity(textSchema("SELECT * FROM crm.people", "postgresql")),
-    ).toBeUndefined();
-    expect(recordedSensitivity(null)).toBeUndefined();
-  });
-});
-
 describe("analyzeOutput, round 1 of the cross-review", () => {
   const live = {
     people: ["id", "email", "phone"],
@@ -782,38 +536,23 @@ describe("analyzeOutput, round 1 of the cross-review", () => {
 
   it("follows what SET or the inserted row puts in a column RETURNING hands back", () => {
     check([
+      ["UPDATE people SET memo = email RETURNING memo", null, ["memo", "email"], true],
       [
-        "postgresql",
-        "UPDATE people SET memo = email RETURNING memo",
-        null,
-        ["memo", "email"],
-        true,
-      ],
-      [
-        "postgresql",
         "UPDATE people p SET memo = c.email FROM contacts c WHERE c.id = p.id RETURNING p.memo",
         null,
         ["memo", "email"],
         true,
       ],
       [
-        "postgresql",
         "INSERT INTO archive (memo) VALUES ('x') ON CONFLICT (id) DO UPDATE SET memo = EXCLUDED.memo || archive.phone RETURNING memo",
         null,
         ["memo", "phone"],
         true,
       ],
       // A value the agent typed into the row adds nothing it did not know.
-      [
-        "postgresql",
-        "INSERT INTO archive (memo, id) VALUES ('x', 1) RETURNING memo",
-        null,
-        ["memo"],
-        true,
-      ],
+      ["INSERT INTO archive (memo, id) VALUES ('x', 1) RETURNING memo", null, ["memo"], true],
       // EXCLUDED is the row the upsert tried to insert, here an email.
       [
-        "postgresql",
         "INSERT INTO archive (memo) SELECT email FROM people ON CONFLICT (id) DO UPDATE SET other = EXCLUDED.memo RETURNING other",
         { archive: ["id", "memo", "other"] },
         ["other", "memo", "email"],
@@ -821,7 +560,6 @@ describe("analyzeOutput, round 1 of the cross-review", () => {
       ],
       // Every SET reads the row as it was: other gets the old memo, never the new email.
       [
-        "postgresql",
         "UPDATE people SET memo = email, other = memo RETURNING other",
         { people: ["id", "email", "memo", "other"] },
         ["other", "memo"],
@@ -833,21 +571,18 @@ describe("analyzeOutput, round 1 of the cross-review", () => {
   it("leaves a FROM item it does not model unknown instead of dropping it", () => {
     check([
       [
-        "postgresql",
         "SELECT * FROM firms f JOIN (people p JOIN orders o ON o.id = p.id) ON f.id = p.id",
         live,
         ["id", "company_name", "email", "phone", "total"],
         true,
       ],
       [
-        "postgresql",
         "SELECT p.* FROM firms f JOIN (people p JOIN orders o ON o.id = p.id) ON f.id = p.id",
         live,
         ["id", "email", "phone"],
         true,
       ],
       [
-        "postgresql",
         "SELECT * FROM firms f, jsonb_to_recordset(f.data) AS x(email text)",
         live,
         ["id", "company_name", "email", "data"],
@@ -874,21 +609,18 @@ describe("analyzeOutput, round 2 of the cross-review", () => {
   it("joins a parenthesized join as one table, keeping its own column order", () => {
     check([
       [
-        "postgresql",
         "SELECT s.x FROM (SELECT * FROM a JOIN (b JOIN c USING (id)) ON a.id = b.id) s(x, y, z, w)",
         { a: ["email", "id"], b: ["id", "code"], c: ["id"] },
         ["x", "email"],
         true,
       ],
       [
-        "postgresql",
         "SELECT s.c FROM (SELECT * FROM p JOIN (q JOIN r USING (email)) USING (id)) s(a, b, c, d)",
         { p: ["id", "code"], q: ["id", "email"], r: ["email", "n"] },
         ["c", "email"],
         true,
       ],
       [
-        "postgresql",
         "SELECT q.* FROM p JOIN (q JOIN r USING (email)) USING (id)",
         { p: ["id", "code"], q: ["id", "email"], r: ["email", "n"] },
         ["id", "email"],
@@ -900,35 +632,31 @@ describe("analyzeOutput, round 2 of the cross-review", () => {
   it("spreads what an unlisted star or an unplaced value may put across the columns it may reach", () => {
     check([
       [
-        "postgresql",
         "INSERT INTO archive (a, b) SELECT *, email FROM people ON CONFLICT (id) DO UPDATE SET a = EXCLUDED.b RETURNING a",
         { archive: ["id", "a", "b"] },
         ["a", "b", "email"],
         false,
       ],
       [
-        "postgresql",
         "INSERT INTO archive VALUES (1, (SELECT email FROM people LIMIT 1)) RETURNING memo",
         null,
         ["memo", "email"],
         false,
       ],
       // A row of values the agent typed carries nothing it did not know.
-      ["postgresql", "INSERT INTO archive VALUES (1, 'x') RETURNING memo", null, ["memo"], true],
+      ["INSERT INTO archive VALUES (1, 'x') RETURNING memo", null, ["memo"], true],
     ]);
   });
 
   it("keeps an outer column a name may belong to, as a possibility only", () => {
     check([
       [
-        "postgresql",
         "SELECT (SELECT x FROM t2 LIMIT 1) AS y FROM (SELECT email AS x FROM people) s",
         null,
         ["x", "email", "y"],
         false,
       ],
       [
-        "postgresql",
         "SELECT (SELECT x FROM t2 LIMIT 1) AS y FROM (SELECT email AS x FROM people) s",
         { t2: ["x"] },
         ["x", "y"],
@@ -940,22 +668,10 @@ describe("analyzeOutput, round 2 of the cross-review", () => {
   it("tells RETURNING's old row from its new one, and a qualifier that names nothing from a column", () => {
     const live = { people: ["id", "email", "memo"] };
     check([
-      [
-        "postgresql",
-        "UPDATE people SET memo = email RETURNING new.memo",
-        live,
-        ["memo", "email"],
-        true,
-      ],
-      ["postgresql", "UPDATE people SET memo = email RETURNING old.memo", live, ["memo"], true],
-      [
-        "postgresql",
-        "UPDATE people SET memo = email RETURNING *",
-        live,
-        ["id", "email", "memo"],
-        true,
-      ],
-      ["postgresql", "SELECT zz.email FROM people p", null, ["email"], false],
+      ["UPDATE people SET memo = email RETURNING new.memo", live, ["memo", "email"], true],
+      ["UPDATE people SET memo = email RETURNING old.memo", live, ["memo"], true],
+      ["UPDATE people SET memo = email RETURNING *", live, ["id", "email", "memo"], true],
+      ["SELECT zz.email FROM people p", null, ["email"], false],
     ]);
   });
 });
@@ -966,38 +682,23 @@ describe("analyzeOutput, keys read from a document returned whole", () => {
   it("adds them when the document is returned, never when only another column is", () => {
     const sql = "SELECT profile FROM users WHERE profile->>'email' IS NOT NULL";
     check([
-      ["postgresql", sql, null, ["profile", "email"], true],
-      ["postgresql", sql, users, ["profile", "email"], true],
+      [sql, null, ["profile", "email"], true],
+      [sql, users, ["profile", "email"], true],
+      ["SELECT id FROM users WHERE profile->>'email' IS NOT NULL", users, ["id"], true],
       [
-        "postgresql",
-        "SELECT id FROM users WHERE profile->>'email' IS NOT NULL",
-        users,
-        ["id"],
-        true,
-      ],
-      [
-        "postgresql",
         "SELECT * FROM users WHERE profile->>'email' IS NOT NULL",
         users,
         ["id", "profile", "email"],
         true,
       ],
+      ["SELECT * FROM users WHERE profile->>'email' IS NOT NULL", null, ["email"], false],
       [
-        "postgresql",
-        "SELECT * FROM users WHERE profile->>'email' IS NOT NULL",
-        null,
-        ["email"],
-        false,
-      ],
-      [
-        "postgresql",
         "SELECT u FROM users u WHERE u.profile->>'email' IS NOT NULL",
         users,
         ["u", "id", "profile", "email"],
         true,
       ],
       [
-        "postgresql",
         "SELECT u.profile FROM users u JOIN contacts c ON c.mail = u.profile->>'email'",
         null,
         ["profile", "email"],
@@ -1011,10 +712,9 @@ describe("analyzeOutput, keys read from a document returned whole", () => {
     const other =
       "SELECT a.profile FROM a JOIN b ON a.id = b.id WHERE b.profile->>'email' IS NOT NULL";
     check([
-      ["postgresql", other, live, ["profile"], true],
-      ["postgresql", other, null, ["profile"], true],
+      [other, live, ["profile"], true],
+      [other, null, ["profile"], true],
       [
-        "postgresql",
         "SELECT a.profile FROM a JOIN b ON a.id = b.id WHERE a.profile->>'email' IS NOT NULL",
         live,
         ["profile", "email"],
@@ -1022,7 +722,6 @@ describe("analyzeOutput, keys read from a document returned whole", () => {
       ],
       // Two rows of one table hold documents of one column.
       [
-        "postgresql",
         "SELECT m.profile FROM users m JOIN users e ON e.manager_id = m.id WHERE e.profile->>'email' IS NOT NULL",
         null,
         ["profile", "email"],
@@ -1034,35 +733,30 @@ describe("analyzeOutput, keys read from a document returned whole", () => {
   it("follows the document through an unchanged alias, never through one that rebuilds it", () => {
     check([
       [
-        "postgresql",
         "SELECT x.p FROM (SELECT profile AS p FROM users) x WHERE x.p->>'email' IS NOT NULL",
         null,
         ["p", "profile", "email"],
         true,
       ],
       [
-        "postgresql",
         "WITH c AS (SELECT profile FROM users WHERE profile->>'email' IS NOT NULL) SELECT profile FROM c",
         users,
         ["profile", "email"],
         true,
       ],
       [
-        "postgresql",
         "SELECT profile FROM a UNION ALL SELECT profile FROM b WHERE b.profile->>'email' IS NOT NULL",
         null,
         ["profile", "email"],
         true,
       ],
       [
-        "postgresql",
         "SELECT profile - 'email' AS p FROM users WHERE profile->>'email' IS NOT NULL",
         users,
         ["p", "profile"],
         true,
       ],
       [
-        "postgresql",
         "SELECT v.p FROM users u CROSS JOIN LATERAL (VALUES (u.profile)) v(p) WHERE u.profile->>'email' IS NOT NULL",
         users,
         ["p", "profile", "email", "column1"],
@@ -1070,7 +764,6 @@ describe("analyzeOutput, keys read from a document returned whole", () => {
       ],
       // A part of the document is not the document.
       [
-        "postgresql",
         "SELECT profile->'contact' AS c FROM users WHERE profile->>'ssn' IS NOT NULL",
         users,
         ["c", "profile", "contact"],
@@ -1082,14 +775,12 @@ describe("analyzeOutput, keys read from a document returned whole", () => {
   it("leaves a document a JSON function reads untraced where it is returned, learning no key", () => {
     check([
       [
-        "postgresql",
         "SELECT jsonb_build_object('payload', profile) AS o FROM users WHERE profile->>'email' IS NOT NULL",
         users,
         ["o", "profile", "email"],
         false,
       ],
       [
-        "postgresql",
         "SELECT jsonb_agg(profile) FROM users WHERE profile->>'email' IS NOT NULL",
         users,
         ["jsonb_agg", "profile", "email"],
@@ -1097,7 +788,6 @@ describe("analyzeOutput, keys read from a document returned whole", () => {
       ],
       // Only the document the call read: another returned column stays traced.
       [
-        "postgresql",
         "SELECT id FROM users WHERE jsonb_extract_path_text(profile, 'email') IS NOT NULL",
         users,
         ["id"],
@@ -1112,13 +802,12 @@ describe("analyzeOutput, keys read from a document returned whole", () => {
       "UPDATE users SET profile = profile - 'email' WHERE profile->>'email' IS NOT NULL";
     const copied = "UPDATE users SET profile = backup WHERE profile->>'email' IS NOT NULL";
     check([
-      ["postgresql", `${removed} RETURNING profile`, live, ["profile"], true],
-      ["postgresql", `${removed} RETURNING new.profile`, live, ["profile"], true],
-      ["postgresql", `${removed} RETURNING old.profile`, live, ["profile", "email"], true],
-      ["postgresql", `${copied} RETURNING backup`, live, ["backup"], true],
-      ["postgresql", `${copied} RETURNING profile`, live, ["profile", "backup"], true],
+      [`${removed} RETURNING profile`, live, ["profile"], true],
+      [`${removed} RETURNING new.profile`, live, ["profile"], true],
+      [`${removed} RETURNING old.profile`, live, ["profile", "email"], true],
+      [`${copied} RETURNING backup`, live, ["backup"], true],
+      [`${copied} RETURNING profile`, live, ["profile", "backup"], true],
       [
-        "postgresql",
         "INSERT INTO archive (memo) SELECT profile FROM users WHERE profile->>'email' IS NOT NULL ON CONFLICT (id) DO UPDATE SET other = EXCLUDED.memo RETURNING other",
         { archive: ["id", "memo", "other"], users: ["id", "profile"] },
         ["other", "memo", "profile", "email"],
@@ -1130,7 +819,6 @@ describe("analyzeOutput, keys read from a document returned whole", () => {
   it("gives a key whose column cannot be told apart to every candidate", () => {
     check([
       [
-        "postgresql",
         "SELECT a.profile FROM a JOIN b ON a.id = b.id WHERE profile->>'email' IS NOT NULL",
         null,
         ["profile", "email"],
@@ -1147,14 +835,12 @@ describe("analyzeOutput, round 3 of the cross-review", () => {
   it("finds the document a key is read from through what hands it back whole", () => {
     check([
       [
-        "postgresql",
         "SELECT profile FROM users WHERE coalesce(profile, '{}'::jsonb)->>'email' IS NOT NULL",
         users,
         ["profile", "email"],
         true,
       ],
       [
-        "postgresql",
         "SELECT profile FROM users WHERE (CASE WHEN id > 0 THEN profile ELSE '{}'::jsonb END)->>'email' IS NOT NULL",
         users,
         ["profile", "email"],
@@ -1162,7 +848,6 @@ describe("analyzeOutput, round 3 of the cross-review", () => {
       ],
       // Either column may hold the key: both get it.
       [
-        "postgresql",
         "SELECT profile FROM users WHERE coalesce(profile, backup)->>'email' IS NOT NULL",
         { users: ["id", "profile", "backup"] },
         ["profile", "email"],
@@ -1170,7 +855,6 @@ describe("analyzeOutput, round 3 of the cross-review", () => {
       ],
       // A FROM function's declared fields describe its result, not its argument's keys.
       [
-        "postgresql",
         "SELECT u.profile FROM users u, jsonb_to_record(u.profile) AS r(email text)",
         users,
         ["profile"],
@@ -1182,14 +866,12 @@ describe("analyzeOutput, round 3 of the cross-review", () => {
   it("never reads a JSON function's literals, a key or a value alike", () => {
     check([
       [
-        "postgresql",
         `SELECT jsonb_build_array(profile, 'ssn') AS a FROM users ${where}`,
         users,
         ["a", "profile", "email"],
         false,
       ],
       [
-        "postgresql",
         "SELECT jsonb_extract_path(profile, 'contact') AS c FROM users WHERE profile->>'ssn' IS NOT NULL",
         users,
         ["c", "profile", "ssn"],
@@ -1201,21 +883,18 @@ describe("analyzeOutput, round 3 of the cross-review", () => {
   it("gives a key whose document cannot be pinned to every candidate", () => {
     check([
       [
-        "postgresql",
         `SELECT u.id, u.profile FROM users u, generate_series(1, 3) g ${where}`,
         null,
         ["id", "profile", "email"],
         true,
       ],
       [
-        "postgresql",
         "SELECT u.profile FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id AND profile->>'email' LIKE '%@acme.com')",
         null,
         ["profile", "email"],
         true,
       ],
       [
-        "postgresql",
         "SELECT (SELECT profile FROM orders LIMIT 1) AS p FROM users u WHERE u.profile->>'email' IS NOT NULL",
         null,
         ["p", "profile", "email"],
@@ -1223,7 +902,6 @@ describe("analyzeOutput, round 3 of the cross-review", () => {
       ],
       // Nothing was read from either candidate.
       [
-        "postgresql",
         "SELECT (SELECT name FROM orders o WHERE o.user_id = u.id LIMIT 1) AS n FROM users u",
         null,
         ["n", "name"],
@@ -1235,14 +913,12 @@ describe("analyzeOutput, round 3 of the cross-review", () => {
   it("counts one table column once, and keeps an INSERT's rows away from its target", () => {
     check([
       [
-        "postgresql",
         "DELETE FROM sessions WHERE data->>'user' = '42' RETURNING id, data",
         null,
         ["id", "data", "user"],
         true,
       ],
       [
-        "postgresql",
         "INSERT INTO users (id, profile) SELECT id, profile FROM staging ON CONFLICT (id) DO NOTHING RETURNING profile",
         users,
         ["profile"],
@@ -1256,8 +932,8 @@ describe("analyzeOutput, round 3 of the cross-review", () => {
     const upsert = "INSERT INTO users (id, profile) SELECT id, profile FROM staging";
     const rows = ["((SELECT profile FROM users WHERE profile->>'ssn' = '1' LIMIT 1))", "('x')"];
     const both = (sql: string, names: string[]): Case[] => [
-      ["postgresql", sql, live, names, true],
-      ["postgresql", sql, null, names, true],
+      [sql, live, names, true],
+      [sql, null, names, true],
     ];
     check([
       ...both(
@@ -1293,53 +969,42 @@ describe("analyzeOutput, round 3 of the cross-review", () => {
   it("learns the keys a key-test operator names, never the values", () => {
     const sql = (test: string) => `SELECT profile FROM users WHERE ${test}`;
     check([
-      ["postgresql", sql("profile ? 'ssn'"), users, ["profile", "ssn"], true],
-      [
-        "postgresql",
-        sql("profile ?| array['ssn', 'email']"),
-        users,
-        ["profile", "ssn", "email"],
-        true,
-      ],
-      ["postgresql", sql(`profile @> '{"ssn": "known"}'::jsonb`), users, ["profile", "ssn"], true],
-      ["postgresql", sql(`profile @> '{"note": "ssn"}'::jsonb`), users, ["profile", "note"], true],
-      ["postgresql", sql(`profile @> '["ssn"]'::jsonb`), users, ["profile"], true],
-      ["postgresql", "SELECT profile ? 'ssn' AS has FROM users", users, ["has"], true],
+      [sql("profile ? 'ssn'"), users, ["profile", "ssn"], true],
+      [sql("profile ?| array['ssn', 'email']"), users, ["profile", "ssn", "email"], true],
+      [sql(`profile @> '{"ssn": "known"}'::jsonb`), users, ["profile", "ssn"], true],
+      [sql(`profile @> '{"note": "ssn"}'::jsonb`), users, ["profile", "note"], true],
+      [sql(`profile @> '["ssn"]'::jsonb`), users, ["profile"], true],
+      ["SELECT profile ? 'ssn' AS has FROM users", users, ["has"], true],
     ]);
   });
 
   it("follows the document through CAST, CASE, aggregates, windows and scalar subqueries", () => {
     check([
       [
-        "postgresql",
         `SELECT CAST(profile AS text) AS t FROM users ${where}`,
         users,
         ["t", "profile", "email"],
         true,
       ],
       [
-        "postgresql",
         `SELECT CASE WHEN id > 0 THEN profile END AS c FROM users ${where}`,
         users,
         ["c", "profile", "email"],
         true,
       ],
       [
-        "postgresql",
         `SELECT max(profile::text) AS m FROM users ${where}`,
         users,
         ["m", "profile", "email"],
         true,
       ],
       [
-        "postgresql",
         `SELECT lag(profile) OVER (ORDER BY id) AS l FROM users ${where}`,
         users,
         ["l", "profile", "email"],
         true,
       ],
       [
-        "postgresql",
         "SELECT (SELECT u2.profile FROM users u2 WHERE u2.id = u.id) AS s FROM users u WHERE u.profile->>'email' IS NOT NULL",
         users,
         ["s", "profile", "email"],
@@ -1352,7 +1017,7 @@ describe("analyzeOutput, round 3 of the cross-review", () => {
     let sql = "SELECT email AS x FROM people";
     for (let i = 0; i < 20; i++) sql = `SELECT x FROM (${sql}) t${i}`;
     const start = performance.now();
-    check([["postgresql", sql, null, ["x", "email"], true]]);
+    check([[sql, null, ["x", "email"], true]]);
     expect(performance.now() - start).toBeLessThan(1000);
   });
 });
@@ -1364,7 +1029,6 @@ describe("analyzeOutput, round 4 of the cross-review", () => {
   it("leaves a value read through a key nobody spelled out untraced", () => {
     check([
       [
-        "postgresql",
         "SELECT profile->>k.name AS v FROM users, keys k WHERE profile->>'ssn' IS NOT NULL",
         { ...users, keys: ["name"] },
         ["v", "profile", "ssn"],
@@ -1375,21 +1039,18 @@ describe("analyzeOutput, round 4 of the cross-review", () => {
   it("learns keys read through what a FROM function unpacks, or past an opaque neighbour", () => {
     check([
       [
-        "postgresql",
         "SELECT u.id, u.profile FROM users u, jsonb_to_recordset(u.profile->'contacts') AS c(email text) WHERE c.email LIKE '%@acme.com'",
         null,
         ["id", "profile", "contacts"],
         false,
       ],
       [
-        "postgresql",
         "SELECT u.id, u.profile FROM users u, jsonb_array_elements(u.profile->'contacts') c WHERE c->>'email' LIKE '%@acme.com'",
         null,
         ["id", "profile", "contacts", "email"],
         false,
       ],
       [
-        "postgresql",
         "SELECT u.profile FROM users u, generate_series(1, 3) g WHERE EXISTS (SELECT 1 FROM unnest(ARRAY[1]) p WHERE profile->>'ssn' IS NOT NULL)",
         null,
         ["profile", "ssn"],
@@ -1402,7 +1063,6 @@ describe("analyzeOutput, round 4 of the cross-review", () => {
   it("keeps a key read two correlations away", () => {
     check([
       [
-        "postgresql",
         "WITH d AS (SELECT (SELECT profile FROM orders LIMIT 1) AS profile FROM users) SELECT (SELECT profile FROM items LIMIT 1) AS p FROM d WHERE d.profile->>'ssn' IS NOT NULL",
         null,
         ["p", "profile", "ssn"],
@@ -1415,17 +1075,16 @@ describe("analyzeOutput, round 4 of the cross-review", () => {
 describe("analyzeOutput on PostgreSQL's own grammar", () => {
   it("reads the clauses node-sql-parser could not", () => {
     check([
-      ["postgresql", "SELECT email FROM people FETCH FIRST 1 ROW ONLY", null, ["email"], true],
-      ["postgresql", "SELECT text 'known@example.invalid' AS memo", null, ["memo"], true],
+      ["SELECT email FROM people FETCH FIRST 1 ROW ONLY", null, ["email"], true],
+      ["SELECT text 'known@example.invalid' AS memo", null, ["memo"], true],
       [
-        "postgresql",
         "SELECT * FROM people TABLESAMPLE SYSTEM (1)",
         { people: ["id", "email"] },
         ["id", "email"],
         true,
       ],
       // NULLIF returns its first argument; the second is only compared.
-      ["postgresql", "SELECT NULLIF(email, phone) AS v FROM people", null, ["v", "email"], true],
+      ["SELECT NULLIF(email, phone) AS v FROM people", null, ["v", "email"], true],
     ]);
   });
 
@@ -1433,21 +1092,18 @@ describe("analyzeOutput on PostgreSQL's own grammar", () => {
     const people = { people: ["id", "memo", "email"] };
     check([
       [
-        "postgresql",
         "UPDATE people SET memo = email RETURNING old.*, new.*",
         people,
         ["id", "memo", "email"],
         true,
       ],
       [
-        "postgresql",
         "UPDATE people SET memo = email RETURNING WITH (OLD AS before, NEW AS after) before.memo, after.memo",
         people,
         ["memo", "email"],
         true,
       ],
       [
-        "postgresql",
         "UPDATE people SET memo = email RETURNING WITH (OLD AS before) old.memo",
         people,
         ["memo"],
@@ -1459,14 +1115,12 @@ describe("analyzeOutput on PostgreSQL's own grammar", () => {
   it("hands each column of a multiple assignment its own source column", () => {
     check([
       [
-        "postgresql",
         "UPDATE people SET (memo, other) = (SELECT email, phone FROM contacts LIMIT 1) RETURNING memo",
         null,
         ["memo", "email"],
         true,
       ],
       [
-        "postgresql",
         "UPDATE people SET (memo, other) = (email, phone) RETURNING other",
         null,
         ["other", "phone"],
@@ -1480,10 +1134,9 @@ describe("analyzeOutput on PostgreSQL's own grammar", () => {
     const sql =
       "UPDATE people SET profile['note'] = 'x' WHERE profile->>'ssn' IS NOT NULL RETURNING profile";
     check([
-      ["postgresql", sql, null, ["profile", "ssn"], true],
-      ["postgresql", sql, { people: ["id", "profile"] }, ["profile", "ssn"], true],
+      [sql, null, ["profile", "ssn"], true],
+      [sql, { people: ["id", "profile"] }, ["profile", "ssn"], true],
       [
-        "postgresql",
         "UPDATE people SET profile = '{}' WHERE profile->>'ssn' IS NOT NULL RETURNING profile",
         { people: ["id", "profile"] },
         ["profile"],
@@ -1497,8 +1150,8 @@ describe("analyzeOutput on PostgreSQL's own grammar", () => {
   it("keeps what a modifying CTE reads, with or without RETURNING", () => {
     const tail = "SELECT profile FROM users";
     const both = (sql: string): Case[] => [
-      ["postgresql", sql, null, ["profile", "ssn"], true],
-      ["postgresql", sql, { users: ["id", "memo", "profile"] }, ["profile", "ssn"], true],
+      [sql, null, ["profile", "ssn"], true],
+      [sql, { users: ["id", "memo", "profile"] }, ["profile", "ssn"], true],
     ];
     check([
       ...both(`WITH changed AS (UPDATE users SET memo = profile->>'ssn') ${tail}`),
@@ -1514,21 +1167,18 @@ describe("analyzeOutput on PostgreSQL's own grammar", () => {
   it("returns what any of MERGE's actions, or none, left in a column", () => {
     check([
       [
-        "postgresql",
         "MERGE INTO people p USING contacts c ON p.id = c.id WHEN MATCHED THEN UPDATE SET memo = c.email RETURNING p.memo",
         null,
         ["memo", "email"],
         true,
       ],
       [
-        "postgresql",
         "MERGE INTO people p USING contacts c ON p.id = c.id WHEN MATCHED THEN UPDATE SET memo = c.email WHEN NOT MATCHED THEN INSERT (id, memo) VALUES (c.id, c.phone) RETURNING new.memo",
         null,
         ["memo", "email", "phone"],
         true,
       ],
       [
-        "postgresql",
         "MERGE INTO people p USING contacts c ON p.id = c.id AND p.profile->>'ssn' IS NOT NULL WHEN MATCHED AND c.gone THEN DELETE WHEN MATCHED THEN UPDATE SET profile = '{}' RETURNING p.profile",
         { people: ["id", "profile"] },
         ["profile", "ssn"],
@@ -1539,71 +1189,37 @@ describe("analyzeOutput on PostgreSQL's own grammar", () => {
 
   it("leaves SQL/JSON untraced unless it only tests", () => {
     check([
+      ["SELECT JSON_VALUE(profile, '$.email') AS e FROM people", null, ["e", "profile"], false],
+      ["SELECT JSON_QUERY(profile, '$.contact') AS c FROM people", null, ["c", "profile"], false],
       [
-        "postgresql",
-        "SELECT JSON_VALUE(profile, '$.email') AS e FROM people",
-        null,
-        ["e", "profile"],
-        false,
-      ],
-      [
-        "postgresql",
-        "SELECT JSON_QUERY(profile, '$.contact') AS c FROM people",
-        null,
-        ["c", "profile"],
-        false,
-      ],
-      [
-        "postgresql",
         "SELECT JSON_OBJECT('contact': email) AS payload FROM people",
         null,
         ["payload", "email"],
         false,
       ],
+      ["SELECT JSON_ARRAY(email) AS payload FROM people", null, ["payload", "email"], false],
+      ["SELECT JSON_ARRAY(SELECT email FROM people) AS payload", null, ["payload", "email"], false],
       [
-        "postgresql",
-        "SELECT JSON_ARRAY(email) AS payload FROM people",
-        null,
-        ["payload", "email"],
-        false,
-      ],
-      [
-        "postgresql",
-        "SELECT JSON_ARRAY(SELECT email FROM people) AS payload",
-        null,
-        ["payload", "email"],
-        false,
-      ],
-      [
-        "postgresql",
         "SELECT j.email FROM people p, JSON_TABLE(p.profile, '$' COLUMNS (email text PATH '$.email')) AS j",
         null,
         ["email", "profile"],
         false,
       ],
       [
-        "postgresql",
         "SELECT JSON_EXISTS(profile, '$.email') AS has_email FROM people",
         null,
         ["has_email"],
         true,
       ],
-      ["postgresql", "SELECT email IS JSON AS ok FROM people", null, ["ok"], true],
+      ["SELECT email IS JSON AS ok FROM people", null, ["ok"], true],
       // Read by a path, the document it returns is untraced.
-      [
-        "postgresql",
-        "SELECT profile FROM people WHERE JSON_EXISTS(profile, '$.ssn')",
-        null,
-        ["profile"],
-        false,
-      ],
+      ["SELECT profile FROM people WHERE JSON_EXISTS(profile, '$.ssn')", null, ["profile"], false],
     ]);
   });
 
   it("follows a function in FROM only to its arguments, ordinality or not", () => {
     check([
       [
-        "postgresql",
         "SELECT f.x FROM people p, ROWS FROM (unnest(ARRAY[p.email])) WITH ORDINALITY AS f(x, n)",
         null,
         ["x", "email"],
@@ -1616,18 +1232,12 @@ describe("analyzeOutput on PostgreSQL's own grammar", () => {
     const live = { a: ["id", "code"], b: ["id", "email"] };
     check([
       // An aliased join hides its tables.
-      ["postgresql", "SELECT a.code FROM (a JOIN b USING (id)) AS j", live, ["code"], false],
-      ["postgresql", "SELECT j.email FROM (a JOIN b USING (id)) AS j", live, ["email"], true],
+      ["SELECT a.code FROM (a JOIN b USING (id)) AS j", live, ["code"], false],
+      ["SELECT j.email FROM (a JOIN b USING (id)) AS j", live, ["email"], true],
       // A USING alias names the merged key and leaves both tables in reach.
-      [
-        "postgresql",
-        "SELECT x.id, b.email FROM a JOIN b USING (id) AS x",
-        live,
-        ["id", "email"],
-        true,
-      ],
+      ["SELECT x.id, b.email FROM a JOIN b USING (id) AS x", live, ["id", "email"], true],
       // Which names NATURAL merges takes both sides' columns.
-      ["postgresql", "SELECT * FROM a NATURAL JOIN b", null, [], false],
+      ["SELECT * FROM a NATURAL JOIN b", null, [], false],
     ]);
   });
 
@@ -1635,7 +1245,7 @@ describe("analyzeOutput on PostgreSQL's own grammar", () => {
   it("never lets a CTE named alike hide another one's columns", () => {
     const sql =
       'WITH "X" AS (SELECT email AS v FROM people), "x" AS (SELECT id AS v FROM people) SELECT v FROM "X"';
-    check([["postgresql", sql, null, ["v", "email"], true]]);
+    check([[sql, null, ["v", "email"], true]]);
   });
 
   // SECURITY: a name no known column answers to means the walker misread something, an implicit
@@ -1643,20 +1253,18 @@ describe("analyzeOutput on PostgreSQL's own grammar", () => {
   it("leaves a name no known column has untraced", () => {
     check([
       [
-        "postgresql",
         "SELECT s.memo FROM (SELECT email FROM people UNION SELECT phone AS memo FROM contacts) s",
         null,
         ["memo"],
         false,
       ],
       [
-        "postgresql",
         "SELECT s.coalesce FROM (SELECT coalesce(email, '') FROM people) s",
         null,
         ["coalesce", "email"],
         true,
       ],
-      ["postgresql", "SELECT s.text FROM (SELECT 'x'::text) s", null, ["text"], true],
+      ["SELECT s.text FROM (SELECT 'x'::text) s", null, ["text"], true],
     ]);
   });
 });

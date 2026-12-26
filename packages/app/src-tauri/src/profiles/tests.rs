@@ -1,4 +1,5 @@
 use super::*;
+use crate::connection::Cause;
 use std::os::unix::fs::DirBuilderExt;
 
 impl Profiles {
@@ -7,8 +8,13 @@ impl Profiles {
         body: &Value,
         test: impl FnOnce(Connection) -> Result<(), Cause>,
     ) -> Result<Value, ()> {
-        self.prepare(body, |_| false)
-            .map(|response| response.finish(test))
+        Ok(match self.prepare(body, |_| false)? {
+            Response::Done(value) => value,
+            Response::Probe(trial) => {
+                let outcome = test(trial.connection.clone());
+                self.settle(*trial, outcome.map(|()| None).map_err(Refusal::from))
+            }
+        })
     }
 }
 
@@ -68,35 +74,369 @@ fn no_test(_: Connection) -> Result<(), Cause> {
 }
 
 #[test]
+fn an_untagged_directory_reopens_without_rewriting_old_profiles() {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let installation = Uuid::new_v4();
+    let mut store = Profiles::open(&dir, installation).unwrap();
+    let key = store.archive_key(true).unwrap();
+    let saved = store.handle(&draft(), no_test).unwrap();
+    let id = serde_json::from_value(saved["profileId"].clone()).unwrap();
+    let bytes = store.vault.read().unwrap().unwrap();
+    let mut legacy: Value = serde_json::from_slice(&bytes).unwrap();
+    // The previous directory format always wrote a connection color.
+    legacy["preferences"][0]["settings"]["color"] = json!("Rose");
+    let bytes = serde_json::to_vec(&legacy).unwrap();
+    store.vault.write(&bytes).unwrap();
+    assert!(legacy.get("tags").is_none());
+    assert!(legacy["preferences"][0].get("tag_id").is_none());
+    let mut reopened = Profiles::open(&dir, installation).unwrap();
+    assert_eq!(reopened.archive_key(false), Some(key));
+    assert_eq!(reopened.label(id).as_deref(), Some("Billing (read-only)"));
+    assert_eq!(json!(reopened.color(id)), "Graphite");
+    assert!(
+        json!(reopened.directory)["preferences"][0]["settings"]
+            .get("color")
+            .is_none()
+    );
+    assert_eq!(
+        reopened.directory.summaries().unwrap()[0],
+        saved["profiles"][0]
+    );
+    assert_eq!(reopened.vault.read().unwrap().unwrap(), bytes);
+}
+
+#[test]
+fn an_existing_label_collision_can_be_repaired_without_blocking_other_saves() {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let installation = Uuid::new_v4();
+    let mut store = Profiles::open(&dir, installation).unwrap();
+    store.handle(&draft(), no_test).unwrap();
+    let mut other = draft();
+    other["fields"]["name"] = json!("Billing (read-only)");
+    assert!(store.handle(&other, no_test).is_err());
+    other["fields"]["name"] = json!("Atlas");
+    let saved = store.handle(&other, no_test).unwrap();
+    let id = serde_json::from_value(saved["profileId"].clone()).unwrap();
+    let mut old = store.directory.clone();
+    old.profiles.get_mut(&id).unwrap().connection.fields.name = "Billing (read-only)".into();
+    store
+        .vault
+        .write(&serde_json::to_vec(&old).unwrap())
+        .unwrap();
+
+    let mut reopened = Profiles::open(&dir, installation).unwrap();
+    assert_eq!(
+        reopened.label(id).as_deref(),
+        Some("Billing (read-only) (read-only)")
+    );
+    other["fields"]["name"] = json!("Reports");
+    reopened.handle(&other, no_test).unwrap();
+    reopened
+        .handle(
+            &json!({"action":"saveTag","color":"Rose","name":"Dev"}),
+            no_test,
+        )
+        .unwrap();
+    other["editId"] = saved["profiles"][1]["editId"].clone();
+    other["fields"]["name"] = json!("Atlas");
+    reopened.handle(&other, no_test).unwrap();
+    assert_eq!(reopened.label(id).as_deref(), Some("Atlas (read-only)"));
+    let mut writable = draft();
+    writable["readOnly"] = json!(false);
+    reopened.handle(&writable, no_test).unwrap();
+}
+
+#[test]
+fn a_new_name_is_checked_even_if_protection_keeps_the_same_label() {
+    let mut store = store();
+    let mut literal = draft();
+    literal["fields"]["name"] = json!("Billing (read-only)");
+    literal["readOnly"] = json!(false);
+    let bare = store.handle(&literal, no_test).unwrap();
+    literal["readOnly"] = json!(true);
+    store.handle(&literal, no_test).unwrap();
+    let before = store.vault.read().unwrap();
+    let mut changed = draft();
+    changed["editId"] = bare["profiles"][0]["editId"].clone();
+    assert!(store.handle(&changed, no_test).is_err());
+    assert_eq!(store.vault.read().unwrap(), before);
+}
+
+#[test]
+fn tags_are_shared_and_label_conflicts_roll_back_the_whole_directory() {
+    let mut store = store();
+    let tag = |name: &str| json!({"action":"saveTag","color":"Rose","name":name});
+    for invalid in ["", "a,b", "(x", "x)", "a\nb", "12345678901234567"] {
+        assert!(store.handle(&tag(invalid), no_test).is_err());
+    }
+    let mut save = draft();
+    let successful = checked(&mut store, &save, "analyst");
+    let prod = store.handle(&tag(" prod "), no_test).unwrap()["id"].clone();
+    assert!(store.handle(&tag("Prod"), no_test).is_err());
+    save["testId"] = successful["testId"].clone();
+    save["tagId"] = prod.clone();
+    let saved = store.handle(&save, no_test).unwrap();
+    let id = serde_json::from_value(saved["profileId"].clone()).unwrap();
+    assert_eq!(
+        store.label(id).as_deref(),
+        Some("Billing (Prod, read-only)")
+    );
+    let mut other = draft();
+    other["tagId"] = prod.clone();
+    other["fields"]["name"] = json!("Atlas");
+    store.handle(&other, no_test).unwrap();
+    let rename = |name: &str| json!({"action":"saveTag","id":prod,"name":name,"color":"Mint"});
+    let updated = store.handle(&rename("Test"), no_test).unwrap();
+    assert_eq!(
+        updated["profiles"][0]["editId"],
+        saved["profiles"][0]["editId"]
+    );
+    assert_eq!(
+        updated["profiles"][0]["destinationRevision"],
+        saved["profiles"][0]["destinationRevision"]
+    );
+    assert_eq!(updated["profiles"][1]["tag"], updated["profiles"][0]["tag"]);
+    let mut literal = draft();
+    literal["fields"]["name"] = json!("Billing (Prod, read-only)");
+    store.handle(&literal, no_test).unwrap();
+    let plain = store.handle(&draft(), no_test).unwrap();
+    let before = store.vault.read().unwrap();
+    let delete = json!({"action":"deleteTag","id":prod});
+    assert_eq!(
+        store.handle(&delete, no_test).unwrap()["conflict"],
+        "Billing (read-only)"
+    );
+    assert_eq!(
+        store.handle(&rename("Prod"), no_test).unwrap()["conflict"],
+        "Billing (Prod, read-only)"
+    );
+    assert_eq!(store.vault.read().unwrap(), before);
+    store
+        .handle(
+            &json!({"action":"remove","editId":plain["profiles"][3]["editId"]}),
+            no_test,
+        )
+        .unwrap();
+    let clear = store.handle(&delete, no_test).unwrap();
+    assert_eq!(clear["tags"], json!([]));
+    assert!(
+        clear["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p.get("tag") == Some(&Value::Null))
+    );
+    assert_eq!(store.label(id).as_deref(), Some("Billing (read-only)"));
+}
+
+fn checked(store: &mut Profiles, draft: &Value, user: &str) -> Value {
+    let mut test = draft.clone();
+    test["action"] = json!("test");
+    let Response::Probe(trial) = store.prepare(&test, |_| false).unwrap() else {
+        panic!()
+    };
+    store.settle(*trial, Ok(Some(user.into())))
+}
+
+#[test]
+fn only_the_user_shown_for_this_test_can_be_saved() {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let installation = Uuid::new_v4();
+    let mut store = Profiles::open(&dir, installation).unwrap();
+    let mut save = draft();
+    let mut invented = save.clone();
+    invented["changeUser"] = json!("other");
+    assert!(store.prepare(&invented, |_| false).is_err());
+    let first = checked(&mut store, &save, "lino");
+    assert_eq!(first["changeUser"], "lino");
+    assert!(!store.has_connections());
+    save["testId"] = first["testId"].clone();
+    let latest = checked(&mut store, &save, "nova");
+    assert!(store.handle(&save, no_test).is_err());
+    save["testId"] = latest["testId"].clone();
+    save["fields"]["name"] = json!("Orders");
+    let saved = store.handle(&save, no_test).unwrap();
+    assert!(!saved.to_string().contains("nova"));
+    let id = serde_json::from_value(saved["profileId"].clone()).unwrap();
+    let rev = store.revision(id).unwrap();
+    let reopened = Profiles::open(&dir, installation).unwrap();
+    assert_eq!(
+        reopened.current(id, rev).unwrap().change_user.as_deref(),
+        Some("nova")
+    );
+    save["editId"] = saved["profiles"][0]["editId"].clone();
+    save["testId"] = Value::Null;
+    save["readOnly"] = json!(false);
+    save["tagId"] = store
+        .handle(
+            &json!({"action":"saveTag","name":"Dev","color":"Rose"}),
+            no_test,
+        )
+        .unwrap()["id"]
+        .clone();
+    let saved = store.handle(&save, no_test).unwrap();
+    assert_eq!(
+        store.current(id, rev).unwrap().change_user.as_deref(),
+        Some("nova")
+    );
+    save["editId"] = saved["profiles"][0]["editId"].clone();
+    let again = checked(&mut store, &save, "analyst");
+    assert!(again.get("changeUser").is_none());
+    save["testId"] = again["testId"].clone();
+    store.handle(&save, no_test).unwrap();
+    assert_eq!(store.current(id, rev).unwrap().change_user, None);
+}
+
+#[test]
+fn changing_the_destination_commands_or_password_loses_the_test_and_the_saved_user() {
+    for (field, value) in [
+        ("host", json!("other.example.com")),
+        ("port", json!(6543)),
+        ("serverName", json!("other.example.com")),
+        ("database", json!("orders")),
+        ("user", json!("other")),
+        ("tls", json!("disable")),
+        ("ca", json!({"name":"file","pem":"example"})),
+        ("password", json!(Uuid::new_v4())),
+        ("commands", Value::Null),
+        ("forget", Value::Null),
+    ] {
+        let mut store = store();
+        let mut save = draft();
+        save["testId"] = checked(&mut store, &save, "lino")["testId"].clone();
+        let saved = store.handle(&save, no_test).unwrap();
+        let id = serde_json::from_value(saved["profileId"].clone()).unwrap();
+        assert_eq!(
+            store.directory.profiles[&id]
+                .connection
+                .change_user
+                .as_deref(),
+            Some("lino")
+        );
+        save["editId"] = saved["profiles"][0]["editId"].clone();
+        if field == "forget" {
+            store
+                .handle(&json!({"action":"forget","editId":save["editId"]}), no_test)
+                .unwrap();
+        } else {
+            save["testId"] = checked(&mut store, &save, "nova")["testId"].clone();
+            let mut setup = None;
+            match field {
+                "commands" => {
+                    setup = Some(Setup {
+                        steps: vec![Step {
+                            line: "sample".into(),
+                            keep: false,
+                        }],
+                    })
+                }
+                "ca" | "password" => save[field] = value,
+                _ => save["fields"][field] = value,
+            }
+            assert!(
+                store
+                    .prepare_editor(&save, setup.clone(), |_| false)
+                    .is_err(),
+                "{field}"
+            );
+            save["testId"] = Value::Null;
+            store
+                .prepare_editor(&save, setup, |_| false)
+                .unwrap()
+                .finish(|_| panic!());
+        }
+        assert_eq!(
+            store.directory.profiles[&id].connection.change_user, None,
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn never_suggest_a_partial_or_invisible_change_user() {
+    let mut store = store();
+    let save = draft();
+    for name in ["", " ", " lino", "lino ", &"ü".repeat(32)] {
+        assert_eq!(checked(&mut store, &save, name), json!({"connected":true}));
+    }
+    for c in [
+        '\0',
+        '\r',
+        '\n',
+        '\t',
+        '\u{7f}',
+        '\u{85}',
+        '\u{a0}',
+        '\u{ad}',
+        '\u{34f}',
+        '\u{61c}',
+        '\u{115f}',
+        '\u{1160}',
+        '\u{200b}',
+        '\u{202e}',
+        '\u{2067}',
+        '\u{2800}',
+        '\u{3164}',
+        '\u{fe0f}',
+        '\u{feff}',
+        '\u{ffa0}',
+        '\u{fff9}',
+        '\u{fffc}',
+        '\u{13430}',
+        '\u{13442}',
+        '\u{16fe4}',
+        '\u{1d159}',
+        '\u{e0001}',
+    ] {
+        assert_eq!(
+            checked(&mut store, &save, &format!("li{c}no")),
+            json!({"connected":true}),
+            "{c:?}"
+        );
+    }
+    for name in ["Été  <&>", &"a".repeat(63)] {
+        assert_eq!(checked(&mut store, &save, name)["changeUser"], name);
+    }
+}
+
+#[test]
 fn capitalize_before_uniqueness_and_keep_color_out_of_the_destination() {
     let mut store = store();
     let mut request = draft();
     request["fields"]["name"] = json!("équipe EU");
-    request["color"] = json!("Sky");
     let first = store.handle(&request, no_test).unwrap();
     let prior = &first["profiles"][0];
     assert_eq!(prior["name"], "Équipe EU");
     assert_eq!(prior["database"], "ledger");
-    assert_eq!(prior["settings"]["color"], "Sky");
+    assert!(prior["settings"].get("color").is_none());
     request["fields"]["name"] = json!("Équipe EU");
     assert!(store.prepare(&request, |_| false).is_err());
     request["editId"] = prior["editId"].clone();
-    request["color"] = json!("Blue");
+    request["tagId"] = json!(Uuid::new_v4());
     assert!(store.prepare(&request, |_| false).is_err());
-    request["color"] = json!("Honey");
+    request["tagId"] = store
+        .handle(
+            &json!({"action":"saveTag","name":"Test","color":"Honey"}),
+            no_test,
+        )
+        .unwrap()["id"]
+        .clone();
     let next = store.handle(&request, no_test).unwrap();
     let next = &next["profiles"][0];
     assert_eq!(prior["destinationRevision"], next["destinationRevision"]);
-    assert_eq!(next["settings"]["color"], "Honey");
+    assert_eq!(next["tag"]["color"], "Honey");
     let mut settings = next["settings"].clone();
-    settings["color"] = json!("Rose");
+    settings["schemaAccess"] = json!(true);
     let updated = store
         .handle(
             &json!({"action":"settings","editId":next["editId"],"settings":settings}),
             no_test,
         )
         .unwrap();
-    assert_eq!(updated["profiles"][0]["settings"]["color"], "Rose");
+    assert_eq!(updated["profiles"][0]["tag"]["color"], "Honey");
     assert_eq!(
         updated["profiles"][0]["destinationRevision"],
         prior["destinationRevision"]
@@ -123,7 +463,10 @@ fn certificate_identity_is_bound_to_the_password_and_revision() {
     assert_eq!(next["profiles"][0]["serverName"], "db.example.com");
     request["editId"] = next["profiles"][0]["editId"].clone();
     request["fields"]["serverName"] = json!("server,other");
-    assert!(store.prepare(&request, |_| false).is_err());
+    assert_eq!(
+        store.handle(&request, no_test).unwrap(),
+        json!({"invalid":"serverName"})
+    );
 }
 
 #[test]
@@ -219,12 +562,12 @@ fn import_hides_password_and_ignored_values_and_does_not_save() {
     let secret = Uuid::new_v4().to_string();
     let result = store
         .use_url(format!(
-            "postgres://a%40b:{secret}@db.example.com/ledger%20eu?options={secret}&sslcert={secret}"
+            "postgres://%20a%40b%09:{secret}@db.example.com/%09ledger%20eu%20?options={secret}&sslcert={secret}&sslmode={secret}"
         ))
         .unwrap();
     assert_eq!(result["user"], "a@b");
     assert_eq!(result["database"], "ledger eu");
-    assert_eq!(result["ignored"], json!(["options", "sslcert"]));
+    assert_eq!(result["ignored"], json!(["options", "sslcert", "sslmode"]));
     assert_eq!(result["tls"], "verify-full");
     assert!(!result.to_string().contains(&secret));
     let mut request = draft();
@@ -271,6 +614,104 @@ fn import_hides_password_and_ignored_values_and_does_not_save() {
 }
 
 #[test]
+fn a_pasted_url_sets_the_closest_mode_that_is_never_weaker() {
+    let mut store = store();
+    let both = json!(["sslrootcert", "sslmode"]);
+    for (options, tls, ignored) in [
+        ("", "verify-full", json!([])),
+        ("sslmode=disable", "disable", json!([])),
+        ("sslmode=allow", "require", json!(["sslmode"])),
+        ("sslmode=prefer", "require", json!(["sslmode"])),
+        ("sslmode=require", "require", json!([])),
+        ("sslmode=verify-ca", "verify-full", json!(["sslmode"])),
+        ("sslmode=verify-full", "verify-full", json!([])),
+        ("ssl=true", "require", json!([])),
+        ("ssl=1", "require", json!([])),
+        ("ssl=false", "disable", json!([])),
+        ("ssl=0", "disable", json!([])),
+        // Nobody can judge these, so they never weaken the check.
+        ("sslmode=foo", "verify-full", json!(["sslmode"])),
+        ("sslmode=", "verify-full", json!(["sslmode"])),
+        ("ssl=foo", "verify-full", json!(["ssl"])),
+        // The strictest of two options wins, in any order.
+        ("ssl=true&sslmode=verify-full", "verify-full", json!([])),
+        ("sslmode=verify-full&ssl=true", "verify-full", json!([])),
+        ("ssl=0&sslmode=disable", "disable", json!([])),
+        // A CA file asks for a check, except without TLS.
+        ("sslrootcert=ca", "verify-full", json!(["sslrootcert"])),
+        ("sslrootcert=ca&sslmode=prefer", "verify-full", both),
+        (
+            "sslmode=disable&sslrootcert=ca",
+            "disable",
+            json!(["sslrootcert"]),
+        ),
+        (
+            "sslmode=require&channel_binding=require",
+            "require",
+            json!(["channel_binding"]),
+        ),
+    ] {
+        let url = format!("postgres://analyst@db.example.com/ledger?{options}");
+        let view = store.use_url(url).unwrap();
+        assert_eq!(view["tls"], tls, "{options}");
+        assert_eq!(view["ignored"], ignored, "{options}");
+    }
+}
+
+#[test]
+fn a_local_server_without_tls_keeps_the_password_of_the_url_for_the_retry() {
+    let mut store = store();
+    let secret = Uuid::new_v4().to_string();
+    let view = store
+        .use_url(format!("postgres://analyst:{secret}@localhost/ledger"))
+        .unwrap();
+    let mut request = draft();
+    request["action"] = json!("test");
+    request["password"] = Value::Null;
+    request["token"] = view["token"].clone();
+    request["fields"]["host"] = view["host"].clone();
+    request["fields"]["tls"] = view["tls"].clone();
+    let refused = store.handle(&request, |conn| {
+        assert!(conn.fields.tls == Tls::VerifyFull);
+        Err(Cause::NoTls)
+    });
+    assert_eq!(
+        refused.unwrap(),
+        json!({"connected":false,"cause":"noTls","local":true})
+    );
+    request["fields"]["tls"] = json!("disable");
+    let reply = store.handle(&request, |conn| {
+        assert!(conn.password == secret && conn.fields.tls == Tls::Disable);
+        Ok(())
+    });
+    assert_eq!(reply.unwrap(), json!({"connected":true}));
+}
+
+#[test]
+fn a_saved_connection_keeps_its_mode_and_revision_across_a_restart_and_a_rename() {
+    for tls in ["verify-full", "require", "disable"] {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let installation = Uuid::new_v4();
+        let mut store = Profiles::open(&dir, installation).unwrap();
+        let mut save = draft();
+        save["fields"]["tls"] = json!(tls);
+        let first = store.handle(&save, no_test).unwrap()["profiles"][0].clone();
+        assert_eq!(first["tls"], tls);
+        let stored = store.vault.read().unwrap();
+        let mut reopened = Profiles::open(&dir, installation).unwrap();
+        assert!(reopened.vault.read().unwrap() == stored);
+        assert_eq!(reopened.directory.summaries().unwrap()[0], first);
+        save["editId"] = first["editId"].clone();
+        save["password"] = Value::Null;
+        save["fields"]["name"] = json!("Orders");
+        let renamed = reopened.handle(&save, no_test).unwrap()["profiles"][0].clone();
+        assert_eq!(renamed["tls"], tls);
+        assert_eq!(renamed["destinationRevision"], first["destinationRevision"]);
+    }
+}
+
+#[test]
 fn tls_changes_keep_the_destination_and_saved_password_checks_separate() {
     let mut store = store();
     let mut request = draft();
@@ -288,7 +729,9 @@ fn tls_changes_keep_the_destination_and_saved_password_checks_separate() {
     assert!(store.handle(&request, no_test).is_err());
     request["action"] = json!("save");
     request["password"] = json!(Uuid::new_v4());
+    request["ca"] = json!({"name":"example.pem","pem":"sample"});
     let next = store.handle(&request, no_test).unwrap();
+    assert_eq!(next["profiles"][0]["caName"], "example.pem");
     assert_ne!(
         first["destinationRevision"],
         next["profiles"][0]["destinationRevision"]
@@ -342,6 +785,77 @@ fn future_settings_survive_an_edit_without_reaching_the_view() {
 }
 
 #[test]
+fn import_and_editor_start_at_five_minutes_but_old_settings_keep_never() {
+    let mut store = store();
+    let mut request = draft();
+    let imported = store
+        .use_url(format!(
+            "postgres://analyst:{}@db.example.com/ledger",
+            Uuid::new_v4()
+        ))
+        .unwrap();
+    request["token"] = imported["token"].clone();
+    request["password"] = Value::Null;
+    let first = store
+        .prepare_editor(&request, None, |_| false)
+        .unwrap()
+        .finish(no_test);
+    assert_eq!(first["profiles"][0]["settings"]["autoStopMinutes"], 5);
+    let mut old = json!(store.directory);
+    for field in [Some(0), None] {
+        let preference = &mut old["preferences"][0];
+        if let Some(minutes) = field {
+            preference["settings"]["autoStopMinutes"] = json!(minutes);
+        } else {
+            preference["settings"]
+                .as_object_mut()
+                .unwrap()
+                .remove("autoStopMinutes");
+        }
+        let loaded: Directory = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(
+            loaded.summaries().unwrap()[0]["settings"]["autoStopMinutes"],
+            0
+        );
+    }
+}
+
+#[test]
+fn only_the_first_profile_keeps_its_step_across_restarts() {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let installation = Uuid::new_v4();
+    let reopen = || Profiles::open(&dir, installation).unwrap();
+    let mut store = reopen();
+    let mut request = draft();
+    let first = store.handle(&request, no_test).unwrap();
+    assert_eq!(first["profiles"][0]["settings"]["setupStep"], 2);
+    request["fields"]["name"] = json!("Second");
+    let other = store.handle(&request, no_test).unwrap();
+    assert!(other["profiles"][1]["settings"].get("setupStep").is_none());
+    let mut profile = other["profiles"][0].clone();
+    for (step, minutes) in [(3, 15), (2, 15), (3, 0), (0, 0)] {
+        let mut settings = profile["settings"].clone();
+        if step == 0 {
+            settings.as_object_mut().unwrap().remove("setupStep");
+        } else {
+            settings["setupStep"] = json!(step);
+        }
+        settings["autoStopMinutes"] = json!(minutes);
+        let save = json!({"action":"settings","editId":profile["editId"],"settings":settings});
+        let path = store.vault.0.clone();
+        store.vault.0 = path.join("missing");
+        assert!(store.handle(&save, no_test).is_err());
+        assert_eq!(store.directory.summaries().unwrap()[0], profile);
+        store.vault.0 = path;
+        store.handle(&save, no_test).unwrap();
+        store = reopen();
+        profile = store.directory.summaries().unwrap().remove(0);
+        assert_eq!(profile["settings"], settings);
+    }
+}
+
+#[test]
 fn settings_follow_renames_but_never_a_new_destination() {
     let mut store = store();
     let mut request = draft();
@@ -350,7 +864,7 @@ fn settings_follow_renames_but_never_a_new_destination() {
     assert_eq!(preference["schemaAccess"], false);
     preference["schemaAccess"] = json!(true);
     preference["recentlyResolved"] = json!(50);
-    assert_eq!(preference["autoStopMinutes"], 0);
+    assert_eq!(preference["autoStopMinutes"], 5);
     preference["autoStopMinutes"] = json!(15);
     let change =
         json!({"action":"settings","editId":first["profiles"][0]["editId"],"settings":preference});
@@ -367,13 +881,13 @@ fn settings_follow_renames_but_never_a_new_destination() {
     assert_eq!(renamed["profiles"][0]["settings"], preference);
     let other = store.handle(&draft(), no_test).unwrap();
     assert_eq!(other["profiles"][1]["settings"]["schemaAccess"], false);
+    assert_eq!(other["profiles"][1]["settings"]["autoStopMinutes"], 5);
     request["editId"] = renamed["profiles"][0]["editId"].clone();
     request["fields"]["database"] = json!("books");
     let replaced = store.handle(&request, no_test).unwrap();
-    assert_eq!(
-        replaced["profiles"][0]["settings"],
-        first["profiles"][0]["settings"]
-    );
+    let mut defaults = first["profiles"][0]["settings"].clone();
+    defaults.as_object_mut().unwrap().remove("setupStep");
+    assert_eq!(replaced["profiles"][0]["settings"], defaults);
 }
 
 #[test]
@@ -443,21 +957,77 @@ fn rename_replacement_and_stale_edits() {
 }
 
 #[test]
+fn rejected_drafts_identify_only_the_field_and_never_probe_or_save() {
+    let mut store = store();
+    let setup = Setup {
+        steps: vec![Step {
+            line: "true".into(),
+            keep: false,
+        }],
+    };
+    for (field, value) in [
+        ("name", json!("A\tB")),
+        ("host", json!("db.example.com:5432")),
+        ("database", json!("d".repeat(1025))),
+        ("user", json!("a\tb")),
+        ("serverName", json!("*.example.com")),
+        ("ca", json!({"name":"example.pem","pem":""})),
+        ("ca", json!({"name":"example.der","pem":"a\0b"})),
+        ("password", json!("a".repeat(16385))),
+    ] {
+        let mut request = draft();
+        if matches!(field, "password" | "ca") {
+            request[field] = value;
+        } else {
+            request["fields"][field] = value;
+        }
+        for action in ["test", "save"] {
+            request["action"] = json!(action);
+            let expected = json!({"invalid":field});
+            assert_eq!(store.handle(&request, no_test).unwrap(), expected);
+            let native = store
+                .prepare_editor(&request, Some(setup.clone()), |_| false)
+                .unwrap();
+            assert_eq!(native.finish(no_test), expected);
+        }
+    }
+    let mut request = draft();
+    request["fields"]["name"] = json!(format!("ß{}", "a".repeat(199)));
+    assert_eq!(
+        store.handle(&request, no_test).unwrap(),
+        json!({"invalid":"name"})
+    );
+    assert!(store.vault.read().unwrap().is_none());
+}
+
+#[test]
 fn retry_after_failed_write_and_reject_bad_endpoints() {
     let mut store = store();
     let mut request = draft();
     for host in ["", "/tmp", "a,b", "host:80", "host\0x", "db.example.com/x"] {
         request["fields"]["host"] = json!(host);
-        assert!(store.handle(&request, no_test).is_err());
+        assert_eq!(
+            store.handle(&request, no_test).unwrap(),
+            json!({"invalid":"host"})
+        );
     }
     for raw in [
         "https://user@host/db",
+        "postgres://user@host",
+        "postgres://host/db",
+        "postgres://user@-host/db",
         "postgres://user@host/%FF",
         "postgres://user@host/db%00",
         "postgres://user@host/db?sslmode=disable&sslmode=verify-full",
     ] {
-        assert!(store.use_url(raw.to_owned()).is_err());
+        let body = json!({"action":"useUrl","url":raw});
+        assert_eq!(
+            store.handle(&body, no_test).unwrap(),
+            json!({"invalid":"url"})
+        );
     }
+    let imported = store.use_url("postgres://user@my_db/db".into()).unwrap();
+    assert_eq!(imported["host"], "my_db");
     request["fields"]["host"] = json!("::1");
     request["password"] = json!(&Uuid::new_v4().to_string()[..4]);
     assert_eq!(
@@ -493,4 +1063,5 @@ fn native_connection_colors_match_the_window() {
 fn legacy_preferences_without_protection_stay_locked() {
     let pref: Preference = serde_json::from_value(json!({"id":Uuid::new_v4()})).unwrap();
     assert!(pref.read_only);
+    assert_eq!(pref.settings.auto_stop_minutes, 0);
 }

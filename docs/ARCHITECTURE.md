@@ -12,7 +12,7 @@ Gatekeeper has three parts. The agent never holds database credentials.
 ```
 
 The agent talks MCP to the relay the app installs for it, which forwards to the service over a
-private Unix socket (or, for tests, an HTTPS listener). The service keeps the queue and the
+private Unix socket. The service keeps the queue and the
 audit trail; it never connects to a database. The native host holds the connection profiles,
 shows each proposal in the window, claims the work under a lease and runs an approved statement in a
 separate driver process.
@@ -21,10 +21,14 @@ separate driver process.
 
 `packages/app` embeds a static Vite build in one local Tauri window. The title bar
 supports drag and double-click zoom. Navigation away, new windows and downloads
-are disabled. On first launch it shows Add connection. The chooser stays available until a connection is saved. The profile stores a display color and capitalizes the first letter of the saved name without changing database identifiers. The native shell handles profile changes and connection tests.
+are disabled. On first launch it shows Add connection. The chooser stays available until a connection is saved. The app capitalizes the first letter of the saved name and of each tag without changing database identifiers. Profiles refer to one optional shared tag by ID. The app saves the tags and their assignments together. A label combines the name, tag and read-only protection. The native shell handles profile changes and connection tests.
 The webview receives profile summaries and opaque edit identifiers. A URL import
 returns a temporary handle for the password. Only Save commits the draft.
-Test uses a disposable libpq process.
+Test uses a disposable libpq process. New connections default to `verify-full`.
+On a new connection, **Use require instead** retries a verification error in `require`.
+In `verify-full`, when the signer of a certificate is unknown, that process reads
+what the server presents and closes before the login. The native host keeps the certificate and gives
+the webview an identifier for one click on that draft. See [Security](../SECURITY.md#desktop-app).
 The native host starts `gatekeeper-service` next to its own executable in
 `Contents/MacOS`. The Node 26 single executable embeds the JavaScript entry,
 its V8 code cache and the PostgreSQL grammar. It ignores `NODE_OPTIONS` and disables inspector
@@ -50,12 +54,19 @@ sessions until Disconnect, a destination change, route loss or shutdown.
 Pending requests keep their own deadlines. A failed opening settles only
 unsent work. Retry opens the connection without repeating any request.
 
+Only the first profile keeps a setup step. It starts at Time limit so
+closing Permissions counts as accepting the defaults. Saving the limit
+also advances the step. Done clears it.
+
 Rust claims work
 and maintains leases for every ready profile, even outside the selected view.
 The focused local view sends a review reference and a decision. A separate
 WebKit content world reports the click. Rust consumes it once for the exact
 action. For unparsed SQL, Approve issues a single-use review token and Run
-statement consumes it. A mode change invalidates pending change and unknown
+statement consumes it. Both clicks must agree on `withoutAutoStop`.
+Only a manual approval can carry this choice. Rust sets the job and
+the running card to the same effective limit. The service records the
+exception on that attempt and clears it on withdrawal. A mode change invalidates pending change and unknown
 references. The mode stays armed after an approval. The service
 classifies the original SQL again and reserves it only on a live grant. Until
 a connection is armed in Write or Destructive it reserves only reads and
@@ -67,7 +78,9 @@ A read rolls back. A writable attempt prepares its receipt before the parent
 allows COMMIT. The decision uses the executor's attempt state without waiting
 for the host mutex. Losing the commit reply leaves the outcome unknown.
 
-A fixed read probe checks connected profiles every 15 seconds. The PostgreSQL
+A fixed read probe checks a connected profile every 15 seconds while someone can see the window,
+while Write, Destructive or Auto mode is on, or while a request waits. After a pause, it runs every few
+seconds until it succeeds, and only then can a change run. The PostgreSQL
 adapter checks recovery. The first three failures warn the user. A further
 failure returns the connection to Read and starts retries every three seconds.
 Disconnect also resets the mode. Neither reset clears the Auto mode setting.
@@ -138,12 +151,7 @@ daily request counts and setup flags from the local service. Rust converts
 counts into ranges before sending them. The daily version ping runs separately
 and never consults the service.
 
-## Shared service transports (standalone app only)
-
-The shared MCP service, its HTTPS listener, native relay and per-client registrations
-are for the standalone app only. They live in `packages/service/src/`.
-Only the test harness enables HTTPS.
-The signed app must provision credentials and the service identity through a trusted channel.
+## Shared service and relay
 
 The app requests login registration through `SMAppService.mainAppService`.
 Registration failure leaves the local service running. After removal in
@@ -172,60 +180,27 @@ off in Settings > General. macOS controls permission, volume and Focus. A click 
 the queue. Quitting ends the app and service, with confirmation if a
 read is in progress.
 
-In the tests, each Streamable HTTP session and each private Unix stream gets a fresh MCP
-server from the same runtime. Neither inherits a project from the working directory.
-Open sessions share one heartbeat timer. A private stream ends on disconnect.
-HTTP sessions end on DELETE or after 30 minutes without a tool call. Heartbeats and open
-event streams never extend this deadline. Closing a session stops its waits and presence.
-The history and retention rules still apply.
+Each authenticated relay stream gets a fresh MCP server. Open sessions share one
+heartbeat timer. Disconnecting ends the session, its waits and its presence.
+`ServiceSessions` allows 32 sessions per registration and 128 in total, including
+incomplete handshakes. Each session owns its label, proposals, results and
+idempotency keys. A new session starts empty even with the same registration.
 
-Both listeners require authentication. `ServiceSessions` keeps each registration ID
-in memory and allows up to 32 open sessions per registration, including incomplete
-handshakes. Each session owns its label, proposals, results and idempotency keys.
-A new session starts empty even with the same registration.
+`AccessRegistry` stores a random `registrationId`, the channel and, for a relay,
+a digest of the secret in SQLite. Only a relay can authenticate or renew.
+An internal Ask registration has no secret. The host grants it access to a
+conversation's destination. Each tool checks the original grant generation.
+The host can list and revoke older registrations under their
+original channel. Renewal keeps the ID. Both renewal and revocation close all
+streams for that ID. A registration alone grants no database access.
 
-One service owns an `AccessRegistry` in a private SQLite database. Each client setup has
-a random `registrationId` and a separate random secret for HTTPS or the relay. The
-registry stores only the digest of the secret.
-The secret lasts until renewal or revocation. Renewal replaces it for every
-holder and preserves the ID. Revocation closes the sessions. Proposals already
-recorded can still be approved. A new registration gets a new ID. Neither the ID
-nor the name in `clientInfo` proves access. No registration grants database access
-or ownership of another session's requests.
-
-Streamable HTTP uses HTTPS on `127.0.0.1` at `/mcp`. The listener requires its exact
-Host and port and refuses every Origin, including `null`. It checks a single bearer
-credential on every request and checks it again after reading a POST. The transport
-session must belong to that registration. Clients can repeat submissions after 401
-or 404. Both refusals precede dispatch. Tool failures travel in MCP responses.
-After a lost reply, check the original session or ask the user to check the Audit Trail.
-An empty session after reconnect tells you nothing about an earlier submission.
-
-The test issuer `issueIdentity` runs OpenSSL from `PATH`. The Mac package must issue
-certificates without relying on an installed tool. The issuer creates a local CA,
-signs one certificate for the loopback IP and discards the encrypted CA key and
-its temporary passphrase. The CA has no name
-constraints because Claude Code rejected the IP restriction in testing. Clients need
-the public root before connecting. Renewal requires a new root and client restart.
-Never add the root to system trust. Use the private relay when the launcher cannot
-pass `CODEX_CA_CERTIFICATE` to Codex at startup.
-
-`headers-fixture.mjs` models the JSON output of `headersHelper` and `http_headers_helper`.
-The test supplies the secret over a pipe. The fixture has no credential store. A signed
-helper must authenticate its caller and verify the approved registration and destination
-before releasing a short-lived credential. That requires separate expiring credentials
-per registration. Calling `renew` on each launch would invalidate other clients.
-Verify which registration the service actually receives. A project can inherit
-a competing account credential such as
-`bearer_token_env_var`. Reject conflicting sources during setup. These protections do
-not isolate processes that can read the same user's private files.
-
-Tests supply the relay with a pinned Ed25519 public key and its own credential on
-descriptor 3. The relay checks the private directory, socket and peer owner on every
-connection. It sends `Gatekeeper/1 <version> <nonce>` on its own line. The service signs
+The bundled relay gets its pinned Ed25519 public key and credential from the
+host over `access.sock`. Tests supply them on descriptor 3. The relay checks
+the private directory, socket and peer owner on every connection.
+It sends `Gatekeeper/1 <version> <nonce>` on its own line. The service signs
 that line and its PID, separated by a space. The relay verifies the signature using
 the peer PID from the kernel before sending its credential. The service checks access
-before creating a session and again for every message. Renewal closes the stream.
+before creating a session and again for every message.
 The service confirms with `Gatekeeper/1` or rejects an unknown protocol with
 `Unsupported`. On `Denied` from the verified service, the relay exits. A new launch
 must supply a valid credential. Preserve the service signing key across updates.
@@ -235,14 +210,74 @@ the relay treats the service as unavailable.
 The protocol number determines compatibility.
 The version is informational and defaults to `Unknown`. Protocol 1 carries client
 requests, client notifications and service replies with stdio framing. A service
-must not initiate requests over this protocol. Both transports require `initialize`
-and negotiate only MCP revisions `2025-06-18` and `2025-11-25`.
+must not initiate requests over this protocol. The service requires `initialize`
+and negotiates only MCP revisions `2025-06-18` and `2025-11-25`.
 
 When the service disappears, the relay fails pending calls and keeps stdio open. It
 repeats only `initialize` and `notifications/initialized`, checking the negotiated revision
 and capabilities before resuming. The new session needs a new label. The old session's
 proposals can still be approved. Reusing an idempotency key in a new session creates
 another proposal. Check the Audit Trail before submitting again.
+
+## Ask
+
+Ask lets a person question a database through an agent already installed on their Mac. The
+service owns the conversation, its turns and the agent's process (`packages/service/src/ask/`).
+The Ask tab calls `Host::ask_command` to open a conversation or change it. The window
+keeps drafts and reading positions in memory. It uses the same pending requests as Queue
+and reads each outcome and result by request ID, as in Audit Trail.
+
+```
+ window ──ask──► native host ──private channel──► service ──stdio──► agent
+                 checks the click,                 turns, sealed text
+                 finds agents,                     tools ──► one MCP session per conversation
+                 runs approved SQL                 queue and history, as for any agent
+```
+
+**One interface.** `agent.ts` says what Ask needs from an agent: start it closed, send one text,
+read the reply, interrupt, close. `codex.ts` is the only file that knows `codex app-server`.
+The rules every agent gets are in `rules.ts`.
+
+**Finding the agents.** On the first look at Ask, once for each launch, the host starts the
+login shell as for Before connecting and reads its environment between two random marks, in ten
+seconds at most. It looks for `codex` and `claude` in that `PATH` and gives the service the paths
+and the environment. An agent gets that environment whole, since a proxy or a sign-in can live
+there. An agent is `found`, `notFound`, `signedOut` or `unsupported`. The last two come from its
+start: no version number is read.
+
+**The lock.** [Security](../SECURITY.md#desktop-app) describes it. It is checked at each start.
+`evals/ask-lock.mjs` [checks it on a real agent](DEVELOPMENT.md#the-lock-of-ask).
+
+**Tools.** Each conversation has one ordinary MCP session on an in-memory transport. The service
+fills in the connection. The session keeps its ID when the agent or the service starts again, so
+the next process can read the requests of the one before. One delivery holds at most
+40,000 characters of a result, in whole rows, and then says `truncated`.
+
+**Turns.** A conversation runs one reply at a time. A request that waits ends the reply. When a
+decision brings something the agent may read (a shared result, a failure, an unknown outcome or
+the person's words), the service starts a reply that names the request. An expiry, a refusal
+without words and a result that is not shared start nothing. `requests.told` keeps what the agent
+knows: it is set when the agent reads the outcome, or when the reply about it ends. Several
+decisions that wait give one reply. A service that stops in the middle leaves the decision for
+the next one, for ten minutes. After a Stop, only a decision the person takes later starts a
+reply, never Auto mode.
+
+| Bound | What happens past it |
+| --- | --- |
+| One line of 1 MiB from the agent | Its process ends, and the reply as `failed` |
+| 256 KiB in one reply, 20 queries for one question | The reply ends as `tooLong` |
+| Four agents | The one idle for longest leaves. If all reply, a question gets `busy` and a decision waits |
+| Five minutes without a reply or an open request | The agent leaves. The next one gets the end of the conversation as text, 40,000 characters at most |
+| Access withdrawn, revoked or a new destination | The reply stops and the agent leaves |
+
+**Processes.** Each agent leads its own process group, under a small guard: the app's executable
+with `--watch-agent`. The group ends when the agent leaves, or when the service lets go of the
+guard's socket, even by crashing. An agent that ignores the end of its input for a second is killed.
+
+**Conversations.** `conversations` holds the connection, the agent, the title and the sharing
+switch. `messages` holds each text, sealed. Text is saved at each request, once a second while it
+arrives, and at the end. A conversation stays until the person deletes it, and cannot be deleted
+with an open request. Its requests stay in the Audit Trail.
 
 ## Feedback drafts
 
@@ -264,9 +299,32 @@ If the encoded link exceeds 1,800 bytes or a previous attempt failed, the next
 click copies the full text and opens a blank issue. A failed copy or launch
 keeps the sheet open. Only GitHub knows whether the person published.
 
+## Who learns what, and how
+
+Whoever changes something says so, and nothing more. The service writes one line on its private
+channel after a change the host did not ask for. The host sends the window an empty event. An agent
+that waits gets an empty signal. The other side then reads the state, with the checks it always
+makes, so nobody can approve, run or recover anything from a notice.
+
+An event is never the only way to learn something. The host, a visible window and a waiting agent
+each look again after two seconds at most, whatever they were told, unless they are busy. A lost
+notice costs that time, and two lost in a row cost it twice. It never gives a wrong answer. The host
+tests lose a notice on purpose
+(`a_request_wakes_the_host_and_a_lost_notice_only_delays_it`), and so do the window's
+(`reads on its own clock when an event is lost`).
+
+The clocks also limited what an agent could cost. Two limits replace them. The host leaves 50 ms
+between two looks the service asks for, and a person's command does not wait for it. With a selected
+model, it takes up to sixteen requests to check at once and gets one place back every 450 ms, whether
+the others have answered or not.
+
+Do not add a regular clock without the reason written beside it. A test counts those of the window
+(`has one clock for the state`). The service has one, for expiry. The host has the look above, a
+shorter one while an opening, a prompt or a retry is under way, and the renewal of its lease.
+
 ## The loop (non-blocking)
 
-1. The agent calls `submit_query` with a saved database name as `target`. The service enqueues
+1. The agent calls `submit_query` with the exact connection label as `target`. The service enqueues
    the proposal and returns its `requestId` immediately; it does not block.
 2. The native host claims the proposal under a lease and shows it in the window.
 3. The person approves or rejects it, or Auto mode approves an eligible read. On approval the
@@ -279,7 +337,7 @@ collect each result as its decision lands. Approval is **pre-execution**, on the
 
 When a decision, cancellation or expiry commits, the store wakes local tool calls
 with an empty signal. Each call reads its own session again. A decision in another
-session cannot end its wait. Calls also check every 250 ms. Disconnecting a call stops its
+session cannot end its wait. Calls also read again every two seconds. Disconnecting a call stops its
 wait and leaves its proposal in the queue.
 
 ## The reference executor
@@ -339,7 +397,8 @@ never file contents or a filesystem path.
 ## Compatibility
 
 **Standalone app only.** Bundle the native relay and the shared service together.
-A running relay can outlive a service update. Keep the previous minor's relay protocol
+A running relay can outlive a service update. From the first public release of the app on, keep
+the previous minor's relay protocol
 working on the next service. The service must support a new protocol before any relay
 requires it. On rollback, restart incompatible relays with the matching bundle.
 
@@ -351,7 +410,7 @@ remain indefinitely in the local store, including SQL, intent, state, timestamps
 metadata and Auto mode records; the store itself refuses to delete a request
 (`requests_keep`). Referenced sessions survive cleanup.
 
-Every approved result is kept twice, for two readers.
+An approved result shared with the agent has two copies.
 
 - **The agent's copy**, in `requests.result_json`, in clear, is what `get_query_result` reads.
   Agent reads and retries with the same idempotency key withhold rows and fields once the
@@ -365,6 +424,12 @@ Every approved result is kept twice, for two readers.
   in [`SECURITY.md`](../SECURITY.md#desktop-app).
 
 For a failed statement the host seals the database message and detail in the same
-`results` table. Only the window can open this copy. The agent gets the fixed failure
-text and SQLSTATE when known. Neither the database message nor the detail enters
-`requests`, technical events or model inputs.
+`results` table. Only the window can open this copy. A relay gets fixed failure
+text and SQLSTATE when known. For a shared Ask failure, the primary message
+can also enter `requests.result_json` for the same ten minutes as shared rows.
+The detail stays in the sealed copy.
+
+At dispatch the service freezes the Ask conversation's sharing choice in
+`requests.withheld`. If sharing is off or uncertain, the host sends only the
+sealed copy, status and counts. No agent copy is created. Reads, retries and
+polls report a settled request. An unknown execution outcome stays explicit.

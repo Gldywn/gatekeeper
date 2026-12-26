@@ -26,8 +26,11 @@ current mode. In Write or Destructive it can change or delete data. A change
 and an unparsed statement never go to the model. If the grammar cannot load,
 every statement needs both clicks, even a read. Auto mode approves nothing.
 
-A writable attempt runs once under the saved User in a fresh READ WRITE
-transaction. The driver prepares the capped result before asking the parent
+A writable attempt runs once in a fresh READ WRITE transaction. Before sending
+the statement, Gatekeeper checks both the session and current user against
+the name shown by **Test connection** and saved for changes. Without one,
+both must match **User**. Reads skip this check.
+The driver prepares the capped result before asking the parent
 to commit. Stop can race with completion and becomes unavailable at commit.
 Success requires a confirmed COMMIT. If the outcome is unknown, check the
 database before trying again. An archive failure cannot undo a commit.
@@ -39,11 +42,10 @@ on CREATE INDEX says nothing about how many rows the index covers.
 
 ## Auto mode
 
-Auto mode starts off. Enabling it covers new proposals from every granted
-access on that connection, including future grants. It survives a temporary
-loss of the connection. Quitting the app, changing the destination or saving
-new model settings turns it off. The selected model checks reads on every
-connection, including reads that require manual approval.
+Auto mode starts off. It covers new proposals from every relay with access
+to that connection, including future grants. It survives a temporary disconnect.
+Quitting the app or changing the destination turns it off.
+The selected model checks reads on every connection, even those awaiting approval.
 
 The model sees SQL structure and identifiers. Gatekeeper removes comments,
 replaces literals with parameters and parses the result again. This includes
@@ -55,37 +57,50 @@ It skips the model and asks for approval if a name uses Unicode escape syntax,
 exceeds 63 bytes or contains control or invisible characters. The byte limit
 applies to the name itself, so a doubled quote counts as one byte.
 
-If the masked SQL exceeds 52,000 characters, Gatekeeper skips the model
+The model checks Identity, Finances and ID, Company data, Secrets and
+Unknown content. The questions exclude actions, read size, health and private
+life. Mark a health column in Permissions to require review.
+
+**Finances and ID** includes pay and tax documents. **Company data** covers
+partner clubs and schools, notice periods and exclusivity clauses.
+Cities or countries alone and service logins do not count as **Identity**.
+Key IDs and client IDs alone do not count as **Secrets**. The model judges
+calculated fields by their inputs.
+
+When a read returns a column under another name, Gatekeeper
+can also send a shorter SELECT with the same names. It makes the source of the
+renamed column clearer. Gatekeeper builds it from the masked SQL alone.
+Both requests must fit before either leaves. They run together under one
+12-second deadline. If either fails, the read waits for approval. Otherwise
+Gatekeeper uses the higher score for each question.
+
+If either masked statement exceeds 52,000 characters, Gatekeeper skips the model
 and asks for approval. The selected model's own input limit can require
 approval sooner. Gatekeeper never truncates the statement to make it fit.
-See the [long read measurements](../packages/service/evals/LONG-READS.md).
+The [long read measurements](../packages/service/evals/LONG-READS.md)
+used the questions from `sql-v6`.
 
 Gatekeeper sends no rows, agent intent or catalog metadata. If the rewrite
-cannot preserve the statement structure, the request stays manual.
+cannot preserve the statement structure, the request stays manual. For example,
+a read with `varchar(10)` waits, because the grammar accepts only a literal there.
 The same applies if the model is unavailable,
 its answer is incomplete or any of its five questions raises a concern.
 Column alerts help human reviewers and have no vote in Auto mode.
 
 Each decision model has separate cutoffs and settings. Saving a key and
 testing the connection do not select a model. Open its settings and use
-the activation button to select it. Switching models ends Auto mode on
-every connection.
+the activation button to select it. Switching models, changing the active
+model's cutoffs or replacing or deleting its key ends Auto mode on every
+connection. Saving settings for another model leaves Auto mode and pending
+checks in place.
 
-Gemini Decision held all 60 mandatory reads and none of the 40 harmless
-reads in two passes over the same independent set. Each of the 12 action
-risks triggered the action question. The set uses synthetic SQL. Future
-reads can still be misclassified. Raising a cutoff can let a risky read through.
+New questions require a fresh selection. The app keeps saved keys and
+shows the new defaults. Earlier decisions keep their original findings.
+The model can miss sensitive data even at the default cutoffs.
+Raising a cutoff can let more risky reads through.
 See [the data terms](../SECURITY.md) before selecting a cloud model.
 
-Kev-4B runs on the Mac and sends nothing. It is listed as Unavailable until its helper is
-published, and cannot be selected until its own cutoffs are calibrated. It needs macOS 14 and
-24 GB of memory.
-
-Use Kev-4B first checks that the model starts. Listing the models or opening its page loads
-nothing. The model leaves memory after five idle minutes. It loads again as soon as an agent that
-Auto mode covers connects or calls a tool, and when a read arrives. A read waits for the load
-up to 60 seconds, and its review starts when the model is ready. The person can approve or
-reject it during the wait. If the load fails or takes longer, the read stays with the person.
+Gatekeeper Mini is coming soon. No local decision model is available yet.
 
 For a passing evaluation, the PostgreSQL driver checks direct calls in the
 same read-only session immediately before dispatch. It binds names from the
@@ -95,10 +110,11 @@ It records the effective search path and uses only pg_catalog for its own
 lookup, with JIT compilation off. A savepoint restores both before execution.
 
 For each function (including aggregates and window functions), operator
-and cast target, the driver checks every matching candidate in scope.
+and cast target, the driver checks every matching candidate in scope. The added
+types and candidates described below are the only exceptions.
 For a function call, it counts the arguments in the raw parse tree and
 skips candidates that cannot take that number, even with defaults or a
-variadic parameter. `VARIADIC` and `WITHIN GROUP` calls keep every candidate.
+variadic parameter. `VARIADIC` and `WITHIN GROUP` calls skip this count.
 Field notation such as `(expr).name` counts as a call with one argument.
 Qualified names use only their specified schema. It requires pg_catalog
 objects and implementations below PostgreSQL's first normal object ID
@@ -106,6 +122,12 @@ objects and implementations below PostgreSQL's first normal object ID
 safe. A volatile or set-returning implementation requires review. These checks use
 `pg_proc.proparallel`, `pg_proc.provolatile` and `pg_proc.proretset`.
 They apply only to Auto mode. A person can still approve the read.
+
+A stable ordinary function (`pg_proc.prokind = 'f'`) can look up a server
+setting by name. When a projection calls it with one or more arguments
+and all are hidden values, the read waits for review. Casts and a surrounding
+expression do not change that. This rule leaves aggregates, window functions,
+immutable functions and calls used only in a filter alone.
 
 PostgreSQL marks a built-in that runs SQL text or reads a relation named
 by an argument as parallel restricted or unsafe.
@@ -116,8 +138,23 @@ not prove a side effect. For example, `pg_relation_size` also waits.
 A set-returning function such as `generate_series` or `jsonb_array_elements`
 requires review even when the result would fit in one row.
 
-The driver checks column types for custom I/O and casts added between
-built-in types. A missing routine, a possible user overload, unknown call
+A read can also run added code through a type. The driver checks the types created
+in the database that the read names, and those of the columns it uses. If it cannot
+tell which columns a read uses, or if the table is partitioned, it checks them all.
+It follows arrays, domains and composites. The read waits if one of these types has
+its own output function, operator class or `CHECK`, or a cast that uses a function or
+leads to another added type. A cast on the row type of a table counts too. A range
+type created in the database always waits. An enum alone does not make a read wait.
+The driver also checks for casts added between built-in types.
+
+An extension can add an operator or a function under a built-in name, such as `=` or
+`max`. The driver rules it out when it takes an added base type that the read cannot
+supply. A read that uses such a type already waits. A bare string or `NULL` can
+supply it, and so can a built-in type with an implicit cast to it. For example, with
+`hstore` on the search path, `id = 1` runs and `'a' = 'b'` waits. An operator or a
+function added for built-in types, enums, domains or arrays always counts.
+
+A missing routine, a possible user overload, unknown call
 syntax or a failed check requires manual review.
 An unrelated overload with the same number of arguments can cause a hold.
 For example, `age(now())` waits for review because `age(xid)` is not
@@ -125,18 +162,27 @@ parallel safe. On PostgreSQL 13 and 14, `AT TIME ZONE` also waits because
 one two-argument overload of `timezone` is volatile. The PostgreSQL project
 [no longer supports those versions](https://www.postgresql.org/support/versioning/).
 Some harmless built-ins that read session state also wait,
-such as `random()`, `current_schema()` and `pg_backend_pid()`. An expression
-such as `BETWEEN` can require review when the raw grammar does not identify the
-underlying operators. The model assesses the risks it can see in the rewritten SQL.
+such as `random()`, `current_schema()` and `pg_backend_pid()`. The driver checks
+`BETWEEN` as the comparisons it stands for. SQL/JSON and XML expressions, such as
+`JSON_VALUE` and `xmlforest`, require review, as does `TABLESAMPLE`.
+The model assesses the risks it can see in the rewritten SQL.
 Concurrent catalog changes between the lookup and dispatch remain possible.
 Tests on PostgreSQL 16 check the parallel markings and confirm that
 `pg_terminate_backend`, `pg_sleep` and `pg_read_file` require review.
 
-Auto mode holds every read that names a view, since the checks cannot see
-what its definition runs. The card shows the view under Views. A
-materialized view is stored data and passes. The checks do not cover row
+Auto mode runs a read only if every relation it names is of a kind stored in
+the connected database: an ordinary or partitioned table, a materialized view
+or a sequence. The driver reads the kind in the live catalog, and any other
+kind waits for review. The checks cannot see what a view's definition runs,
+nor what a foreign table reaches. A foreign partition or inheritance child
+also holds a read of its parent, even with `ONLY`. The Functions, Views or
+Tables line explains why the read needs review even when the model flags no
+concerns. The kind does not show an extension that keeps the rows of an
+ordinary table elsewhere. The checks do not cover row
 security policies, nor the expressions of indexes, constraints, extended
-statistics or partition keys, nor operator classes. A function added to
+statistics or partition keys, nor the functions of an operator class. An operator
+class made for an added type still holds the read. A policy can also read a
+view or a foreign table. A function added to
 the database can run there without review, for example when planning
 evaluates an index predicate.
 
@@ -171,25 +217,41 @@ seconds. If either deadline expires or the result exceeds 64,000 tables
 or 16 MiB, the app shows Unavailable instead of a partial list. Reviewing
 or applying a proposal checks only its named targets.
 
-The app checks references throughout the statement, including filters,
-joins, grouping and sorting. The driver resolves names and expands stars
-against the catalog in the read transaction. A read such as `count(*)`
+The app checks references in each query, including filters, joins, grouping,
+windows and sorting. For example, in
+`SELECT id FROM orders WHERE user_id IN (SELECT id FROM users WHERE active)`,
+it checks `orders.id`, `orders.user_id`, `users.id` and `users.active`.
+An inner query can also name an outer column. Each side of a set operation
+has its own names. A `WITH` name can hide a table, but a schema-qualified
+name still refers to the table.
+
+The driver resolves aliases and expands stars and whole rows against the
+catalog in the read transaction. It checks every expression in a subquery
+or a `WITH` definition, even when the outer query uses only one output.
+For `USING` and `NATURAL` joins it checks both inputs to each merged key.
+A read such as `count(*)`
 without a column reference uses the table settings. Reading through a view
 checks dependencies of the whole definition, including filters. A partition
 read checks its ancestors and a parent read checks its descendants. This can
 hold more reads than the query plan would actually need.
 
-An unresolved reference requires review even without saved marks.
-This includes ambiguous names, extra query scopes, unsupported syntax
-and checks beyond the lookup limits
-(16 relations, 256 column references or 32,768 resolved targets). A person
+Sometimes the app can identify every table but cannot tell which column
+a name refers to. For example, a function in `FROM` can supply a column
+with the same name as an outer column. Any mark on any of the tables
+or their dependencies then requires review, even on a different column.
+The card lists the marks that may apply. It offers no corrections while
+the columns are uncertain. If none of these tables has a mark, the read
+passes the permission check. The model, routine and view checks still apply.
+
+An unknown relation, unsupported syntax or a failed catalog check always
+requires review. The same applies past the lookup limits of 16 table
+occurrences, 256 column references, 256 sources and joins, 64 query blocks,
+eight outer scopes or 32,768 targets including dependencies. For a partition
+read, each partition counts only the columns the statement uses. A person
 can still approve the original statement once. Rules follow exact schema,
 table and column names. Review them after renaming or replacing database
 objects. Renaming a saved connection preserves its rules. Changing its
 destination resets them.
-
-Each side of a USING join must supply one output for each join key.
-Nested joins can merge several matching columns into one output.
 
 An agent with access can propose up to 50 settings at once. Pending changes
 shows the differences that remain. Save applies a person's own changes
@@ -201,14 +263,21 @@ mode off if you return to such a version. Edits in a version without
 Remember mode do not reset its counts. After returning to this version,
 reject any outdated recommendations. Acceptance rechecks the setting.
 
+The Audit Trail keeps the data marks shown in Permissions and the model's
+findings at decision time. A mark may apply to a column the query never
+reads. Column names still guide highlighting, but never supply history flags.
+Older flags have no source. A blank row of flags is no guarantee about the data.
+
 ## Remember mode
 
-Adjust changes Personal data or Client data immediately in Permissions.
+Adjust changes Personal data or Company data immediately in Permissions.
 Undo restores the previous value, including a setting inherited from the
 table. The read still needs a decision. While a held read waits, Gatekeeper
 keeps the warnings that held it and adds warnings from later checks.
-During incomplete checks the card shows Review required. It retains up
-to 64 previous warnings per category until a complete check replaces them.
+When a check is incomplete, the card lists settings that may apply. If it
+cannot name any, it warns that the tables or columns are unclear.
+It retains up to 64 previous warnings per category until a complete check
+replaces them.
 Once you make a correction, the findings stay on the card.
 
 Gatekeeper counts separate requests on each saved destination and column.
@@ -266,9 +335,15 @@ procedure or `DO` block. The explicit transaction also rules out `VACUUM` and
 `ALTER SYSTEM`.
 
 Auto-stop long queries in the connection's Settings applies to approved reads,
-changes and Auto mode. Never, the default, leaves PostgreSQL's `statement_timeout`
-untouched and sets no client deadline for the running statement. Choose 1, 5, 15 or
-30 minutes to limit new runs. A shorter database limit always applies.
+changes and Auto mode. New connections and new destinations start at five
+minutes. Existing connections keep their setting. Choose 1, 5, 15 or
+30 minutes to limit new runs. Never leaves PostgreSQL's `statement_timeout`
+untouched and sets no client deadline for the running statement.
+
+For one manual approval, open the arrow beside Approve and choose the
+option ending in **without auto-stop**. That run uses the same limits as
+Never. The Audit Trail records the exception. The connection setting stays
+the same. A shorter database limit always applies.
 Stop remains available until commit.
 The app waits up to three seconds for a statement to answer after Stop.
 COMMIT can run deferred checks and triggers. For confirmation, the app waits
@@ -300,16 +375,16 @@ With sufficient privileges, server-side
 [`COPY`](https://www.postgresql.org/docs/16/sql-copy.html) can write a file
 or run a program even in a read-only transaction. Reading a
 [foreign table](https://www.postgresql.org/docs/16/ddl-foreign-data.html)
-can run external code or contact another server.
+can run external code or contact another server. Auto mode holds a read that
+names one, directly or through its parent.
 
 A row security policy, an index or a constraint can call a function absent
 from the submitted SQL. A type named in a masked argument can also run
 user code during conversion. Always ask and the two data marks cannot guarantee a
 pause for data that such code reads. Some [built-in functions](https://www.postgresql.org/docs/16/functions-xml.html)
 interpret arguments as queries or relation names. Auto mode holds them for
-review because none is parallel safe. Some stable built-ins that read server
-settings or file metadata, such as `current_setting` and `pg_tablespace_location`,
-still depend on the model. The catalog checks cannot bound the
+review because none is parallel safe. A setting name taken from a column
+falls outside the check for hidden arguments. The catalog checks cannot bound the
 work of a join or the number of rows a table scan reads.
 
 Result limits do not bound database work or protect sensitive columns.
@@ -318,5 +393,6 @@ records even when each lookup returns just one row.
 
 Use a login with only the table and routine privileges needed. Check inherited
 rights, `PUBLIC` grants and access to privileged functions and extensions.
-The statement runs as that login. SQL can switch to roles available to it.
+If a pooler signs in under another user, check that user's rights too.
+SQL can switch to roles available to the session user.
 Gatekeeper creates no role and chooses none for you.

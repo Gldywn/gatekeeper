@@ -1,33 +1,7 @@
 name: macOS
 
 on:
-  pull_request:
-    paths:
-      - .github/workflows/ci-macos.yml
-      - .npmrc
-      - package.json
-      - pnpm-lock.yaml
-      - pnpm-workspace.yaml
-      - tsconfig.base.json
-      - packages/app/**
-      - packages/shared/**
-      # The app imports the shared SQL analysis, rendering code, styles and assets.
-      - packages/sql/**
-      - packages/ui/**
-      # Tauri reads icons from outside the app and bundles the service.
-      - landing/public/apple-touch-icon-256.png
-      - packages/service/**
-      - packages/executor/package.json
-      - packages/executor/tsconfig.json
-      - packages/executor/src/contract.ts
-      - packages/executor/src/fake-peer.ts
-      - "!packages/**/*.md"
-      # Only these Vitest suites run on macOS, along with the native adapter.
-      - "!packages/**/*.test.ts"
-      - packages/executor/src/native*.ts
-      - packages/service/src/transports.test.ts
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -56,10 +30,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: packages/app/scripts/dmg.test.sh
       - run: packages/app/scripts/install.test.sh
-      - run: packages/app/scripts/release.test.sh
       - run: pnpm --filter @gatekeeper/app run bundle
       - run: node packages/app/src-tauri/check-bundle.mjs --ad-hoc
+      - run: cargo clippy --locked --offline --all-targets --manifest-path packages/app/src-tauri/Cargo.toml -- -D warnings
       - run: cargo test --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml
+      - run: packages/app/scripts/release.test.sh
       - run: "cargo test --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml --lib service::tests:: -- --ignored"
       - run: cargo build --locked --offline --manifest-path packages/app/src-tauri/Cargo.toml --example conformance
       - run: pnpm --filter @gatekeeper/executor test src/native.test.ts src/native-read.test.ts src/native-write.test.ts

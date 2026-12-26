@@ -1,6 +1,5 @@
 .ask-mark,
 .ask-button,
-.ask-head,
 .copy-line,
 .destination-line {
   display: flex;
@@ -32,9 +31,12 @@
     inset 0 1px #fff1,
     0 1px 3px #0001;
 }
-.ask-button:hover,
-.ask-row:hover {
-  filter: brightness(1.19);
+.flow h2 .ask-button > svg {
+  width: 14px;
+  height: 14px;
+  color: inherit;
+}
+.ask-button:hover {
   background-color: #f8cc6f0b;
 }
 .permissions h2 .ask-button {
@@ -45,7 +47,7 @@
   text-align: left;
 }
 .flow .ask-row .ask-mark,
-.ask-head .ask-mark {
+.panel-head .ask-mark {
   background: linear-gradient(155deg, #57442e, #362b22);
   color: var(--honey);
   width: 35px;
@@ -56,15 +58,12 @@
     0 1px 3px #0002;
 }
 .ask-row .ask-mark svg,
-.ask-head .ask-mark svg {
+.panel-head .ask-mark svg {
   width: 21px;
   height: 21px;
 }
-.ask-row .stack,
-.first-step .manual .stack {
-  flex: 1;
-}
 .ask-row .stack {
+  flex: 1;
   display: flex;
   flex-direction: column;
   align-items: start;
@@ -83,7 +82,7 @@
   line-height: 1.4;
 }
 .flow .ask-row .stack small {
-  margin: 2px 0 0;
+  margin: 4px 0 0;
 }
 .flow .ask-row b,
 .flow .ask-row > svg:last-child {
@@ -101,12 +100,6 @@
   display: block;
   margin: auto;
   filter: drop-shadow(0 3px 4px #0004);
-}
-.ask-head h1 {
-  font: 620 20px / 1.26 var(--font-ui);
-  letter-spacing: -0.035em;
-  margin: 0;
-  color: var(--ink);
 }
 .first-step .safe h1 {
   font: 620 22px / 1.26 var(--font-ui);
@@ -128,48 +121,169 @@
   padding: 0 15px;
   flex: none;
 }
-.sheet.flow .safe .keep {
-  margin-top: 17px;
-  min-width: 164px;
-  height: 35px;
+.sheet-host:has(> .welcome) {
+  height: min(664px, var(--limit));
 }
-.first-step .bunch + .bunch {
-  margin-top: 12px;
+.sheet-host .sheet.flow.welcome {
+  height: 100%;
 }
-.flow.first-step .panel-head:has(small .destination) {
-  height: 78px;
-  grid-template-columns: 32px minmax(0, 1fr) auto auto;
+.welcome .panel-head .position {
+  flex: none;
+  color: #c3c4ce;
+  font: 480 12px / 1.4 var(--font-mono);
+  white-space: nowrap;
+  letter-spacing: -0.025em;
+}
+.welcome .panel-head :not(.panel-context) + .position {
+  margin-left: auto;
+}
+.welcome footer {
+  justify-content: flex-end;
+}
+.sheet.flow.welcome footer .btn.keep {
+  width: 144px;
+}
+.welcome.first-step .flowbody {
+  align-content: safe center;
+  grid-template-rows: max-content minmax(66px, max-content);
+  padding-bottom: calc(var(--pad) + var(--s5));
+  gap: var(--s3);
+}
+.welcome.first-step .safe {
+  padding-bottom: 0;
+}
+.welcome.first-step .safe p {
+  margin-inline: auto;
+  max-width: 430px;
+  min-height: 38px;
+  text-wrap: balance;
+}
+
+.welcome.first-step .flowbody .seal {
+  margin-bottom: var(--s3);
+}
+.welcome .presets {
+  width: 100%;
+  height: 44px;
+  align-self: center;
+  text-align: center;
+  align-items: center;
+  display: flex;
+  max-width: 400px;
+  margin: 0 auto;
+  background: #101115;
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 2px;
+}
+.presets label {
+  flex: 1;
+  cursor: pointer;
+  position: relative;
+  color: var(--sub);
+  font: 520 13px / 32px var(--font-ui);
+  border-radius: 7px;
+  white-space: nowrap;
+}
+.presets label:hover {
+  background: var(--hi);
+}
+.presets label:has(:checked) {
+  color: var(--honey);
+  background: #403322;
+  box-shadow: inset 0 0 0 1px #ffce7440;
+}
+.presets label:has(:focus-visible) {
+  outline: 2px solid var(--honey);
+  outline-offset: 0;
+}
+.presets input {
+  cursor: pointer;
+  opacity: 0;
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+}
+@media (max-width: 410px) {
+  .welcome .panel-head .position {
+    font-size: 11px;
+  }
+  .welcome .panel-head {
+    column-gap: 7px;
+  }
+  .welcome .panel-head .panel-title {
+    font-size: 18px;
+  }
+  .presets label {
+    font-size: 12px;
+  }
+}
+.welcome.permissions-step .flowbody {
+  align-content: start;
+  padding-top: calc(108px - var(--pad) / 2);
+  grid-template-rows: max-content max-content;
+  gap: var(--s4);
+}
+.welcome.permissions-step .safe p {
+  max-width: 524px;
+  line-height: 1.65;
+}
+.manual-choice {
+  text-align: center;
+}
+.welcome.permissions-step .manual-choice p {
+  margin: 0 auto;
+  font: 440 12px / 1.5 var(--font-ui);
+  color: var(--sub);
+  text-wrap: balance;
+}
+.welcome.permissions-step .manual {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  justify-self: center;
+  border: none;
+  border-radius: 7px;
+  background: none;
+  padding: 8px 10px;
+  color: var(--sub);
+  font: 520 13px / 1.35 var(--font-ui);
+  gap: var(--s1);
+}
+.welcome.permissions-step .manual:hover {
+  color: var(--ink);
+  background: var(--hi);
+}
+.welcome.permissions-step .manual:focus-visible {
+  outline-offset: -2px;
+}
+.welcome.permissions-step .manual svg {
+  width: 14px;
+  height: 14px;
+}
+.sheet.flow.welcome .draft .commit button.btn {
+  background: linear-gradient(#ffffff1b, #ffffff10);
+  box-shadow:
+    inset 0 1px #ffffff16,
+    0 1px 2px #0004,
+    0 0 0 1px #0003;
+  color: #f1f1f4;
+}
+.sheet.flow.welcome .draft .commit button.btn:hover {
+  background: #ffffff20;
 }
 
 dialog.sheet.ask-window {
-  position: fixed;
-  inset: 46px 0 0;
-  margin: auto;
-  max-height: calc(100dvh - 74px);
-  width: min(510px, 100% - 44px);
   border-color: #ffffff30;
   background:
     radial-gradient(ellipse 90% 150px at 14% 0%, #ffbf5312, transparent),
     linear-gradient(138deg, #24252b, #1d1e23 85%);
-  --pad: 23px;
 }
 dialog.ask-window:not([open]) {
   display: none;
-}
-.ask-window::backdrop {
-  background: #08090dbf;
-  backdrop-filter: blur(4px);
-}
-.ask-head {
-  padding: 21px var(--pad) 17px;
-  gap: 11px;
-}
-.ask-head .close {
-  margin-left: auto;
-}
-.ask-window .flowbody {
-  padding-bottom: var(--pad);
-  gap: 15px;
 }
 .destination-line {
   gap: 12px;
@@ -191,8 +305,7 @@ dialog.ask-window:not([open]) {
   opacity: 0;
   cursor: pointer;
 }
-.destination-line:has(.choose-connection:focus-visible) {
-  outline: 2px solid var(--honey);
+.mac .destination-line:has(> .choose-connection:focus-visible) {
   outline-offset: -2px;
 }
 .destination-line .dd-menu {
@@ -274,7 +387,7 @@ dialog.ask-window:not([open]) {
   color: var(--honey);
 }
 .connect-inline:hover {
-  filter: brightness(1.2);
+  color: var(--ink);
 }
 .connect-inline:not([hidden]) + .quick-schema {
   border-top: 1px solid var(--hair);
@@ -325,7 +438,7 @@ dialog.ask-window:not([open]) {
   margin: 0 0 10px;
   padding: 10px;
   font-size: 12px;
-  background: color-mix(in oklch, var(--danger) 8%, var(--ground));
+  background: color-mix(in oklab, var(--danger) 8%, var(--ground));
   color: var(--danger);
   border-radius: 7px;
 }
@@ -411,48 +524,6 @@ dialog.ask-window:not([open]) {
 }
 
 @media (max-width: 600px) {
-  .flow.first-step .panel-head:has(small .destination) {
-    height: 70px;
-    gap: 8px;
-    grid-template-columns: 26px minmax(0, 1fr) auto auto;
-  }
-  .first-step .panel-head .panel-title {
-    font-size: 18px;
-  }
-  .flow.first-step .panel-head:has(small .destination) .toolmark {
-    width: 26px;
-    height: 26px;
-    border-radius: 8px;
-  }
-  .flow.first-step .panel-head:has(small .destination) .toolmark svg {
-    width: 16px;
-    height: 16px;
-  }
-  .first-step .panel-head:has(small .destination) .relief {
-    opacity: 0.55;
-    transform: translate(-108px, -8px);
-  }
-  .first-step .bunch .manual {
-    padding: 12px;
-    gap: 10px;
-  }
-  .first-step .manual .stack small {
-    font-size: 12px;
-    text-wrap: pretty;
-  }
-  dialog.sheet.ask-window {
-    --pad: 18px;
-    width: calc(100% - 40px);
-  }
-  .ask-head {
-    padding-block: 17px 14px;
-  }
-  .setup:has(.ask-row) .flowbody {
-    gap: 14px;
-  }
-  .ask-window .flowbody {
-    gap: 13px;
-  }
   .prompt-box pre {
     font-size: 11.5px;
     line-height: 1.48;
@@ -463,12 +534,4 @@ dialog.ask-window:not([open]) {
   .flow .ask-row .stack small {
     font-size: 12px;
   }
-}
-
-.catalog.tables:has(.ask-row) .panel-head:has(.destination) {
-  height: 78px;
-}
-.catalog.tables:has(.ask-row) .flowbody {
-  padding-bottom: 18px;
-  gap: 12px;
 }

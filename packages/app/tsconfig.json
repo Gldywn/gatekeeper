@@ -8,5 +8,5 @@
     "verbatimModuleSyntax": true,
     "resolveJsonModule": true
   },
-  "include": ["src", "preview", "../ui/src/tabulator-tables.d.ts"]
+  "include": ["src", "preview", "captures", "../ui/src/tabulator-tables.d.ts"]
 }

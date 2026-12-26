@@ -61,11 +61,8 @@ describe("classifyQuery", () => {
   });
 
   it("never reads a SELECT ... INTO (table create)", () => {
-    for (const [sql, dialect] of [["SELECT * INTO stolen FROM users", "postgresql"]] as const) {
-      const v = classifyQuery(sql, dialect);
-      // The security property: it must never be an approvable read.
-      expect(v.class === "read" && !v.blocked, sql).toBe(false);
-    }
+    const v = classifyQuery("SELECT * INTO stolen FROM users", pg);
+    expect(v.class === "read" && !v.blocked).toBe(false);
   });
 
   it("fails a data-modifying CTE closed, never read", () => {
@@ -233,9 +230,7 @@ describe("classifyQuery", () => {
   // Only comments every engine closes at the same place are skipped to find the first keyword;
   // PostgreSQL nests /* */, so a first-close strip would expose the SELECT inside one.
   it("skips only the leading comments every engine delimits alike", () => {
-    for (const [sql, dialect] of [["/* /* */ SELECT 1 */ CHECKPOINT", pg]] as const) {
-      expect(approvableRead(sql, dialect), sql).toBe(false);
-    }
+    expect(approvableRead("/* /* */ SELECT 1 */ CHECKPOINT", pg)).toBe(false);
   });
 
   it("classifies adversarial comment openers in linear time", () => {
@@ -338,7 +333,6 @@ describe("rank", () => {
   });
 });
 
-// Gate cases that once lived in the plugin's PostgreSQL acceptance suite.
 describe("PostgreSQL spellings at the gate", () => {
   const parsed = (sql: string) => classifyQuery(sql, pg);
 

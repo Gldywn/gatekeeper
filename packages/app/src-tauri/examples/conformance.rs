@@ -16,6 +16,11 @@ fn main() -> Result<(), ()> {
         Some("--read") => return postgres::read::child(false),
         Some("--write") => return postgres::read::child(true),
         Some("--test-connection") => return postgres::probe(),
+        // The fake peer has no private key for any real provider.
+        Some("--test-provider") => {
+            let root = std::fs::read_to_string("provider.pem").map_err(|_| ())?;
+            return postgres::probe_with_roots(&[["cloud.example.com", &root]]);
+        }
         #[cfg(debug_assertions)]
         Some("--short-commit") => {
             executor.commit_wait_cap = Some(std::time::Duration::from_millis(200))
@@ -28,6 +33,29 @@ fn main() -> Result<(), ()> {
         let body: Value = serde_json::from_str(&line.map_err(|_| ())?).map_err(|_| ())?;
         let id = body["id"].clone();
         match body["method"].as_str() {
+            // The form's own test, as the host runs it. No other call may read a certificate.
+            #[cfg(target_os = "macos")]
+            Some(method @ ("read" | "proof" | "chosen")) => {
+                use gatekeeper_app::trust::Check;
+                let connection =
+                    serde_json::from_value(body["connection"].clone()).map_err(|_| ())?;
+                let check = match method {
+                    "read" => Check::Read,
+                    "proof" => Check::Proof,
+                    _ => Check::Chosen,
+                };
+                let probes = probes.clone();
+                calls.push(std::thread::spawn(move || {
+                    respond(
+                        id,
+                        match probes.check(connection, check) {
+                            Ok(Some(user)) => json!({"changeUser":user}),
+                            Ok(None) => json!(true),
+                            Err(e) => json!({"cause":e.cause,"certificate":e.certificate}),
+                        },
+                    );
+                }));
+            }
             Some("probe") => {
                 let connection =
                     serde_json::from_value(body["connection"].clone()).map_err(|_| ())?;

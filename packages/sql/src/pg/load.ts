@@ -4,6 +4,7 @@ import {
   type Condition,
   INDEX_HINT,
   Incomplete,
+  kw,
   type Line,
   LOCK_HINT,
   type LoadWalk,
@@ -23,31 +24,11 @@ import {
 import { hasOption } from "./classify";
 import { readPg } from "./parse";
 
-type Node = Record<string, unknown>;
+import { list, type Node, node, only, strings, withScope } from "./scope";
+
 type Ctes = Map<string, Block[]>;
 
-function node(value: unknown): value is Node {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function list(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
-}
-
-// A wrapped node, { Kind: body }, as its kind and body.
-function only(value: unknown): [string, Node] | null {
-  if (!node(value)) return null;
-  const keys = Object.keys(value);
-  return keys.length === 1 && node(value[keys[0]]) ? [keys[0], value[keys[0]] as Node] : null;
-}
-
-function strings(value: unknown): string[] {
-  return list(value).flatMap((item) =>
-    node(item) && node(item.String) && typeof item.String.sval === "string"
-      ? [item.String.sval]
-      : [],
-  );
-}
+const withoutConcurrently = (op: string) => ["Without ", kw("CONCURRENTLY"), ", ", kw(op)];
 
 function conjuncts(expr: unknown): unknown[] {
   const bool = node(expr) ? expr.BoolExpr : null;
@@ -333,7 +314,6 @@ class Walker {
   readonly blocks: Block[] = [];
   readonly writes: Write[] = [];
   readonly locks: Lock[] = [];
-  covered = true;
 
   private guard(depth: number): void {
     if (depth > MAX_DEPTH || this.blocks.length > MAX_BLOCKS) throw new Incomplete();
@@ -366,19 +346,27 @@ class Walker {
         if (s.concurrent !== true)
           this.lock(
             s.relation,
-            (t) => ["CREATE INDEX without CONCURRENTLY blocks writes on ", t, " during the build"],
+            (t) => [
+              ...withoutConcurrently("CREATE INDEX"),
+              " blocks writes to ",
+              t,
+              " during the build",
+            ],
             INDEX_HINT,
           );
         return [];
       case "AlterTableStmt":
         // ALTER INDEX, VIEW or SEQUENCE share the node: only ALTER TABLE is judged.
         if (s.objtype === "OBJECT_TABLE")
-          this.lock(s.relation, (t) => ["ALTER TABLE may lock and rewrite ", t], ALTER_HINT);
-        else this.covered = false;
+          this.lock(
+            s.relation,
+            (t) => [kw("ALTER TABLE"), " may lock and rewrite ", t],
+            ALTER_HINT,
+          );
         return [];
       case "LockStmt":
         for (const rel of list(s.relations))
-          this.lock(rel, (t) => ["LOCK TABLE holds an explicit lock on ", t], LOCK_HINT);
+          this.lock(rel, (t) => [kw("LOCK TABLE"), " explicitly locks ", t], LOCK_HINT);
         return [];
       case "ExplainStmt":
         // A plain EXPLAIN only plans the statement it wraps; EXPLAIN ANALYZE runs it.
@@ -391,9 +379,8 @@ class Walker {
   }
 
   // Maintenance commands read and lock whole tables in ways the blocks do not model: their
-  // locks are reported, the rest stays unchecked.
+  // locks are reported, the rest is not checked.
   private maintenance(kind: string, s: Node): void {
-    this.covered = false;
     switch (kind) {
       case "VacuumStmt": {
         if (s.is_vacuumcmd !== true || !hasOption(s.options, "full")) return;
@@ -401,18 +388,18 @@ class Walker {
           node(r) && node(r.VacuumRelation) ? r.VacuumRelation.relation : null,
         );
         for (const rel of rels.length ? rels : [null])
-          this.lock(rel, (t) => ["VACUUM FULL locks and rewrites ", t], REWRITE_HINT);
+          this.lock(rel, (t) => [kw("VACUUM FULL"), " locks and rewrites ", t], REWRITE_HINT);
         return;
       }
       case "ClusterStmt":
-        this.lock(s.relation, (t) => ["CLUSTER locks and rewrites ", t], REWRITE_HINT);
+        this.lock(s.relation, (t) => [kw("CLUSTER"), " locks and rewrites ", t], REWRITE_HINT);
         return;
       case "ReindexStmt":
         // REINDEX INDEX names an index, whose table and size are unknown here: no claim either way.
         if (hasOption(s.params, "concurrently") || s.kind === "REINDEX_OBJECT_INDEX") return;
         this.lock(
           s.kind === "REINDEX_OBJECT_TABLE" ? s.relation : null,
-          (t) => ["REINDEX without CONCURRENTLY blocks writes on ", t],
+          (t) => [...withoutConcurrently("REINDEX"), " blocks writes to ", t],
           REINDEX_HINT,
         );
         return;
@@ -420,37 +407,27 @@ class Walker {
         if (s.concurrent !== true)
           this.lock(
             s.relation,
-            (t) => ["REFRESH MATERIALIZED VIEW without CONCURRENTLY blocks reads of ", t],
+            (t) => [...withoutConcurrently("REFRESH MATERIALIZED VIEW"), " blocks reads from ", t],
             REFRESH_HINT,
           );
         return;
     }
   }
 
-  // Without RECURSIVE a CTE body sees only the CTEs before it, and a name it reuses is a table;
-  // with it, every body sees them all.
   private ctes(clause: unknown, outer: Ctes, depth: number, owner: Node): Ctes {
-    if (!node(clause)) return outer;
-    const scope = new Map(outer);
-    const items = list(clause.ctes).map((item) => {
-      const cte = node(item) && node(item.CommonTableExpr) ? item.CommonTableExpr : null;
-      if (!cte || typeof cte.ctename !== "string") throw new Incomplete();
-      return { name: cte.ctename, query: cte.ctequery, materialized: cte.ctematerialized };
-    });
-    const recursive = clause.recursive === true;
-    if (recursive) for (const { name } of items) scope.set(name, []);
-    for (const { name, query, materialized } of items) {
-      const tops = this.statement(query, scope, depth + 1);
+    return withScope(clause, outer, [], (cte, scope, recursive) => {
+      const materialized = cte.ctematerialized;
+      const tops = this.statement(cte.ctequery, scope, depth + 1);
       // An outer filter reaches the body only when PostgreSQL inlines the CTE; otherwise the
       // body runs in full, so the reference exposes none of its blocks.
       // ponytail: a volatile function also stops the inlining; telling one needs the catalog.
       const inlined =
         !recursive &&
         (materialized === "CTEMaterializeNever" ||
-          (materialized !== "CTEMaterializeAlways" && references(owner, name) <= 1));
-      scope.set(name, inlined ? tops : []);
-    }
-    return scope;
+          (materialized !== "CTEMaterializeAlways" &&
+            references(owner, cte.ctename as string) <= 1));
+      return inlined ? tops : [];
+    });
   }
 
   private lock(relation: unknown, line: (t: Segment) => Line, hint: string): void {
@@ -477,8 +454,6 @@ class Walker {
         sources.push({ alias, joinedBy, using, inner: [inner] });
         return;
       }
-      // A join on the right nests one group inside another, which the flat list only approaches.
-      if (only(body.rarg)?.[0] === "JoinExpr") this.covered = false;
       add(body.larg, joinedBy, using);
       if (body.quals != null) ons.push(body.quals);
       if (body.isNatural === true) add(body.rarg, "using", []);
@@ -505,8 +480,6 @@ class Walker {
         const rv = kind === "RangeVar" ? item : node(item.relation) ? item.relation.RangeVar : null;
         const rel = relOf(rv);
         if (!node(rv) || !rel) throw new Incomplete();
-        // Renamed columns would bind filters to names the catalog does not know.
-        if (node(rv.alias) && rv.alias.colnames != null) this.covered = false;
         const name = aliasOf(rv) ?? rel.table;
         if (rel.schema === null && ctes.has(rel.table))
           return { alias: name, joinedBy, using, inner: ctes.get(rel.table) };
@@ -515,7 +488,6 @@ class Walker {
       }
       case "RangeSubselect": {
         const lateral = item.lateral === true;
-        if (lateral) this.covered = false;
         return {
           alias: alias ?? `#${index}`,
           joinedBy,
@@ -526,7 +498,6 @@ class Walker {
       }
       case "RangeFunction": {
         // A table function's rows depend on its arguments, which nothing here sizes.
-        this.covered = false;
         this.nested(item.functions, ctes, depth);
         const tables = columnRefs(item.functions).map((ref) => ref.table);
         const reads =
@@ -534,7 +505,6 @@ class Walker {
         return { alias: alias ?? `#${index}`, joinedBy, using, reads };
       }
       default:
-        this.covered = false;
         return { alias: alias ?? `#${index}`, joinedBy, using, reads: null };
     }
   }
@@ -665,7 +635,7 @@ class Walker {
   }
 }
 
-// Reads the statement with PostgreSQL's own grammar; what it cannot read stays uncovered.
+// Reads the statement with PostgreSQL's own grammar. What it cannot read gives no finding.
 export function loadPg(sql: string): LoadWalk {
   const read = readPg(sql);
   if (!read || read === "ambiguous") return unreadWalk();
@@ -675,12 +645,11 @@ export function loadPg(sql: string): LoadWalk {
   try {
     walker.statement(statements[0].stmt, new Map(), 0);
   } catch {
-    walker.covered = false;
+    // Whatever it read before the part it could not model still counts.
   }
   return {
     blocks: walker.blocks,
     writes: walker.writes,
     locks: walker.locks,
-    covered: walker.covered,
   };
 }

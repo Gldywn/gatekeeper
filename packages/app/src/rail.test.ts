@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { cells } from "./rail";
+import { cells, labeled } from "./rail";
 
 it("distinguishes similar connection names and escapes both the name and the mark", () => {
   const html = cells(
@@ -63,7 +63,7 @@ it("keeps the selection on the original identity after rename and name reuse", (
   expect(html).not.toContain("disabled");
 });
 
-it("shows each Auto mode setting and only active connection indicators", () => {
+it("shows only active modes under each connection", () => {
   const armed = cells([
     { profileId: "a", name: "Sandbox", pending: 2, connected: true, mode: "write", auto: true },
   ]);
@@ -71,8 +71,32 @@ it("shows each Auto mode setting and only active connection indicators", () => {
   expect(armed).toContain('aria-label="Connected"');
   expect(armed).toContain("Write");
   expect(armed).toContain("Auto mode");
-  expect(cells([{ profileId: "b", name: "Local" }])).toContain("Off");
+  expect(cells([{ profileId: "b", name: "Local" }])).not.toContain("Auto mode");
   expect(cells([{ profileId: "b", name: "Local", pending: 0 }])).not.toMatch(
     /count|Connected|Write/,
   );
+});
+
+it("uses the tag for the letters and color, and a lock for protection only", () => {
+  const rows = ["Billing", "Billing", "Atlas", "Atlas"].map((name, i) => ({
+    profileId: String(i),
+    name,
+    readOnly: i === 3,
+    tag: [
+      { name: "Prod", color: "Rose" },
+      { name: "Dev", color: "Mint" },
+    ][i],
+  }));
+  expect(labeled(rows).map((p) => p.label)).toEqual(["BP", "BD", "A", "A"]);
+  const html = cells(rows);
+  expect(html.match(/class="ct-lock"/g)).toHaveLength(1);
+  expect(html).toContain('data-connection-hint="Atlas, Read-only connection"');
+  expect(html).toContain('data-color="Rose" data-profile="0"');
+  expect(html).toContain('data-color="Graphite" data-profile="3"');
+  const same = ["Atlas", "ATLAS", "Billing", "Orders"].map((name, i) => ({
+    ...rows[0],
+    name,
+    profileId: String(i),
+  }));
+  expect(labeled(same).map((p) => p.label)).toEqual(["A", "A1", "B", "O"]);
 });

@@ -147,6 +147,26 @@ fn credential(
 }
 
 impl Registry {
+    // Keep saved keys, but retire old consent before even an offline launch can count it.
+    pub(crate) fn refresh_models(&mut self) {
+        let clouds: Value =
+            serde_json::from_str(include_str!("../../../../service/src/cloud-models.json"))
+                .expect("bundled model catalog");
+        for saved in self
+            .selection
+            .iter_mut()
+            .chain(&mut self.saved_model)
+            .chain(&mut self.saved_models)
+        {
+            if clouds["jev"]["previous"] == saved.model {
+                saved.model = clouds["jev"]["id"].as_str().expect("Jev id").to_owned();
+            }
+        }
+        if let Some(previous) = self.selection.take_if(|s| clouds["policy"] != s.policy) {
+            self.save_model(previous, false);
+        }
+    }
+
     fn check_file_revision(&self, model: &str, revision: Option<Uuid>) -> Result<(), ()> {
         let current = self.models().find(|s| s.model == model);
         if model != KEV.id || revision != current.map(|s| s.revision) {
@@ -179,16 +199,15 @@ impl Registry {
         if let Some(saved) = self.saved_model.take() {
             self.remember_model(saved);
         }
-        if activate
+        if (activate
             || self
                 .selection
                 .as_ref()
-                .is_some_and(|s| s.model == next.model)
+                .is_some_and(|s| s.model == next.model))
+            && let Some(mut previous) = self.selection.take()
         {
-            if let Some(mut previous) = self.selection.take() {
-                previous.revision = Uuid::new_v4();
-                self.remember_model(previous);
-            }
+            previous.revision = Uuid::new_v4();
+            self.remember_model(previous);
         }
         self.saved_models.retain(|s| s.model != next.model);
         if activate {
@@ -197,6 +216,67 @@ impl Registry {
             self.saved_models.insert(0, next);
         }
     }
+}
+
+#[test]
+fn previous_policy_keeps_the_key_but_requires_consent_at_the_new_cutoffs() {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let reopen = |registry| {
+        let id = Uuid::new_v4();
+        let mut profiles = Profiles::open(&dir, id).unwrap();
+        profiles.save_registry(registry).unwrap();
+        Profiles::open(&dir, id).unwrap().registry().clone()
+    };
+    for (before, after, policy) in [
+        ("jev-1.13.0", "jev-1.16.0", "sql-v6"),
+        ("gemini-decision-2", "gemini-decision-2", "sql-v6"),
+        ("jev-1.16.0", "jev-1.16.0", "sql-v7"),
+        ("gemini-decision-2", "gemini-decision-2", "sql-v7"),
+    ] {
+        let revision = Uuid::new_v4();
+        let key = Uuid::new_v4().to_string();
+        let custom = if policy == "sql-v6" {
+            json!({"personal_disclosure":0.25})
+        } else {
+            json!({"identity":0.25,"money":0.2,"company":0.3,"secret":0.1,"unknown":0.4})
+        };
+        for thresholds in [Value::Null, custom] {
+            let selection: Selection = serde_json::from_value(json!({
+                "model":before, "revision":revision, "policy":policy,
+                "thresholds":thresholds, "key":key
+            }))
+            .unwrap();
+            let mut registry = reopen(Registry {
+                selection: Some(selection),
+                ..Registry::default()
+            });
+            assert!(registry.selection.is_none());
+            let mut saved = registry.saved_models[0].clone();
+            assert_eq!(credential(Some(&saved), Some(revision), None).unwrap(), key);
+            let models = json!({"policy":"sql-v8","available":[{
+                "id":after, "state":"available", "credential":"apiKey",
+                "defaults":{"identity":0.3,"money":0.2,"company":0.3,"secret":0.1,"unknown":0.4}
+            }]});
+            let catalog = settings(models.clone(), &registry);
+            assert_eq!(catalog["hasSelection"], false);
+            assert_eq!(
+                catalog["selected"],
+                json!({
+                    "model":after, "revision":revision, "hasKey":true,
+                    "thresholds":null, "needsUpdate":true, "inUse":false
+                })
+            );
+            saved.policy = "sql-v8".into();
+            saved.thresholds = None;
+            registry.save_model(saved, true);
+            assert_eq!(
+                settings(models, &reopen(registry))["selected"]["inUse"],
+                true
+            );
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -623,13 +703,12 @@ impl Host {
             self.kev.stop();
         }
         self.profiles.save_registry(registry)?;
-        if !changed {
-            self.disarm_all();
-            return Ok(());
+        // A delegation covers one selection revision, independent of other saved models.
+        if changed {
+            self.armed.clear();
+            self.reviews.clear_model();
+            self.clear_evaluations(None);
         }
-        self.armed.clear();
-        self.reviews.clear_model();
-        self.clear_evaluations(None);
         Ok(())
     }
 

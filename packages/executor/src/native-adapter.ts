@@ -38,13 +38,21 @@ const refused: RunOutcome = {
 export type ChangeRequest = Omit<RunRequest, "access"> & { access: "write" | "destructive" };
 
 export function native(
-  config: ExecutorConfig,
+  config: Omit<ExecutorConfig, "tls"> & {
+    tls: ExecutorConfig["tls"] | { mode: "require" };
+    changeUser?: string;
+  },
   lease?: number,
   shortCommit = false,
-): Executor & { probe(): Promise<boolean>; change(request: ChangeRequest): Promise<RunOutcome> } {
+  temporary = process.env.TMPDIR,
+): Executor & {
+  probe(): Promise<boolean>;
+  form(check: "read" | "proof" | "chosen"): Promise<unknown>;
+  change(request: ChangeRequest): Promise<RunOutcome>;
+} {
   const child = spawn(binary, shortCommit ? ["--short-commit"] : [], {
     env: {
-      TMPDIR: process.env.TMPDIR,
+      TMPDIR: temporary,
       PGHOST: "ignored.invalid",
       PGOPTIONS: "-c application_name=ignored",
     },
@@ -80,6 +88,7 @@ export function native(
   const { host, port, user, database, tls, password } = config;
   const connection = {
     fields: { name: "", host, port, user, database, tls: tls.mode },
+    change_user: config.changeUser,
     password,
     ca: tls.mode === "verify-full" && tls.ca ? { name: "ca.pem", pem: tls.ca } : null,
   };
@@ -101,6 +110,10 @@ export function native(
   return {
     probe() {
       return send({ method: "probe", connection }, false);
+    },
+    // A test in the connection form, through the process that starts and cleans up the child.
+    form(check) {
+      return send({ method: check, connection }, null);
     },
     run(request) {
       return call("run", request);

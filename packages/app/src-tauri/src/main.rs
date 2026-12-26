@@ -49,12 +49,17 @@ extern "C" fn record_gesture(data: *const u8, len: usize) {
 
 fn needs_gesture(body: &Value, protected: bool) -> bool {
     match body["action"].as_str() {
-        Some("mode" | "autoMode" | "connect") => true,
-        Some("review") => matches!(
-            body["decision"].as_str(),
-            Some("approve" | "confirm" | "run")
-        ),
-        Some("save") => protected && body["readOnly"] == false,
+        Some("ask") => {
+            let input = &body["input"];
+            input["action"] == "send" || (input["action"] == "share" && input["share"] == true)
+        }
+        Some("mode" | "autoMode" | "connect" | "trust") => true,
+        Some("review") => match body["decision"].as_str() {
+            Some("approve" | "confirm" | "run") => true,
+            Some("reject") => !body["reason"].is_null(),
+            _ => false,
+        },
+        Some("save") => !body["testId"].is_null() || (protected && body["readOnly"] == false),
         _ => false,
     }
 }
@@ -62,17 +67,104 @@ fn needs_gesture(body: &Value, protected: bool) -> bool {
 fn consume_gesture(body: &Value, pending: &mut Option<(Instant, Value)>) -> Result<(), ()> {
     let (at, action) = pending.take().ok_or(())?;
     // Never pass credentials or the rest of the draft through the gesture channel.
-    let mut expected = if body["action"] == "save" {
+    let mut expected = if body["action"] == "trust" {
+        // The host made this identifier for one draft, one server and one certificate.
+        serde_json::json!({"action":"trust","offer":body["offer"]})
+    } else if body["action"] == "save" {
         serde_json::json!({"action":"save","editId":body["editId"],"readOnly":body["readOnly"]})
     } else {
         body.clone()
     };
+    if expected["action"] == "save" && !body["testId"].is_null() {
+        expected["testId"] = body["testId"].clone();
+    }
     if expected["action"] == "review" {
         expected.as_object_mut().ok_or(())?.remove("flags");
     }
     (at.elapsed() <= Duration::from_secs(1) && expected == action)
         .then_some(())
         .ok_or(())
+}
+
+fn key_page(body: &Value) -> Result<tauri::Url, ()> {
+    let id = body["model"].as_str().ok_or(())?;
+    if body != &serde_json::json!({"action":"openModelKeys","model":id}) {
+        return Err(());
+    }
+    let models: Value =
+        serde_json::from_str(include_str!("../../../service/src/cloud-models.json"))
+            .map_err(|_| ())?;
+    let model = models
+        .as_object()
+        .ok_or(())?
+        .values()
+        .find(|model| model["id"] == id)
+        .ok_or(())?;
+    tauri::Url::parse(model["keyPage"].as_str().ok_or(())?).map_err(|_| ())
+}
+
+// What only the person can start. Everything else reads, or follows a run already under way.
+fn decides(body: &Value) -> bool {
+    if body["action"] == "ask" {
+        return !matches!(
+            body["input"]["action"].as_str(),
+            Some("list" | "open" | "requests")
+        );
+    }
+    matches!(
+        body["action"].as_str(),
+        Some(
+            "review"
+                | "connect"
+                | "disconnect"
+                | "mode"
+                | "dismissSchema"
+                | "export"
+                | "exportAudit"
+                | "importList"
+                | "copy"
+                | "feedback"
+                | "openIssue"
+                | "openModelKeys"
+                | "settings"
+                | "saveTag"
+                | "deleteTag"
+                | "save"
+                | "trust"
+                | "setUsage"
+                | "setAlertSound"
+                | "usageCommand"
+                | "serviceAction"
+                | "quit"
+                | "saveModel"
+                | "testModel"
+                | "downloadModel"
+                | "checkModel"
+                | "cancelDownload"
+                | "removeModel"
+                | "remove"
+                | "forget"
+                | "revoke"
+                | "withdraw"
+                | "autoMode"
+                | "permissions"
+                | "releaseNotes"
+                | "repository"
+                | "installUpdate"
+        )
+    )
+}
+
+// Nobody can decide in a window they cannot see or are not using.
+fn attended(
+    body: &Value,
+    visible: impl FnOnce() -> tauri::Result<bool>,
+    focused: impl FnOnce() -> tauri::Result<bool>,
+) -> Result<(), ()> {
+    if decides(body) && !(visible().map_err(|_| ())? && focused().map_err(|_| ())?) {
+        return Err(());
+    }
+    Ok(())
 }
 
 // The person's own file. A test or proof build never gets its path.
@@ -100,7 +192,14 @@ async fn shell(window: WebviewWindow, request: Request<'_>) -> Result<Value, ()>
         }
         return gatekeeper_app::update::check_now(window.app_handle(), id).await;
     }
-    run(window, body)
+    let host = window.state::<Arc<Mutex<Host>>>().inner().clone();
+    let reply = run(window, body);
+    if decides(body)
+        && let Ok(mut host) = host.lock()
+    {
+        host.wake();
+    }
+    reply
 }
 
 fn run(window: WebviewWindow, body: &Value) -> Result<Value, ()> {
@@ -124,43 +223,7 @@ fn run(window: WebviewWindow, body: &Value) -> Result<Value, ()> {
     if body == &serde_json::json!({"action":"systemVersion"}) {
         return Ok(feedback::system_version().into());
     }
-    if matches!(
-        body["action"].as_str(),
-        Some(
-            "review"
-                | "connect"
-                | "disconnect"
-                | "mode"
-                | "dismissSchema"
-                | "export"
-                | "exportAudit"
-                | "importList"
-                | "copy"
-                | "feedback"
-                | "openIssue"
-                | "settings"
-                | "save"
-                | "setUsage"
-                | "setAlertSound"
-                | "usageCommand"
-                | "serviceAction"
-                | "quit"
-                | "saveModel"
-                | "testModel"
-                | "downloadModel"
-                | "checkModel"
-                | "cancelDownload"
-                | "removeModel"
-                | "autoMode"
-                | "permissions"
-                | "releaseNotes"
-                | "repository"
-                | "installUpdate"
-        )
-    ) && (!window.is_visible().map_err(|_| ())? || !window.is_focused().map_err(|_| ())?)
-    {
-        return Err(());
-    }
+    attended(body, || window.is_visible(), || window.is_focused())?;
     if matches!(
         body["action"].as_str(),
         Some("editor" | "layout" | "testProgress" | "cancelOpening")
@@ -313,12 +376,26 @@ fn run(window: WebviewWindow, body: &Value) -> Result<Value, ()> {
     if body["action"] == "openIssue" {
         return feedback::open(&host, body);
     }
+    if body["action"] == "openModelKeys" {
+        consume_gesture(body, &mut *GESTURE.lock().map_err(|_| ())?)?;
+        feedback::launch(key_page(body)?)?;
+        return Ok(true.into());
+    }
     if body["action"] == "permissions" {
         return Host::permissions(&host, &body["input"]);
     }
+    if body["action"] == "ask" {
+        // Consume before waiting for a busy host. A later gesture belongs to another action.
+        let clicked = needs_gesture(body, false);
+        if clicked {
+            consume_gesture(body, &mut *GESTURE.lock().map_err(|_| ())?)?;
+        }
+        return Host::for_form(&host, false)?.ask_command(&body["input"], clicked);
+    }
     // Let the supervisor renew the lease and provision relays during a slow probe.
     let (response, probes) = {
-        let mut host = Host::for_form(&host, body["action"] == "test")?;
+        let test = body["action"] == "test" || body["action"] == "trust";
+        let mut host = Host::for_form(&host, test)?;
         let protected = body["action"] == "save"
             && !body["editId"].is_null()
             && host
@@ -328,7 +405,7 @@ fn run(window: WebviewWindow, body: &Value) -> Result<Value, ()> {
         }
         (host.handle(body)?, host.probes.clone())
     };
-    let result = response.finish(|connection| probes.test(connection));
+    let result = Host::answer(&host, response, &probes)?;
     #[cfg(not(feature = "proof"))]
     if body == &serde_json::json!({"action":"service"}) {
         unsafe extern "C" {
@@ -341,6 +418,121 @@ fn run(window: WebviewWindow, body: &Value) -> Result<Value, ()> {
         return Ok(status);
     }
     Ok(result)
+}
+
+#[test]
+fn ask_requires_one_foreground_gesture_for_the_exact_send_or_share() {
+    use serde_json::json;
+    let ask = |input: Value| json!({"action":"ask","input":input});
+    let send =
+        ask(json!({"action":"send","conversationId":"a","text":"Which orders?","share":false}));
+    let share = ask(json!({"action":"share","conversationId":"a","share":true}));
+    for action in [&send, &share] {
+        assert!(attended(action, || Ok(true), || Ok(false)).is_err());
+        assert!(attended(action, || Ok(false), || Ok(true)).is_err());
+        assert!(needs_gesture(action, false));
+        assert!(consume_gesture(action, &mut None).is_err());
+        let mut pending = Some((Instant::now(), action.clone()));
+        assert!(consume_gesture(action, &mut pending).is_ok());
+        assert!(consume_gesture(action, &mut pending).is_err());
+        for field in [
+            "conversationId",
+            "profileId",
+            "destinationRevision",
+            "text",
+            "agent",
+            "share",
+            "enableSchema",
+        ] {
+            let mut other = action.clone();
+            other["input"][field] = json!("different");
+            let mut pending = Some((Instant::now(), action.clone()));
+            assert!(consume_gesture(&other, &mut pending).is_err());
+            assert!(pending.is_none());
+        }
+    }
+    assert!(!needs_gesture(
+        &ask(json!({"action":"share","share":false})),
+        false
+    ));
+    assert!(!decides(&ask(json!({"action":"open"}))));
+}
+
+#[test]
+fn key_pages_accept_only_the_model_and_its_own_gesture() {
+    use serde_json::json;
+    let page = |model: &str| json!({"action":"openModelKeys","model":model});
+    let gemini = page("gemini-decision-2");
+    let jev = page("jev-1.16.0");
+    assert_eq!(
+        key_page(&gemini).unwrap().as_str(),
+        "https://aistudio.google.com/apikey"
+    );
+    assert_eq!(
+        key_page(&jev).unwrap().as_str(),
+        "https://console.typesafe.ai/keys"
+    );
+    let mut extra = jev.clone();
+    extra["url"] = json!("https://example.org/");
+    for action in [
+        page("unknown"),
+        page("kev"),
+        extra,
+        json!({"model":"jev-1.16.0"}),
+    ] {
+        assert!(key_page(&action).is_err());
+    }
+    let mut pending = Some((Instant::now(), gemini));
+    assert!(consume_gesture(&jev, &mut pending).is_err());
+    assert!(consume_gesture(&jev, &mut None).is_err());
+}
+
+#[test]
+fn a_hidden_or_unfocused_window_decides_nothing() {
+    use serde_json::json;
+    let allowed =
+        |body: &Value, visible, focused| attended(body, || Ok(visible), || Ok(focused)).is_ok();
+    let reviews = [
+        "approve", "confirm", "run", "reject", "stop", "dismiss", "takeOver",
+    ];
+    let others = [
+        "mode",
+        "autoMode",
+        "connect",
+        "disconnect",
+        "save",
+        "openModelKeys",
+        "testModel",
+        "saveModel",
+        "settings",
+        "saveTag",
+        "deleteTag",
+        "permissions",
+        "serviceAction",
+        "installUpdate",
+        "remove",
+        "forget",
+        "revoke",
+        "withdraw",
+        "quit",
+    ];
+    let reviews = reviews.map(|d| json!({"action":"review","decision":d}));
+    for body in reviews
+        .into_iter()
+        .chain(others.map(|a| json!({"action":a})))
+    {
+        assert!(allowed(&body, true, true), "{body}");
+        assert!(!allowed(&body, false, true), "{body}");
+        assert!(!allowed(&body, true, false), "{body}");
+        assert!(!allowed(&body, false, false), "{body}");
+        let unknown = || Err(tauri::Error::WindowNotFound);
+        assert!(attended(&body, unknown, || Ok(true)).is_err(), "{body}");
+        assert!(attended(&body, || Ok(true), unknown).is_err(), "{body}");
+    }
+    // The Queue keeps reading behind another window.
+    for action in ["accesses", "history", "service"] {
+        assert!(allowed(&json!({"action":action}), false, false), "{action}");
+    }
 }
 
 #[test]
@@ -361,7 +553,27 @@ fn gestures_cover_mode_changes_and_each_approval_step() {
             true
         ));
     }
+    let note =
+        json!({"action":"review","decision":"reject","reference":"one","reason":"Count only"});
+    assert!(needs_gesture(&note, false));
+    assert!(consume_gesture(&note, &mut None).is_err());
+    let mut pending = Some((Instant::now(), note.clone()));
+    assert!(consume_gesture(&note, &mut pending).is_ok());
     assert!(!needs_gesture(&json!({"action":"disconnect"}), true));
+}
+
+#[test]
+fn a_test_result_needs_a_new_save_click_even_with_protection_on() {
+    use serde_json::json;
+    let save = json!({"action":"save","testId":"one","readOnly":true});
+    assert!(needs_gesture(&save, false));
+    for test in ["one", "two"] {
+        let click = json!({"action":"save","testId":test,"editId":null,"readOnly":true});
+        assert_eq!(
+            consume_gesture(&save, &mut Some((Instant::now(), click))).is_ok(),
+            test == "one"
+        );
+    }
 }
 
 #[test]
@@ -383,6 +595,30 @@ fn removing_protection_needs_a_click_for_this_edit() {
 }
 
 #[test]
+fn waiving_auto_stop_needs_its_own_click_on_the_same_request() {
+    for decision in ["approve", "confirm", "run"] {
+        let ordinary = serde_json::json!({"action":"review","reference":"one","decision":decision});
+        let mut exempt = ordinary.clone();
+        exempt["withoutAutoStop"] = Value::Bool(true);
+        assert!(needs_gesture(&exempt, false));
+        let mut other = exempt.clone();
+        other["reference"] = Value::String("two".into());
+        for (clicked, sent) in [
+            (&ordinary, &exempt),
+            (&exempt, &ordinary),
+            (&exempt, &other),
+        ] {
+            let mut gesture = Some((Instant::now(), clicked.clone()));
+            assert!(consume_gesture(sent, &mut gesture).is_err());
+            assert!(consume_gesture(clicked, &mut gesture).is_err());
+        }
+        let mut gesture = Some((Instant::now(), exempt.clone()));
+        assert!(consume_gesture(&exempt, &mut gesture).is_ok());
+        assert!(consume_gesture(&exempt, &mut gesture).is_err());
+    }
+}
+
+#[test]
 fn a_gesture_is_short_lived_and_single_use_for_exactly_one_action() {
     let action = serde_json::json!({"action":"review","reference":"one","decision":"approve"});
     let mut gesture = Some((Instant::now(), action.clone()));
@@ -393,6 +629,27 @@ fn a_gesture_is_short_lived_and_single_use_for_exactly_one_action() {
     gesture = Some((Instant::now(), action.clone()));
     assert!(consume_gesture(&action, &mut gesture).is_ok());
     assert!(consume_gesture(&action, &mut gesture).is_err());
+}
+
+#[test]
+fn a_proof_needs_a_click_on_that_very_offer() {
+    use serde_json::json;
+    let click = json!({"action":"trust","offer":"one"});
+    let mut body = json!({"action":"trust","offer":"one","password":"","fields":{}});
+    assert!(needs_gesture(&body, false));
+    assert!(attended(&body, || Ok(false), || Ok(true)).is_err());
+    let mut pending = Some((Instant::now(), click.clone()));
+    assert!(consume_gesture(&body, &mut pending).is_ok());
+    assert!(consume_gesture(&body, &mut pending).is_err());
+    // A click on another button, or on an earlier offer, proves nothing.
+    for other in [
+        json!({"action":"trust","offer":"two"}),
+        json!({"action":"save","editId":null,"readOnly":false}),
+    ] {
+        assert!(consume_gesture(&body, &mut Some((Instant::now(), other))).is_err());
+    }
+    body["offer"] = json!("two");
+    assert!(consume_gesture(&body, &mut Some((Instant::now(), click))).is_err());
 }
 
 #[test]
@@ -504,6 +761,10 @@ fn main() {
         gatekeeper_app::watch_group();
         std::process::exit(1);
     }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--watch-agent")) {
+        gatekeeper_app::watch_agent(std::env::args_os().skip(2));
+        std::process::exit(1);
+    }
     #[cfg(feature = "proof")]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--fixture")) {
         std::process::exit(if proof::commands::helper().is_ok() {
@@ -598,9 +859,16 @@ fn main() {
                         ptr: *mut std::ffi::c_void,
                         accept: extern "C" fn(*const u8, usize),
                         proof: bool,
+                        script: *const std::ffi::c_char,
                     );
                 }
-                bind_gestures(web.inner().cast(), record_gesture, cfg!(feature = "proof"));
+                let script = std::ffi::CString::new(include_str!("../gestures.js")).unwrap();
+                bind_gestures(
+                    web.inner().cast(),
+                    record_gesture,
+                    cfg!(feature = "proof"),
+                    script.as_ptr(),
+                );
             })?;
             Ok(())
         })

@@ -25,6 +25,7 @@ export interface RawRow {
   destination_revision: string | null;
   released: number;
   attempt_id?: string | null;
+  withheld?: number | null;
 }
 
 export interface SessionRow {
@@ -72,6 +73,7 @@ export function toRequest(raw: RawRow): GatekeeperRequest {
     destinationRevision: raw.destination_revision,
     released: raw.released === 1,
     attemptId: raw.attempt_id ?? null,
+    ...(raw.withheld != null && { withheld: raw.withheld !== 0 }),
   };
 }
 
@@ -137,7 +139,7 @@ export function outcomeFacts(
   } else if (state === "failed") {
     facts.error = typeof error === "string" ? error : null;
   } else if (state === "approved") {
-    // A scalar count only, never the elements. Prefer the stored true count (the plugin
+    // A scalar count only, never the elements. Prefer the stored true count (the host
     // may have capped the forwarded rows), falling back to the array length.
     facts.rowCount = knownCount(rowCount) ?? knownCount(rowsLength);
     facts.affectedRows = knownCount(affectedRows);

@@ -1,8 +1,13 @@
 import { version } from "../../../package.json";
+import { type Change, key } from "../../service/src/marks";
 import { dayKey } from "../../ui/src/html";
+import type { Color } from "../src/appearance";
+import type { ConnectionFailure } from "../src/controls";
 import type { Entry } from "../src/history";
 import { type Profile, savedName } from "../src/profile";
 import type { Review } from "../src/review";
+import { concernsCertificate, type Signer } from "../src/trust";
+import { conversations } from "./conversations";
 import {
   agents,
   catalog,
@@ -16,7 +21,10 @@ import {
   reviews,
   SQL,
   scenario,
+  signers,
   TABLES,
+  tableMarks,
+  tagBank,
   voidDuplicates,
 } from "./fixtures";
 
@@ -27,9 +35,24 @@ import {
 type Body = { action: string; [key: string]: unknown };
 type Handler = (event: { payload: string }) => void;
 
+let editorSession: unknown;
+const savedMarks = new Map(
+  (tableMarks as Change[]).map((mark) => [key(mark, mark.property), mark]),
+);
+let offered: { id: string; signer: Signer } | undefined;
+const names = new Map<string, string>();
+let proven: { id: string; signer: Signer } | undefined;
 let directory: Profile[] = profiles();
+let tags = tagBank();
 const roster = agents(directory);
 let pending = reviews(directory);
+if (scenario.arrive) {
+  // The host takes them four at a time and tells the window after each turn.
+  const all = pending;
+  pending = [];
+  for (let n = 4; n < all.length + 4; n += 4)
+    later(() => (pending = all.slice(0, n)), scenario.arrive + n);
+}
 let followUp: Review | undefined;
 const automatic = new Set(scenario.auto && directory[0] ? [directory[0].profileId] : []);
 const opening = scenario.health === "opening";
@@ -59,7 +82,7 @@ if (scenario.judging) {
     .slice(0, scenario.judging)) {
     const source = { model: model.id, name: model.name };
     row.judging = { ...source, automatic: automatic.has(row.profileId) && !scenario.manual };
-    setTimeout(() => {
+    later(() => {
       if (row.startedAt || !pending.includes(row)) return;
       const delegated = row.judging?.automatic;
       row.judging = undefined;
@@ -73,11 +96,7 @@ if (scenario.judging) {
       row.decision = {
         ...source,
         concerns:
-          scenario.finding === "clear"
-            ? []
-            : scenario.finding === "error"
-              ? null
-              : ["personal_disclosure"],
+          scenario.finding === "clear" ? [] : scenario.finding === "error" ? null : ["identity"],
       };
       if (delegated && row.decision.concerns?.length === 0) {
         row.automatic = true;
@@ -108,6 +127,22 @@ const decided = new Map<string, Entry[]>(
 );
 const stopNotes = new Map<string, string>();
 const listeners = new Map<string, Handler[]>();
+const chat = conversations(
+  directory,
+  () => pending,
+  decided,
+  later,
+  () => {
+    modes[0].connected = false;
+  },
+);
+// What the native host says after a change nobody in the window asked for.
+function later(change: () => void, wait?: number, event = "changed") {
+  setTimeout(() => {
+    change();
+    for (const handler of listeners.get(event) ?? []) handler({ payload: "" });
+  }, wait);
+}
 const PAGE = 20;
 let sound = scenario.sound !== "off";
 let usage: boolean | undefined = scenario.usage === "on" ? true : undefined;
@@ -118,10 +153,10 @@ function page(id: string, before?: { decidedAt: number; id: string }) {
   return { page: all.slice(start, start + PAGE), more: start + PAGE < all.length };
 }
 
+const withoutAutoStop = new Set<string>();
 function settle(body: Body) {
   const { reference, decision } = body;
   const reason = body.reason as string | undefined;
-  const flags = body.flags as Pick<Entry, "sensitivity"> | undefined;
   const row = pending.find((r) => r.reference === reference);
   if (!row) throw Error("unknown review");
   if (decision === "takeOver") {
@@ -129,9 +164,15 @@ function settle(body: Body) {
     if (row.judging) row.judging = { ...row.judging, automatic: false };
     return true;
   }
+  const marks = [
+    ...new Set(row.permissions?.hits.map((hit) => hit.property).filter((p) => p !== "always_ask")),
+  ];
+  const check =
+    (body.flags as { checked?: boolean })?.checked || row.automatic ? row.decision : null;
   const record = (state: Entry["state"]) => {
     pending = pending.filter((r) => r !== row);
-    const rows = state === "approved" ? result(row.sql) : null;
+    const rows = state === "approved" ? (chat.result(row.id) ?? result(row.sql)) : null;
+    const shared = chat.settle(row.id, state === "approved");
     if (rows && row.sql === SQL.check) followUp = voidDuplicates(row);
     decided.get(row.profileId)?.unshift({
       id: row.id,
@@ -144,16 +185,36 @@ function settle(body: Body) {
       sql: row.sql,
       intent: row.intent ?? null,
       state,
-      approval: row.startedAt ? { source: row.automatic ? "automatic" : "human" } : undefined,
+      approval: row.startedAt
+        ? {
+            source: row.automatic ? "automatic" : "human",
+            ...(withoutAutoStop.delete(row.reference) && { withoutAutoStop: true }),
+          }
+        : undefined,
       reason: reason ?? null,
       error: state === "failed" ? "Stop requested" : null,
       rowCount: rows?.rowCount ?? null,
       affectedRows: rows?.affectedRows ?? null,
       verdict: row.verdict,
-      sensitivity: flags?.sensitivity,
+      sensitivity:
+        (marks.length || check) && state !== "cancelled"
+          ? {
+              marks,
+              ...(check && {
+                check: {
+                  model: check.model,
+                  name: check.name,
+                  policy: models.policy,
+                  concerns: check.concerns,
+                  ...(check.reason === "size" && { reason: "size" as const }),
+                },
+              }),
+            }
+          : undefined,
       kept: !!rows || stopNotes.has(row.id),
       declinedBy: state === "rejected" ? "human" : undefined,
       reasonTyped: reason ? true : undefined,
+      ...(shared === false && state !== "rejected" && { shared: false as const }),
       sentCount: rows?.rows.length ?? null,
       truncated: false,
     });
@@ -176,15 +237,44 @@ function settle(body: Body) {
     return record("failed");
   }
   row.startedAt = Date.now();
+  chat.dispatch(row.id);
   row.judging = undefined;
   row.limitMs =
     (directory.find((p) => p.profileId === row.profileId)?.settings.autoStopMinutes ?? 0) * MIN;
-  setTimeout(() => {
+  if (row.limitMs && body.withoutAutoStop === true && !row.automatic) {
+    row.limitMs = 0;
+    withoutAutoStop.add(row.reference);
+  }
+  later(() => {
     if (pending.includes(row)) record("approved");
   }, scenario.delay);
 }
 
+function authority(body: Body, current?: Profile) {
+  if (body.trusted && proven) {
+    const { name } = proven.signer;
+    return { caName: name || (body.fields as Profile).host, trusted: proven.signer };
+  }
+  if (body.ca) return { caName: (body.ca as { name: string }).name, trusted: null };
+  if (body.forgetCa || !current) return { caName: null, trusted: null };
+  return { caName: current.caName, trusted: current.trusted };
+}
+
 function shell(body: Body): unknown {
+  if (
+    ["test", "trust", "save"].includes(body.action) &&
+    !body.confirmed &&
+    typeof body.password === "string" &&
+    body.password &&
+    [...body.password].length < 8
+  )
+    return { weak: true };
+  if (
+    scenario.invalid &&
+    (scenario.invalid !== "ca" || body.ca) &&
+    ["test", "save", "useUrl"].includes(body.action)
+  )
+    return { invalid: scenario.invalid };
   switch (body.action) {
     case "version":
       return scenario.local
@@ -210,6 +300,26 @@ function shell(body: Body): unknown {
       }
       drafts = drafts.filter((d) => d.id !== body.id);
       return true;
+    case "ask":
+      return structuredClone(chat.handle(body.input as Parameters<typeof chat.handle>[0]));
+    case "tags":
+      return tags;
+    case "saveTag":
+    case "deleteTag": {
+      const id = (body.id as string | undefined) ?? crypto.randomUUID();
+      const tag =
+        body.action === "saveTag"
+          ? {
+              id,
+              name: savedName(String(body.name)),
+              color: body.color as Color,
+            }
+          : null;
+      tags = tags.filter((t) => t.id !== id);
+      if (tag) tags.push(tag);
+      directory = directory.map((p) => (p.tag?.id === id ? { ...p, tag } : p));
+      return { id, tags, profiles: directory, profileId: null };
+    }
     case "profiles":
       return directory;
     case "importOffer":
@@ -232,9 +342,20 @@ function shell(body: Body): unknown {
       }
       const snapshot = {
         drafts: drafts.length,
-        agents: roster,
+        agents: chat.presence(roster),
         lost: [],
-        routes: [],
+        routes:
+          scenario.health === "failed"
+            ? [
+                {
+                  id: directory[0].profileId,
+                  revision: directory[0].destinationRevision,
+                  attempt: "failed",
+                  phase: { state: "connection", number: 1, total: 1, cause: scenario.cause },
+                  hasOutput: scenario.output,
+                },
+              ]
+            : [],
         reviews: pending.map((row) => ({
           ...row,
           mode: modes.find((m) => m.profileId === row.profileId)?.mode,
@@ -274,12 +395,18 @@ function shell(body: Body): unknown {
     case "serviceAction": {
       const row = pending.find((r) => r.startedAt);
       const profile = directory.find((p) => p.profileId === row?.profileId);
-      if (profile) return { running: profile.name, color: profile.settings.color };
+      if (profile) return { running: profile.name, tag: profile.tag, readOnly: profile.readOnly };
       if (body.operation !== "permission")
         scenario.service = body.operation === "disable" ? "stopped" : "running";
       return { state: scenario.service };
     }
     case "history":
+      if (Array.isArray(body.labelsFor)) {
+        const ids = new Set(body.labelsFor);
+        return (decided.get(String(body.id)) ?? [])
+          .filter((entry) => ids.has(entry.id))
+          .map(({ sessionId, sessionLabel }) => ({ sessionId, label: sessionLabel }));
+      }
       return page(String(body.id), body.before as { decidedAt: number; id: string } | undefined);
     case "auditDays": {
       if (scenario.audit === "unavailable") throw Error("unavailable");
@@ -318,11 +445,13 @@ function shell(body: Body): unknown {
       const entry = decided.get(String(body.id))?.find((e) => e.id === body.requestId);
       if (!entry?.kept) throw Error("no rows");
       if (stopNotes.has(entry.id)) return { note: stopNotes.get(entry.id) };
+      if (scenario.changes === "user" && entry.state === "failed")
+        return { note: "The database user “nova” didn’t match “lino”." };
       if (entry.state === "failed")
         return {
           note: '23514  new row for relation "items" violates check constraint "minimum_price"\nFailing row contains (184, 9.00).',
         };
-      return result(entry.sql);
+      return chat.result(entry.id) ?? result(entry.sql);
     }
     case "autoMode":
       if (body.enabled) automatic.add(String(body.profileId));
@@ -378,25 +507,56 @@ function shell(body: Body): unknown {
       kev.checking = true;
       setTimeout(() => (kev.checking = false), 3000);
       return structuredClone(models);
-    case "saveModel":
-      if (!body.activate) throw Error("no fixture for an inactive model");
-      models.selected = { ...models.selected!, model: String(body.model), revision: "next" };
+    case "saveModel": {
+      const model = String(body.model);
+      const saved = [...(models.selected ? [models.selected] : []), ...(models.saved ?? [])];
+      const next = {
+        model,
+        revision: "next",
+        inUse: !!body.activate,
+        hasKey:
+          body.key === undefined ? !!saved.find((m) => m.model === model)?.hasKey : !!body.key,
+        thresholds: null,
+        needsUpdate: false,
+      };
+      models.saved = saved
+        .filter((m) => m.model !== model && (!m.inUse || next.inUse))
+        .map((m) => ({ ...m, inUse: false }));
+      if (next.inUse) models.selected = next;
+      else {
+        if (models.selected?.model === model) models.selected = undefined;
+        if (next.hasKey) models.saved.push(next);
+      }
       return structuredClone(models);
+    }
+    case "openModelKeys":
+      return true;
     case "testModel":
       return { token: "test" };
     case "modelStatus":
+      if (scenario.view === "model" && scenario.cause)
+        return { connected: false, reason: scenario.cause };
       return { connected: true };
     case "cancelDownload":
     case "removeModel":
       Object.assign(kev, { state: "download", received: undefined, failed: false });
       return structuredClone(models);
     case "permissions": {
-      const input = body.input as { kind: string };
+      const input = body.input as { kind: string; changes: Change[] };
+      if (input.kind === "save" || input.kind === "correct") {
+        for (const c of input.changes) savedMarks.set(key(c, c.property), c);
+      }
+      if (input.kind === "save" || input.kind === "rules" || input.kind === "correct")
+        return { revision: "r", marks: [...savedMarks.values()], hasMemory: false };
       if (input.kind === "get")
-        return { revision: null, marks: [], hasMemory: false, tables: TABLES };
+        return {
+          revision: null,
+          marks: [...savedMarks.values()],
+          hasMemory: false,
+          tables: TABLES,
+        };
       if (input.kind === "count") return TABLES.length;
       if (input.kind === "pending") return suggestions;
-      if (input.kind === "rules" || input.kind === "correct") return { revision: "r", marks: [] };
       throw Error(`no fixture for permissions ${input.kind}`);
     }
     case "updateOffer": {
@@ -426,41 +586,142 @@ function shell(body: Body): unknown {
       return true;
     }
     case "editor":
+      editorSession = body.session;
       if (body.session) {
         const payload = JSON.stringify({
           ...body,
           editId: body.editId ?? null,
-          choices: [],
+          choices: Array.from({ length: scenario.commands }, () => false),
           valid: true,
           menu: -1,
         });
         for (const handler of listeners.get("controls") ?? []) handler({ payload });
       }
       return true;
+    case "useUrl":
+      return {
+        name: "books",
+        host: "db.example.com",
+        port: 5432,
+        database: "books",
+        user: "analyst",
+        tls: scenario.url ?? "verify-full",
+        token: crypto.randomUUID(),
+        ignored: scenario.ignored,
+      };
+    case "discard":
+      return true;
     case "test": {
-      const { host, tls } = body.fields as Profile;
-      const cause = scenario.cause;
-      return cause && !(cause === "noTls" && tls === "disable")
+      const { host, tls, serverName } = body.fields as Profile;
+      if (
+        tls === "require" &&
+        (serverName || body.ca || body.trusted || body.proposed || body.offer)
+      )
+        throw Error("Unexpected verification settings");
+      const cause = (scenario.cause ?? undefined) as ConnectionFailure["cause"];
+      const trust = tls === "verify-full" ? scenario.trust : null;
+      offered = undefined;
+      names.clear();
+      if (trust?.startsWith("name") && !serverName) {
+        const refused = { connected: false, cause: "verification", local: true };
+        if (trust === "name-missing" && !body.ca)
+          return {
+            ...refused,
+            cause: "untrusted",
+            certificate: { missing: signers.root.name, mismatch: true },
+          };
+        if (trust === "name-wild")
+          return { ...refused, certificate: { manual: ["*.example.com"], issuer: null } };
+        if (trust === "name-ip")
+          return { ...refused, certificate: { manual: ["192.0.2.18"], issuer: null } };
+        const listed =
+          trust === "names" || trust === "names-selected"
+            ? ["instance-02", "cluster", "cluster-ro"].map(
+                (part) => `books-production-europe.${part}-ab1234567890.central.example.com`,
+              )
+            : ["db.example.com"];
+        const choices = listed.map((name) => {
+          const offer = crypto.randomUUID();
+          names.set(offer, name);
+          return { name, offer };
+        });
+        const trustSigner = trust === "name-pair" || trust === "name-pair-failed";
+        const signer = trustSigner ? signers.root : { ...signers.root, name: "Example Issuing CA" };
+        return { ...refused, certificate: { names: choices, signer, trustSigner } };
+      }
+      const settled = body.ca || body.trusted || (trust === "change" && scenario.view !== "test");
+      if (trust && !settled) {
+        const refused = { connected: false, cause: "untrusted", local: false };
+        if (trust === "missing") return { ...refused, certificate: { missing: signers.root.name } };
+        const signer =
+          trust === "self"
+            ? signers.self
+            : trust === "long"
+              ? signers.long
+              : trust === "change"
+                ? signers.next
+                : signers.root;
+        offered = { id: crypto.randomUUID(), signer };
+        return { ...refused, certificate: { offer: offered.id, signer } };
+      }
+      const verification = cause === "verification" || concernsCertificate(cause);
+      return cause &&
+        (!verification || tls === "verify-full") &&
+        !(cause === "noTls" && tls === "disable")
         ? { connected: false, cause, local: host === "localhost" }
-        : { connected: true };
+        : { connected: true, testId: crypto.randomUUID(), changeUser: scenario.changeUser };
+    }
+    case "trust": {
+      const proposed = names.get(String(body.offer));
+      if (proposed && proposed === body.proposed) {
+        names.clear();
+        const pair = scenario.trust?.startsWith("name-pair");
+        if (scenario.trust?.endsWith("-failed"))
+          return {
+            connected: false,
+            cause: "unproven",
+            local: true,
+            certificate: { manual: [], issuer: pair ? signers.root.name : null },
+          };
+        proven = pair ? { id: crypto.randomUUID(), signer: signers.root } : undefined;
+        return { connected: true, serverName: proposed, trusted: proven };
+      }
+      if (!offered || offered.id !== body.offer) throw Error("stale offer");
+      const { signer } = offered;
+      offered = undefined;
+      if (scenario.trust === "unproven")
+        return { connected: false, cause: "unproven", local: false };
+      proven = { id: crypto.randomUUID(), signer };
+      return { connected: true, trusted: proven };
     }
     case "save": {
       const current = directory.find((profile) => profile.editId === body.editId);
       const profileId = current?.profileId ?? crypto.randomUUID();
       const fields = body.fields as Profile;
+      const same =
+        current &&
+        !body.ca &&
+        !body.trusted &&
+        !body.forgetCa &&
+        (["host", "serverName", "port", "database", "user", "tls"] as const).every(
+          (key) => (current[key] ?? "") === fields[key],
+        );
       const profile: Profile = {
         ...fields,
         name: savedName(fields.name),
+        tag: tags.find((t) => t.id === body.tagId),
         profileId,
         editId: profileId,
-        destinationRevision: profileId,
+        destinationRevision: same ? current.destinationRevision : crypto.randomUUID(),
         settings: {
-          color: body.color as Profile["settings"]["color"],
           schemaAccess: false,
           recentlyResolved: 20,
+          autoStopMinutes: 5,
+          ...(!directory.length && { setupStep: 2 as const }),
+          ...(same && current.settings),
         },
-        hasPassword: !!body.password,
-        caName: null,
+        hasPassword: !!body.password || !!current?.hasPassword,
+        ...authority(body, current),
         readOnly: !!body.readOnly,
       };
       directory = current
@@ -485,6 +746,8 @@ window.__TAURI__ = {
       try {
         if (command !== "shell") throw Error(`no command ${command}`);
         const { kind } = (body.input ?? {}) as { kind?: string };
+        if (scenario.ask === "resume" && body.action === "ask")
+          await new Promise((resolve) => setTimeout(resolve, 40));
         if (slow.has(body.action) || (body.action === "permissions" && logsIn.has(kind ?? "")))
           await new Promise((resolve) => setTimeout(resolve, scenario.wait));
         return shell(body);
@@ -503,12 +766,26 @@ window.__TAURI__ = {
   },
 };
 
+// The native footer submits through AppKit. A WebKit snapshot can exercise its reply only.
+export function invalidCommandReply(action: "save" | "test") {
+  const payload = JSON.stringify({
+    action,
+    session: editorSession,
+    result: { invalid: scenario.invalid },
+  });
+  for (const handler of listeners.get("controls") ?? []) handler({ payload });
+}
+
+export function desktop(payload: string) {
+  for (const handler of listeners.get("desktop") ?? []) handler({ payload });
+}
+
 if (scenario.open) {
   const payload = scenario.open;
   // Like a menu command, sent once the window has drawn its first screen.
   const send = () => {
     if (!document.querySelector("main")?.childElementCount) return setTimeout(send, 100);
-    for (const handler of listeners.get("desktop") ?? []) handler({ payload });
+    desktop(payload);
   };
   setTimeout(send, 100);
 }

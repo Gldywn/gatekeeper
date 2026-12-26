@@ -1,0 +1,32 @@
+[
+  {
+    "rule": "centre",
+    "what": "span.gem",
+    "upTo": 0.55,
+    "why": "The check of the status sits low."
+  },
+  {
+    "rule": "mark",
+    "what": "span.ae-tile",
+    "upTo": 0.05,
+    "why": "The mark touches the edge of its box."
+  },
+  {
+    "rule": "mark",
+    "what": "span.harness-badge",
+    "upTo": 0.05,
+    "why": "Agent marks fill their whole box."
+  },
+  {
+    "rule": "mark",
+    "what": "span.model-name",
+    "upTo": 0.05,
+    "why": "The model's mark fills its whole box."
+  },
+  {
+    "rule": "mark",
+    "what": "span.source",
+    "upTo": 0.05,
+    "why": "The model's mark fills its whole box."
+  }
+]

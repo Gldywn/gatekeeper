@@ -7,7 +7,6 @@ dist/
 .gatekeeper/
 .dev-skills
 packages/server/notifier.noindex/
-# .mcp.json.example is for the Beekeeper Studio plugin only. The app uses Connect an agent.
 /.mcp.json
 .env
 .env.*

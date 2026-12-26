@@ -1,3 +1,4 @@
+import { connectionLabel } from "../../shared/src/connection";
 import logo from "../../ui/src/assets/gatekeeper-logo.svg?url";
 import { escapeHtml, escapeName } from "../../ui/src/html";
 import {
@@ -11,20 +12,28 @@ import {
 } from "../../ui/src/icons";
 import { mention } from "../../ui/src/render/connection";
 import { switchInput } from "../../ui/src/render/controls";
-import { brand, type Color, palette, selector } from "./appearance";
+import { type Back, heading } from "./appearance";
 import {
   type ConnectionFailure,
   commandRows,
   connectionError,
+  fieldErrors,
+  type InvalidField,
   layout,
   opening,
   type Reply,
+  type RetryMode,
   type Route,
+  retryModes,
   startEditor,
   type TestResult,
 } from "./controls";
+import { labeled } from "./rail";
 import { revealTogether } from "./readiness";
 import type { Settings } from "./settings";
+import { showConfirmation } from "./sheet";
+import { profileLabel, type Tag, tagPicker, tagSelector } from "./tags";
+import { authority, certificateText, concernsCertificate, type Signer } from "./trust";
 
 type Fields = {
   name: string;
@@ -33,9 +42,10 @@ type Fields = {
   port: number;
   database: string;
   user: string;
-  tls: "verify-full" | "disable";
+  tls: "verify-full" | "require" | "disable";
 };
 export type Profile = Fields & {
+  tag?: Tag | null;
   settings: Settings;
   profileId: string;
   destinationRevision: string;
@@ -43,13 +53,17 @@ export type Profile = Fields & {
   readOnly: boolean;
   hasPassword: boolean;
   caName: string | null;
+  // Set when the person trusted this authority instead of choosing a file.
+  trusted?: Signer | null;
 };
 export type Directory = { profiles: Profile[]; profileId: string | null };
 export type SaveResult = Directory | { running: true };
-type ParsedUrl = Fields & { token: string | null; ignored: string[] };
+type ParsedUrl = Fields & {
+  token: string | null;
+  ignored: string[];
+};
 export type Candidate = Omit<Fields, "port"> & {
   port: number | null;
-  color: Color;
   readOnly: boolean;
   caCertificate: boolean;
   clientCertificate: boolean;
@@ -89,7 +103,7 @@ function credentials(source: "saved" | "url" | "replace" | "empty" | "import") {
   );
 }
 
-export function sheet(profile?: Profile, imported?: Imported) {
+export function sheet(profile?: Profile, imported?: Imported, back?: string) {
   const fields = profile ?? imported;
   const { candidate, url } = sourceOf(imported);
   const original = profile ?? candidate;
@@ -99,13 +113,17 @@ export function sheet(profile?: Profile, imported?: Imported) {
       `These URL options were left out. Check the fields before saving.<br><code>${escapeName(url.ignored.join(", "))}</code>`,
     );
   if (candidate) {
-    if (candidate.tls === "verify-full")
-      notes.push("TLS now checks the server certificate and name.");
-    if (candidate.caCertificate) notes.push("Choose the CA certificate again.");
+    if (candidate.caCertificate)
+      notes.push('<span class="ca-again">Choose the CA certificate again.</span>');
     if (candidate.clientCertificate) notes.push("The client certificate and key were left out.");
   }
+  // Selected by name, so that a saved connection never shows another mode than its own.
+  const mode = fields?.tls ?? "verify-full";
+  const modes = (["verify-full", "require", "disable"] as const).map(
+    (name) => `<option value="${name}"${name === mode ? " selected" : ""}>${name}</option>`,
+  );
   return `<section class="sheet profile flow" aria-labelledby="heading">
-    <div class="panel-head">${brand}<span class="panel-title" id="heading">${profile ? "Edit connection" : "Add connection"}</span>${selector}<span>PostgreSQL</span></div>
+    ${heading(profile ? "Edit connection" : "Add connection", { back, actions: `<div class="ct-tools">${tagSelector}</div>`, context: "PostgreSQL" })}
     <div class="formbody" spellcheck="false">
       ${profile || candidate ? "" : `<div class="field"><span>Connection URL</span><div class="paste">${copyIcon}<input type="password" name="url" aria-label="Connection URL" autocomplete="off" placeholder="postgres://••••••••••••••••"><button type="button" class="plain import">Use URL</button></div></div><div class="rule">Or enter details</div>`}
       ${notes.length ? `<div class="warning">${alertTriangleIcon}<span>${notes.join("<br>")}</span></div>` : ""}
@@ -114,32 +132,40 @@ export function sheet(profile?: Profile, imported?: Imported) {
       <div class="formrow">${input("database", "Database", "Database name", fields?.database)}${input("user", "User", "User name", fields?.user)}</div>
       <div class="credentials">${credentials(profile?.hasPassword ? "saved" : url?.token ? "url" : candidate ? "import" : "empty")}</div>
       <div class="formrow transport">
-        <div class="field"><span>TLS mode</span><div class="choice">${lock}<select aria-label="TLS mode"><option>verify-full</option><option${fields?.tls === "disable" ? " selected" : ""}>disable</option></select>${chevronDown}</div></div>
+        <div class="field"><span>TLS mode</span><div class="choice">${lock}<select aria-label="TLS mode">${modes.join("")}</select>${chevronDown}</div></div>
         <div class="field"><span>CA certificate</span><div class="choice">
-          <span class="ca">${profile?.caName ? `<code>${escapeName(profile.caName)}</code>` : "Default roots"}</span>
-          <input type="file" hidden><button type="button" class="plain choose">${profile?.caName ? "Change…" : "Choose…"}</button>
+          <span class="ca"></span>
+          <input type="file" hidden><button type="button" class="plain choose"></button>
         </div></div>
       </div>
-      ${input("serverName", "Server name", "Optional", fields?.serverName)}
+      <span class="set-note" id="tls-note">TLS encrypts the connection but doesn’t verify the server’s identity.</span>
+      ${input("serverName", "Server name", "Same as Host", fields?.serverName)}
       <div class="warning tls-off">${alertTriangleIcon}<span>TLS is off. Queries and results travel without encryption. Another app on this Mac could receive your password and queries.</span></div>
       <div class="toolrow"><div><b>Read-only connection</b><div class="set-desc">Prevents you from enabling Write or Destructive mode.</div></div>${switchInput("readOnly", "Read-only connection", original ? original.readOnly !== false : false)}</div>
       <div class="result" role="status"></div>
     </div>
+    <div class="change-user" role="status"></div>
     <footer><button type="button" class="plain test">Test connection</button>
       ${profile ? `<button type="button" class="plain danger remove" aria-label="Remove">${trashIcon}</button>` : ""}
       <button type="button" class="plain cancel">Cancel</button><button type="button" class="btn approve write" disabled>Save</button></footer>
   </section>`;
 }
 
-const connected = `<section class="testresult"><div>${checkIcon}Connected</div></section>`;
+export function connected(user?: string) {
+  const detail = user
+    ? `<span>Changes will run as <code><bdi>${escapeHtml(user)}</bdi></code>.</span>`
+    : "";
+  return `<section class="testresult"><div>${checkIcon}Connected</div>${detail}</section>`;
+}
 
 export type Message = string | { html: string };
-export const runningHeading = (name: string, color?: Color): Message =>
-  color
-    ? { html: `A query is running on${mention({ name, settings: { color } })}` }
-    : `A query is running on ${name}`;
+export const runningHeading = (name: string, tag?: Tag | null, readOnly?: boolean): Message =>
+  readOnly === undefined && !tag
+    ? `A query is running on ${name}`
+    : { html: `A query is running on${mention({ name, tag, readOnly })}` };
 const messageHtml = (text: Message) => (typeof text === "string" ? escapeName(text) : text.html);
 
+let nextQuestion = 0;
 export function confirmChange(
   heading: Message,
   body: Message | DocumentFragment,
@@ -149,8 +175,10 @@ export function confirmChange(
 ) {
   const dialog = document.createElement("dialog");
   dialog.className = "confirm-change";
-  dialog.setAttribute("aria-labelledby", "question");
-  dialog.innerHTML = `<img alt="" src="${logo}"><h2 id="question">${messageHtml(heading)}</h2>
+  // Quit can ask a second question while a confirmation is already on screen.
+  const question = `question-${++nextQuestion}`;
+  dialog.setAttribute("aria-labelledby", question);
+  dialog.innerHTML = `<img alt="" src="${logo}"><h2 id="${question}">${messageHtml(heading)}</h2>
     ${body && !(body instanceof DocumentFragment) ? `<p>${messageHtml(body)}</p>` : ""}<form method="dialog">${cancel ? `<button autofocus>${cancel}</button>` : ""}<button value="yes" class="${!cancel || action === "Restart" || action === "Save cutoffs" || action === "Install and restart" || action === "Try again" || action.startsWith("Use ") ? "" : cancel === "Cancel" || action === "Quit" ? "danger" : "risk"}">${action}</button></form>`;
   if (body instanceof DocumentFragment) dialog.querySelector("form")!.before(body);
   if (gesture) dialog.querySelector<HTMLButtonElement>("[value=yes]")!.dataset.gesture = gesture;
@@ -160,7 +188,7 @@ export function confirmChange(
       dialog.remove();
       resolve(dialog.returnValue === "yes");
     };
-    dialog.showModal();
+    showConfirmation(dialog);
   });
 }
 
@@ -168,10 +196,43 @@ export function savedName(name: string) {
   return name.trim().replace(/^./u, (first) => first.toUpperCase());
 }
 
-export function nameInUse(name: string, profiles: Profile[], profile?: Profile) {
-  const saved = savedName(name);
-  return profiles.some((p) => p.profileId !== profile?.profileId && p.name === saved);
+// Changing a saved identifier, even by one space, can revoke access.
+export function identifier(value: string, saved?: string) {
+  if (value === saved) return value;
+  let start = 0;
+  let end = value.length;
+  while (value[start] === " " || value[start] === "\t") start++;
+  while (end > start && (value[end - 1] === " " || value[end - 1] === "\t")) end--;
+  return value.slice(start, end);
 }
+
+export async function readCertificate(file: File) {
+  if (file.size > 262144) return null;
+  try {
+    return { name: file.name, pem: await file.text() };
+  } catch {
+    return null;
+  }
+}
+
+export function nameInUse(
+  name: string,
+  profiles: Profile[],
+  profile?: Profile,
+  tag = profile?.tag,
+  readOnly = profile?.readOnly,
+) {
+  const literal = savedName(name);
+  const label = connectionLabel(literal, tag?.name, readOnly);
+  return profiles.some((p) => {
+    if (p.profileId === profile?.profileId) return false;
+    const other = profileLabel(p);
+    return other === label || (p.name !== literal && (p.name === label || other === literal));
+  });
+}
+
+const destination = ({ host, port, serverName }: Pick<Fields, "host" | "port" | "serverName">) =>
+  JSON.stringify([host, port, serverName ?? ""]);
 
 function failure(message: string) {
   const alert = document.createElement("div");
@@ -188,20 +249,44 @@ export function editProfile(
   close: (state?: Directory) => void,
   profiles: Profile[],
   imported?: Imported,
-  color?: Color,
+  back?: Back,
+  // Opened from a failed connection, whose next step is another test.
+  retest = false,
+  previous?: { tag: Tag | null; readOnly: boolean },
 ) {
-  main.innerHTML = sheet(profile, imported);
+  main.innerHTML = sheet(profile, imported, back?.label);
   const form = main.querySelector<HTMLElement>(".profile")!;
   const find = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
     form.querySelector<T>(selector)!;
   const field = (name: string) => find<HTMLInputElement>(`[name="${name}"]`);
+  const identifierValue = (key: "user" | "database") =>
+    identifier(field(key).value, profile?.[key]);
   const { candidate, url } = sourceOf(imported);
   const token = url?.token;
-  const selectedColor = palette(form, color ?? candidate?.color ?? profile?.settings.color);
   const name = field("name");
-  const conflict = failure("This name is already in use.");
+  const protection = find<HTMLInputElement>(".switch");
+  if (previous) protection.checked = previous.readOnly;
+  const selectedTag = tagPicker(
+    find(".ct-trigger"),
+    previous?.tag ?? profile?.tag ?? null,
+    profiles,
+    (saved) => {
+      if (saved) {
+        const rows = labeled(saved.profiles);
+        for (const row of profiles)
+          Object.assign(
+            row,
+            rows.find((p) => p.profileId === row.profileId),
+          );
+        main.dispatchEvent(new Event("tagschanged", { bubbles: true }));
+      }
+      update(true);
+    },
+  );
+  const conflict = failure("This connection label is already in use.");
   conflict.id = "name-conflict";
   const result = find<HTMLElement>(".result");
+  const identity = find<HTMLElement>(".change-user");
   const password = find<HTMLElement>(".credentials");
   const file = find<HTMLInputElement>('[type="file"]');
   const save = find(".btn");
@@ -211,12 +296,39 @@ export function editProfile(
   let native = false,
     complete = false;
   let testing: string | undefined;
+  let testId: string | undefined;
   let failedAttempt: string | undefined;
+  let focusMode = false;
+  const trust = authority({
+    form,
+    profile,
+    savedAddress: profile && destination(profile),
+    server: () => field("serverName").value.trim() || field("host").value.trim(),
+    address: () =>
+      destination({
+        host: field("host").value.trim(),
+        port: Number(field("port").value),
+        serverName: field("serverName").value.trim(),
+      }),
+    login: () => ({
+      draft: JSON.stringify([
+        ...["host", "port", "serverName", "database", "user"].map((key) => field(key).value),
+        mode.value,
+      ]),
+      password: password.querySelector(".saved") ? undefined : field("password").value || undefined,
+    }),
+    ask() {
+      if (password.querySelector(".saved")) replace();
+      else field("password").focus({ preventScroll: true });
+    },
+    check: (offer) => submit("trust", false, offer),
+    native: () => native,
+  });
   const body = find<HTMLElement>(".formbody");
   const commands = find<HTMLElement>(".commands");
   function running() {
     if (profile)
-      void confirmChange(runningHeading(profile.name, profile.settings.color), "", "OK", "");
+      void confirmChange(runningHeading(profile.name, profile.tag, profile.readOnly), "", "OK", "");
   }
   const reset = () => {
     testing = undefined;
@@ -232,7 +344,17 @@ export function editProfile(
     if (form.isConnected) reset();
   }
 
-  function update() {
+  function update(keepTest = false) {
+    if (focusMode && !form.inert && !body.inert) {
+      focusMode = false;
+      mode.focus({ preventScroll: true });
+    }
+    if (!keepTest) {
+      testId = undefined;
+      identity.replaceChildren();
+    }
+    if (mode.value === "require") mode.setAttribute("aria-describedby", "tls-note");
+    else mode.removeAttribute("aria-describedby");
     result.replaceChildren();
     form.querySelector(".before .opening")?.remove();
     const source = profile?.hasPassword ? profile : token ? url : undefined;
@@ -240,12 +362,12 @@ export function editProfile(
       source &&
       password.querySelector(".saved") &&
       (field("host").value.trim() !== source.host ||
-        (mode.value !== "disable" &&
+        (mode.value === "verify-full" &&
           field("serverName").value.trim() !== (source.serverName ?? "")) ||
         Number(field("port").value) !== source.port ||
-        field("user").value !== source.user ||
+        identifierValue("user") !== source.user ||
         (profile && mode.value !== source.tls) ||
-        file.files?.length)
+        trust.changed())
     ) {
       password.innerHTML = credentials(profile ? "replace" : "empty");
     }
@@ -256,9 +378,15 @@ export function editProfile(
       Number(port) > 0 &&
       Number(port) <= 65535 &&
       (!profile?.hasPassword || !field("password") || !!field("password").value);
-    form.querySelector(".failure:not(#name-conflict)")?.remove();
+    form.querySelector(".failure:not(#name-conflict, .issue)")?.remove();
+    const invalid = form.querySelector<HTMLElement>('[aria-describedby~="field-error"]');
+    if (invalid) {
+      invalid.removeAttribute("aria-invalid");
+      if (invalid === field("password")) invalid.setAttribute("aria-describedby", "password-note");
+      else invalid.removeAttribute("aria-describedby");
+    }
     password.classList.remove("failed");
-    const duplicate = nameInUse(name.value, profiles, profile);
+    const duplicate = nameInUse(name.value, profiles, profile, selectedTag(), protection.checked);
     if (duplicate && !conflict.isConnected) {
       find(".formrow.port").after(conflict);
       name.setAttribute("aria-invalid", "true");
@@ -270,14 +398,21 @@ export function editProfile(
     }
     test.disabled = !valid || !complete || !!testing;
     save.disabled = test.disabled || !name.value.trim() || duplicate;
-    if (profile && profile.readOnly !== false && !find<HTMLInputElement>(".switch").checked) {
+    gesture();
+    trust.edited(!test.disabled);
+    // Even without commands, hiding the import note moves AppKit's Add command button.
+    void layout();
+  }
+  function gesture() {
+    const readOnly = find<HTMLInputElement>(".switch").checked;
+    if (testId || (profile && profile.readOnly !== false && !readOnly)) {
       save.dataset.gesture = JSON.stringify({
         action: "save",
-        editId: profile.editId,
-        readOnly: false,
+        editId: profile?.editId ?? null,
+        readOnly,
+        testId,
       });
     } else delete save.dataset.gesture;
-    if (native) void layout();
   }
 
   function replace() {
@@ -285,9 +420,88 @@ export function editProfile(
     update();
     field("password").focus();
   }
-  function failed({ cause, local }: ConnectionFailure, route?: Route) {
+  function retryButton(alert: HTMLElement, index: keyof typeof retryModes) {
+    const tls = retryModes[index];
+    if (tls === "require" && (profile || mode.value !== "verify-full")) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "plain retry";
+    button.textContent = tls === "require" ? "Use require instead" : "Turn off TLS and retry";
+    button.dataset.index = String(index);
+    if (native) button.dataset.control = "test";
+    else
+      button.onclick = () => {
+        if (!button.isConnected || form.inert) return;
+        switchMode(tls);
+        submit("test");
+      };
+    alert.append(button);
+  }
+  function nameError(alert: HTMLElement) {
+    retryButton(alert, 2);
+    const control = field("serverName");
+    alert.id = "field-error";
+    control.closest(".field")!.after(alert);
+    control.setAttribute("aria-describedby", alert.id);
+    control.focus({ preventScroll: true });
+    alert.scrollIntoView({ block: "nearest" });
+  }
+  function failed(reply: ConnectionFailure | InvalidField, route?: Route) {
     update();
+    if ("invalid" in reply) {
+      const key = reply.invalid;
+      const control = key === "ca" ? find(".choose") : field(key);
+      const row = control.closest(".formrow") ?? control.closest(".field")!;
+      const alert = failure(fieldErrors[key]);
+      alert.id = "field-error";
+      row.after(alert);
+      control.setAttribute("aria-invalid", "true");
+      control.setAttribute(
+        "aria-describedby",
+        key === "password" ? "password-note field-error" : alert.id,
+      );
+      control.focus({ preventScroll: true });
+      row.scrollIntoView({ block: "nearest" });
+      alert.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    const { cause, local } = reply;
+    trust.withdraw();
     if (route?.hasOutput) opening(find(".before"), route);
+    const mismatch = connectionError("verification", {
+      host: field("host").value.trim(),
+      port: Number(field("port").value),
+    });
+    if (reply.certificate && "manual" in reply.certificate) {
+      const { manual, issuer } = reply.certificate;
+      const reason =
+        cause === "unproven"
+          ? "Gatekeeper couldn’t verify the server. Check your password or enter the exact server name or IP address from your provider."
+          : `${mismatch} ${fieldErrors.serverName} Check it with your provider first.`;
+      const alert = failure(
+        reason + (issuer ? " Choose the CA certificate from your provider." : ""),
+      );
+      const names = manual.map((name) => `<code><bdi>${escapeHtml(name)}</bdi></code>`).join(" ");
+      alert
+        .querySelector("b")!
+        .insertAdjacentHTML(
+          "beforeend",
+          (names ? `<span class="listed">Names on the certificate ${names}</span>` : "") +
+            (issuer
+              ? `<span class="listed">CA certificate to look for <code>${certificateText(issuer)}</code></span>`
+              : ""),
+        );
+      return nameError(alert);
+    }
+    if (reply.certificate || concernsCertificate(cause)) {
+      trust.failed(reply, mismatch);
+      const issue = form.querySelector<HTMLElement>("#ca-error");
+      if (issue && !form.querySelector(".allow")) {
+        retryButton(issue, 2);
+        trust.reveal(issue);
+      }
+      return;
+    }
     const alert = failure(
       connectionError(cause, {
         host: field("host").value.trim(),
@@ -303,34 +517,23 @@ export function editProfile(
         '<button type="button" class="plain replace">Enter password again</button>',
       );
       find(".failure .replace").onclick = replace;
-    } else if (cause === "noTls" || cause === "untrusted") {
-      find(".transport").after(alert);
-      if (
-        cause === "noTls" &&
-        local &&
-        mode.value === "verify-full" &&
-        !(profile?.hasPassword && password.querySelector(".saved"))
-      ) {
-        alert.insertAdjacentHTML(
-          "beforeend",
-          '<button type="button" class="plain retry" data-index="1">Turn off TLS and retry</button>',
-        );
-        const retry = find(".failure .retry");
-        if (native) retry.dataset.control = "test";
-        else
-          retry.onclick = () => {
-            disableTls();
-            submit("test");
-          };
-      }
-    } else if (cause === "verification") field("serverName").closest(".field")!.after(alert);
-    else if (cause === "unreachable" || cause === "busy") find(".formrow.port").after(alert);
+    } else if (cause === "noTls") {
+      find("#tls-note").after(alert);
+      if (local && !(profile?.hasPassword && password.querySelector(".saved")))
+        retryButton(alert, 1);
+    } else if (cause === "verification") {
+      return nameError(alert);
+    } else if (cause === "unreachable" || cause === "busy") find(".formrow.port").after(alert);
     else if (cause === "database") field("database").closest(".formrow")!.after(alert);
     else result.append(alert);
     alert.scrollIntoView({ block: "nearest" });
   }
   function run(prepare: () => Promise<() => void>, saving = false) {
     void revealTogether(form, prepare).catch(() => {
+      testId = undefined;
+      identity.replaceChildren();
+      gesture();
+      trust.withdraw();
       result.innerHTML = `<div role="alert" class="warning failure">${xCircleIcon}<b>${saving ? "Changes couldn’t be saved. Try again." : "Try again"}</b></div>`;
       result.scrollIntoView({ block: "nearest" });
     });
@@ -339,19 +542,27 @@ export function editProfile(
     find(".import").onclick = () =>
       run(async () => {
         const url = field("url").value;
-        const parsed = (await invoke("shell", { action: "useUrl", url })) as ParsedUrl;
+        const parsed = (await invoke("shell", { action: "useUrl", url })) as
+          | ParsedUrl
+          | InvalidField;
+        if ("invalid" in parsed) return () => failed(parsed);
         if (field("name").value.trim()) parsed.name = field("name").value;
         return () => {
-          editProfile(main, undefined, close, profiles, parsed, selectedColor());
+          editProfile(main, undefined, close, profiles, parsed, back, false, {
+            tag: selectedTag(),
+            readOnly: protection.checked,
+          });
           main.querySelector<HTMLInputElement>('[name="url"]')!.value = url;
         };
       });
   }
-  find(".cancel").onclick = () => {
+  function cancel(leave: () => void) {
     void stop();
     if (token) void invoke("shell", { action: "discard", token });
-    close();
-  };
+    leave();
+  }
+  find(".close").onclick = find(".cancel").onclick = () => cancel(close);
+  if (back) find(".back").onclick = () => cancel(back.go);
   if (profile?.hasPassword || token) find(".replace").onclick = replace;
   if (profile) {
     const change = (action: "forget" | "remove") =>
@@ -366,6 +577,7 @@ export function editProfile(
           );
           session.editId = profile.editId;
           void startEditor(session);
+          trust.withdraw();
           replace();
         };
       }, true);
@@ -395,45 +607,59 @@ export function editProfile(
   file.onchange = () => {
     const chosen = file.files?.[0];
     if (!chosen) return;
-    find(".ca").innerHTML = `<code>${escapeName(chosen.name)}</code>`;
-    find(".choose").textContent = "Change…";
+    trust.chosen(chosen.name);
     update();
+    if (mode.value !== "verify-full") mode.focus();
+    else if (!profile) test.focus({ preventScroll: true });
   };
-  function disableTls() {
-    mode.value = "disable";
+  function switchMode(tls: RetryMode) {
+    mode.value = tls;
     update();
+    // Both editors make the form inert during a test. Focus it once it is available again.
+    focusMode = tls === "require";
   }
-  async function read(withoutTls = false) {
+  async function read(retry?: RetryMode, proving = false) {
     if (failedAttempt) {
       await invoke("shell", { action: "cancelOpening", attempt: failedAttempt });
       failedAttempt = undefined;
     }
-    if (withoutTls) disableTls();
-    const chosen = file.files?.[0];
-    if (chosen && chosen.size > 262144) throw Error();
+    if (retry) switchMode(retry);
+    const chosen = mode.value === "require" ? undefined : file.files?.[0];
+    const ca = chosen ? await readCertificate(chosen) : undefined;
+    if (ca === null) return { invalid: "ca" } as const;
     return {
       editId: profile?.editId,
+      testId,
       token,
       fields: {
         name: field("name").value.trim(),
         host: field("host").value.trim(),
         serverName: mode.value === "verify-full" ? field("serverName").value.trim() : "",
         port: Number(field("port").value),
-        database: field("database").value,
-        user: field("user").value,
+        database: identifierValue("database"),
+        user: identifierValue("user"),
         tls: mode.value,
       },
-      color: selectedColor(),
+      tagId: selectedTag()?.id,
       readOnly: find<HTMLInputElement>(".switch").checked,
       password: field("password")?.value,
-      ca: chosen ? { name: chosen.name, pem: await chosen.text() } : undefined,
+      ca,
+      proposed: proving ? trust.proposed() : undefined,
+      ...trust.draft(mode.value === "verify-full"),
     };
   }
-  function submit(action: "test" | "save", confirmed = false) {
+  function submit(action: "test" | "save" | "trust", confirmed = false, offer?: string) {
     if (native) return;
     run(async () => {
-      const request = { ...(await read()), action, confirmed };
-      const reply = (await invoke("shell", request)) as { weak: true } | TestResult | SaveResult;
+      const draft = await read(undefined, action === "trust");
+      if (draft.invalid) return () => failed(draft);
+      const request = { ...draft, action, confirmed, offer };
+      const reply = (await invoke("shell", request)) as
+        | { weak: true }
+        | TestResult
+        | SaveResult
+        | InvalidField;
+      if ("invalid" in reply) return () => failed(reply);
       if ("running" in reply) return running;
       if ("weak" in reply)
         return async () => {
@@ -443,22 +669,38 @@ export function editProfile(
               `Someone who guesses it could connect as ${request.fields.user} and access the same data.`,
               "Use anyway",
               "Go back",
-              action === "save" ? save.dataset.gesture : undefined,
+              offer
+                ? JSON.stringify({ action, offer })
+                : action === "save"
+                  ? save.dataset.gesture
+                  : undefined,
             )
           )
-            submit(action, true);
+            submit(action, true, offer);
         };
       if ("profiles" in reply) return () => close(reply);
       if (!reply.connected) return () => failed(reply);
       return () => {
         update();
-        result.innerHTML = connected;
-        result.scrollIntoView({ block: "nearest" });
+        celebrate(reply);
       };
     }, action === "save");
   }
+  function celebrate({ trusted, serverName, changeUser, testId: id }: TestResult) {
+    trust.connected(trusted, serverName);
+    // Keep a different user beside Save even while the person scrolls back to edit Name.
+    (changeUser ? identity : result).innerHTML = connected(changeUser);
+    testId = id;
+    gesture();
+    if (changeUser) {
+      requestAnimationFrame(() => {
+        if (testId === id) body.scrollTop = body.scrollHeight;
+      });
+    } else trust.reveal(result);
+  }
   async function finish(action: string, reply: Reply) {
     if (!form.isConnected) return;
+    if ("invalid" in reply) return failed(reply);
     if ("running" in reply) {
       reset();
       return running();
@@ -474,18 +716,19 @@ export function editProfile(
     if ("connected" in reply) {
       reset();
       if (!reply.connected) return failed(reply);
-      result.innerHTML = connected;
-      result.scrollIntoView({ block: "nearest" });
+      celebrate(reply);
       return;
     }
     if (reply.phase.cause) {
       failedAttempt = reply.attempt;
       reset();
-      failed(reply.phase, reply);
+      failed({ ...reply.phase, certificate: reply.certificate }, reply);
       return;
     }
     testing = reply.attempt;
     body.inert = true;
+    // The host dropped the previous offer when this test began.
+    trust.withdraw();
     update();
     const status = opening(form, reply, {
       host: field("host").value.trim(),
@@ -511,6 +754,8 @@ export function editProfile(
     rows: (value: Parameters<typeof commandRows>[0]) => {
       native = !!value.choices.length || hadSetup;
       complete = value.valid;
+      // Other commands can lead to another server.
+      if (previousCount !== undefined) trust.withdraw();
       if (native) {
         test.dataset.control = "test";
         save.dataset.control = "save";
@@ -526,9 +771,12 @@ export function editProfile(
         if (added && previousCount !== undefined)
           commands.lastElementChild?.scrollIntoView({ block: "nearest" });
       }
+      const first = previousCount === undefined;
       hadSetup ||= previousCount === undefined && value.choices.length > 0;
       previousCount = value.choices.length;
       update();
+      // Test connection is only enabled from here on.
+      if (first && retest && !native) test.focus({ preventScroll: true });
     },
   };
   let hadSetup = false,
@@ -536,7 +784,11 @@ export function editProfile(
   void startEditor(session);
   save.onclick = () => submit("save");
   test.onclick = () => submit("test");
-  form.oninput = update;
+  form.oninput = ({ target }) => {
+    // A cancelled weak password prompt can end the retry without a result.
+    focusMode = false;
+    update(target === name || target === find(".switch"));
+  };
   update();
   if (candidate) {
     const missing = ["name", "host", "port", "database", "user"]
@@ -544,5 +796,9 @@ export function editProfile(
       .find((input) => !input.value);
     const next = candidate.caCertificate ? find(".choose") : field("password");
     (conflict.isConnected ? name : (missing ?? next)).focus();
-  } else field(profile || imported ? "name" : "url").focus();
+  } else
+    (retest && !native && !test.disabled
+      ? test
+      : field(profile || imported ? "name" : "url")
+    ).focus();
 }

@@ -5,7 +5,7 @@ body {
   background:
     radial-gradient(
       110% 100% at 9% -20%,
-      color-mix(in oklch, var(--amber) 14%, transparent),
+      color-mix(in oklab, var(--amber) 14%, transparent),
       transparent 74%
     ),
     var(--ground-lit);
@@ -49,13 +49,13 @@ body:has(> template) {
   .updating .thread {
     animation: trace-shield 3.2s ease-in-out infinite alternate;
   }
-}
-@keyframes trace-shield {
-  from {
-    stroke-dashoffset: 28;
-  }
-  to {
-    stroke-dashoffset: -120;
+  @keyframes trace-shield {
+    from {
+      stroke-dashoffset: 28;
+    }
+    to {
+      stroke-dashoffset: -120;
+    }
   }
 }
 :not(body) > .loading-cover {
@@ -69,7 +69,7 @@ header {
   position: relative;
   justify-content: center;
   font-size: 13px;
-  background: color-mix(in oklch, var(--surface) 89%, var(--muted));
+  background: color-mix(in oklab, var(--surface) 89%, var(--muted));
   border-bottom: 1px solid #0006;
   user-select: none;
 }
@@ -94,61 +94,32 @@ main {
 .plain:enabled:hover {
   background: var(--hi);
 }
-.plain:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 1px;
+.mac[data-pointer] button:focus-visible,
+.mac[data-pointer] .destination-line:has(> .choose-connection:focus-visible) {
+  outline: none;
+}
+.mac :is(.plain.close, .dismiss, .detail-close:not([data-export-open])):focus-visible {
+  border-radius: 50%;
+  outline-offset: 2px;
 }
 .plain svg,
 .engine svg:last-child {
   width: 16px;
   height: 16px;
 }
-.sheet {
-  width: min(432px, 100% - 32px);
-  margin: auto;
-  padding: 12px;
-  background: var(--surface);
-  border-radius: 10px;
-  overflow: hidden;
-  box-shadow:
-    0 0 0 1px #000b,
-    var(--elev-pop),
-    inset 0 1px 0 var(--hi);
-  border: 1px solid var(--edge-strong);
-}
-.sheet .panel-head {
-  margin-bottom: 0;
-  padding: 13px 10px 13px 18px;
-  gap: 10px;
-}
 .sheet .plain {
   margin-left: auto;
 }
-.sheet h2 {
-  font-size: 11px;
-  font-weight: 570;
-  letter-spacing: var(--track-eyebrow);
-  text-transform: uppercase;
-  color: var(--muted);
-  margin: 21px 9px 8px;
-}
 .engines {
-  margin: 0 8px 17px;
-  border-radius: 8px;
-  border: 1px solid var(--edge-strong);
-  background: var(--sunken);
   overflow: hidden;
 }
 .engine {
-  gap: 11px;
   padding: 16px;
   height: 63px;
-  font-size: 12px;
   color: var(--muted);
 }
 .engine b {
   font-size: 14px;
-  font-weight: 650;
   margin-right: auto;
 }
 .engine img {
@@ -164,45 +135,19 @@ main {
   opacity: 0.7;
 }
 .engine:first-child {
-  background: color-mix(in oklch, var(--amber) 7%, var(--surface));
   color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--amber);
   border-radius: 7px 7px 0 0;
-}
-.engine:first-child svg {
-  color: var(--amber);
 }
 .engine + .engine {
   border-top: 1px solid var(--edge);
-}
-.sheet footer {
-  margin: 0 -12px -12px;
-  border-top: 1px solid var(--edge);
-  padding: 12px 16px;
-  background: color-mix(in oklch, var(--sunken) 42%, transparent);
-  text-align: right;
 }
 .sheet .btn:disabled,
 .plain:disabled {
   opacity: 0.48;
 }
-.sheet .btn,
-.sheet h2 {
-  font-weight: 620;
-}
 @media (max-width: 640px) {
-  .sheet h2 {
-    margin: 17px 3px 6px;
-  }
-  .engines {
-    margin: 0 2px 13px;
-  }
   .engine {
-    gap: 8px;
     padding-inline: 11px;
-  }
-  .sheet footer {
-    padding-inline: 10px;
   }
   .sheet .btn.approve {
     padding-inline: 11px;
@@ -210,9 +155,13 @@ main {
   }
 }
 
-header .plain {
+.title-actions {
   position: absolute;
-  right: 12px;
+  right: var(--s3);
+  display: flex;
+  gap: var(--s2);
+}
+.title-actions .plain {
   color: var(--text);
   font-weight: 500;
 }
@@ -255,11 +204,8 @@ aside:is(:hover, :focus-within) {
     width: 100%;
     border-radius: 9px;
   }
-  & .select[aria-current] {
-    background: #ffce7410;
-  }
   & .cell .plain {
-    visibility: visible;
+    pointer-events: auto;
     opacity: 1;
   }
   & .write svg {
@@ -267,16 +213,12 @@ aside:is(:hover, :focus-within) {
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  aside {
-    transition:
-      width var(--dur) var(--ease),
-      box-shadow var(--dur) var(--ease);
+  /* Only an already mounted label can transition. Refreshing the list stays still. */
+  .mac aside:not(:hover, :focus-within) .select b {
+    opacity: 0.42;
   }
-  aside :is(.add span, b, .modes span) {
-    transition: opacity var(--dur) var(--ease);
-  }
-  .cell button {
-    transition: opacity var(--dur-micro) var(--ease) 70ms;
+  aside:is(:hover, :focus-within) .select b {
+    transition: opacity var(--dur-short) var(--ease);
   }
 }
 .add {
@@ -300,8 +242,7 @@ aside:is(:hover, :focus-within) {
   height: 18px;
   flex: none;
 }
-.add .plain:focus {
-  outline: 2px solid var(--gold);
+.add .plain:focus-visible {
   outline-offset: -3px;
 }
 .cells {
@@ -310,6 +251,7 @@ aside:is(:hover, :focus-within) {
 }
 .cell {
   position: relative;
+  margin-inline: 8px;
 }
 .cell .select {
   width: 100%;
@@ -319,7 +261,7 @@ aside:is(:hover, :focus-within) {
   background: none;
   border: none;
   height: 74px;
-  padding: 0 40px 0 76px;
+  padding: 0 46px 0 68px;
   border-radius: 12px;
   display: flex;
   flex-direction: column;
@@ -327,7 +269,6 @@ aside:is(:hover, :focus-within) {
   gap: 6px;
 }
 .cell .select:focus-visible {
-  outline: 2px solid var(--gold);
   outline-offset: -3px;
 }
 .cell b {
@@ -343,7 +284,7 @@ aside:is(:hover, :focus-within) {
   );
   position: absolute;
   top: 9px;
-  left: 11px;
+  left: 3px;
   width: 54px;
   height: 56px;
   isolation: isolate;
@@ -385,7 +326,7 @@ aside:is(:hover, :focus-within) {
 .cell .dot {
   position: absolute;
   top: 47px;
-  left: 12px;
+  left: 4px;
   width: 8px;
   height: 8px;
   background: #74d6a4;
@@ -394,7 +335,7 @@ aside:is(:hover, :focus-within) {
 }
 .cell .count {
   position: absolute;
-  left: 67px;
+  left: 59px;
   transform: translateX(-100%);
   top: 7px;
   height: 19px;
@@ -432,7 +373,7 @@ aside:is(:hover, :focus-within) {
 aside:not(:hover, :focus-within) .modes:has(.write, .auto) {
   position: absolute;
   top: 51px;
-  left: 38px;
+  left: 30px;
   transform: translateX(-50%);
   padding: 2px 4px;
   gap: 2px;
@@ -444,18 +385,18 @@ aside:not(:hover, :focus-within) .modes:has(.write, .auto) {
 }
 .cell .plain {
   position: absolute;
-  top: 50%;
-  right: 12px;
-  transform: translateY(-50%);
+  top: 23px;
+  right: 10px;
   padding: 7px;
   color: #989aa6;
   opacity: 0;
-  visibility: hidden;
+  /* Restoring keyboard focus after editing must be able to reopen the rail. */
+  pointer-events: none;
 }
 .cell svg,
 .cell .plain svg {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
 }
 main .gk {
   isolation: isolate;
@@ -465,22 +406,24 @@ main .gk {
   min-width: 0;
   height: 100%;
 }
-main .gk.show-preferences > :not(.preferences) {
-  visibility: hidden;
-}
-.gk .preferences {
-  position: absolute;
-  background: var(--bg);
-}
-.preferences .settings-card {
-  max-width: none;
-}
 main .gk :disabled {
   opacity: 0.48;
   pointer-events: none;
 }
-main .gk span.pane-tab,
-main .gk span.ver-dock {
+main .gk .ver-dock {
+  display: none;
+  padding: 0 6px;
+  color: var(--ok);
+}
+main[data-update] .ver-dock {
+  display: inline-flex;
+}
+.mac .ver-dock svg {
+  width: 16px;
+  height: 16px;
+  transform: none;
+}
+main .gk span.pane-tab {
   pointer-events: none;
 }
 /* Escape moves focus off the drawer to this non-interactive pane. */
@@ -488,6 +431,7 @@ main .gk span.ver-dock {
   outline: none;
 }
 dialog.results-overlay {
+  background: transparent;
   color: inherit;
   margin: 0;
   border: none;
@@ -495,9 +439,6 @@ dialog.results-overlay {
   max-width: none;
   height: 100%;
   max-height: none;
-}
-dialog.results-overlay::backdrop {
-  background: transparent;
 }
 .inbox-panes:has(.pane-list:only-child) {
   grid-template-columns: minmax(0, 1fr);
@@ -507,4 +448,49 @@ dialog.results-overlay::backdrop {
     justify-content: start;
     padding-left: 87px;
   }
+}
+
+.mac .preferences .set-select,
+.mac .res-bar .res-pager .tabulator-page-size {
+  appearance: none;
+  -webkit-appearance: none;
+  min-height: 26px;
+  padding-inline: 9px 26px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%23aeafb9' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-position: right 8px center;
+  background-size: 12px;
+  background-repeat: no-repeat;
+  &:hover {
+    background-color: #ffffff10;
+  }
+}
+.pane-head .pane-tabs {
+  flex: 1;
+  min-width: 0;
+}
+.pane-tabs [aria-controls="listAudit"] {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.pane-list .pane-body[hidden] {
+  display: none;
+}
+.sharing {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sub);
+  font: 450 12px / 1.4 var(--font-ui);
+}
+.sharing .harness-badge,
+.sharing svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.mac .sharing .harness-badge {
+  color: #a0cdfc;
+}
+.detail-flat .sharing {
+  margin-block: var(--s2);
 }

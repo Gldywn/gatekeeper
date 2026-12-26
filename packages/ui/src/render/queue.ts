@@ -1,15 +1,26 @@
+import type { AccessMode } from "@gatekeeper/shared";
 import { classifyQuery, type RiskClass } from "../../../sql/src/classify";
 import { engineFor } from "../../../sql/src/engine";
 import { layout, type Tok } from "../../../sql/src/format";
 import { highlight, isolateRuns } from "../../../sql/src/highlight";
 import { analyzeTableOps } from "../../../sql/src/inspect";
 import type { Line, LoadResult, Segment } from "../../../sql/src/load";
-import { permits, type RiskMode } from "../../../sql/src/mode";
+import { permits } from "../../../sql/src/mode";
 import { hasHidden, markBlankRuns, visibleControls } from "../../../sql/src/sanitize";
 import type { SchemaContext } from "../../../sql/src/schema";
-import { capitalize, clock, escapeHtml, escapeName, escapeSql, relAge } from "../html";
+import {
+  capitalize,
+  clock,
+  escapeHtml,
+  escapeName,
+  escapeSql,
+  factsLine,
+  relAge,
+  shortSession,
+} from "../html";
 import {
   checkIcon,
+  chevronDown,
   clockIcon,
   copyIcon,
   gaugeIcon,
@@ -20,32 +31,24 @@ import {
   xCircleIcon,
 } from "../icons";
 import { SCROLL_NOTE, SQL_MORE } from "../overflow-cue";
-import type { Card, CardState, RunState } from "../types";
-import {
-  AUTO_APPROVED,
-  AUTO_LEADS,
-  autoIcon,
-  autoOutcome,
-  heldLocally,
-  NOTHING_SENT,
-} from "./auto";
+import type { Card, RunState } from "../types";
 
 const WRITE_MODE_NOTE = "Write mode is required to approve this query.";
 const DESTRUCTIVE_MODE_NOTE = "Destructive mode is required to approve this query.";
 const CONNECTION_NOTE = "A writable connection is required to run this write.";
 const MULTI_STATEMENT_NOTE = "A single, non-empty SQL statement is required.";
 export const UNREAD_SENTENCE = "Gatekeeper cannot read this statement.";
-const UNKNOWN_NOTE = `${UNREAD_SENTENCE} Its tables, sensitive data and load were not checked. Waiting for your review.`;
 
 const ALERT_ICON =
   '<svg viewBox="0 0 16 16" fill="none"><path d="M8 1.7 1 14h14L8 1.7Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M8 6.3v3.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="11.7" r=".8" fill="currentColor"/></svg>';
 
 // The armed-mode decision for one card: risk class, whether Approve is live, its
-// label, and (when not) the blocked-note text. Shared with the app's deny form.
+// label, and (when not) the blocked-note text.
 export interface CardGate {
   cls: RiskClass;
   approveEnabled: boolean;
   approveLabel: string;
+  autoStopMinutes?: number;
   note: string;
 }
 
@@ -60,7 +63,7 @@ function approveLabelFor(cls: RiskClass): string {
 export function cardGate(
   sql: string,
   databaseType: string,
-  mode: RiskMode,
+  mode: AccessMode,
   connReadOnly: boolean,
 ): CardGate {
   return verdictGate(classifyQuery(sql, databaseType), mode, connReadOnly);
@@ -68,14 +71,14 @@ export function cardGate(
 
 export function verdictGate(
   v: { class: RiskClass; blocked: boolean },
-  mode: RiskMode,
+  mode: AccessMode,
   connReadOnly: boolean,
 ): CardGate {
   const cls = v.class;
   // An unknown statement's Approve opens the confirmation that permits it once, in every mode.
-  const approvable = permits(v, mode, true);
+  const approvable = permits(v, mode);
   // A write/destructive the armed mode would allow, but the connection is definitely
-  // unwritable (a read-only Beekeeper connection or a replica endpoint).
+  // unwritable (a protected connection or a replica endpoint).
   const known = cls === "write" || cls === "destructive";
   const connBlocked = approvable && known && mode !== "read" && connReadOnly;
   let note = "";
@@ -204,147 +207,60 @@ export function requestTitle(
   return `<bdi dir="ltr">${html}${more ? "..." : ""}</bdi>`;
 }
 
-// Standing, not on hover, in the same voice as Auto mode's review notes: nothing the card would
-// otherwise show (class, tables, flags, load) can be told without a parse.
-function unknownNote(gate: CardGate): string {
-  return gate.cls === "unknown"
-    ? `<div class="cs-unparsed">${warnIcon}<span>${UNKNOWN_NOTE}</span></div>`
-    : "";
-}
-
-// A state, never shown: the sentence below is what a reader sees and hears. Posted as a hold
-// reason it is no known diagnostic, so the server keeps "Automatic review required".
+// A state, never shown: the sentence below is what a reader sees and hears.
 export const AUTO_EVALUATING = "Evaluating";
 // Plain text: every place that shows it escapes it, since the model comes from settings.
 export const evalNote = (model?: string) =>
   `Auto mode is evaluating this read with ${model || "the evaluator"}.`;
 
-// One line that names Auto mode first and says where the read was held. Whether the query
-// ever left the machine is the part a human must not guess.
-function autoNote(card: Card): string {
-  if (!card.autoStatus) {
-    return "";
-  }
-  // An evaluation in flight speaks from the decision bar, where it blocks Approve.
-  if (card.autoStatus === AUTO_EVALUATING) {
-    return "";
-  }
-  if (card.autoStatus === AUTO_APPROVED) {
-    return `<div class="cs-unparsed auto" role="status">${autoIcon}<span><b>Auto mode:</b> ${AUTO_LEADS.automatic}.</span></div>`;
-  }
-  // The hold the record will keep, its reason cut where a source name would start.
-  const hold = {
-    sent: Boolean(card.autoSent),
-    reason: card.autoStatus.replace(/^Needs review:\s*/, ""),
-    ...(card.autoFailure ? { failure: card.autoFailure } : {}),
-    ...(card.autoModel ? { model: card.autoModel } : {}),
-  };
-  const local = heldLocally(card.evaluation, hold) ? ` ${NOTHING_SENT}` : "";
-  return `<div class="cs-unparsed auto" role="status">${autoIcon}<span><b>Auto mode:</b> ${escapeHtml(autoOutcome(card.evaluation, hold))} Waiting for your review.${local}</span></div>`;
-}
-
-// Why the last human approval did not run, in its own words: never an Auto mode fact.
-const EXECUTION_NOTICES: Record<string, string> = {
-  "Connection or approval authority changed":
-    "The connection check failed or approval authority changed before execution.",
-  "Execution stopped before SQL ran. Approval authority changed":
-    "Execution was stopped before the SQL ran because the connection, approval authority or approval requirements could not be confirmed.",
-};
-function executionNote(card: Card): string {
-  if (!card.executionNotice) return "";
-  const text = Object.hasOwn(EXECUTION_NOTICES, card.executionNotice)
-    ? EXECUTION_NOTICES[card.executionNotice]
-    : escapeHtml(card.executionNotice);
-  return `<div class="cs-unparsed" role="status">${warnIcon}<span>${text}</span></div>`;
-}
-
-export function runsDirectly(cls: RiskClass, confirmWrites: boolean): boolean {
-  return cls === "read" || (cls !== "unknown" && !confirmWrites);
-}
-
-// An evaluation in flight blocks Approve like a gate, its sentence above the actions, while
-// Reject stays open. Shared with the app, so an action row rebuilt in place matches the card.
-export function cardGateFor(
-  card: Card,
-  databaseType: string,
-  mode: RiskMode,
-  connReadOnly: boolean,
-  confirmWrites = true,
-): CardGate {
-  const gate = cardGate(card.sql, databaseType, mode, connReadOnly);
-  if (card.state !== "ready") return gate;
-  if (card.autoStatus === AUTO_EVALUATING) {
-    return { ...gate, approveEnabled: false, note: evalNote(card.autoModel) };
-  }
-  if (gate.approveEnabled && !card.endSeen && runsDirectly(gate.cls, confirmWrites)) {
-    return { ...gate, approveEnabled: false, note: SCROLL_NOTE };
-  }
-  return gate;
-}
-
-export function cardHtml(
-  card: Card,
-  databaseType: string,
-  denyDrafts: Map<string, string>,
-  mode: RiskMode = "read",
-  connReadOnly = false,
-  confirmWrites = true,
-): string {
-  const gate = cardGateFor(card, databaseType, mode, connReadOnly, confirmWrites);
-  return renderCard(card, databaseType, denyDrafts, gate, confirmWrites);
-}
-
-export function renderCard(
-  card: Card,
-  databaseType: string,
-  denyDrafts: Map<string, string>,
-  gate: CardGate,
-  confirmWrites: boolean,
-  parts?: (items: string[]) => string,
-): string {
-  const evaluating = card.state === "ready" && card.autoStatus === AUTO_EVALUATING;
-  const run = card.state === "executing" ? card.run : undefined;
+export function renderCard(card: Card, databaseType: string, gate: CardGate): string {
+  const { run } = card;
   let bar: string;
   if (run) {
     bar = runningActions(card.id, run);
-  } else if (card.state !== "ready") {
-    bar = `<div class="actions"><span class="busy"><span class="spin"></span>${busyLabel(card.state)}&hellip;</span></div>`;
   } else {
     // Measure without the note first: showing it can itself push the last line out of view.
     const held = gate.note === SCROLL_NOTE;
     const blocker = gate.note
-      ? `<div class="nb-msg${evaluating ? " auto" : ""}" id="gate-${card.id}"${evaluating ? ' role="status"' : ""}${held ? " hidden" : ""}>${evaluating ? autoIcon : ALERT_ICON}<span>${escapeHtml(gate.note)}</span></div>`
+      ? `<div class="nb-msg" id="gate-${card.id}"${held ? " hidden" : ""}>${ALERT_ICON}<span>${escapeHtml(gate.note)}</span></div>`
       : "";
-    const cue =
-      held || (gate.approveEnabled && runsDirectly(gate.cls, confirmWrites))
-        ? `<div class="sql-frame">${SQL_MORE}</div>`
-        : "";
-    bar = blocker + readyActions(card.id, gate, denyDrafts, card.expiresAt) + cue;
+    const cue = held ? `<div class="sql-frame">${SQL_MORE}</div>` : "";
+    bar = blocker + readyActions(card.id, gate, card.expiresAt) + cue;
   }
   const sql = sqlBlockHtml(card.sql, gate.cls === "unknown", databaseType, card.schema, {
     pre: card.sqlPinned ? "sql pinned" : "sql",
     bodyId: `sqlbody-${card.id}`,
   });
-  // While Auto mode evaluates, the ring the card frame used to carry runs round the SQL.
-  const sqlBlock = evaluating ? `<div class="sql-ring">${sql}</div>` : sql;
   const load = { id: card.id, result: card.loadResult };
   const matrix = accessMatrix(card.sql, databaseType, gate.cls, card.schema, load);
-  const meta = [escapeHtml(card.id), `Requested ${relAge(card.createdAt)}`];
+  const meta = [
+    escapeHtml(card.id),
+    `<span class="sr-only">${escapeName(shortSession(card.sessionId))} </span>Requested ${relAge(card.createdAt)}`,
+  ];
+  // Nothing the card would otherwise show (class, tables, flags, load) can be told without a parse.
+  const unread =
+    gate.cls === "unknown"
+      ? `<div class="unread-alert" role="alert">${ALERT_ICON}<span>${UNREAD_SENTENCE}</span></div>`
+      : "";
+  // Why the last approval did not run: never an Auto mode fact, which the app writes above the SQL.
+  const notRun = card.notRun
+    ? `<div class="cs-unparsed" role="status">${warnIcon}<span>The connection check failed or approval authority changed before execution.</span></div>`
+    : "";
   return `
       <div class="card ${cardClassFor(gate)}${run ? runClass(run) : ""}" data-card="${card.id}">
         <div class="top">
-          ${parts && gate.cls === "unknown" ? "" : riskBadge(gate.cls)}<span class="heavy-slot" id="hb-${card.id}">${heavyBadge(card.loadResult?.heavy)}</span><span class="intent">${escapeHtml(card.intent ? capitalize(card.intent) : card.id)}</span>
+          ${unread ? "" : riskBadge(gate.cls)}<span class="intent">${escapeHtml(card.intent ? capitalize(card.intent) : card.id)}</span>
         </div>
-        ${parts ? parts(meta) : `<div class="meta">${meta.join(" &middot; ")}</div>`}
+        ${factsLine(meta)}
         <div class="cs-matrix" id="cm-${card.id}">${matrix}</div>
-        ${parts && gate.cls === "unknown" ? `<div class="unread-alert" role="alert">${ALERT_ICON}<span>${UNREAD_SENTENCE}</span></div>` : unknownNote(gate)}<div class="card-load" id="cl-${card.id}">${loadInner(load, matrix !== "")}</div><div class="cs-legend" id="cs-${card.id}">${sensitiveLegend(card.schema, card.id)}</div>
-        ${sqlBlock}
-        <div class="cs-auto">${autoNote(card)}</div>${executionNote(card)}<div class="dbar">${bar}</div>
+        ${unread}<div class="review-lines"><div class="card-load" id="cl-${card.id}">${loadInner(load, matrix !== "")}</div><div class="cs-legend" id="cs-${card.id}">${sensitiveLegend(card.schema, card.id)}</div></div>
+        ${sql}
+        <div class="cs-auto"></div>${notRun}<div class="dbar">${bar}</div>
       </div>`;
 }
 
 // The card's risk tokens: a write/destructive class colour, plus .blocked when the
-// armed mode or the connection stops approval (reuses today's chrome).
+// armed mode or the connection stops approval.
 function cardClassFor(gate: CardGate): string {
   const risk = gate.cls === "read" ? "" : gate.cls;
   const blocked = gate.approveEnabled ? "" : "blocked";
@@ -366,6 +282,18 @@ export function riskBadge(cls: RiskClass): string {
     return `<span class="risk-badge unknown">${UNKNOWN_WORD}</span>`;
   }
   return "";
+}
+
+// A quoted dot belongs to the identifier.
+const lastPart = (name: string) => /(?:^|\.)([^".]+|"(?:[^"]|"")*")$/.exec(name)?.[1] ?? name;
+
+export function reviewName(name: string, last = lastPart(name)) {
+  const full = escapeName(name);
+  const prefix = name.slice(0, -last.length);
+  const qualifier = prefix
+    ? `<span dir="rtl"><bdi dir="ltr">${escapeName(prefix)}</bdi></span>`
+    : "";
+  return `<code class="name" title="${full}">${qualifier}<strong>${escapeName(last)}</strong></code>`;
 }
 
 // Which tables the statement reads, writes or deletes from, one row per table: a table both
@@ -398,11 +326,14 @@ export function accessMatrix(
     on
       ? `<td class="mk on ${role.toLowerCase()}">${checkIcon}<span class="sr-only">Yes</span></td>`
       : '<td class="mk"><span class="sr-only">No</span></td>';
+  // The full name wraps here, leaving hover and focus to the row estimate.
+  const wrap = (part: string) => escapeName(part).replace(/[._]/g, "$&<wbr>");
   const name = (t: string, k: number) => {
-    const rows = load ? estimateFor(t, load.result) : undefined;
-    return rows === undefined || !load
-      ? escapeName(t)
-      : estimateTip(escapeName(t), t, rows, `est-${load.id}-${k}`);
+    if (!load) return escapeName(t);
+    const rows = estimateFor(t, load.result);
+    const table = lastPart(t);
+    const label = `<code class="name">${wrap(t.slice(0, -table.length))}<strong>${wrap(table)}</strong></code>`;
+    return rows === undefined ? label : estimateTip(label, t, rows, `est-${load.id}-${k}`);
   };
   const rows = [...roles]
     .map(
@@ -416,8 +347,7 @@ export function accessMatrix(
 type Role = "Read" | "Write" | "Delete";
 const ROLES: Role[] = ["Read", "Write", "Delete"];
 
-export const UNTRACED_NOTE =
-  "Gatekeeper cannot tell every column this statement returns. The flags may be incomplete.";
+export const UNTRACED_NOTE = "Some columns may not be highlighted.";
 
 // What the SQL marks among what it returns, explained once just above it: each category written
 // as it is marked in the query, with how many. Nothing when there is nothing to mark.
@@ -426,90 +356,37 @@ export function sensitiveLegend(schema: SchemaContext | null | undefined, id: st
     return "";
   }
   const groups: [string, string, string[]][] = [
-    ["pii", "Possible PII", schema.pii],
-    ["client", "Client data", schema.client],
+    ["pii", "Personal data", schema.pii],
+    ["client", "Company data", schema.client],
   ];
   const note = schema.complete
     ? ""
-    : `<div class="cs-unparsed">${warnIcon}<span>${UNTRACED_NOTE}</span></div>`;
+    : `<span class="column-warning">${warnIcon}${UNTRACED_NOTE}</span>`;
   // Each entry names its objects on hover and keyboard focus, so a reader who cannot tell the
   // colours apart, or a SELECT * whose columns the SQL never spells out, still gets the names.
-  return (
-    note +
-    groups
-      .filter(([, , items]) => items.length > 0)
-      .map(
-        ([k, label, items]) =>
-          `<span class="lg-slot"><button class="lg ${k}" type="button" aria-describedby="lg-${k}-${id}"><span class="sw">${label}</span><span class="ct">${items.length}</span><span class="lg-hint">${helpCircleIcon}</span></button><span class="lg-pop" id="lg-${k}-${id}" role="tooltip">${items.map(escapeName).join(", ")}</span></span>`,
-      )
-      .join("")
-  );
+  const marks = groups
+    .filter(([, , items]) => items.length > 0)
+    .map(
+      ([k, label, items]) =>
+        `<span class="lg-slot"><button class="lg ${k}" type="button" aria-describedby="lg-${k}-${id}"><span class="sw">${label}</span><span class="ct">${items.length}</span><span class="lg-hint">${helpCircleIcon}</span></button><span class="lg-pop" id="lg-${k}-${id}" role="tooltip">${items.map(escapeName).join(", ")}</span></span>`,
+    )
+    .join("");
+  return (marks ? `<span class="column-marks">${marks}</span>` : "") + note;
 }
 
-// Where an entry's names open: from the entry's own left edge, slid left only as far as the
-// legend's width requires. Layout offsets, so a zoomed pane measures the same.
-export function popX(entryLeft: number, legendWidth: number, popWidth: number): number {
-  return Math.max(0, Math.min(entryLeft, legendWidth - popWidth));
-}
-
-// Measured each time the entry opens: the popover's width depends on the names it holds.
-export function placeLegendPop(slot: Element): void {
-  const legend = slot.parentElement;
-  const pop = slot.querySelector<HTMLElement>(".lg-pop");
-  if (!(slot instanceof HTMLElement) || !legend || !pop) {
-    return;
-  }
-  pop.style.removeProperty("--pop-x");
-  pop.style.setProperty(
-    "--pop-x",
-    `${popX(slot.offsetLeft, legend.clientWidth, pop.offsetWidth)}px`,
-  );
-  // A wrapped entry opens above its own row, not above the legend's first one.
-  pop.style.setProperty("--pop-b", `${legend.clientHeight - slot.offsetTop}px`);
-}
-
-// The legend is rebuilt when an analysis lands; a reader on one of its entries stays on the
-// same category, or on the first one left.
-export function paintLegend(
-  host: HTMLElement,
-  schema: SchemaContext | null | undefined,
-  id: string,
-): void {
-  const active = host.ownerDocument?.activeElement;
-  const was = active && host.contains(active) ? active.getAttribute("aria-describedby") : null;
-  host.innerHTML = sensitiveLegend(schema, id);
-  if (was) {
-    (
-      host.querySelector<HTMLElement>(`[aria-describedby="${CSS.escape(was)}"]`) ??
-      host.querySelector<HTMLElement>(".lg")
-    )?.focus();
-  }
-}
-
-export function readyActions(
-  id: string,
-  gate: CardGate,
-  denyDrafts: Map<string, string>,
-  expiresAt?: number,
-  now = Date.now(),
-): string {
-  const revise = denyDrafts.has(id)
-    ? denyField(id, denyDrafts.get(id) ?? "")
-    : `<button class="deny-open" type="button" data-deny-open="${id}" title="Reject and ask the agent to change something">${messageIcon}Request changes</button>`;
+function readyActions(id: string, gate: CardGate, expiresAt: number): string {
   const tone = gate.cls === "destructive" ? " destructive" : gate.cls === "write" ? " write" : "";
   // A blocked Approve points at the reason written just above the actions.
   const described = gate.note ? ` aria-describedby="gate-${id}"` : "";
   const approve = `<button class="btn approve${tone}" type="button" data-approve="${id}"${described} ${gate.approveEnabled ? "" : "disabled"}>${gate.approveLabel}</button>`;
-  // The expiry clock only means something while the proposal waits for a decision.
-  const left = (expiresAt ?? now) - now;
-  const due =
-    expiresAt === undefined
-      ? ""
-      : `<span class="nb-due">Expires in <span class="${left <= 45_000 ? "lease low" : "lease"}">${clock(left)}</span></span>`;
+  const actions = gate.autoStopMinutes
+    ? `<span class="approval">${approve}<button type="button" class="btn approve-more${tone}" aria-label="More approval options"${described} disabled>${chevronDown}</button></span>`
+    : approve;
+  const left = expiresAt - Date.now();
   return `<div class="actions">
-             ${approve}
+             ${actions}
              <button class="btn reject" type="button" data-reject="${id}">Reject</button>
-             ${revise}${due}
+             <button class="deny-open" type="button" data-deny-open="${id}" title="Reject and ask the agent to change something">${messageIcon}Request changes</button><span class="nb-due">Expires in <span class="${left <= 45_000 ? "lease low" : "lease"}">${clock(left)}</span></span>
            </div>`;
 }
 
@@ -530,8 +407,7 @@ export interface LoadView {
   result: LoadResult | undefined;
 }
 
-// A second assessment beside the operation's class, never instead of it: neutral, so a heavy
-// read never reads as a write. The decided detail shows it too, from the recorded flag.
+// The Audit Trail has the recorded flag, but no load finding to explain it.
 export function heavyBadge(heavy: boolean | undefined): string {
   return heavy ? `<span class="risk-badge heavy">${gaugeIcon}Heavy query</span>` : "";
 }
@@ -552,7 +428,7 @@ function estimateTip(inner: string, ref: string, rows: number, tipId: string): s
 function segmentHtml(s: Segment, view: LoadView, tipId: () => string, withTips: boolean): string {
   if (typeof s === "string") return escapeHtml(s);
   if (s.kw) return `<code class="kw">${escapeName(s.code)}</code>`;
-  const name = `<code class="name">${escapeName(s.code)}</code>`;
+  const name = reviewName(s.code, s.code);
   const rows = withTips && s.ref ? estimateFor(s.ref, view.result) : undefined;
   return rows === undefined || !s.ref ? name : estimateTip(name, s.ref, rows, tipId());
 }
@@ -566,48 +442,42 @@ export function loadInner(view: LoadView, matrix: boolean): string {
   }
   let k = 0;
   const tipId = () => `estr-${view.id}-${k++}`;
-  const sentences = view.result.lines.map(
-    (l: Line) => `${l.map((s) => segmentHtml(s, view, tipId, !matrix)).join("")}.`,
-  );
-  // The badge names the alert; the reason is only the findings, separate points when several.
-  const body =
-    sentences.length === 1
-      ? `<p>${sentences[0]}</p>`
-      : `<ul>${sentences.map((t) => `<li>${t}</li>`).join("")}</ul>`;
-  return `<div class="cs-heavy" role="status">${body}</div>`;
-}
-
-export function busyLabel(state: CardState): string {
-  if (state === "approving") return "Approving";
-  if (state === "executing") return "Running";
-  if (state === "posting") return "Returning rows";
-  return "Rejecting";
+  const sentences = view.result.lines.map((line: Line) => {
+    const parts = line.map((s) => segmentHtml(s, view, tipId, !matrix));
+    parts.push(".");
+    for (const [i, s] of line.entries()) {
+      const next = parts[i + 1];
+      if (typeof s === "string" || s.kw || !/^[.,]/.test(next)) continue;
+      parts[i] = `<span class="punctuated">${parts[i]}${next[0]}</span>`;
+      parts[i + 1] = next.slice(1);
+    }
+    return parts.join("");
+  });
+  return `<div class="cs-heavy" role="status"><span class="source">${gaugeIcon}Heavy query</span><div class="finding">${sentences.map((text) => `<p>${text}</p>`).join("")}</div></div>`;
 }
 
 // Past this, a run reads as long: the clock and Stop turn amber and Stop pulses.
 export const LONG_RUN_MS = 45_000;
 
-export function runClass(run: RunState, now = Date.now()): string {
-  return now - run.startedAt >= LONG_RUN_MS ? " running long" : " running";
+function runClass(run: RunState): string {
+  return Date.now() - run.startedAt >= LONG_RUN_MS ? " running long" : " running";
 }
 
-// Stop takes Approve's place, live from the first frame. Unavailable reads as a warning
-// on the disabled button; a failed stop is an error note with the database's own text.
-export function runningActions(id: string, run: RunState, now = Date.now()): string {
-  const elapsed = now - run.startedAt;
+// Stop takes Approve's place, live from the first frame.
+export function runningActions(id: string, run: RunState): string {
+  const elapsed = Date.now() - run.startedAt;
   const stop = run.stop;
   const committing = stop?.state === "committing";
   const stopping = stop?.state === "pending" || stop?.state === "sent";
-  const button = `<button class="btn stop" type="button" data-stop="${id}"${run.unavailable || stopping || committing ? " disabled" : ""}><span class="sq" aria-hidden="true"></span>${stopping ? "Stopping&hellip;" : "Stop"}</button>`;
-  const control = run.unavailable
-    ? `<span class="approve-slot">${button}<span class="approve-pop warn" role="tooltip">${ALERT_ICON}${escapeHtml(run.unavailable)}</span></span>`
-    : button;
+  const control = `<button class="btn stop" type="button" data-stop="${id}"${stopping || committing ? " disabled" : ""}><span class="sq" aria-hidden="true"></span>${stopping ? "Stopping&hellip;" : "Stop"}</button>`;
   const limit =
-    run.limitMs && !run.unavailable && !stop
+    run.limitMs && !stop
       ? `<span class="autostop" title="Auto-stop is set to ${run.limitMs / 60_000} min on this connection">${clockIcon}Auto-stop in<span class="clock autostop-clock">${clock(run.limitMs - elapsed)}</span></span>`
-      : "";
+      : stop
+        ? ""
+        : `<span class="autostop">${clockIcon}Auto-stop off</span>`;
   const error = stop?.error
-    ? `<div class="cs-unparsed stop-error" role="status">${xCircleIcon}<span class="stop-msg"><span>${stop.by === "limit" ? "Auto-stop could not be confirmed." : "Stop could not be confirmed."}</span><span class="stop-raw">${escapeHtml(stop.error)}</span></span></div>`
+    ? `<div class="cs-unparsed stop-error" role="status">${xCircleIcon}<span class="stop-msg"><span>Stop could not be confirmed.</span><span class="stop-raw">${escapeHtml(stop.error)}</span></span></div>`
     : "";
   return `<div class="actions">${control}<span class="run"><span class="spin"></span>${committing ? "Saving changes…" : "Running"}<span class="clock run-clock">${clock(elapsed)}</span></span>${limit}</div>${error}`;
 }

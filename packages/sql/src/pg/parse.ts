@@ -35,25 +35,6 @@ export function readPg(sql: string): PgText | "ambiguous" | null {
   }
 }
 
-// A string constant as written between its delimiters, escapes kept, so it still matches the
-// query text; null when no string token starts at that byte offset.
-export function writtenString(tokens: ScanToken[], location: number): string | null {
-  const text = tokens.find((t) => t.start === location && t.tokenType === SCONST)?.text;
-  if (text === undefined) return null;
-  if (text.startsWith("$")) {
-    // The tag is whatever the scanner accepted, non-ASCII letters included: take it as written.
-    const tag = text.slice(0, text.indexOf("$", 1) + 1);
-    return text.slice(tag.length, -tag.length);
-  }
-  return text.replace(/^[eE]/, "").slice(1, -1);
-}
-
-// An ordinary string holding a backslash: its value depends on the server's
-// standard_conforming_strings, which the parser does not know.
-export function ordinaryBackslash(tokens: ScanToken[]): boolean {
-  return tokens.some((t) => ordinaryString(t) && t.text.includes("\\"));
-}
-
 function ordinaryString(token: ScanToken): boolean {
   return token.tokenType === SCONST && !/^[eE$]/.test(token.text);
 }

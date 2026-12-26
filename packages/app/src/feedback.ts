@@ -13,22 +13,31 @@ import {
   chevronRight,
   copyIcon,
   externalLinkIcon,
-  messageIcon,
   xCircleIcon,
+  xIcon,
 } from "../../ui/src/icons";
 import { switchInput } from "../../ui/src/render/controls";
 import { heading } from "./appearance";
 import { issue } from "./issue";
+import { showDialog, showSheet } from "./sheet";
 
 type Summary = Omit<FeedbackDraft, "description" | "includeVersions">;
 const glyph = (path: string) =>
   `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
 const icons = {
   "Bug report": glyph(
-    "M6 12a6 6 0 0 1 12 0v3a6 6 0 0 1-12 0zM6 11h12M12 15v6M9 6 7 3m8 3 2-3M7 9 4 6m13 3 3-3M6 14H3m15 0h3M7 18l-4 3m14-3 4 3",
+    "M6 11a6 6 0 0 1 12 0v3a6 6 0 0 1-12 0zM6 10h12M12 14v6M9 5 7 2m8 3 2-3M7 8 4 5m13 3 3-3M6 13H3m15 0h3M7 17l-4 3m14-3 4 3",
   ),
-  "Feature idea": glyph("M9 16c0-4-4-4-4-8a7 7 0 0 1 14 0c0 4-4 4-4 8zM10 19h4m-3 3h2"),
-  Feedback: messageIcon,
+  "Feature idea": glyph("M9 17c0-3.5-4-3.5-4-7.5a7 7 0 0 1 14 0c0 4-4 4-4 7.5zM10 20h4m-3 2h2"),
+  Feedback: glyph("M21.5 16a2 2 0 0 1-2 2H8l-4 4V6a2 2 0 0 1 2-2h13.5a2 2 0 0 1 2 2z"),
+};
+const examples = {
+  "Bug report": [
+    "The queue stays empty",
+    "I received an alert, but no request appeared in the queue.",
+  ],
+  "Feature idea": ["Filter requests by agent", "I’d like to see only the requests from one agent."],
+  Feedback: ["The new colors help", "I can tell my connections apart at a glance."],
 };
 const monitor = glyph("M4 3h16q2 0 2 2v11q0 2-2 2H4q-2 0-2-2V5q0-2 2-2M12 18v4m-4 0h8");
 const invoke = (args: object) => window.__TAURI__.core.invoke("shell", args);
@@ -36,14 +45,30 @@ const request = (input: object) => invoke({ action: "feedback", input });
 const agentName = ({ agent, harness }: Summary) =>
   `<span class="draft-agent" data-harness="${escapeHtml(harness ?? "")}"><span aria-hidden="true">${agentBadge(harness)}</span>${escapeHtml(agent)}</span>`;
 const unavailable = () => console.error("Feedback drafts unavailable");
+const databaseName = "[database name]";
+const defaults: Record<"feedback" | "database", FeedbackFields> = {
+  feedback: { kind: "Feedback", title: "", description: "", includeVersions: true },
+  database: {
+    kind: "Feature idea",
+    title: `Add support for ${databaseName}`,
+    description: "I’d like to use this database with Gatekeeper.",
+    includeVersions: false,
+  },
+};
+
+function missingDatabase(title: string) {
+  const name = title.trim().replace(/^Add support for\s*/i, "");
+  return (
+    defaults.database.title.startsWith(title.trim()) ||
+    title.includes(databaseName) ||
+    !/[\p{L}\p{N}]/u.test(name)
+  );
+}
 
 export function feedback(main: HTMLElement, version: string) {
   const unsaved = new Map<number, FeedbackDraft>();
   let total = 0;
-  let personal = blank();
-  function blank(): FeedbackFields {
-    return { kind: "Feedback", title: "", description: "", includeVersions: true };
-  }
+  const personal = { ...defaults };
   function count(n: number) {
     total = n;
     const bubble = main.querySelector<HTMLButtonElement>(".fb");
@@ -64,12 +89,14 @@ export function feedback(main: HTMLElement, version: string) {
     badge.textContent = String(n);
   }
 
-  async function choose(bubble: HTMLButtonElement) {
+  async function choose(bubble: HTMLButtonElement, restore?: { id?: number; top: number }) {
     const dialog = document.createElement("dialog");
-    dialog.className = "draft-list";
+    dialog.className = "draft-list flow";
     dialog.setAttribute("aria-labelledby", "drafts");
-    dialog.innerHTML = `<h2 id="drafts">Feedback drafts</h2><div></div><button>${glyph("M4 12h16M12 4v16")}Give feedback</button>`;
-    const list = dialog.querySelector("div")!;
+    dialog.innerHTML = `<div class="draft-title"><strong id="drafts">Feedback drafts</strong>
+      <button type="button" class="plain close" aria-label="Close">${xIcon}</button></div>
+      <div class="flowbody"></div><button>${glyph("M4 12h16M12 4v16")}Give feedback</button>`;
+    const list = dialog.querySelector(".flowbody")!;
     let after: number | undefined;
     for (;;) {
       const { page, more } = (await request({ action: "list", after })) as {
@@ -79,6 +106,7 @@ export function feedback(main: HTMLElement, version: string) {
       list.insertAdjacentHTML(
         "beforeend",
         page
+          .map((row) => unsaved.get(row.id) ?? row)
           .map(
             (row) => `<button data-draft="${row.id}">
         <span class="model-mark">${icons[row.kind]}</span>
@@ -93,25 +121,27 @@ export function feedback(main: HTMLElement, version: string) {
     dialog.onclick = (event) => {
       if (!(event.target instanceof Element)) return;
       const button = event.target.closest("button");
-      if (button) {
+      if (button?.matches(".close")) dialog.close();
+      else if (button) {
         void edit(bubble, Number(button.dataset.draft) || undefined, dialog).catch(unavailable);
-      } else if (event.target === dialog) {
-        const { left, right, top, bottom } = dialog.getBoundingClientRect();
-        if (
-          event.clientX < left ||
-          event.clientX > right ||
-          event.clientY < top ||
-          event.clientY > bottom
-        )
-          dialog.close();
       }
     };
     dialog.onclose = () => dialog.remove();
     document.body.append(dialog);
-    dialog.showModal();
+    showDialog(dialog);
+    if (restore) {
+      list.scrollTop = restore.top;
+      dialog
+        .querySelector<HTMLButtonElement>(
+          restore.id ? `[data-draft="${restore.id}"]` : ":scope > button",
+        )
+        ?.focus({ preventScroll: true });
+    }
   }
 
-  async function edit(bubble: HTMLButtonElement, id?: number, menu?: HTMLDialogElement) {
+  async function edit(opener: HTMLButtonElement, id?: number, menu?: HTMLDialogElement) {
+    const picker = opener.closest(".engine-list");
+    const slot = picker ? "database" : "feedback";
     const [system, draft] = await Promise.all([
       invoke({ action: "systemVersion" }),
       id
@@ -119,16 +149,21 @@ export function feedback(main: HTMLElement, version: string) {
         : undefined,
     ]);
     if (menu && !menu.open) return;
+    const top = menu?.querySelector(".flowbody")?.scrollTop ?? 0;
     menu?.close();
-    if (!bubble.isConnected || document.querySelector("dialog[open]")) return;
+    if (
+      !opener.isConnected ||
+      [...document.querySelectorAll("dialog[open]")].some((d) => !d.contains(opener))
+    )
+      return;
     const versions = `Gatekeeper ${version} on macOS ${system}`;
-    const initial = draft ?? personal;
+    const initial = draft ?? personal[slot];
     const dialog = document.createElement("dialog");
     dialog.className = "issue-draft sheet flow";
-    dialog.setAttribute("aria-labelledby", "heading");
-    const source = draft ? `<small>Proposed by ${agentName(draft)}</small>` : "";
+    dialog.setAttribute("aria-labelledby", "issue-heading");
+    const source = draft ? `Proposed by ${agentName(draft)}` : "";
     const copyLabel = `${copyIcon}Copy text`;
-    dialog.innerHTML = `${heading(`Issue draft${source}`)}
+    dialog.innerHTML = `${heading("Issue draft", { id: "issue-heading", context: source, back: menu ? "Feedback drafts" : undefined })}
       <div class="flowbody">
         <div class="issue-types" role="radiogroup" aria-label="Issue type">
           ${feedbackKinds.map((kind) => `<label><input type="radio" name="kind" value="${kind}" ${initial.kind === kind ? "checked" : ""}>${icons[kind]}${kind}</label>`).join("")}
@@ -171,6 +206,7 @@ export function feedback(main: HTMLElement, version: string) {
     description.onscroll = fade;
     function render() {
       const data = fields();
+      [title.placeholder, description.placeholder] = examples[data.kind];
       find<HTMLElement>(".issue-versions").hidden = data.kind !== "Bug report";
       const warn = issue(data, versions).overflow;
       const error = failed || copyFailed;
@@ -185,7 +221,10 @@ export function feedback(main: HTMLElement, version: string) {
       notice.classList.toggle("error", error);
       if (message && notice.querySelector("b")?.textContent !== message)
         notice.innerHTML = `${error ? xCircleIcon : alertTriangleIcon}<span><b>${message}</b>${copyFailed ? "Select the text to copy it." : "Manually paste the first line as the title and the rest as the description."}</span>`;
-      go.disabled = copy.disabled = !title.value.trim() || !description.value.trim();
+      go.disabled = copy.disabled =
+        !title.value.trim() ||
+        !description.value.trim() ||
+        (!!picker && missingDatabase(title.value));
       fade();
     }
     dialog.oninput = () => {
@@ -193,7 +232,7 @@ export function feedback(main: HTMLElement, version: string) {
       copy.innerHTML = copyLabel;
       render();
     };
-    async function act(action: "copy" | "continue" | "discard" | "save") {
+    async function act(action: "copy" | "continue" | "discard" | "save", back = false) {
       if (busy) return;
       busy = true;
       const data = fields();
@@ -230,7 +269,7 @@ export function feedback(main: HTMLElement, version: string) {
         } else if (id) {
           await request(action === "save" ? { action, id, ...data } : { action, id });
         }
-        if (!id) personal = action === "save" ? data : blank();
+        if (!id) personal[slot] = action === "save" ? data : defaults[slot];
         else {
           unsaved.delete(id);
           if (action !== "save") count(Math.max(0, total - 1));
@@ -248,8 +287,10 @@ export function feedback(main: HTMLElement, version: string) {
         }
       }
       dialog.close();
-      bubble.focus({ preventScroll: true });
+      opener.focus({ preventScroll: true });
+      if (back) void choose(opener, { id, top }).catch(unavailable);
     }
+    if (menu) find(".back").onclick = () => void act("save", true);
     find(".close").onclick = () => void act("save");
     dialog.oncancel = (event) => {
       event.preventDefault();
@@ -265,12 +306,17 @@ export function feedback(main: HTMLElement, version: string) {
       dialog.remove();
     };
     document.body.append(dialog);
-    dialog.showModal();
+    showSheet(dialog, picker);
     render();
     if (!id) title.focus();
+    const start = title.value.indexOf(databaseName);
+    if (picker && start >= 0) title.setSelectionRange(start, start + databaseName.length);
   }
   return {
     count,
+    requestDatabase(link: HTMLButtonElement) {
+      void edit(link).catch(unavailable);
+    },
     bind(panel: HTMLElement) {
       const bubble = panel.querySelector<HTMLButtonElement>(".fb")!;
       count(total);

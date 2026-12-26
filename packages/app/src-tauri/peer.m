@@ -356,25 +356,21 @@ bool relay_peer(int fd, const char *path) {
     if (!message.frameInfo.mainFrame || ![web.URL.absoluteString isEqual:@"tauri://localhost/"] ||
         !web.window.keyWindow || !web.window.visible || ![message.body isKindOfClass:NSString.class]) return;
     NSData *data = [message.body dataUsingEncoding:NSUTF8StringEncoding];
-    if (!data.length || data.length > 2048) return;
+    // A question can contain 40,000 UTF-16 code units, six bytes each when JSON escapes them.
+    if (!data.length || data.length > 256 * 1024) return;
     self.accept(data.bytes, data.length);
 }
 @end
 
-void bind_gestures(void *ptr,void (*accept)(const void *,size_t),bool proof) {
+void bind_gestures(void *ptr,void (*accept)(const void *,size_t),bool proof,const char *script) {
     WKWebView *web = (__bridge WKWebView *)ptr;
     WKContentWorld *world = [WKContentWorld worldWithName:@"GatekeeperActions"];
     WKUserContentController *controller = web.configuration.userContentController;
     GKGesture *handler = [GKGesture new];
     handler.accept = accept;
     [controller addScriptMessageHandler:handler contentWorld:world name:@"gesture"];
-    NSString *source = [NSString stringWithFormat:
-        @"if (!window.bound) { window.bound = true; addEventListener('click', e => {"
-         "if ((!e.isTrusted && !%@) || e.detail > 1) return;"
-         "const el = e.target.closest('button[data-gesture],input[data-gesture]');"
-         "if (el && !el.disabled && !el.closest('[inert]') && el.getClientRects().length)"
-         "window.webkit.messageHandlers.gesture.postMessage(el.dataset.gesture);"
-         "},true); }", proof ? @"true" : @"false"];
+    NSString *source = [NSString stringWithFormat:@"window.proof = %@; %s",
+        proof ? @"true" : @"false", script];
     [controller addUserScript:[[WKUserScript alloc] initWithSource:source
         injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:world]];
     [web evaluateJavaScript:source inFrame:nil inContentWorld:world completionHandler:nil];
@@ -441,7 +437,8 @@ bool copy_result(const void *bytes, size_t count) {
     }
 }
 
-static NSView *connection_accessory(NSString *name, uint32_t rgb, NSString *question) {
+static NSView *connection_accessory(NSString *name, uint32_t rgb, NSString *question,
+                                    NSString *tag, bool readOnly) {
     NSColor *tone = [NSColor colorWithSRGBRed:(rgb >> 16) / 255.0 green:((rgb >> 8) & 255) / 255.0
                                       blue:(rgb & 255) / 255.0 alpha:1];
     NSString *initial = [name substringWithRange:[name rangeOfComposedCharacterSequenceAtIndex:0]].uppercaseString;
@@ -466,7 +463,12 @@ static NSView *connection_accessory(NSString *name, uint32_t rgb, NSString *ques
     }];
     NSMutableAttributedString *text = [[NSMutableAttributedString alloc] initWithString:name
         attributes:@{NSForegroundColorAttributeName:tone}];
-    [text addAttribute:NSKernAttributeName value:@3 range:[name rangeOfComposedCharacterSequenceAtIndex:name.length - 1]];
+    if (tag.length) {
+        [text appendAttributedString:[[NSAttributedString alloc] initWithString:@" "]];
+        [text appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@" %@ ", tag]
+            attributes:@{NSForegroundColorAttributeName:tone, NSBackgroundColorAttributeName:[tone colorWithAlphaComponent:0.14]}]];
+    }
+    [text addAttribute:NSKernAttributeName value:@3 range:[text.string rangeOfComposedCharacterSequenceAtIndex:text.length - 1]];
     [text appendAttributedString:[[NSAttributedString alloc] initWithString:@"?"
         attributes:@{NSForegroundColorAttributeName:NSColor.labelColor}]];
     NSTextField *label = [NSTextField wrappingLabelWithString:@""];
@@ -483,6 +485,14 @@ static NSView *connection_accessory(NSString *name, uint32_t rgb, NSString *ques
     image.frame = NSMakeRect(x, height - 18, 16, 18);
     label.frame = NSMakeRect(x + 19, 0, width, height);
     [view addSubview:image];
+    if (readOnly) {
+        NSImageView *lock = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:@"lock" accessibilityDescription:nil]];
+        lock.frame = NSMakeRect(x - 5, height - 10, 12, 12);
+        lock.wantsLayer = YES;
+        lock.layer.backgroundColor = NSColor.windowBackgroundColor.CGColor;
+        lock.layer.cornerRadius = 6;
+        [view addSubview:lock];
+    }
     [view addSubview:label];
     // The mark and the visual line break must not split the spoken question.
     view.accessibilityElement = YES;
@@ -493,6 +503,7 @@ static NSView *connection_accessory(NSString *name, uint32_t rgb, NSString *ques
 }
 
 bool ask_access(const char *question, const char *connection, uint32_t rgb,
+                const char *tagName, bool readOnly,
                 const void *svg, size_t length, const char *capture) {
     __block bool allowed = false;
     dispatch_sync(dispatch_get_main_queue(), ^{
@@ -505,8 +516,10 @@ bool ask_access(const char *question, const char *connection, uint32_t rgb,
         }
         alert.messageText = [NSString stringWithUTF8String:question];
         NSString *name = [NSString stringWithUTF8String:connection];
-        NSString *sentence = [NSString stringWithFormat:@"%@ %@?", alert.messageText, name];
-        alert.accessoryView = connection_accessory(name, rgb, sentence);
+        NSString *tag = [NSString stringWithUTF8String:tagName];
+        NSString *sentence = [NSString stringWithFormat:@"%@ %@%@%@?", alert.messageText, name,
+            tag.length ? [@", " stringByAppendingString:tag] : @"", readOnly ? @", Read-only connection" : @""];
+        alert.accessoryView = connection_accessory(name, rgb, sentence, tag, readOnly);
         NSButton *decline = [alert addButtonWithTitle:@"Decline"];
         [alert addButtonWithTitle:@"Allow"];
         decline.keyEquivalent = @"\e";

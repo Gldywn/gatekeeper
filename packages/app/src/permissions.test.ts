@@ -2,9 +2,8 @@ import { expect, it, vi } from "vitest";
 import { type Proposal, permissions } from "../../service/src/marks";
 import { currentReceipts, undoValue } from "./corrections";
 import { tabs } from "./models";
-import { batch, countTables, permissionFinding } from "./permissions";
+import { batch, byTable, countTables, permissionFinding, ruleSummary } from "./permissions";
 import type { Profile } from "./profile";
-import { sensitivity } from "./review";
 
 it("shares active counts across visits and skips queued work after leaving", async () => {
   const invoke = vi.fn().mockResolvedValue(3);
@@ -48,6 +47,14 @@ const item: Proposal = {
     { ...phone, column: "a.<b>", property: "client_data", value: true },
   ],
 };
+it("finds column-only rules without merging names across schemas", () => {
+  const change = { ...phone, column: "<phone>", property: "personal_data", value: true } as const;
+  const grouped = byTable([change, { ...change, schema: "billing" }]);
+  expect(grouped.size).toBe(2);
+  expect(ruleSummary([change])).toMatch(/&lt;phone&gt;.*Personal data/);
+  expect(ruleSummary([])).toBe("");
+});
+
 it("renders one escaped batch with reductions first and independent overrides", () => {
   expect(tabs("permissions")).toMatch(/General.*Permissions.*Agents.*Decision model/);
   const html = batch(item);
@@ -64,21 +71,30 @@ it("renders one escaped batch with reductions first and independent overrides", 
   expect(read({ ...phone, column: "new" }, "always_ask")).toBe(true);
   expect(read(phone, "personal_data")).toBe(true);
 });
-it("adds confirmed marks to recorded sensitivity and separates unresolved reads", () => {
+it("labels data marks and separates unresolved reads", () => {
   const check = { unresolved: false, hits: item.changes };
   const text = permissionFinding(check);
-  expect(text).toContain(
-    "Reading <code>public.contacts.phone</code> always requires your approval.",
-  );
-  expect(text).toContain("Personal data");
-  expect(text).toContain("Client data");
+  expect(text.match(/title="public\.contacts\.phone"/g)).toHaveLength(1);
+  for (const label of ["Always ask", "Personal data", "Company data"])
+    expect(text).toContain(`role="img" aria-label="${label}" data-tip="${label}"`);
+  expect(text).not.toContain("change-symbol");
+  expect(text).toContain("a.&lt;b&gt;");
   expect(text).not.toContain("<b>");
-  expect(sensitivity({}, check)).toEqual({ pii: true, client: true, value: false });
   const refreshing = permissionFinding({ ...check, refreshing: true });
   expect(refreshing).toContain('aria-busy="true"');
   expect(refreshing).toContain("Personal data");
-  expect(refreshing).toContain("Client data");
-  expect(permissionFinding({ unresolved: true, hits: [] })).toContain("Review required.");
+  expect(refreshing).toContain("Company data");
+  expect(permissionFinding({ unresolved: true, hits: [] })).toContain(
+    "Can’t tell which tables or columns this query reads.",
+  );
+  const uncertain = (hits: typeof item.changes) => permissionFinding({ hits, unresolved: true });
+  expect(uncertain(item.changes.slice(0, 2))).toContain(
+    "Can’t tell if this query reads this column.",
+  );
+  expect(uncertain(item.changes)).toContain("Can’t tell which of these columns this query reads.");
+  expect(uncertain([{ ...item.changes[0], column: undefined }])).toContain(
+    "which columns this query reads from this table.",
+  );
   expect(permissionFinding({ unresolved: false, hits: [] })).toBe("");
 });
 it("keeps the direction and original setting for each receipt", () => {

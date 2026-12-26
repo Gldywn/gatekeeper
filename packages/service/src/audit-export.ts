@@ -62,11 +62,14 @@ export function auditExport(ctx: StoreContext) {
   // One window, one save. A reader cannot continue a replaced file or change its profile.
   let current: (Destination & { token: string; file: Generator<string> }) | undefined;
   return ({ profileId, destinationRevision }: Destination, input: z.infer<typeof auditInput>) => {
-    const name = ctx.db
-      .prepare("SELECT name FROM profiles WHERE profile_id=? AND destination_revision=?")
-      .pluck()
-      .get(profileId, destinationRevision);
-    if (typeof name !== "string") return null;
+    const connection = ctx.db
+      .prepare(
+        "SELECT name,tag,read_only AS readOnly FROM profiles WHERE profile_id=? AND destination_revision=?",
+      )
+      .get(profileId, destinationRevision) as
+      | { name: string; tag: string | null; readOnly: number }
+      | undefined;
+    if (!connection) return null;
     if (input.kind === "days") {
       const days = ctx.db
         .prepare(`SELECT max(decided_at) AS ts, count(*) AS queries,
@@ -84,8 +87,7 @@ export function auditExport(ctx: StoreContext) {
       const refs = ctx.db
         .prepare(`SELECT requests.id, created_at AS createdAt, decided_at AS decidedAt,
         session_id AS sessionId, state,
-        CASE WHEN state='failed' AND json_valid(result_json) THEN json_extract(result_json,'$.error') END AS error,
-        CASE WHEN state='rejected' THEN json_extract(policy_json,'$.declinedBy') END AS declinedBy
+        CASE WHEN state='failed' AND json_valid(result_json) THEN json_extract(result_json,'$.error') END AS error
         ${selection} ORDER BY decided_at DESC, requests.id DESC`)
         .all({ profileId, ranges: JSON.stringify(input.ranges) }) as ActivityRef[];
       if (refs.length !== input.queries) return null;
@@ -93,7 +95,9 @@ export function auditExport(ctx: StoreContext) {
         profileId,
         destinationRevision,
         token: input.token,
-        file: chunks(activityFile(input.format, refs, name, exportReader(ctx, profileId), input)),
+        file: chunks(
+          activityFile(input.format, refs, connection, exportReader(ctx, profileId), input),
+        ),
       };
     }
     if (

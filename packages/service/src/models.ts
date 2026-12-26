@@ -4,6 +4,7 @@ import {
   type Adapter,
   concerns,
   concernsFor,
+  type DecisionModel,
   type Evaluation,
   evaluate,
   policy,
@@ -46,6 +47,10 @@ export const modelCommand = z
   .strict();
 
 const adapters: Adapter[] = [jevAdapter, geminiAdapter, kevAdapter];
+export function modelName(id: string) {
+  return selectModel(adapters, id)?.name ?? id;
+}
+
 function configured({ model, key }: z.infer<typeof credentials>) {
   const adapter = selectModel(adapters, model);
   if (adapter?.state !== "available" || Boolean(adapter.credential) !== Boolean(key)) return;
@@ -56,6 +61,44 @@ function configured({ model, key }: z.infer<typeof credentials>) {
 const REVIEW_MS = 30_000;
 // The host gives up on a load after the same time.
 const LOAD_MS = 60_000;
+const TEST_MS = 6000;
+
+// Only a decision proves that the key reaches this model version. A provider's
+// list can leave out a version that still answers.
+async function decides(model: DecisionModel, signal: AbortSignal) {
+  const result = await evaluate(model, postgresInput("SELECT 1"), Date.now() + TEST_MS, signal);
+  return result.status === "complete";
+}
+
+type Failure = "refused" | "unreachable" | "unknown";
+
+function unreachable(error: unknown): boolean {
+  if (error instanceof AggregateError)
+    return error.errors.length > 0 && error.errors.every(unreachable);
+  return (
+    error instanceof Error &&
+    "syscall" in error &&
+    (error.syscall === "getaddrinfo" || error.syscall === "connect")
+  );
+}
+
+// Inspect only probes. Read evaluations deliberately collapse provider errors.
+async function probe(adapter: Adapter, key: string, signal: AbortSignal) {
+  let reason: Failure = "unknown";
+  const model = adapter.connect(key, async (url, options) => {
+    const response = await fetch(url, options).catch((error: unknown) => {
+      if (error instanceof Error && unreachable(error.cause)) reason = "unreachable";
+      throw Error();
+    });
+    if (response.ok) return response;
+    if ((await adapter.invalidKey?.(response)) === true) reason = "refused";
+    if (!response.bodyUsed) await response.body?.cancel();
+    throw Error();
+  });
+  const connected = await (model.check?.(signal) ?? decides(model, signal)).catch(() => false);
+  if (signal.aborted) return { connected: false, reason: "unknown" as const };
+  return connected ? { connected } : { connected, reason };
+}
 
 type Check = {
   profileId: string;
@@ -75,7 +118,13 @@ type Check = {
 
 export class ModelReviews {
   private checks = new Map<string, Check>();
-  private probe?: { token: string; controller: AbortController; connected?: boolean };
+  private probe?: {
+    token: string;
+    controller: AbortController;
+    result?: Awaited<ReturnType<typeof probe>>;
+  };
+
+  constructor(private readonly answered = () => {}) {}
 
   clear(profileId?: string) {
     if (!profileId) {
@@ -100,7 +149,9 @@ export class ModelReviews {
   settings(input: z.infer<typeof modelCommand>["input"]) {
     switch (input.kind) {
       case "list": {
-        const available = adapters.map(({ connect: _, ...description }) => description);
+        const available = adapters.map(
+          ({ connect: _, invalidKey: _invalidKey, ...description }) => description,
+        );
         return { policy, available };
       }
       case "clear":
@@ -111,21 +162,17 @@ export class ModelReviews {
         return {};
       case "status":
         if (input.token !== this.probe?.token) return null;
-        return { connected: this.probe.connected ?? null };
+        return this.probe.result ?? { connected: null };
       case "test": {
         const adapter = configured(input);
         if (!adapter?.credential) return null;
-        const model = adapter.connect(input.key);
-        if (!model.check) return null;
         this.probe?.controller.abort();
         const test = { token: randomUUID(), controller: new AbortController() };
         this.probe = test;
-        void model
-          .check(AbortSignal.any([test.controller.signal, AbortSignal.timeout(6000)]))
-          .catch(() => false)
-          .then((connected) => {
-            if (this.probe === test) this.probe.connected = connected;
-          });
+        const limit = AbortSignal.any([test.controller.signal, AbortSignal.timeout(TEST_MS)]);
+        void probe(adapter, input.key, limit).then((result) => {
+          if (this.probe === test) this.probe.result = result;
+        });
         return { token: test.token };
       }
     }
@@ -179,6 +226,7 @@ export class ModelReviews {
         check.controller.signal,
       ).then((result) => {
         check.result = result;
+        this.answered();
       });
     };
     this.checks.set(row.leaseId, check);
@@ -236,11 +284,10 @@ export class ModelReviews {
     for (const [leaseId, check] of this.checks) {
       if (!active.has(leaseId)) this.drop(leaseId);
       else if (check.result) {
-        const adapter = selectModel(adapters, check.model);
         updates.push({
           leaseId,
           model: check.model,
-          name: adapter?.name,
+          name: modelName(check.model),
           concerns: concernsFor(check.result, check.model, check.thresholds),
           reason: check.result.status === "unavailable" ? check.result.reason : undefined,
         });

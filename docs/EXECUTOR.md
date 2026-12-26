@@ -4,8 +4,7 @@
 connection itself, and ships the conformance suite any other executor must pass. It is an
 internal, unpublished package: nothing shipped imports it.
 
-It was written for the plugin's [host contract](https://github.com/Gldywn/gatekeeper/blob/v1.3.1/docs/HOST-CONTRACT.md): the executor sits behind its execution
-operations, on the privileged side of a host, and never on the side a UI can reach.
+The executor sits on the privileged side of a host, never on the side a UI can reach.
 
 ## Native reads
 
@@ -34,7 +33,8 @@ child starts with its own argument, so a read child cannot open a writable trans
 
 The session keeps the read-only startup default and opens `BEGIN TRANSACTION READ WRITE`
 with the same timeouts and `WITH HOLD` cursor. Before dispatch, `session_user` and
-`current_user` must both be the saved login. The statement goes out once through the
+`current_user` must both match the user saved for changes, or the login when
+no other user was saved. The statement goes out once through the
 extended protocol. Rows past the caps are drained, not kept, so the statement completes
 and its total is known. Before it asks to commit, the child finalizes the receipt (fields,
 counts and cut) within the byte limit, measured as JSON the way the host measures it, and
@@ -57,6 +57,11 @@ including on Linux. CI builds it with `cargo build --locked --manifest-path pack
 On Linux, `GATEKEEPER_TEST_NATIVE=1` adds the libpq adapter to the same authenticated
 fixture as the reference suite. On macOS, the native test files exercise TLS,
 wire messages, result limits and cancellation against private loopback peers.
+
+The native executor also accepts `require`. It uses libpq's `sslmode=require`
+without a root file and ignores **Server name**. Both `require` and `verify-full`
+refuse a server that declines TLS and send cancellation requests over TLS.
+Only `verify-full` checks the server's identity.
 
 ## The contract
 
@@ -138,7 +143,7 @@ the executor can refuse earlier than the host would, never later.
 | One statement per run | PostgreSQL: the extended protocol refuses a second statement (42601) |
 | Notifications from `NOTIFY` | PostgreSQL delivers them only when a transaction commits; every run rolls back |
 | Single use of an attempt, no dispatch after its deadline, caps, the connection settings below | The executor |
-| The approval, the reservation with the broker, that the text is the one the gate classified, lease renewals, offering Stop | The privileged caller (the host) |
+| The approval, the reservation, that the text is the one the gate classified, lease renewals, offering Stop | The privileged caller (the host) |
 | Maintenance commands, effects outside the transaction | The gate above, and the database role's rights |
 
 A read-only transaction lets some maintenance commands run: `ANALYZE`, and `CLUSTER` or
@@ -173,7 +178,7 @@ applicationName? }`, validated and copied once; a bad value throws. No connectio
 - **`pg.defaults` is process-wide.** Code in the same process that changes it (its `binary`
   flag, for one) changes this executor's sessions. The host's process is trusted with that.
   The executor clears the driver's inherited `query_timeout` on its own client.
-- **TLS** has two modes. `disable`, or `verify-full`: the CA you pass, or else the runtime's
+- **TLS** in the reference executor has two modes. `disable`, or `verify-full`: the CA you pass, or else the runtime's
   bundled roots, never the operating system's store and never what `NODE_EXTRA_CA_CERTS`
   adds; `rejectUnauthorized` always on; a DNS name is sent as SNI and checked, an IP address
   is checked against the certificate's IP entries with no SNI. A server that declines TLS is

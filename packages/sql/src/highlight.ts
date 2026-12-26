@@ -25,8 +25,8 @@ const FUNCTIONS = new Set(["count", "sum", "now", "avg", "max", "min"]);
 // A marked token names its category on hover, matching the legend above the SQL; a plain
 // string literal ("st") gets no label.
 const MARK_TITLES: Record<string, string> = {
-  "pii-col": "Possible PII",
-  "client-col": "Client data",
+  "pii-col": "Possible personal data",
+  "client-col": "Possible company data",
 };
 function markTitle(cls: string): string {
   return Object.hasOwn(MARK_TITLES, cls) ? ` title="${MARK_TITLES[cls]}"` : "";
