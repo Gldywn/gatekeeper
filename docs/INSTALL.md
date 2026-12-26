@@ -26,7 +26,7 @@ test result, changes require the name you entered in **User**.
 
 Select a connection name to check its status. Each starts in **Read**. Arm **Write** for an `INSERT` or `UPDATE`, or **Destructive** for other changes, including `DELETE`. The mode stays armed after approval. Each change still needs your approval.
 
-Turn on **Schema access** to let an authorized agent inspect tables, columns, allowed values and keys without proposing SQL. Opening a new conversation in Ask can then send table and column names to the selected agent and its provider to suggest questions, before you send a message.
+Turn on **Schema access** to let an authorized agent inspect tables, columns, allowed values and keys without proposing SQL. Opening a new conversation in Ask can then send table and column names to the agent you last used there and its provider to suggest questions, before you send a message. With Ask as the **First tab**, choosing a connection is enough.
 
 In **Permissions**, mark a table or column as **Personal data** or **Company data**, or turn on **Always ask**. Review suggestions from your agent in **Pending changes**.
 

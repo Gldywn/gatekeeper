@@ -59,9 +59,11 @@ it("gives a new conversation the last agent chosen, and never one that is not th
   const latest = [{ agent: "claude" }, { agent: "codex-cli" }];
   expect(nextAgent(both, "codex-cli", latest)).toBe("codex-cli");
   expect(nextAgent(both, undefined, latest)).toBe("claude");
-  expect(nextAgent(both, undefined, [])).toBe("codex-cli");
+  // With two and neither used yet, nobody was chosen: no table name goes to a default.
+  expect(nextAgent(both, undefined, [])).toBeUndefined();
+  expect(nextAgent(one, undefined, [])).toBe("claude");
   expect(nextAgent(one, "codex-cli", [{ agent: "codex-cli" }])).toBe("claude");
   // The host has not looked yet, or found none.
   expect(nextAgent({}, undefined, latest)).toBeUndefined();
-  expect(nextAgent({ "codex-cli": "notFound", claude: "notFound" }, "claude", [])).toBe("claude");
+  expect(nextAgent({ "codex-cli": "notFound", claude: "notFound" }, "claude", [])).toBeUndefined();
 });

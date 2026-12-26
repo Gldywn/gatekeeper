@@ -74,15 +74,16 @@ export function sentDraft(sent: Draft, text: string) {
 }
 const present = (states: Page["agents"]) =>
   Object.keys(askAgents).filter((id) => (states[id] ?? "notFound") !== "notFound");
-/** Who a new conversation takes: the last one chosen, else the one of the latest conversation. */
+/** Who a new conversation takes: the last one chosen, else the one of the latest conversation, else
+ * the only one there. With two and neither used yet, nobody was chosen. */
 export function nextAgent(
   states: Page["agents"],
   chosen: string | undefined,
   latest: Pick<Conversation, "agent">[],
 ) {
   const there = present(states);
-  const wanted = [chosen, ...latest.map((c) => c.agent), there[0]];
-  return wanted.find((id) => id && there.includes(id)) ?? chosen;
+  const wanted = [chosen, ...latest.map((c) => c.agent), there.length === 1 ? there[0] : undefined];
+  return wanted.find((id) => id && there.includes(id));
 }
 const title = (c: Conversation) => c.title || c.question || "Conversation";
 const pending = (n: number) => (n === 1 ? "Pending approval" : `${n} pending approval`);
@@ -262,11 +263,15 @@ export function conversations(
   let states: Page["agents"] = {};
   let active = opened.get(fresh);
   const found = () => present(states);
-  const agent = () => active?.agent ?? draft.agent ?? chosen ?? "codex-cli";
+  const agent = () => active?.agent ?? draft.agent ?? chosen ?? found()[0] ?? "codex-cli";
   // A question names its agent, so a new one waits until the host has looked for them.
   const looking = () => !active && !Object.keys(states).length;
   // The host has looked, and this one is not there.
   const missing = () => states[agent()] === "notFound";
+  // What is written stays for the agent the field showed, even one nobody chose.
+  const pin = () => {
+    if (!active && draft.text && !looking()) draft.agent ??= agent();
+  };
   let view: ReturnType<typeof thread> | undefined;
   let draft: Draft = { text: "" };
   let rows: Review[] = [];
@@ -475,14 +480,22 @@ export function conversations(
     controls();
   }
   async function suggest() {
-    if (active || !profile.settings.schemaAccess || looking() || missing() || !document.hasFocus())
+    // The names of the tables go to its provider, so nobody gets them by default.
+    const who = agent();
+    if (
+      active ||
+      !profile.settings.schemaAccess ||
+      who !== chosen ||
+      missing() ||
+      !document.hasFocus()
+    )
       return;
     const checkOnly = suggestions === "preparing";
     if (suggestions && !(checkOnly && !preparing)) return;
     const version = epoch;
     suggestions = "reading";
     // The catalog can be slow. Never make the composer or conversation refresh wait for it.
-    const reply = await readSuggestions(profile, questions, { agent: agent(), checkOnly });
+    const reply = await readSuggestions(profile, questions, { agent: who, checkOnly });
     if (version !== epoch || !profile.settings.schemaAccess || suggestions !== "reading") return;
     suggestions = reply?.preparing ? "preparing" : "done";
     offers.innerHTML = reply?.preparing
@@ -518,6 +531,7 @@ export function conversations(
         chosen = nextAgent(states, chosen, items);
         if (!active)
           draft.agent = nextAgent(states, draft.agent, chosen ? [{ agent: chosen }] : []);
+        pin();
         if (before !== look()) return open(active, document.activeElement === field);
         preparing = !!page.preparing;
         void suggest();
@@ -604,9 +618,12 @@ export function conversations(
       sending ? "ask-enable" : undefined,
     );
   schema.querySelector("button")!.onclick = async () => {
+    const who = agent();
     if (await enable(false)) {
       try {
         await saveSettings(profile, { schemaAccess: true });
+        // The person has just read its name and agreed.
+        chosen = who;
         controls();
         void refresh();
         changed();
@@ -748,6 +765,7 @@ export function conversations(
   });
   field.oninput = () => {
     draft.text = field.value;
+    pin();
     if (!draft.text.trim()) view?.refused();
     resize();
     say();
@@ -776,7 +794,7 @@ export function conversations(
       const other = id !== agent();
       d.close();
       chosen = id;
-      if (!other) return;
+      if (!other) return void refresh();
       const written = drafts.get(fresh);
       if (written) written.agent = id;
       open();
