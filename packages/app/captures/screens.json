@@ -150,6 +150,10 @@
   "ask-unavailable": ["view=ask&ask=unavailable", "see .answer"],
   "ask-looking": ["view=ask&ask=looking", "see .compose.looking"],
   "ask-agents": ["view=ask&ask=ready&agent=two", "see button.choose-agent"],
+  "ask-agents-first": [
+    "view=ask&ask=generating&agent=two",
+    "see button.choose-agent[data-agent=codex-cli]"
+  ],
   "ask-agents-menu": [
     "view=ask&ask=ready&agent=two",
     "click .choose-agent",
