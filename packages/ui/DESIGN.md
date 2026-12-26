@@ -273,8 +273,9 @@ right in honey. Leave agent replies on the background with the agent's mark and 
 between messages. Frame a pending request as one block through the decision bar. Start
 each result with a fixed title and outcome. Keep the outcome legible without colour.
 Give rows, messages and SQL the same flat bar directly above what each opens. Put the
-arrow and name on the left, the tools on the right while open. Count the rows in their
-bar and keep the range and pager in the enlarged view. Put SQL last. Start open for
+arrow and name on the left, the tools on the right while open. Use honey for SQL and
+ordinary text for rows and Message. Match each arrow to its label. Count the rows in
+their bar and keep the range and pager in the enlarged view. Put SQL last. Start open for
 review and folded for results. Folding never counts as seeing the end.
 
 While the person reads above the end, mark the first new text in the open conversation.

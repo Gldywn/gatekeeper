@@ -416,7 +416,7 @@
   align-self: stretch;
   justify-content: flex-start;
   gap: 8px;
-  color: var(--honey);
+  color: var(--text);
   padding: 0 3px;
   font: 550 12px / 18px var(--font-ui);
 }
@@ -432,11 +432,10 @@
   transform: none;
 }
 .messages .row-toggle {
-  color: color-mix(in oklab, var(--ok) 65%, var(--ink));
   font-family: var(--font-mono);
 }
-.messages .message-toggle {
-  color: var(--text);
+.messages .sql-toggle {
+  color: var(--honey);
 }
 .block-bar .copy-sql {
   position: static;
