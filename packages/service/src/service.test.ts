@@ -139,6 +139,8 @@ const skill = fs.readFileSync(
 // and the plugin keeps its own skill at the v1.3.1 tag.
 it("publishes a skill for the app only", () => {
   expect(skill).toContain("`submit_query` requires `target`");
+  expect(skill).toContain("Billing (Prod, read-only)");
+  expect(skill).toContain("Ask which connection to use before trying a suggested label.");
   expect(skill).toContain("Never switch tools, servers or targets");
   expect(skill).toContain("never resubmit");
   expect(skill).not.toMatch(/Beekeeper|plugin|pairing|run_query|gatekeeperVersion|_targeted_/i);

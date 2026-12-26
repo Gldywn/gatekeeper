@@ -31,10 +31,10 @@ Use only the command and arguments the app generates for this agent. For updates
 Start at the first unfinished step. If the person already pasted the setup prompt, start at step 3. After a restart, go straight to step 5.
 
 1. **Install the app.** Gatekeeper runs on Apple Silicon Macs with macOS 13.5 or later. The person follows the [Mac install guide](https://github.com/Gldywn/gatekeeper/blob/main/docs/INSTALL.md#mac) and adds their database with **Add connection**. They enter credentials only in the app.
-2. **Open the setup screen.** The person opens **Connect an agent** in Gatekeeper, from the connection or from **Settings > Agents**, and selects this agent's tab: Codex CLI, Claude Code, OpenCode or Other. They copy **Ask your agent** and paste it to you. The first three tabs also list manual steps the person can run instead. Only the newest prompt's access reference works, and the new server must first connect within 15 minutes of the screen showing it. Once it has connected, the reference keeps working until it is revoked, and a new prompt does not affect it.
+2. **Open the setup screen.** The person opens **Connect an agent** from the title bar or **Settings > Agents**. On a first connection, setup leads there. They select this agent's tab: Codex CLI, Claude Code, OpenCode or Other. They open **Ask your agent**, choose **Copy prompt** and paste it to you. The first three tabs also list manual steps the person can run instead. Only the newest prompt works, and its server must first connect within 15 minutes. After that, the access lasts until it is revoked, and a new prompt does not affect it.
 3. **Follow the pasted prompt.** Ask before replacing an existing `gatekeeper` entry. Preserve the other entries. Check that each command succeeded. If the skills are missing, the person runs `npx skills add Gldywn/gatekeeper` with Node 22.20 or later and selects `gatekeeper` and `install-gatekeeper` for this client.
 4. **Restart.** Have the person restart the agent session so the client picks up the new server and skills.
-5. **Prove it works.** Check that `submit_query` requires `target`. Load the `gatekeeper` skill, set a session label and propose `SELECT 1` with the connection's exact saved name as `target`. Ask if the name is missing. The person allows the agent in Gatekeeper if prompted. Wait for approval unless Auto mode approves the read. Report success only when `get_query_result` returns one row containing 1.
+5. **Prove it works.** Check that `submit_query` requires `target`. Load the `gatekeeper` skill, set a session label and propose `SELECT 1` with the exact connection label from the prompt as `target`. If you don't have it, ask. The person allows the agent in Gatekeeper if prompted. Wait for approval unless Auto mode approves the read. Report success only when `get_query_result` returns one row containing 1.
 
 ### Repair
 
@@ -62,4 +62,4 @@ If you cannot tell whether other clients share the skills, or in which scope the
 
 ## Handoff
 
-Report only what you verified, what is blocked and what the person should do next. If a restart is needed, ask them to say “finish the Gatekeeper install” in the new session and give the saved connection name. For a step that holds the access reference, name the step of **Connect an agent** instead of copying its command.
+Report only what you verified, what is blocked and what the person should do next. If a restart is needed, ask them to say “finish the Gatekeeper install” in the new session and give the exact connection label. For a step that holds the access reference, name the step of **Connect an agent** instead of copying its command.
