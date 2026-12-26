@@ -147,7 +147,7 @@ pub(super) fn exercise(window: &WebviewWindow, stage: &str) -> Result<String, ()
                     && state["reviews"][0]["id"] == ids[1],
             )?;
             let decision = &state["reviews"][0]["decision"];
-            check(decision["concerns"] == json!(["personal_disclosure"]))?;
+            check(decision["concerns"] == json!(["identity"]))?;
             let page = request(
                 &host,
                 json!({"action":"history","id":state["automatic"][0]}),

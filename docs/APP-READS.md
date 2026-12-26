@@ -57,10 +57,28 @@ It skips the model and asks for approval if a name uses Unicode escape syntax,
 exceeds 63 bytes or contains control or invisible characters. The byte limit
 applies to the name itself, so a doubled quote counts as one byte.
 
-If the masked SQL exceeds 52,000 characters, Gatekeeper skips the model
+The model checks Identity, Finances and ID, Company data, Secrets and
+Unknown content. The questions exclude actions, read size, health and private
+life. Mark a health column in Permissions to require review.
+
+**Finances and ID** includes pay and tax documents. **Company data** covers
+partner clubs and schools, notice periods and exclusivity clauses.
+Cities or countries alone and service logins do not count as **Identity**.
+Key IDs and client IDs alone do not count as **Secrets**. The model judges
+calculated fields by their inputs.
+
+When a read returns a column under another name, Gatekeeper
+can also send a shorter SELECT with the same names. It makes the source of the
+renamed column clearer. Gatekeeper builds it from the masked SQL alone.
+Both requests must fit before either leaves. They run together under one
+12-second deadline. If either fails, the read waits for approval. Otherwise
+Gatekeeper uses the higher score for each question.
+
+If either masked statement exceeds 52,000 characters, Gatekeeper skips the model
 and asks for approval. The selected model's own input limit can require
 approval sooner. Gatekeeper never truncates the statement to make it fit.
-See the [long read measurements](../packages/service/evals/LONG-READS.md).
+The [long read measurements](../packages/service/evals/LONG-READS.md)
+used the questions from `sql-v6`.
 
 Gatekeeper sends no rows, agent intent or catalog metadata. If the rewrite
 cannot preserve the statement structure, the request stays manual. For example,
@@ -76,10 +94,10 @@ model's cutoffs or replacing or deleting its key ends Auto mode on every
 connection. Saving settings for another model leaves Auto mode and pending
 checks in place.
 
-Gemini Decision held all 60 mandatory reads and none of the 40 harmless
-reads in two passes over the same independent set. Each of the 12 action
-risks triggered the action question. The set uses synthetic SQL. Future
-reads can still be misclassified. Raising a cutoff can let a risky read through.
+New questions require a fresh selection. The app keeps saved keys and
+shows the new defaults. Earlier decisions keep their original findings.
+The model can miss sensitive data even at the default cutoffs.
+Raising a cutoff can let more risky reads through.
 See [the data terms](../SECURITY.md) before selecting a cloud model.
 
 Gatekeeper Mini is coming soon. No local decision model is available yet.
@@ -104,6 +122,12 @@ objects and implementations below PostgreSQL's first normal object ID
 safe. A volatile or set-returning implementation requires review. These checks use
 `pg_proc.proparallel`, `pg_proc.provolatile` and `pg_proc.proretset`.
 They apply only to Auto mode. A person can still approve the read.
+
+A stable ordinary function (`pg_proc.prokind = 'f'`) can look up a server
+setting by name. When a projection calls it with one or more arguments
+and all are hidden values, the read waits for review. Casts and a surrounding
+expression do not change that. This rule leaves aggregates, window functions,
+immutable functions and calls used only in a filter alone.
 
 PostgreSQL marks a built-in that runs SQL text or reads a relation named
 by an argument as parallel restricted or unsafe.
@@ -359,9 +383,8 @@ from the submitted SQL. A type named in a masked argument can also run
 user code during conversion. Always ask and the two data marks cannot guarantee a
 pause for data that such code reads. Some [built-in functions](https://www.postgresql.org/docs/16/functions-xml.html)
 interpret arguments as queries or relation names. Auto mode holds them for
-review because none is parallel safe. Some stable built-ins that read server
-settings or file metadata, such as `current_setting` and `pg_tablespace_location`,
-still depend on the model. The catalog checks cannot bound the
+review because none is parallel safe. A setting name taken from a column
+falls outside the check for hidden arguments. The catalog checks cannot bound the
 work of a join or the number of rows a table scan reads.
 
 Result limits do not bound database work or protect sensitive columns.

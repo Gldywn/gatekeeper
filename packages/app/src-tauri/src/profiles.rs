@@ -510,6 +510,7 @@ impl Profiles {
             }
             None => Directory::default(),
         };
+        directory.relay.refresh_models();
         // Flatten preserves unknown settings. A former connection color must not survive as one.
         for pref in &mut directory.preferences {
             pref.settings.extra.remove("color");

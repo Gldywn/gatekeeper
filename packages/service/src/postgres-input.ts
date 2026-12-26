@@ -57,6 +57,8 @@ type Reference = {
   args?: number;
   // Positions of the arguments, or operands from the left, that have a type of their own.
   typed?: number[];
+  // A projected call whose arguments say nothing about what it reads.
+  hidden?: true;
 };
 
 // PostgreSQL can read a bare string or NULL as any type, one added to the database included.
@@ -82,6 +84,19 @@ function isTyped(value: unknown): boolean {
 
 const typedAt = (...values: unknown[]) => values.flatMap((v, i) => (isTyped(v) ? [i + 1] : []));
 
+// Casts and expressions can wrap a hidden value. Only a source such as a column
+// or a zero-argument call gives the model anything else to judge.
+function visibleSource(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(visibleSource);
+  if (!node(value)) return false;
+  if (value.ColumnRef || value.SQLValueFunction) return true;
+  if (node(value.FuncCall)) {
+    const args = value.FuncCall.args;
+    return !Array.isArray(args) || !args.length || visibleSource(args);
+  }
+  return Object.values(value).some(visibleSource);
+}
+
 // Raw grammar only. Even asking PostgreSQL to describe the proposed SQL can
 // run a type input function. New expression forms need a dependency rule.
 function dependencies(sql: string) {
@@ -95,19 +110,26 @@ function dependencies(sql: string) {
     schema?: unknown,
     args?: number,
     typed?: number[],
+    hidden?: true,
   ) {
     if (typeof name !== "string" || (schema !== undefined && typeof schema !== "string"))
       throw Error();
-    const ref = { kind, name, schema, args, typed };
+    const ref = { kind, name, schema, args, typed, hidden };
     refs.set(JSON.stringify(ref), ref);
   }
-  function qualified(kind: Reference["kind"], parts: unknown, args?: number, typed?: number[]) {
+  function qualified(
+    kind: Reference["kind"],
+    parts: unknown,
+    args?: number,
+    typed?: number[],
+    hidden?: true,
+  ) {
     if (!Array.isArray(parts) || !parts.length || parts.length > 2) throw Error();
-    add(kind, parts.at(-1).String.sval, parts.at(-2)?.String.sval, args, typed);
+    add(kind, parts.at(-1).String.sval, parts.at(-2)?.String.sval, args, typed, hidden);
   }
-  function walk(value: unknown, key = ""): void {
+  function walk(value: unknown, key = "", shown = true): void {
     if (Array.isArray(value)) {
-      for (const child of value) walk(child, key);
+      for (const child of value) walk(child, key, shown);
       return;
     }
     if (!node(value)) return;
@@ -123,7 +145,13 @@ function dependencies(sql: string) {
       const args = value.args ?? [];
       if (!Array.isArray(args)) throw Error();
       const count = value.func_variadic || value.agg_within_group ? undefined : args.length;
-      qualified("call", value.funcname, count, typedAt(...args));
+      qualified(
+        "call",
+        value.funcname,
+        count,
+        typedAt(...args),
+        shown && args.length && !visibleSource(args) ? true : undefined,
+      );
     }
     if (key === "TypeName" || key === "typeName") qualified("type", value.names);
     if (key === "A_Expr") {
@@ -154,11 +182,26 @@ function dependencies(sql: string) {
     // Any expression can be the base of an indirection.
     if (key === "A_Indirection" && Array.isArray(value.indirection)) {
       for (const part of value.indirection)
-        if (part.String) add("field", part.String.sval, undefined, 1, typedAt(value.arg));
+        if (part.String)
+          add(
+            "field",
+            part.String.sval,
+            undefined,
+            1,
+            typedAt(value.arg),
+            shown && !visibleSource(value.arg) ? true : undefined,
+          );
     }
     for (const [k, child] of Object.entries(value)) {
       if (k[0] >= "A" && k[0] <= "Z" && !grammar.has(k)) throw Error();
-      walk(child, k);
+      // Only a projection can return a value. A step in FROM or WITH may feed it.
+      const output =
+        key === "SelectStmt" || ((key === "larg" || key === "rarg") && "op" in value)
+          ? ["targetList", "valuesLists", "larg", "rarg", "fromClause", "withClause"].includes(k)
+          : key === "FuncCall"
+            ? k === "args"
+            : k !== "quals";
+      walk(child, k, shown && output);
     }
   }
   try {
