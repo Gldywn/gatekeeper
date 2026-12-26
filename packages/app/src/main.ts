@@ -25,7 +25,6 @@ import { wasmBytes } from "../../sql/src/pg/wasm";
 import { gearIcon } from "../../ui/src/icons";
 import { connectionName } from "../../ui/src/render/connection";
 import { about } from "./about";
-import { absence } from "./absence";
 import { accesses, presence, type Roster, sessionNumbers } from "./access";
 import type { Back } from "./appearance";
 import { firstConnection } from "./ask";
@@ -63,10 +62,6 @@ function mount(version: string, profiles: Profile[]) {
   connectionHints();
   document.body.replaceChildren(document.querySelector("template")!.content);
   const main = document.querySelector("main")!;
-  // Before the guard, which can drop a key the person did press.
-  const away = absence(() => {
-    if (active?.asking()) void refresh();
-  });
   guardPresses(window);
   guardScreenClicks(main);
   trackVisibility();
@@ -102,7 +97,7 @@ function mount(version: string, profiles: Profile[]) {
         .catch(() => console.warn("Could not open GitHub."));
     };
     active?.destroy();
-    active = profile ? inbox(panel, profile, () => void refresh(), conversations, away) : undefined;
+    active = profile ? inbox(panel, profile, () => void refresh(), conversations) : undefined;
     if (profile)
       updateSettings = preferences(
         panel,
@@ -166,22 +161,7 @@ function mount(version: string, profiles: Profile[]) {
     void refresh();
   });
   follow(() => void refresh());
-  // A window nobody can see still puts a waiting request in front of Ask, before the person is
-  // back. A reply can tell of a change ten times a second, so it reads every two seconds at most.
-  let preparing = false;
-  const prepare = () => {
-    if (preparing || !document.hidden || !active?.asking()) return;
-    preparing = true;
-    setTimeout(() => {
-      preparing = false;
-      if (document.hidden && away() && active?.asking()) void refresh();
-    }, 2000);
-  };
-  window.addEventListener("changed", prepare);
-  void window.__TAURI__.event.listen("ask", () => {
-    if (document.hidden) prepare();
-    else void active?.ask();
-  });
+  void window.__TAURI__.event.listen("ask", () => void active?.ask());
   function showQueue(focus = true) {
     if (!profiles.length) return showConnection(focus);
     delete main.dataset.welcome;

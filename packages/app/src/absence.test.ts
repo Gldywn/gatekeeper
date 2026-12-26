@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { absence } from "./absence";
-import { localReviews, needsPerson, type Review } from "./review";
+import { absence, needsPerson } from "./absence";
+import { localReviews, type Review } from "./review";
 
 const NOON = Date.UTC(2026, 0, 5, 12);
 let page: EventTarget;
@@ -18,7 +18,7 @@ const send = (type: string, screenX = 0) =>
 
 it("begins a minute after the last move, not a moment before", () => {
   const begins = vi.fn();
-  const away = absence(begins);
+  const { away } = absence(begins);
   vi.advanceTimersByTime(59_000);
   send("pointermove", 1);
   vi.advanceTimersByTime(59_999);
@@ -33,7 +33,7 @@ it("begins a minute after the last move, not a moment before", () => {
 
 it.each(["pointerdown", "wheel", "keydown", "pointermove"])("ends with a %s", (type) => {
   const begins = vi.fn();
-  const away = absence(begins);
+  const { away } = absence(begins);
   vi.advanceTimersByTime(60_000);
   send(type, 1);
   expect(away()).toBe(false);
@@ -43,7 +43,7 @@ it.each(["pointerdown", "wheel", "keydown", "pointermove"])("ends with a %s", (t
 });
 
 it("ignores a move that comes from a layout under a still pointer", () => {
-  const away = absence(() => {});
+  const { away } = absence(() => {});
   send("pointermove", 1);
   vi.advanceTimersByTime(30_000);
   send("pointermove", 1);
@@ -51,8 +51,28 @@ it("ignores a move that comes from a layout under a still pointer", () => {
   expect(away()).toBe(true);
 });
 
+it("reads after a notice every two seconds at most, only while hidden and away", () => {
+  const read = vi.fn();
+  const { prepare } = absence(read);
+  const page = { hidden: true };
+  vi.stubGlobal("document", page);
+  prepare();
+  vi.advanceTimersByTime(60_000);
+  // Only the end of the minute. The notice came too early.
+  expect(read).toHaveBeenCalledOnce();
+  for (let i = 0; i < 40; i++) {
+    prepare();
+    vi.advanceTimersByTime(100);
+  }
+  expect(read).toHaveBeenCalledTimes(3);
+  page.hidden = false;
+  prepare();
+  vi.advanceTimersByTime(10_000);
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
 it("counts the time the Mac slept, until the person moves", () => {
-  const away = absence(() => {});
+  const { away } = absence(() => {});
   vi.advanceTimersByTime(20_000);
   // Timers stop during sleep, the wall clock does not.
   vi.setSystemTime(NOON + 3_600_000);

@@ -135,9 +135,9 @@ export async function play(stage: string) {
       expect(pane.scrollTop === top, "Lost the position");
     } else {
       let reads = 0;
+      const { core } = window.__TAURI__;
+      const { invoke } = core;
       if (stage === "hidden") {
-        const { core } = window.__TAURI__;
-        const { invoke } = core;
         core.invoke = (command, body) => {
           const { action, hidden } = body as { action: string; hidden?: boolean };
           if (action === "accesses") {
@@ -180,6 +180,7 @@ export async function play(stage: string) {
       expect(opened() === oldest, "Another request opened");
       if (stage === "hidden") {
         expect(reads === 1, `${reads} hidden reads`);
+        core.invoke = invoke;
         Reflect.deleteProperty(document, "hidden");
       }
       await held();

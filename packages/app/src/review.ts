@@ -323,18 +323,11 @@ export function setFirstTab(ask: boolean) {
   tabs?.prepend(tabs.querySelector(`[aria-controls="${ask ? "listAsk" : "listQueue"}"]`)!);
 }
 
-// Only the person can settle this request, and they can do it now.
-export const needsPerson = (r: Review) =>
-  !r.startedAt && !r.waiting && !judging(r)?.automatic && r.expiresAt > Date.now();
-// Requests already brought to the front of Ask. None of them does it twice.
-const offered = new Set<string>();
-
 export function inbox(
   panel: HTMLElement,
   profile: Profile,
   refresh: () => void,
   drafts = new Map<string, Draft>(),
-  away = () => false,
 ) {
   const find = <T extends HTMLElement = HTMLElement>(s: string) => panel.querySelector<T>(s)!;
   const list = find("#listQueue");
@@ -399,7 +392,10 @@ export function inbox(
       drafts,
       cardView,
       readResult,
-      () => tab(queueTab),
+      (id) => {
+        tab(queueTab);
+        if (id) bring(id);
+      },
       refresh,
     );
     chat.show();
@@ -719,27 +715,6 @@ export function inbox(
     if (!follow || document.querySelector("dialog[open]")) return;
     if (back.offsetWidth) back.focus();
     else list.querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`)?.focus();
-  }
-  // Puts the oldest request in front of the person who comes back, unless Ask holds something
-  // of theirs. Leaving Ask keeps the conversation, its position and its draft.
-  function returnToQueue() {
-    if (
-      !live ||
-      ask.hidden ||
-      !away() ||
-      !chat ||
-      chat.engaged() ||
-      frame.closest("[inert]") ||
-      document.querySelector("dialog[open]") ||
-      getSelection()?.isCollapsed === false
-    )
-      return;
-    const next = rows.find(needsPerson);
-    if (!next || offered.has(next.id)) return;
-    offered.add(next.id);
-    if (chat.reveal(next.id)) return;
-    tab(queueTab);
-    bring(next.id);
   }
   function advance(next: Review | undefined, alone: boolean) {
     if (
@@ -1176,8 +1151,7 @@ export function inbox(
     tab(askTab, false);
   }
   return {
-    ask: () => chat?.stream(),
-    asking: () => !ask.hidden,
+    ask: () => chat?.notice(),
     // Shows Queue, then the request a notification is about once its connection holds it.
     queue(id = "") {
       if (list.hidden) tab(queueTab);
@@ -1213,7 +1187,7 @@ export function inbox(
       changes.apply(rows);
       checks.update(rows);
       history = recent.map((entry) => auditItem(entry, profile));
-      if (!ask.hidden) void chat?.refresh().then(returnToQueue);
+      if (!ask.hidden) void chat?.refresh();
       // A snapshot from before the click may not hold it yet.
       const asked = rows.find((r) => r.id === wanted);
       if (asked && !asked.waiting) {

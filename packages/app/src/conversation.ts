@@ -11,6 +11,7 @@ import {
 } from "../../ui/src/icons";
 import { switchInput } from "../../ui/src/render/controls";
 import { groupHeadHtml } from "../../ui/src/render/inbox";
+import { absence, needsPerson } from "./absence";
 import { setText } from "./appearance";
 import type { Entry } from "./history";
 import { confirmChange, type Profile } from "./profile";
@@ -152,6 +153,11 @@ function menu(
 
 // The conversation last open on each connection, so that coming back to it finds the same one.
 const opened = new Map<string, Conversation>();
+// Requests already brought in front of the person. None of them is brought twice.
+const offered = new Set<string>();
+// One clock for the window. `look` belongs to the connection that showed Ask last.
+let clock: ReturnType<typeof absence> | undefined;
+let look: () => void;
 
 export function conversations(
   profile: Profile,
@@ -161,7 +167,7 @@ export function conversations(
   drafts: Map<string, Draft>,
   card: CardFactory,
   read: ReadResult,
-  showQueue: () => void,
+  showQueue: (id?: string) => void,
   changed: () => void,
 ) {
   const frame = pane.closest<HTMLElement>("#inbox")!;
@@ -338,7 +344,7 @@ export function conversations(
     const saved = drafts.get(key);
     draft = saved && (c || !saved.sending) ? saved : { text: "" };
     drafts.set(key, draft);
-    view = thread(root, profile, card, read, showQueue);
+    view = thread(root, profile, card, read, () => showQueue());
     frame.dataset.show = "detail";
     root.className = c ? "messages" : "ask-home";
     pane.scrollTop = 0;
@@ -723,33 +729,50 @@ export function conversations(
     frame.dataset.show = "list";
     frame.querySelector<HTMLElement>('[aria-controls="listAsk"]')?.focus();
   }
+  // Puts the oldest request in front of the person who comes back, unless they are writing here
+  // or the agent is. Leaving Ask keeps the conversation, its position and its draft.
+  function offer() {
+    if (
+      !visible() ||
+      !clock?.away() ||
+      !known ||
+      active?.replying ||
+      draft.text ||
+      draft.original !== undefined ||
+      draft.sending ||
+      root.querySelector("[data-deny-input]") ||
+      frame.closest("[inert]") ||
+      document.querySelector("dialog[open]") ||
+      getSelection()?.isCollapsed === false
+    )
+      return;
+    const next = rows.find(needsPerson);
+    if (!next || offered.has(next.id)) return;
+    offered.add(next.id);
+    const card = view?.request(next.id);
+    if (!card) return showQueue(next.id);
+    // It belongs to this conversation, so its card comes into view here.
+    frame.dataset.show = "detail";
+    if (!outside(pane.getBoundingClientRect(), [card])) return;
+    card.scrollIntoView({ block: "center" });
+    // Before the scroll event, which would pass for the person's own and skip the hold.
+    view?.place();
+  }
   return {
-    show: () => open(active, false),
+    show() {
+      look = () => {
+        if (visible()) changed();
+      };
+      clock ??= absence(() => look());
+      open(active, false);
+    },
     hide,
     paint,
-    refresh,
-    stream,
+    // After a snapshot of the host.
+    refresh: () => refresh().then(offer),
+    // After a notice about a reply.
+    notice: () => (document.hidden ? clock?.prepare() : stream()),
     back,
-    // The person is writing here, or the agent is.
-    engaged: () =>
-      !!draft.text ||
-      draft.original !== undefined ||
-      !!draft.sending ||
-      !known ||
-      !!active?.replying ||
-      !!root.querySelector("[data-deny-input]"),
-    // Tells whether the request belongs to this conversation, and brings its card into view.
-    reveal(id: string) {
-      const card = view?.request(id);
-      if (!card) return false;
-      frame.dataset.show = "detail";
-      if (outside(pane.getBoundingClientRect(), [card])) {
-        card.scrollIntoView({ block: "center" });
-        // Before the scroll event, which would pass for the person's own and skip the hold.
-        view?.place();
-      }
-      return true;
-    },
     escape() {
       if (!edit.hidden) {
         cancel();

@@ -107,6 +107,7 @@
   "ask-menu": ["view=ask&ask=list", "click .row-menu", "see .conversation-menu [data-delete]"],
   "ask-hidden": [
     "view=ask&ask=chat&queue=3&arrive=650&away=hidden",
+    "see #listQueue .pend[aria-current=true]",
     "see #detailBody[data-away] [data-approve]"
   ],
   "ask-next": [
@@ -118,7 +119,7 @@
     "see #detailBody[data-away] .messages"
   ],
   "ask-away": [
-    "view=ask&ask=chat&queue=3&arrive=650&away=return",
+    "view=ask&ask=chat&queue=3&arrive=650&away=return&bank=demo",
     "see #detailBody[data-away] [data-approve]"
   ],
   "ask-stays": [
@@ -137,7 +138,7 @@
     "view=ask&ask=chat&queue=3&arrive=650&away=notification",
     "see #detailBody[data-away] [data-approve]"
   ],
-  "ask-first": ["first=ask&ask=ready", "see .ask-home textarea"],
+  "ask-first": ["first=ask&ask=ready&bank=demo", "see .ask-home textarea"],
   "ask-first-list": [
     "view=ask&first=ask&ask=list",
     "see .pane-tab:first-child[aria-selected=true]"
