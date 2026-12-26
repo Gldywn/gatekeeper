@@ -1,4 +1,5 @@
 import {
+  agentBadge,
   arrowUpCircleIcon,
   botIcon,
   checkIcon,
@@ -6,6 +7,7 @@ import {
   downloadIcon,
   harnessIcon,
   historyIcon,
+  messageIcon,
   slidersIcon,
   terminalIcon,
   xIcon,
@@ -16,6 +18,10 @@ import { emptyListHtml, stepsHtml } from "../../ui/src/render/inbox";
 import { relief, updateAvailable } from "./appearance";
 import { helpAuto } from "./modes";
 import { identity } from "./rail";
+
+export const codexMark = agentBadge("codex-cli", "Codex", true);
+export const sharing = (shared: boolean) =>
+  `<span class="sharing">${shared ? "Shared" : "Not shared"} with Codex ${codexMark}</span>`;
 
 export const tray =
   '<svg viewBox="0 0.9 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 13 6 5H18L21 13V19H3ZM3 13H9L10 15H14L15 13H21"/></svg>';
@@ -94,9 +100,11 @@ export function queue(profile?: { name: string; database: string }) {
       <section class="pane pane-list">
         <div class="pane-head"><div class="pane-tabs" role="tablist">
           <button type="button" class="pane-tab" role="tab" aria-selected="true" aria-controls="listQueue">${tray}Queue<span class="n" id="queueCount"></span></button>
+          <button type="button" class="pane-tab" role="tab" aria-selected="false" aria-controls="listAsk" tabindex="-1" ${profile ? "" : "disabled"}>${messageIcon}Ask</button>
           <button type="button" class="pane-tab" role="tab" aria-selected="false" aria-controls="listAudit" tabindex="-1" ${profile ? "" : "disabled"}>${historyIcon}Audit Trail</button>
         </div><button type="button" class="detail-close" data-export-open aria-haspopup="dialog" aria-label="Export the Audit Trail" title="Export the Audit Trail" hidden>${downloadIcon}</button></div>
         <div class="pane-body" id="listQueue" role="tabpanel" tabindex="-1">${emptyListHtml("queue", vignette)}</div>
+        <div class="pane-body" id="listAsk" role="tabpanel" tabindex="-1" hidden></div>
         <div class="pane-body" id="listAudit" role="tabpanel" tabindex="-1" hidden></div>
       </section>
       ${profile ? instructions(profile) : ""}

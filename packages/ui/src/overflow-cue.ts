@@ -17,6 +17,7 @@ export function overflowState(view: number, content: number, top: number, slack 
 
 interface CardView {
   pane: HTMLElement;
+  outer?: HTMLElement;
   bar: HTMLElement;
   note?: HTMLElement | null;
   request: { sqlPinned?: boolean };
@@ -34,17 +35,21 @@ export function boxState(box: HTMLElement, card?: CardView) {
   const view = box.ownerDocument.defaultView?.innerHeight ?? 0;
   const rect = box.getBoundingClientRect();
   const pane = card?.pane.getBoundingClientRect();
+  const outer = card?.outer?.getBoundingClientRect();
+  const top = Math.max(0, pane?.top ?? 0, outer?.top ?? 0);
   const edge =
-    card && pane ? Math.min(view, pane.bottom, card.bar.getBoundingClientRect().top) : view;
+    card && pane
+      ? Math.min(view, pane.bottom, outer?.bottom ?? view, card.bar.getBoundingClientRect().top)
+      : view;
   const clipped = Math.max(0, rect.bottom - edge);
   const own = box.scrollHeight > box.clientHeight;
   const more =
     (card !== undefined || own) &&
     overflowState(box.clientHeight - clipped, box.scrollHeight, box.scrollTop, below + 1).more;
   // A restored pane position can skip the last line entirely.
-  const above = pane !== undefined && rect.bottom - below - font < pane.top - 1;
+  const above = pane !== undefined && rect.bottom - below - font < top - 1;
   return {
-    overflows: own || more || (pane !== undefined && rect.top < pane.top),
+    overflows: own || more || (pane !== undefined && rect.top < top),
     pending: more || above,
     cue: more && (!pane || rect.top < edge),
   };
@@ -122,6 +127,7 @@ export function overflowCue(
   doc.addEventListener("visibilitychange", place);
   if (card) {
     resize.observe(card.pane);
+    if (card.outer) resize.observe(card.outer);
     resize.observe(card.bar);
     // The table matrix and legend above the SQL arrive independently of the statement.
     if (card.bar.parentElement) resize.observe(card.bar.parentElement);

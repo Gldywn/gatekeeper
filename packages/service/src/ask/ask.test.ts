@@ -813,6 +813,8 @@ describe("what is kept", () => {
       past.add(conversationId, "person", [{ text: `${i} ${"x".repeat(config.ASK_MAX_TEXT - 5)}` }]);
     const last = await chat.open();
     expect(last.more).toBe(true);
+    const list = await app.ask({ action: "list", profileId: "a" });
+    expect(list.conversations[0].lastQuestion).toBe(`39 ${"x".repeat(77)}`);
     const older = await app.ask({ action: "open", conversationId, before: last.messages[0].id });
     expect(older.more).toBe(false);
     expect(older.messages.length + last.messages.length).toBe(42);

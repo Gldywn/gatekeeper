@@ -564,7 +564,7 @@ impl Host {
                 .iter()
                 .filter(|g| g["allowed"] == 1 && g["registrationId"] == id)
                 .collect();
-            agents.push(json!({"id":id,"name":access.name(),"client":access.client,"sessions":active,"allowed":allowed}));
+            agents.push(json!({"id":id,"name":access.name(),"client":access.client,"ask":access.ask,"sessions":active,"allowed":allowed}));
         }
         agents.sort_by_key(|a| match a["client"].as_str() {
             Some("codex-cli") => 0,

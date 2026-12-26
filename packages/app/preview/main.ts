@@ -29,7 +29,80 @@ if (view) {
       mode.value = tls;
       mode.dispatchEvent(new Event("input", { bubbles: true }));
     }
-    if (view === "url") {
+    if (view === "ask") {
+      await click('[aria-controls="listAsk"]');
+      if (scenario.ask === "list") {
+        await find("#listAsk [data-open]");
+        await click(".pane-back");
+      } else if (
+        scenario.ask &&
+        !["none", "start", "new", "ready", "auto"].includes(scenario.ask)
+      ) {
+        const row = await find(
+          scenario.ask === "old" ? ".chat-row:last-child [data-open]" : ".chat-row [data-open]",
+        );
+        if (scenario.ask === "manyMessages" && scenario.stage === "measure") {
+          const heap = () =>
+            (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory
+              ?.usedJSHeapSize;
+          const before = heap();
+          const start = performance.now();
+          const observer = new MutationObserver(() => {
+            const last = document.querySelector(".turn:nth-child(100) .answer");
+            if (!last?.getBoundingClientRect().height) return;
+            observer.disconnect();
+            const ms = performance.now() - start;
+            // Some browsers reuse the previous heap sample within a frame.
+            setTimeout(() => {
+              document.title = JSON.stringify({ ms, before, after: heap() });
+            }, 200);
+          });
+          observer.observe(document.querySelector("#queue")!, { subtree: true, childList: true });
+        }
+        row.click();
+        if (scenario.stage === "menu") await click(".pane-back");
+        if (scenario.ask === "fold") {
+          await find(".turn:nth-child(5) .grid-slot");
+          for (const button of document.querySelectorAll<HTMLButtonElement>(
+            ".turn:not(:last-child) .row-toggle",
+          ))
+            button.click();
+        }
+        if (scenario.ask === "resume" || scenario.ask === "stream") {
+          const pane = await find<HTMLElement>("#detailBody");
+          const field = await find<HTMLTextAreaElement>(".compose textarea");
+          await find(".turn:nth-child(50)");
+          const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+          await frame();
+          field.value = "A draft\nwith two lines";
+          field.dispatchEvent(new Event("input"));
+          await frame();
+          if (pane.scrollHeight - pane.scrollTop - pane.clientHeight > 4)
+            throw Error("The composer hid the last line");
+          pane.scrollTop = 500;
+          await frame();
+          if (scenario.ask === "resume") {
+            await click(".chat-row:last-child [data-open]");
+            await find(".grid-slot");
+            await click(".chat-row [data-open]");
+            await find(".turn:nth-child(50)");
+          } else await find("[data-newtext]:not([hidden])");
+          await frame();
+          if (pane.scrollTop === 500 && field.value === "A draft\nwith two lines")
+            pane.dataset.resumed = "";
+        }
+        if (scenario.ask === "stopped") await click("[data-edit]");
+        if (scenario.ask === "busy" || scenario.ask === "arrival") {
+          const field = await find<HTMLTextAreaElement>(".compose textarea");
+          field.value = "What counts as paid?";
+          field.dispatchEvent(new Event("input"));
+          if (scenario.ask === "arrival") return;
+          const note = await find(".compose .notice");
+          note.textContent = (await import("../src/conversation")).busy;
+          note.hidden = false;
+        }
+      }
+    } else if (view === "url") {
       await click("main .btn");
       (await find<HTMLInputElement>(".profile [name=url]")).value =
         "postgres://analyst@db.example.com/books";

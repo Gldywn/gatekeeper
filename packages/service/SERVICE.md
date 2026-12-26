@@ -397,6 +397,7 @@ before `send`, and before `share` turns sharing on.
 
 A conversation has `agent`, `title` (or `question`, its first words, until it has one), `share`, `at`,
 `waiting` (open requests), `replying` and `current` (false once the connection leads elsewhere).
+The list also carries `lastQuestion`, the first 80 characters of the latest question, or null.
 A message has `author`, `at`, `parts` and `end`. A part is a `text` or a `request` ID, in the order they
 came. `parts` is null when the text no longer opens. `end` is null on a question and on a running
 reply, whose `tool` names what the agent uses now. Otherwise it is `done`, `stopped`, `failed`, `limit`

@@ -28,6 +28,7 @@ import type { Back } from "./appearance";
 import { firstConnection } from "./ask";
 import { connection } from "./connection";
 import { controls } from "./controls";
+import type { Draft } from "./conversation";
 import { feedback } from "./feedback";
 import { offerImport } from "./imports";
 import { models } from "./models";
@@ -77,6 +78,7 @@ function mount(version: string, profiles: Profile[]) {
   );
   const updates = updater(screen(main, version));
   const drafts = feedback(main, version);
+  const conversations = new Map<string, Draft>();
   const title = document.querySelector("header")!;
   let selected = profiles[0]?.profileId;
   const { numbers, refresh: numberSessions } = sessionNumbers();
@@ -92,7 +94,7 @@ function mount(version: string, profiles: Profile[]) {
         .catch(() => console.warn("Could not open GitHub."));
     };
     active?.destroy();
-    active = profile ? inbox(panel, profile, () => void refresh()) : undefined;
+    active = profile ? inbox(panel, profile, () => void refresh(), conversations) : undefined;
     if (profile)
       updateSettings = preferences(
         panel,
@@ -145,6 +147,9 @@ function mount(version: string, profiles: Profile[]) {
     }
   });
   follow(() => void refresh());
+  void window.__TAURI__.event.listen("ask", () => {
+    if (!document.hidden) void active?.ask();
+  });
   function showQueue(focus = true) {
     if (!profiles.length) return showConnection(focus);
     delete main.dataset.welcome;
@@ -193,11 +198,10 @@ function mount(version: string, profiles: Profile[]) {
       const { state } = await serviceStatus();
       if (!opener.isConnected || menuBlocked() || main.querySelector(".sheet-host[open]")) return;
       const profile = profiles.find((p) => p.profileId === selected);
-      if (!roster.agents.length && profile?.settings.setupStep && canManageAgents(state))
+      const connected = roster.agents.some((a) => !a.ask);
+      if (!connected && profile?.settings.setupStep && canManageAgents(state))
         return startWelcome(profile, profile.settings.setupStep);
-      showSettings(
-        !canManageAgents(state) ? "settings" : roster.agents.length ? "agents" : "connect",
-      );
+      showSettings(!canManageAgents(state) ? "settings" : connected ? "agents" : "connect");
     };
     renderPresence();
     const add = main.querySelector<HTMLButtonElement>(".add button")!;

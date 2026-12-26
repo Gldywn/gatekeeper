@@ -6,6 +6,7 @@ import type { Entry } from "../src/history";
 import { type Profile, savedName } from "../src/profile";
 import type { Review } from "../src/review";
 import { concernsCertificate, type Signer } from "../src/trust";
+import { conversations } from "./conversations";
 import {
   agents,
   catalog,
@@ -127,11 +128,20 @@ const decided = new Map<string, Entry[]>(
 );
 const stopNotes = new Map<string, string>();
 const listeners = new Map<string, Handler[]>();
+const chat = conversations(
+  directory,
+  () => pending,
+  decided,
+  later,
+  () => {
+    modes[0].connected = false;
+  },
+);
 // What the native host says after a change nobody in the window asked for.
-function later(change: () => void, wait?: number) {
+function later(change: () => void, wait?: number, event = "changed") {
   setTimeout(() => {
     change();
-    for (const handler of listeners.get("changed") ?? []) handler({ payload: "" });
+    for (const handler of listeners.get(event) ?? []) handler({ payload: "" });
   }, wait);
 }
 const PAGE = 20;
@@ -162,7 +172,8 @@ function settle(body: Body) {
     (body.flags as { checked?: boolean })?.checked || row.automatic ? row.decision : null;
   const record = (state: Entry["state"]) => {
     pending = pending.filter((r) => r !== row);
-    const rows = state === "approved" ? result(row.sql) : null;
+    const rows = state === "approved" ? (chat.result(row.id) ?? result(row.sql)) : null;
+    const shared = chat.settle(row.id, state === "approved");
     if (rows && row.sql === SQL.check) followUp = voidDuplicates(row);
     decided.get(row.profileId)?.unshift({
       id: row.id,
@@ -204,6 +215,7 @@ function settle(body: Body) {
       kept: !!rows || stopNotes.has(row.id),
       declinedBy: state === "rejected" ? "human" : undefined,
       reasonTyped: reason ? true : undefined,
+      ...(shared === false && state !== "rejected" && { shared: false as const }),
       sentCount: rows?.rows.length ?? null,
       truncated: false,
     });
@@ -226,6 +238,7 @@ function settle(body: Body) {
     return record("failed");
   }
   row.startedAt = Date.now();
+  chat.dispatch(row.id);
   row.judging = undefined;
   row.limitMs =
     (directory.find((p) => p.profileId === row.profileId)?.settings.autoStopMinutes ?? 0) * MIN;
@@ -288,6 +301,8 @@ function shell(body: Body): unknown {
       }
       drafts = drafts.filter((d) => d.id !== body.id);
       return true;
+    case "ask":
+      return structuredClone(chat.handle(body.input as Parameters<typeof chat.handle>[0]));
     case "profiles":
       return directory;
     case "importOffer":
@@ -310,7 +325,7 @@ function shell(body: Body): unknown {
       }
       const snapshot = {
         drafts: drafts.length,
-        agents: roster,
+        agents: chat.presence(roster),
         lost: [],
         routes:
           scenario.health === "failed"
@@ -419,7 +434,7 @@ function shell(body: Body): unknown {
         return {
           note: '23514  new row for relation "items" violates check constraint "minimum_price"\nFailing row contains (184, 9.00).',
         };
-      return result(entry.sql);
+      return chat.result(entry.id) ?? result(entry.sql);
     }
     case "autoMode":
       if (body.enabled) automatic.add(String(body.profileId));
@@ -714,6 +729,8 @@ window.__TAURI__ = {
       try {
         if (command !== "shell") throw Error(`no command ${command}`);
         const { kind } = (body.input ?? {}) as { kind?: string };
+        if (scenario.ask === "resume" && body.action === "ask")
+          await new Promise((resolve) => setTimeout(resolve, 40));
         if (slow.has(body.action) || (body.action === "permissions" && logsIn.has(kind ?? "")))
           await new Promise((resolve) => setTimeout(resolve, scenario.wait));
         return shell(body);

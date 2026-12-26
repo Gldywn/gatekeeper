@@ -72,16 +72,18 @@ Propose clear protections with propose_permissions. Use exact names. Use persona
 Send one batch of up to 50 changes with a brief reason. Skip uncertain cases. Tell me what you skipped. If nothing fits, send nothing.`,
   );
 
-type Grants = { agents: Pick<Agent, "allowed">[] } | null;
+type Grants = { agents: Pick<Agent, "allowed" | "ask">[] } | null;
 // An agent counts once it holds a grant for this exact destination.
 export function missing(profile: Profile, roster: Grants) {
   return {
-    agent: !roster?.agents.some((a) =>
-      a.allowed.some(
-        (g) =>
-          g.profileId === profile.profileId &&
-          g.destinationRevision === profile.destinationRevision,
-      ),
+    agent: !roster?.agents.some(
+      (a) =>
+        !a.ask &&
+        a.allowed.some(
+          (g) =>
+            g.profileId === profile.profileId &&
+            g.destinationRevision === profile.destinationRevision,
+        ),
     ),
     schema: !profile.settings.schemaAccess,
   };

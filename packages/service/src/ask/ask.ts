@@ -212,7 +212,10 @@ export class Ask {
     const page = this.conversations.list({ profileId, before });
     return {
       agents: this.states,
-      conversations: page.slice(0, 100).map((row) => this.summary(row)),
+      conversations: page.slice(0, 100).map((row) => ({
+        ...this.summary(row),
+        lastQuestion: this.conversations.question(row.id, true),
+      })),
       more: page.length > 100,
     };
   }

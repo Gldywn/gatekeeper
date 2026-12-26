@@ -464,3 +464,33 @@ dialog.results-overlay {
     background-color: #ffffff10;
   }
 }
+.pane-head .pane-tabs {
+  flex: 1;
+  min-width: 0;
+}
+.pane-tabs [aria-controls="listAudit"] {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.pane-list .pane-body[hidden] {
+  display: none;
+}
+.sharing {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sub);
+  font: 450 12px / 1.4 var(--font-ui);
+}
+.sharing .harness-badge,
+.sharing svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.mac .sharing .harness-badge {
+  color: #a0cdfc;
+}
+.detail-flat .sharing {
+  margin-block: var(--s2);
+}
