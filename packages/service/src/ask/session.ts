@@ -21,7 +21,7 @@ interface Message {
   method?: string;
   params?: Json;
   result?: Json;
-  error?: { code?: number };
+  error?: { code?: number; message?: string } | null;
 }
 
 interface Reply {
@@ -31,9 +31,13 @@ interface Reply {
   stop: AbortController;
 }
 
-/** The agent answered a request with an error. Its words can hold a question, so only the code stays. */
+/** The agent answered a request with an error. Its words can hold a question, so they do not stay. */
 export class Refused extends Error {
-  constructor(readonly code?: number) {
+  constructor(
+    readonly code?: number,
+    /** It does not know what we asked for, or Claude's adapter says that Claude is too old. */
+    readonly old = false,
+  ) {
     super("Refused.");
   }
 }
@@ -81,7 +85,8 @@ export abstract class Session implements AskSession {
       for await (const line of lines(this.child.stdout, MAX_INPUT)) this.receive(JSON.parse(line));
       this.end(Error("Agent stopped."));
     } catch (error) {
-      this.end(error as Error);
+      // Nothing the agent wrote may leave with an error: it can name the person.
+      this.end(error instanceof AskFailure ? error : Error("Agent stopped."));
     }
   }
 
@@ -128,8 +133,11 @@ export abstract class Session implements AskSession {
     if (method !== undefined) return this.heard(method, params, id);
     const answer = this.waiting.get(id!);
     this.waiting.delete(id!);
-    if (error !== undefined) answer?.reject(new Refused(error?.code));
-    else answer?.resolve(result ?? {});
+    if (error !== undefined) {
+      const { code = 0, message = "" } = error ?? {};
+      const old = (code <= -32600 && code >= -32602) || /\bis too old\b/.test(message);
+      answer?.reject(new Refused(code, old));
+    } else answer?.resolve(result ?? {});
   }
 
   protected push(event: AskEvent, reply: Reply | null | undefined = this.reply) {
@@ -229,8 +237,8 @@ export async function start(
     return session;
   } catch (error) {
     session.end(error as Error);
-    // A version that does not know this start, or does not answer it, cannot be closed.
-    throw error instanceof AskFailure || signal.aborted ? error : new AskFailure("unsupported");
+    // Only a version that does not know this start is told to the person as one to update.
+    throw error instanceof Refused && error.old ? new AskFailure("unsupported") : error;
   } finally {
     clearTimeout(late);
     signal.removeEventListener("abort", cancel);

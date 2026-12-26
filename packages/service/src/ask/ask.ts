@@ -356,7 +356,7 @@ export class Ask {
     const { signal } = live.start;
     if (!this.agents) await once(this.found, "agents", { signal });
     const path = this.agents?.paths[agent];
-    if (!adapter || !path) throw new AskFailure("unsupported");
+    if (!adapter || !path) throw Error();
     await this.leaving.get(id);
     const tools = await openTools(this.sessions, registrationId, {
       conversationId: id,

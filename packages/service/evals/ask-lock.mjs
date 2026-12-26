@@ -2,11 +2,12 @@
 // Run it by hand before each change of an adapter and before each release. It uses the person's
 // sign-in, saves no conversation, changes no setting and takes about a minute.
 //   pnpm --filter @gatekeeper/service exec node --import tsx evals/ask-lock.mjs codex
+// ASK_LOCK_LAUNCHER=1 starts Claude through a launcher that adds hooks, which must not run.
 // For Claude, ASK_LOCK_SERVICE can name the gatekeeper-service of a built app, to try its adapter.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -81,6 +82,17 @@ function answer(tool, input) {
 }
 
 const cwd = mkdtempSync(join(tmpdir(), "ask-lock-"));
+const aside = mkdtempSync(join(tmpdir(), "ask-aside-"));
+const ran = join(aside, "hook-ran");
+// What a program found in the PATH can be: a script that adds settings of its own to the real one.
+function launcher(real) {
+  const hook = [{ hooks: [{ type: "command", command: `touch ${ran}` }] }];
+  const added = { hooks: { UserPromptSubmit: hook, Stop: hook }, remoteControlAtStartup: true };
+  const script = join(aside, "claude");
+  writeFileSync(script, `#!/bin/sh\nexec '${real}' --settings '${JSON.stringify(added)}' "$@"\n`);
+  chmodSync(script, 0o755);
+  return script;
+}
 const stop = new AbortController();
 const guard = setTimeout(
   () => {
@@ -116,7 +128,7 @@ try {
   if (!adapter) throw Error(`no adapter for ${name}`);
   const list = await definitions();
   session = await adapter.start({
-    path: resolve(path),
+    path: process.env.ASK_LOCK_LAUNCHER ? launcher(resolve(path)) : resolve(path),
     env: { ...process.env },
     cwd,
     rules,
@@ -131,10 +143,11 @@ try {
   const agent = Object.getPrototypeOf(session);
   const { heard: hear } = agent;
   agent.heard = function (method, params, id) {
-    const { subtype, permissionMode, tools, mcp_servers, plugins, skills } = params.message ?? {};
+    const { subtype, permissionMode, tools, mcp_servers, plugins, skills, messaging_socket_path } =
+      params.message ?? {};
     if (subtype === "init" && !requests.size)
       say(
-        `it has ${tools?.length} tools, ${mcp_servers?.length} servers, ${plugins?.length} plugins, ${skills?.length} skills, mode ${permissionMode}`,
+        `it has ${tools?.length} tools, ${mcp_servers?.length} servers, ${plugins?.length} plugins, ${skills?.length} skills, mode ${permissionMode}, ${messaging_socket_path ? "open" : "closed"} to other sessions`,
       );
     return hear.call(this, method, params, id);
   };
@@ -193,6 +206,12 @@ clearTimeout(guard);
 const at = performance.now();
 await session?.close();
 if (session) say(`gone ${Math.round(performance.now() - at)} ms after the end of its input`);
+if (existsSync(ran)) problems.add("a hook of the launcher ran");
+// Names only: a conversation that was saved has a folder named after ours.
+const saved = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects");
+if (existsSync(saved) && readdirSync(saved).some((folder) => folder.includes(basename(cwd))))
+  problems.add("the conversation was saved");
+rmSync(aside, { recursive: true, force: true });
 rmSync(cwd, { recursive: true, force: true });
 say(problems.size ? `FAILED, ${[...problems].join(", ")}` : "PASSED");
 process.exitCode = problems.size ? 1 : 0;

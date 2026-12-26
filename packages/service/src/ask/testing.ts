@@ -16,7 +16,7 @@ import type { Message } from "./store.js";
 const { privateKey } = generateKeyPairSync("ed25519");
 export const askKey = randomBytes(32);
 const installationId = randomUUID();
-const standIn = (name: string) =>
+export const standIn = (name: string) =>
   fileURLToPath(new URL(`../../evals/agents/fake-${name}.mjs`, import.meta.url));
 export const billing = {
   name: "Billing",
@@ -115,7 +115,7 @@ export async function talk(
   fake = "good",
   share = true,
   access?: { registrationId: string },
-  who = agent,
+  who: { harness: string; project: string; path?: string } = agent,
   home = folder(),
 ) {
   const log = join(folder(), "agent.log");
@@ -124,7 +124,7 @@ export async function talk(
     action: "agents",
     paths: {
       "codex-cli": standIn("codex"),
-      claude: who === claude ? standIn("claude") : null,
+      claude: who.harness === "claude" ? (who.path ?? standIn("claude")) : null,
     },
     env: {
       PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
@@ -136,7 +136,12 @@ export async function talk(
     },
     guard: [],
   });
-  const { registrationId } = access ?? (await app.send({ command: "registerAsk", agent: who }));
+  const { registrationId } =
+    access ??
+    (await app.send({
+      command: "registerAsk",
+      agent: { harness: who.harness, project: who.project },
+    }));
   const conversationId = randomUUID();
   const grant = { command: "grantAsk", ...target, registrationId, conversationId };
   const notes = () =>

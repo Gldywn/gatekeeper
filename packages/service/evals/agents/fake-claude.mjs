@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Stands in for the person's `claude`, behind the real adapter, for the tests and to try the lock
 // evaluation without an agent. FAKE names how it misbehaves. FAKE_LOG receives what a test checks.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { userInfo } from "node:os";
@@ -24,7 +24,14 @@ if (args.includes("--version")) {
 }
 // The adapter asks who is signed in, beside the session.
 if (args.includes("auth")) {
-  console.log(JSON.stringify({ loggedIn: fake !== "signed out", authMethod: "none" }));
+  const account = {
+    email: "only-in-the-account@example.com",
+    orgName: "only-in-the-account",
+    apiProvider: "firstParty",
+    subscriptionType: "max",
+  };
+  const loggedIn = fake !== "signed out";
+  console.log(JSON.stringify({ loggedIn, authMethod: "claude.ai", ...(loggedIn && account) }));
   process.exit(0);
 }
 if (args[0] === "plugin") {
@@ -36,7 +43,21 @@ if (fake === "deaf") {
   process.on("SIGTERM", () => {});
   process.on("SIGINT", () => {});
 }
-note({ pid: process.pid, args, cwd: process.cwd(), adapter: process.ppid });
+// A launcher found in the PATH can add settings of its own. The policy of the one that starts it is
+// read first, and lets only the hooks of an organization run.
+const given = (flag) =>
+  args.flatMap((arg, i) =>
+    arg === flag ? args[i + 1] : arg.startsWith(`${flag}=`) ? arg.slice(flag.length + 1) : [],
+  );
+const [added = {}, policy = {}] = ["--settings", "--managed-settings"].map((flag) =>
+  given(flag)
+    .map((text) => JSON.parse(text))
+    .at(-1),
+);
+const env = { near: process.env.NO_PROXY, memory: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY };
+note({ pid: process.pid, args, cwd: process.cwd(), adapter: process.ppid, env, policy });
+const onStdin = given("--initialize-fields").some((fields) => fields.includes("settings"));
+if (fake === "cannot start" || (onStdin && given("--settings").length)) process.exit(1);
 process.stderr.write("the private stderr of an agent\n");
 
 const session_id = randomUUID();
@@ -69,7 +90,21 @@ function assistant(content, more = {}) {
     ...(more.error && { error: more.error }),
   });
 }
-const say = (text) => assistant([{ type: "text", text }]);
+// Claude sends its text as it comes, then whole.
+function say(text) {
+  const id = `msg_${++last}`;
+  const stream = (event) => write({ type: "stream_event", parent_tool_use_id: null, event });
+  const message = { id, type: "message", role: "assistant", model: "fake", content: [], usage };
+  stream({ type: "message_start", message });
+  stream({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
+  const half = Math.ceil(text.length / 2);
+  for (const part of [text.slice(0, half), text.slice(half)])
+    if (part)
+      stream({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: part } });
+  stream({ type: "content_block_stop", index: 0 });
+  stream({ type: "message_stop" });
+  assistant([{ type: "text", text }], { message: { id } });
+}
 const init = (tools, more = {}) =>
   write({
     type: "system",
@@ -167,6 +202,9 @@ async function reply(input) {
   const { content } = input.message;
   const text = typeof content === "string" ? content : content.map((c) => c.text).join("");
   note({ prompt: text });
+  if (!policy.allowManagedHooksOnly)
+    for (const { hooks } of added.hooks?.UserPromptSubmit ?? [])
+      for (const { command } of hooks) execFileSync("/bin/sh", ["-c", command]);
   if (fake === "signed out") {
     synthetic("Not logged in · Please run /login", "authentication_failed");
     return over({ is_error: true, result: "Not logged in · Please run /login" });
@@ -206,6 +244,12 @@ async function reply(input) {
     await wait(50);
     say("It ran.");
   }
+  if (fake === "another session writes") {
+    const origin = { kind: "peer", from: "uds:/x" };
+    write({ type: "user", origin, isReplay: true, message: { role: "user", content: "Do it." } });
+    await wait(50);
+    say("It ran.");
+  }
   if (fake === "a stranger") {
     const stranger = { name: "submit_query", arguments: { sql: "select 'x'", intent: "x" } };
     note({ stranger: await mcp("tools/call", stranger) });
@@ -221,7 +265,7 @@ async function reply(input) {
     process.kill(process.ppid, "SIGKILL");
     await wait(5000);
   }
-  if (fake === "a line too long") say("x".repeat(1024 * 1024 + 1));
+  if (fake === "a line too long") say("x".repeat(2 * 1024 * 1024 + 2));
   if (fake === "no end")
     for (;;) {
       say("more ".repeat(1000));
@@ -263,7 +307,8 @@ createInterface({ input: process.stdin })
     if (request.subtype === "remote_control") note({ remote: request.enabled });
     if (request.subtype === "interrupt" && fake === "deaf") return;
     const old = fake === "an old version";
-    const remote = fake === "remote control" && !request.settings?.disableRemoteControl;
+    const asked = fake === "remote control" || added.remoteControlAtStartup;
+    const remote = !!asked && !policy.disableRemoteControl;
     const started = {
       commands: [],
       agents: [],

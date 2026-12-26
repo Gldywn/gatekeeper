@@ -53,6 +53,7 @@ async function reply(text) {
     await wait(50);
     say("It ran.");
   }
+  if (fake === "a broken call") write({ id: "call-x", method: "item/tool/call", params: null });
   if (fake === "another name") await call("submit_query_now", {});
   if (fake === "asks a permission") {
     const id = `call-${++last}`;

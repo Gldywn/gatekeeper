@@ -69,7 +69,8 @@ async function adapter() {
     },
   });
   // Nothing outside the executable can be loaded.
-  const outside = output[0].imports.filter((name) => !isBuiltin(name));
+  const [{ imports, dynamicImports }] = output;
+  const outside = [...imports, ...dynamicImports].filter((name) => !isBuiltin(name));
   if (output.length !== 1 || outside.length) throw Error(`Adapter needs ${outside.join(", ")}`);
 }
 await adapter();

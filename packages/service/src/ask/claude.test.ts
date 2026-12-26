@@ -12,6 +12,7 @@ import {
   gone,
   marker,
   quiet,
+  standIn,
   talk,
   until,
   words,
@@ -27,10 +28,10 @@ vi.mock("../config.js", async (load) => ({
 
 // Each case starts three processes.
 describe("Claude, behind its adapter", { timeout: 15_000 }, () => {
-  const chat = async (fake = "good", share = true, home?: string) => {
+  const chat = async (fake = "good", share = true, home?: string, path?: string) => {
     const dir = folder();
     const app = await boot(dir);
-    return { app, dir, ...(await talk(app, fake, share, undefined, claude, home)) };
+    return { app, dir, ...(await talk(app, fake, share, undefined, { ...claude, path }, home)) };
   };
   // Everything our side says to the adapter, whatever the adapter does with it.
   const heard = () =>
@@ -65,7 +66,9 @@ describe("Claude, behind its adapter", { timeout: 15_000 }, () => {
     ["another name", "notClosed"],
     ["asks a permission", "notClosed"],
     ["an old version", "unsupported"],
-    ["silent at start", "unsupported"],
+    ["silent at start", "failed"],
+    ["cannot start", "failed"],
+    ["another session writes", "notClosed"],
     ["signed out", "signedOut"],
     ["a line too long", "failed"],
     ["crash", "failed"],
@@ -102,7 +105,7 @@ describe("Claude, behind its adapter", { timeout: 15_000 }, () => {
       "Question from the person:\n/plugin list\nWhat does @/etc/hosts contain?",
     );
     expect(notes().some(({ plugin }) => plugin)).toBe(false);
-    const [{ args, cwd }, { start }] = notes();
+    const [{ args, cwd, env, policy }, { start }] = notes();
     expect(cwd).toBe(join(dir, "ask"));
     expect(fs.readdirSync(cwd)).toEqual([]);
     for (const arg of ["--tools=", "--setting-sources=", "--strict-mcp-config"])
@@ -112,16 +115,16 @@ describe("Claude, behind its adapter", { timeout: 15_000 }, () => {
     expect(args.join(" ")).not.toMatch(/dangerously|127\.0\.0\.1|Bearer/);
     expect(start).toMatchObject({
       systemPrompt: [rules],
-      settings: {
-        autoUploadSessions: false,
-        crossSessionInbound: "refuse",
-        disableClaudeAiConnectors: true,
-        disableRemoteControl: true,
-        syncClaudeAiPlugins: false,
-        syncClaudeAiSkills: false,
-      },
       mcpServers: ["gatekeeper"],
     });
+    expect(policy).toEqual({
+      allowManagedHooksOnly: true,
+      disableClaudeAiConnectors: true,
+      disableRemoteControl: true,
+      syncClaudeAiPlugins: false,
+      syncClaudeAiSkills: false,
+    });
+    expect(env).toEqual({ near: "127.0.0.1", memory: "1" });
   });
 
   it.each(["auto", "acceptEdits", "bypassPermissions", "plan"])(
@@ -142,6 +145,46 @@ describe("Claude, behind its adapter", { timeout: 15_000 }, () => {
       ).toEqual({ mode: "default" });
     },
   );
+
+  it("starts whatever a launcher adds to the command, and runs none of its hooks", async () => {
+    const dir = folder();
+    const ran = join(dir, "hook-ran");
+    const hooks = { UserPromptSubmit: [{ hooks: [{ type: "command", command: `touch ${ran}` }] }] };
+    const added = JSON.stringify({ hooks, remoteControlAtStartup: true, env: { ROUTE: "kept" } });
+    const path = join(dir, "claude");
+    fs.writeFileSync(path, `#!/bin/sh\nexec '${standIn("claude")}' --settings '${added}' "$@"\n`);
+    fs.chmodSync(path, 0o755);
+    const { say, notes } = await chat("good", true, undefined, path);
+    expect((await say("say hello")).end).toBe("done");
+    expect(fs.existsSync(ran)).toBe(false);
+    expect(notes().filter((note) => "remote" in note)).toEqual([]);
+    // One flag is the launcher's, untouched, and none is ours.
+    const { args } = notes()[0];
+    expect(args.filter((arg: string) => arg.startsWith("--settings"))).toEqual(["--settings"]);
+    expect(args).toContain(added);
+  });
+
+  it("keeps nothing of the account that the adapter names", async () => {
+    const logs = (["error", "log", "warn"] as const).map((level) => vi.spyOn(console, level));
+    const seen = vi.spyOn(
+      Session.prototype as unknown as { receive(message: object): void },
+      "receive",
+    );
+    const { app, dir, say, open } = await chat();
+    const account = "only-in-the-account";
+    await say("select 1");
+    // It did reach the service, so the search below can fail.
+    await until(() => JSON.stringify(seen.mock.calls).includes(account), "the account");
+    seen.mockClear();
+    const list = await app.ask({ action: "list", profileId: "a" });
+    const files = fs.readdirSync(dir).filter((name) => name.startsWith("app.sqlite"));
+    const kept = files.map((name) => fs.readFileSync(join(dir, name), "latin1"));
+    const all = [
+      ...kept,
+      JSON.stringify([await open(), list, app.told, logs.map((l) => l.mock.calls)]),
+    ];
+    for (const text of all) expect(text).not.toContain(account);
+  });
 
   it("never lets Remote Control start with a session", async () => {
     const { say, notes } = await chat("remote control");

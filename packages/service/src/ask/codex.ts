@@ -45,7 +45,7 @@ class Codex extends Session {
 
   protected heard(method: string, params: Json, id?: number | string) {
     if (id !== undefined) {
-      if (method === "item/tool/call") void this.answer(id, params);
+      if (method === "item/tool/call") this.answer(id, params).catch((error) => this.end(error));
       else this.refuse(id);
       return;
     }

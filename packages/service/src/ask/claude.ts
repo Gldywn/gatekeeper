@@ -9,18 +9,21 @@ const SERVER = "gatekeeper";
 // Codes of the Agent Client Protocol.
 const AUTH_REQUIRED = -32000;
 const QUOTA_EXCEEDED = -32003;
-// What the person's account or their other sessions can open from outside, and no list of tools shows.
-const SHUT = {
-  autoUploadSessions: false,
-  crossSessionInbound: "refuse",
+// Read before any other settings, whatever the person's `claude` adds to its own command line. Only
+// the hooks of an organization stay.
+const POLICY = {
+  allowManagedHooksOnly: true,
   disableClaudeAiConnectors: true,
   disableRemoteControl: true,
   syncClaudeAiPlugins: false,
   syncClaudeAiSkills: false,
 };
+// Who else can write in a session of Claude: another one, a server, a task.
+const OUTSIDERS = ["channel", "coordinator", "observer", "peer", "task-notification"];
 
 /** What Claude says of itself at the start of each reply, and its mode when that changes. */
 interface Said {
+  type?: string;
   subtype?: string;
   permissionMode?: string;
   tools?: string[];
@@ -71,11 +74,12 @@ class Claude extends Session {
               verbatimPrompts: true,
               allowDangerouslySkipPermissions: false,
               allowedTools: [`mcp__${SERVER}`],
-              settings: SHUT,
+              managedSettings: POLICY,
             },
             emitRawSDKMessages: [
               { type: "system", subtype: "init" },
               { type: "system", subtype: "status" },
+              ...OUTSIDERS.map((origin) => ({ type: "user", origin })),
             ],
           },
         },
@@ -102,7 +106,7 @@ class Claude extends Session {
     else if (method === "session/update") this.update(params.update as Update);
   }
 
-  private check({ subtype, permissionMode, tools = [], mcp_servers = [], plugins }: Said) {
+  private check({ type, subtype, permissionMode, tools = [], mcp_servers = [], plugins }: Said) {
     if (subtype === "init") {
       this.listed =
         permissionMode === "default" &&
@@ -112,7 +116,11 @@ class Claude extends Session {
         mcp_servers[0].name === SERVER &&
         plugins?.length === 0;
       if (this.listed) return;
-    } else if (!this.manual || !permissionMode || permissionMode === "default") return;
+    } else if (
+      type === "system" &&
+      (!this.manual || !permissionMode || permissionMode === "default")
+    )
+      return;
     throw new AskFailure("notClosed");
   }
 
@@ -188,9 +196,19 @@ export const claude: AskAgent = {
   start(options) {
     // This one makes the adapter write what it hears to a file.
     const { DEBUG_CLAUDE_AGENT_SDK: _, ...env } = options.env;
+    // Claude reaches our tools on this machine, never through the person's proxy.
+    const near = [env.NO_PROXY ?? env.no_proxy, "127.0.0.1"].filter(Boolean).join(",");
     return start(Claude, adapter, {
       ...options,
-      env: { ...env, CLAUDE_CODE_EXECUTABLE: options.path, CLAUDE_CODE_DISABLE_WORKFLOWS: "1" },
+      env: {
+        ...env,
+        NO_PROXY: near,
+        no_proxy: near,
+        CLAUDE_CODE_EXECUTABLE: options.path,
+        CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+        CLAUDE_CODE_DISABLE_ORG_MEMORY: "1",
+        CLAUDE_CODE_DISABLE_WORKFLOWS: "1",
+      },
     });
   },
 };
