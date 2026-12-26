@@ -7,7 +7,7 @@ import type { HistItem } from "../../ui/src/types";
 import { refreshIcon } from "./appearance";
 import type { Entry } from "./history";
 import type { Profile } from "./profile";
-import { sharing } from "./queue";
+import { askAgents, sharing } from "./queue";
 import type { positional, Result } from "./result-row";
 import type { Review } from "./review";
 
@@ -19,20 +19,20 @@ export const dayTime = (at: number) =>
     minute: "2-digit",
   });
 export const unavailable = "This message is unavailable.";
-const endings = {
+const endings = (agent: string) => ({
   stopped: "Reply stopped.",
-  signedOut: "Sign in to Codex and try again.",
-  unsupported: "Codex couldn’t start. Update it and try again.",
-  notClosed: "Codex couldn’t run safely.",
-  limit: "Codex reached its usage limit. Try again later.",
+  signedOut: `Sign in to ${agent} and try again.`,
+  unsupported: `${agent} couldn’t start. Update it and try again.`,
+  notClosed: `${agent} couldn’t run safely.`,
+  limit: `${agent} reached its usage limit. Try again later.`,
   failed: "Reply failed.",
   tooLong: "The reply was too long. Ask a simpler question.",
-};
+});
 export type Message = {
   id: number;
   author: "person" | "agent";
   parts: ({ text: string } | { request: string })[] | null;
-  end: keyof typeof endings | "done" | null;
+  end: keyof ReturnType<typeof endings> | "done" | null;
   tool?: string | null;
 };
 type CardView = { update(row: Review): void; place(scrolled: boolean): void; destroy(): void };
@@ -65,7 +65,7 @@ function receipt(host: HTMLElement, entry: Entry, item: HistItem, profile: Profi
   const shared = done || (failed && item.note !== EXECUTION_UNKNOWN);
   const id = `proof-${escapeHtml(item.id)}`;
   host.className = "query-receipt";
-  host.innerHTML = `<div class="line">${fact}<time>${dayTime(item.resolvedAt)}</time>${shared ? sharing(entry.shared !== false) : ""}
+  host.innerHTML = `<div class="line">${fact}<time>${dayTime(item.resolvedAt)}</time>${shared ? sharing(entry.shared !== false, entry.harness!) : ""}
     <button class="plain sql-toggle" aria-expanded="false" aria-controls="${id}">${chevronDown}SQL</button></div>
     <div class="proof" id="${id}" hidden><div class="query-source">${escapeHtml(item.id)}
     ${entry.previousDestination ? "" : `<span>${escapeHtml(profile.database)}</span>`}<span>${escapeHtml(attr || label)}</span></div></div>`;
@@ -117,6 +117,7 @@ export function outside(pane: Pick<DOMRect, "top" | "bottom">, requests: HTMLEle
 export function thread(
   root: HTMLElement,
   profile: Profile,
+  agent: string,
   card: CardFactory,
   read: ReadResult,
   showQueue: () => void,
@@ -142,7 +143,7 @@ export function thread(
     }
     const block = document.createElement("div");
     block.className = person ? "user" : "answer";
-    block.innerHTML = `<span class="sr-only">${person ? "You" : "Codex"}</span>`;
+    block.innerHTML = `<span class="sr-only">${person ? "You" : askAgents[agent]}</span>`;
     turn.append(block);
     messages.set(m.id, block);
     return block;
@@ -186,7 +187,7 @@ export function thread(
           !turn.querySelector("[data-request]");
         block.insertAdjacentHTML(
           "beforeend",
-          `<p class="notice">${stopped ? "Stopped. No query ran." : endings[m.end]}</p>`,
+          `<p class="notice">${stopped ? "Stopped. No query ran." : endings(askAgents[agent])[m.end]}</p>`,
         );
       }
     }

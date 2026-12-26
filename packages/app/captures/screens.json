@@ -57,6 +57,32 @@
   "ask-too-long": ["view=ask&ask=tooLong", "see .answer .notice"],
   "ask-busy": ["view=ask&ask=busy", "see .compose .notice:not([hidden])"],
   "ask-unavailable": ["view=ask&ask=unavailable", "see .answer"],
+  "ask-agents": ["view=ask&ask=ready&agent=two", "see button.choose-agent"],
+  "ask-agents-menu": [
+    "view=ask&ask=ready&agent=two",
+    "click .choose-agent",
+    "see .conversation-menu .choices"
+  ],
+  "ask-agents-focus": ["view=ask&ask=ready&agent=two", "focus .choose-agent"],
+  "ask-claude": ["view=ask&ask=chat&agent=claude", "see .grid-slot .tabulator"],
+  "ask-claude-menu": [
+    "view=ask&ask=chat&agent=claude",
+    "see .grid-slot .tabulator",
+    "click .choose-agent",
+    "see .conversation-menu .choices"
+  ],
+  "ask-claude-private": ["view=ask&ask=private&agent=claude", "see .grid-slot .tabulator"],
+  "ask-claude-audit": [
+    "view=audit&ask=private&agent=claude",
+    "click .done",
+    "see #detail .sharing"
+  ],
+  "ask-claude-queue": ["view=pending&ask=review&agent=claude", "see .pd-who"],
+  "ask-claude-signed-out": ["view=ask&ask=signedOut&agent=claude", "see .answer .notice"],
+  "ask-claude-unsupported": ["view=ask&ask=unsupported&agent=claude", "see .answer .notice"],
+  "ask-claude-not-closed": ["view=ask&ask=notClosed&agent=claude", "see .answer .notice"],
+  "ask-claude-limit": ["view=ask&ask=limit&agent=claude", "see .answer .notice"],
+  "ask-claude-busy": ["view=ask&ask=busy&agent=claude", "see .compose .notice:not([hidden])"],
   "ask-schema": [
     "view=ask&ask=start&sharing=0",
     "click [data-schema]",

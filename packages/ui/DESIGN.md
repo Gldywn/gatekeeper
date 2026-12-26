@@ -254,6 +254,10 @@ and the conversation’s sharing switch available while requests wait. Use the s
 SQL card, approval rules and results grid as Queue. Leave each request in its turn.
 Point to pending requests outside the visible pane. Follow a reply only while the
 person is at the end. Keep their place and draft when they switch conversations.
+Name the agent of the conversation wherever it matters: the field, the sharing switch, a result and a
+failure. It never changes in a conversation, so the menu in the field opens a new one, and it exists
+only when two agents are found. In Ask, Claude has its own name and mark. Claude Code keeps its own in
+Queue, Audit Trail and Agents, for the one of the terminal. Never name two agents side by side.
 
 Keep independent selections. Queue starts with Pending approval and its count,
 then Recently resolved without a count. Audit Trail groups by month, day and

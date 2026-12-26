@@ -155,7 +155,9 @@ if (view) {
           field.dispatchEvent(new Event("input"));
           if (scenario.ask === "arrival") return;
           const note = await find(".compose .notice");
-          note.textContent = (await import("../src/conversation")).busy;
+          note.textContent = (await import("../src/conversation")).busy(
+            scenario.agent === "claude" ? "Claude" : "Codex",
+          );
           note.hidden = false;
         }
       }

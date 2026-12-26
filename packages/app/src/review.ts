@@ -1098,7 +1098,7 @@ export function inbox(
     if (entry.shared === false)
       detail
         .querySelector(".dt-result .dt-fact,.dt-msg")
-        ?.insertAdjacentHTML("afterend", sharing(false));
+        ?.insertAdjacentHTML("afterend", sharing(false, entry.harness!));
     if (completed && item.status === "approved" && entry.approval?.source === "human")
       signal(detail.querySelector(".dt-status.ok .dt-st"), "cap");
     const title = document.createElement("h2");

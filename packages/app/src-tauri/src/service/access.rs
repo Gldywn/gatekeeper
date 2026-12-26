@@ -261,7 +261,7 @@ impl Registration {
 pub(super) fn ask_name(client: &str) -> Option<&'static str> {
     match client {
         "codex-cli" => Some("Codex in Ask"),
-        "claude-code" => Some("Claude in Ask"),
+        "claude" => Some("Claude in Ask"),
         _ => None,
     }
 }
@@ -568,7 +568,7 @@ impl Host {
         }
         agents.sort_by_key(|a| match a["client"].as_str() {
             Some("codex-cli") => 0,
-            Some("claude-code") => 1,
+            Some("claude" | "claude-code") => 1,
             Some("opencode") => 2,
             _ => 3,
         });

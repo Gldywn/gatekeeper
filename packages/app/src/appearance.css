@@ -276,7 +276,7 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   color: #ff938c;
   padding-left: 0;
 }
-.roster [data-harness="claude-code"] .harness-badge {
+.roster [data-harness^="claude"] .harness-badge {
   color: #ffb08d;
   background: linear-gradient(140deg, #5a3931, #3b2b29);
 }
@@ -2291,7 +2291,7 @@ code.name strong {
   max-width: 30ch;
   color: #dcdee5;
 }
-.mac .agent-chip[data-harness="claude-code"] .harness-badge {
+.mac .agent-chip[data-harness^="claude"] .harness-badge {
   color: #ee9874;
 }
 .mac .agent-chip[data-harness="opencode"] .harness-badge {

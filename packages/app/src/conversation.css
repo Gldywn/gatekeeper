@@ -42,6 +42,10 @@
   padding: var(--s4) 0;
 }
 
+.ask-home > .notice {
+  text-align: center;
+}
+
 .ask-home h1 {
   font: 610 23px / 1.3 var(--font-ui);
   letter-spacing: -0.035em;
@@ -91,6 +95,9 @@
   width: 17px;
   height: 17px;
 }
+.agent-slot {
+  display: contents;
+}
 .choose-agent {
   display: flex;
   align-items: center;
@@ -112,6 +119,19 @@
   max-height: calc(100vh - 16px);
   color: var(--ink);
   padding: 7px;
+}
+.conversation-menu b {
+  display: block;
+  padding: 9px;
+  font: 550 12px var(--font-ui);
+  color: var(--sub);
+}
+.conversation-menu .harness-badge {
+  width: 14px;
+  height: 14px;
+}
+.choices .plain > svg {
+  margin-left: auto;
 }
 .conversation-menu::backdrop {
   background: none;

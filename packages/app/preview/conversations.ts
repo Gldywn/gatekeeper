@@ -205,6 +205,7 @@ const explanation: Partial<Record<Key, string>> = {
 
 type Chat = {
   id: string;
+  agent: string;
   title: string;
   share: boolean;
   at: number;
@@ -220,6 +221,7 @@ type Input = {
   profileId: string;
   conversationId: string;
   text: string;
+  agent: string;
   share: boolean;
   title: string;
   ids: string[];
@@ -247,6 +249,9 @@ export function conversations(
     share = true,
   ) {
     const chat: Chat = {
+      // Two agents are there, and the first conversation is always the other one's.
+      agent:
+        scenario.agent === "claude" || (scenario.agent && !chats.length) ? "claude" : "codex-cli",
       id,
       profileId,
       title,
@@ -282,8 +287,8 @@ export function conversations(
     const open = phase === "review" || phase === "running";
     const session = {
       sessionId: chat.id,
-      harness: "codex-cli",
-      project: "Codex",
+      harness: chat.agent,
+      project: chat.agent === "claude" ? "Claude in Ask" : "Codex",
       sessionLabel: chat.title,
     };
     const row: Review = {
@@ -499,14 +504,14 @@ export function conversations(
   return {
     presence(roster: Agent[]) {
       if (!scene) return roster;
-      return [...roster].reverse().map((agent) => {
+      const shown = [...roster].reverse().map((agent) => {
         const codex = agent.client === "codex-cli";
         const sessions = agent.sessions.map((s) => ({
           ...s,
           active: NOW,
           label: codex ? "Invoice review" : "Quarterly revenue",
         }));
-        if (codex && sessions.length && chats.length > 2 && scene !== "old")
+        if (codex && sessions.length && chats[2]?.agent === "codex-cli" && scene !== "old")
           sessions.push({
             ...sessions[0],
             label: chats[0].title,
@@ -515,6 +520,14 @@ export function conversations(
           });
         return { ...agent, sessions };
       });
+      const [chat] = chats;
+      if (chat?.agent === "claude" && shown.length && scene !== "old") {
+        const [{ sessions, allowed }] = shown;
+        const session = { ...sessions[0], label: chat.title, sessionId: chat.id, active: chat.at };
+        const own = { id: "ask-claude", name: "Claude in Ask", client: "claude", ask: true };
+        shown.push({ ...own, sessions: [session], allowed });
+      }
+      return shown;
     },
     result(id: string) {
       const info = requests.get(id);
@@ -549,7 +562,10 @@ export function conversations(
       const { action, profileId, conversationId, share, text } = input;
       if (action === "list")
         return {
-          agents: { "codex-cli": scene === "none" ? "notFound" : "found" },
+          agents: {
+            "codex-cli": scene === "none" ? "notFound" : "found",
+            claude: scenario.agent ? "found" : "notFound",
+          },
           conversations: chats.filter((c) => c.profileId === profileId),
           more: false,
         };
@@ -558,7 +574,10 @@ export function conversations(
         if (input.enableSchema)
           profiles.find((p) => p.profileId === profileId)!.settings.schemaAccess = true;
         if (c?.replying || scene === "busy") return { busy: true };
-        c ??= create(text, profileId, conversationId, share);
+        if (!c) {
+          c = create(text, profileId, conversationId, share);
+          c.agent = input.agent;
+        }
         const chat = c,
           reply = question(c, text, null);
         later(() => {

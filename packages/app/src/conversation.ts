@@ -1,6 +1,7 @@
 import "./conversation.css";
 import { escapeHtml as esc } from "../../ui/src/html";
 import {
+  checkIcon,
   chevronDown,
   chevronLeft,
   clockIcon,
@@ -14,7 +15,7 @@ import { groupHeadHtml } from "../../ui/src/render/inbox";
 import { setText } from "./appearance";
 import type { Entry } from "./history";
 import { confirmChange, type Profile } from "./profile";
-import { codexMark as mark, vignette } from "./queue";
+import { askAgents, askMark, vignette } from "./queue";
 import { latest, sendKey } from "./readiness";
 import type { Review } from "./review";
 import { saveSettings } from "./settings";
@@ -28,12 +29,15 @@ import {
   unavailable,
 } from "./thread";
 
-const agent = "codex-cli";
-const noAgent = "Install Codex and reopen Gatekeeper to start a conversation.";
-export const busy = "Codex is busy. Try again in a moment.";
+const install = (agent: string) =>
+  `Install ${agent} and reopen Gatekeeper to start a conversation.`;
+export const busy = (agent: string) => `${agent} is busy. Try again in a moment.`;
 const failed = "Changes couldn’t be saved. Try again.";
+// The agent a new conversation takes, whatever the connection.
+let chosen: string | undefined;
 type Conversation = {
   id: string;
+  agent: string;
   title: string | null;
   question?: string | null;
   lastQuestion?: string | null;
@@ -49,6 +53,8 @@ export type Draft = {
   text: string;
   top?: number;
   original?: string;
+  /** Who a question not yet sent was written to, in a new conversation. */
+  agent?: string;
   share?: boolean;
   sending?: boolean;
 };
@@ -56,6 +62,18 @@ export function sentDraft(sent: Draft, text: string) {
   if (sent.text !== text) return;
   sent.text = sent.original ?? "";
   delete sent.original;
+}
+const present = (states: Page["agents"]) =>
+  Object.keys(askAgents).filter((id) => (states[id] ?? "notFound") !== "notFound");
+/** Who a new conversation takes: the last one chosen, else the one of the latest conversation. */
+export function nextAgent(
+  states: Page["agents"],
+  chosen: string | undefined,
+  latest: Pick<Conversation, "agent">[],
+) {
+  const there = present(states);
+  const wanted = [chosen, ...latest.map((c) => c.agent), there[0]];
+  return wanted.find((id) => id && there.includes(id)) ?? chosen;
 }
 const title = (c: Conversation) => c.title || c.question || "Conversation";
 const pending = (n: number) => (n === 1 ? "Pending approval" : `${n} pending approval`);
@@ -81,17 +99,12 @@ function row(c: Conversation, active: boolean) {
     <button type="button" class="plain row-menu" data-more="${esc(c.id)}" aria-haspopup="dialog" aria-label="Actions for ${esc(title(c))}">•••</button></div>`;
 }
 
-function menu(
-  button: HTMLButtonElement,
-  c: Conversation,
-  removed: () => void,
-  refresh: () => void,
-) {
+/** A small dialog that stays near its button. */
+function popover(button: HTMLButtonElement, label: string, html: string) {
   const d = document.createElement("dialog");
   d.className = "mode-sheet conversation-menu";
-  d.setAttribute("aria-label", "Conversation actions");
-  d.innerHTML = `<button class="plain" data-rename>${pencilIcon}Rename</button>
-    <button class="plain remove" data-delete ${c.waiting ? "disabled" : ""}>Delete conversation</button>${c.waiting ? "<p>Finish or stop the request first.</p>" : ""}`;
+  d.setAttribute("aria-label", label);
+  d.innerHTML = html;
   document.body.append(d);
   d.onclose = () => {
     d.remove();
@@ -106,6 +119,21 @@ function menu(
       ? rect.bottom + 6
       : rect.top - d.offsetHeight - 6,
   )}px`;
+  return d;
+}
+
+function menu(
+  button: HTMLButtonElement,
+  c: Conversation,
+  removed: () => void,
+  refresh: () => void,
+) {
+  const d = popover(
+    button,
+    "Conversation actions",
+    `<button class="plain" data-rename>${pencilIcon}Rename</button>
+    <button class="plain remove" data-delete ${c.waiting ? "disabled" : ""}>Delete conversation</button>${c.waiting ? "<p>Finish or stop the request first.</p>" : ""}`,
+  );
   d.querySelector<HTMLButtonElement>("[data-rename]")!.onclick = () => {
     d.innerHTML = `<form class="rename"><label>Conversation name<input maxlength="60" required value="${esc(title(c))}"></label><button class="plain" type="submit">Save</button><p role="status" hidden></p></form>`;
     const input = d.querySelector("input")!;
@@ -185,11 +213,12 @@ export function conversations(
   composer.className = "compose";
   composer.innerHTML = `<p class="notice" role="status" hidden></p>
     <div class="ask-field"><textarea rows="1" maxlength="40000" aria-label="Message"></textarea>
-    <span class="choose-agent" data-agent="${agent}">${mark}<span>Codex</span></span>
+    <span class="agent-slot"></span>
     <button class="btn approve" type="button" aria-label="Send" title="Send" data-ask-send data-gesture="ask-send">${sendIcon}</button></div>
-    <div class="send-info"><label class="share-control alerts">${switchInput("shareResults", "Share results with Codex", true)}<span></span></label></div>
+    <div class="send-info"><label class="share-control alerts">${switchInput("shareResults", "Share results", true)}<span></span></label></div>
     <div class="edit-note" hidden>Send as a new message<button type="button" class="plain" data-cancel>Cancel</button></div>`;
   const field = composer.querySelector("textarea")!;
+  const slot = composer.querySelector<HTMLElement>(".agent-slot")!;
   const send = composer.querySelector<HTMLButtonElement>("[data-ask-send]")!;
   const toggle = composer.querySelector<HTMLInputElement>(".switch")!;
   toggle.dataset.gesture = "ask-share";
@@ -205,8 +234,12 @@ export function conversations(
     items: Conversation[] = [],
     previous = "",
     listDue = true;
-  let state: string | undefined;
+  let states: Page["agents"] = {};
   let active: Conversation | undefined;
+  const found = () => present(states);
+  const agent = () => active?.agent ?? draft.agent ?? chosen ?? "codex-cli";
+  // The host has looked, and this one is not there.
+  const missing = () => states[agent()] === "notFound";
   let view: ReturnType<typeof thread> | undefined;
   let draft: Draft = { text: "" };
   let rows: Review[] = [];
@@ -266,13 +299,14 @@ export function conversations(
     }
   }
   function controls() {
-    const missing = state === "notFound";
-    schema.hidden = !!active || profile.settings.schemaAccess || missing;
+    schema.hidden = !!active || profile.settings.schemaAccess || missing();
     send.disabled =
       !!draft.sending ||
       (!!active?.replying && !active.waiting) ||
-      missing ||
+      missing() ||
       active?.current === false;
+    const choice = slot.querySelector("button");
+    if (choice) choice.disabled = !!draft.sending;
     toggle.disabled = sharing || !!draft.sending || active?.current === false;
     if (!sharing) toggle.checked = active?.share ?? draft.share ?? true;
     edit.hidden = draft.original === undefined;
@@ -330,7 +364,7 @@ export function conversations(
     const saved = drafts.get(key);
     draft = saved && (c || !saved.sending) ? saved : { text: "" };
     drafts.set(key, draft);
-    view = thread(root, profile, card, read, showQueue);
+    view = thread(root, profile, agent(), card, read, showQueue);
     frame.dataset.show = "detail";
     root.className = c ? "messages" : "ask-home";
     pane.scrollTop = 0;
@@ -342,9 +376,9 @@ export function conversations(
       layout.observe(pane);
       foot.replaceChildren(jump, composer);
     } else {
-      root.innerHTML = `${vignette(state === "notFound" ? terminalIcon : messageIcon)}<h1>Ask about ${esc(profile.name)}</h1>`;
-      if (state === "notFound")
-        root.insertAdjacentHTML("beforeend", `<p class="notice">${noAgent}</p>`);
+      root.innerHTML = `${vignette(missing() ? terminalIcon : messageIcon)}<h1>Ask about ${esc(profile.name)}</h1>`;
+      if (missing())
+        root.insertAdjacentHTML("beforeend", `<p class="notice">${install("an agent")}</p>`);
       else root.append(composer, schema);
     }
     Object.assign(composer.dataset, {
@@ -353,17 +387,24 @@ export function conversations(
       destinationRevision,
     });
     composer.toggleAttribute("data-new", !c);
-    const label = `Share ${c ? "future " : ""}results with Codex`;
+    const name = askAgents[agent()];
+    const mark = askMark(agent());
+    // With one agent there is nothing to choose.
+    slot.innerHTML =
+      found().length > 1
+        ? `<button type="button" class="plain choose-agent" data-agent="${agent()}" aria-haspopup="dialog">${mark}<span>${name}</span>${chevronDown}</button>`
+        : `<span class="choose-agent" data-agent="${agent()}">${mark}<span>${name}</span></span>`;
+    const label = `Share ${c ? "future " : ""}results with ${name}`;
     toggle.setAttribute("aria-label", label);
     toggle.nextElementSibling!.innerHTML = `${label} ${mark}`;
-    field.placeholder = c ? "Message Codex…" : `Ask about ${profile.database}…`;
+    field.placeholder = c ? `Message ${name}…` : `Ask about ${profile.database}…`;
     field.value = draft.text;
-    field.disabled = c?.current === false || state === "notFound";
+    field.disabled = c?.current === false || missing();
     say(
       c?.current === false
         ? "This connection changed. Start a new conversation."
-        : state === "notFound"
-          ? noAgent
+        : missing()
+          ? install(name)
           : "",
     );
     resize();
@@ -391,7 +432,7 @@ export function conversations(
     const version = epoch;
     const current = view!;
     const next: Conversation[] = [];
-    const listing = listDue || !active || !state;
+    const listing = listDue || !active || !found().length;
     listDue = false;
     for (let i = 0; listing && i < pages; i++) {
       const prior = next.at(-1);
@@ -404,9 +445,13 @@ export function conversations(
       if (!page.more || i + 1 === pages) {
         items = next;
         listRows(page.more);
-        const wasMissing = state === "notFound";
-        state = page.agents[agent];
-        if (wasMissing !== (state === "notFound")) return open(active, false);
+        const look = () => `${agent()} ${missing()} ${found().length > 1}`;
+        const before = look();
+        states = page.agents;
+        // Kept once set: neither a reply elsewhere nor another connection changes who a draft is for.
+        chosen = nextAgent(states, chosen, items);
+        if (draft.agent) draft.agent = nextAgent(states, draft.agent, []);
+        if (before !== look()) return open(active, document.activeElement === field);
         break;
       }
     }
@@ -514,13 +559,13 @@ export function conversations(
         profileId,
         destinationRevision,
         conversationId,
-        agent,
+        agent: agent(),
         text,
         ...(starting && { share }),
         ...(enableSchema && { enableSchema }),
       });
       if (reply.busy || reply.schemaAccess === false) {
-        if (version === epoch) say(reply.busy ? busy : failed);
+        if (version === epoch) say(reply.busy ? busy(askAgents[agent()]) : failed);
         return;
       }
       if (!retry) sentDraft(sent, text);
@@ -533,6 +578,7 @@ export function conversations(
       if (starting)
         open({
           id: conversationId,
+          agent: agent(),
           title: null,
           question: text.slice(0, 80),
           at: Date.now(),
@@ -610,6 +656,7 @@ export function conversations(
   });
   field.oninput = () => {
     draft.text = field.value;
+    if (!active) draft.agent = draft.text ? agent() : undefined;
     resize();
     say();
   };
@@ -618,6 +665,29 @@ export function conversations(
       e.preventDefault();
       void submit();
     }
+  };
+  slot.onclick = (e) => {
+    const button = (e.target as Element).closest("button");
+    if (!button) return;
+    const choices = found().map((id) => {
+      const current = id === agent();
+      return `<button type="button" class="plain" data-choice="${id}" aria-pressed="${current}" ${current ? "autofocus" : ""}>${askMark(id)}${askAgents[id]}${current ? checkIcon : ""}</button>`;
+    });
+    const d = popover(
+      button,
+      "Conversation settings",
+      `<b>${active ? "This conversation" : "New conversation"}</b><div class="choices">${choices.join("")}</div>${active ? "<p>Changing agents starts a new conversation.</p>" : ""}`,
+    );
+    d.onclick = (event) => {
+      const id = (event.target as Element).closest<HTMLElement>("[data-choice]")?.dataset.choice;
+      if (!id) return;
+      const other = id !== agent();
+      d.close();
+      chosen = id;
+      const written = drafts.get(fresh);
+      if (written?.agent) written.agent = id;
+      if (other) open();
+    };
   };
   send.onclick = (e) => {
     if (e.isTrusted) void submit();

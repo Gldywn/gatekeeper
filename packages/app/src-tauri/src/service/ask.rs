@@ -2,8 +2,9 @@ use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
-// The registry's name for an agent, and its command in the person's PATH.
-const AGENTS: [(&str, &str); 2] = [("codex-cli", "codex"), ("claude-code", "claude")];
+// The registry's name for an agent, and its command in the person's PATH. Claude Code is the one of
+// the terminal, and Ask's own is Claude.
+const AGENTS: [(&str, &str); 2] = [("codex-cli", "codex"), ("claude", "claude")];
 
 /// The agents of this Mac. The person's shell is asked once for each launch, on the first look at
 /// Ask. The answer holds their environment: it stays in memory and never reaches a log.

@@ -46,6 +46,8 @@ const num = (key: string, fallback: number) => {
 const automaticRead = num("judging", 0) > 0 && num("auto", 0) === 1;
 export const scenario = {
   ask: params.get("ask"),
+  // A second agent for Ask, "two" with Codex in the conversation, "claude" with Claude.
+  agent: params.get("agent"),
   manual: params.has("manual"),
   view: params.get("view") ?? (automaticRead ? "pending" : null),
   model: params.get("model"),

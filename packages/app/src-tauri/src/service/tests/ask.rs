@@ -154,7 +154,7 @@ fn ask_needs_a_click_and_the_schema_then_finds_the_agent_and_replies() {
     let agents = host.ask_command(&list, false).unwrap()["agents"].clone();
     assert_eq!(
         agents,
-        json!({"codex-cli":"found","claude-code":"notFound"})
+        json!({"codex-cli":"found","claude":"notFound"})
     );
     assert_eq!(notes(&log, "pid").len(), 1);
     let pid = notes(&log, "pid")[0].as_i64().unwrap();
