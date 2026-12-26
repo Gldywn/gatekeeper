@@ -71,8 +71,8 @@ pub(super) fn event(app: &AppHandle, event: RunEvent) {
                 schedule(app.clone());
             }
             let window = app.clone();
-            Host::supervise(&app.state::<Arc<Mutex<Host>>>(), deliver, move || {
-                let _ = window.emit_to("main", "changed", ());
+            Host::supervise(&app.state::<Arc<Mutex<Host>>>(), deliver, move |event| {
+                let _ = window.emit_to("main", event, ());
             });
         }
         RunEvent::WindowEvent {

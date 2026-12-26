@@ -43,12 +43,13 @@ function root() {
 }
 
 const installationId = randomUUID();
+const askKey = randomBytes(32);
 const notice = '{"changed":true}';
 function options(stateDir: string, socketDir = stateDir) {
   const [control, peer] = duplexPair();
   cleanup.push(() => peer.destroy());
   const launch = { installationId, launchNonce: randomUUID(), childGeneration: randomUUID() };
-  return { launch, stateDir, socketDir, control, peer, key: privateKey, version: "1.0.0" };
+  return { launch, stateDir, socketDir, control, peer, key: privateKey, askKey, version: "1.0.0" };
 }
 
 async function start(dir: string, profiles: Profile[] | null = [], installation = installationId) {
@@ -635,7 +636,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const { registrationId } = access;
     const target = scopeOf(billing);
     const conversationId = randomUUID();
-    const grant = { command: "grantAsk", ...target, registrationId, conversationId };
+    const grant = { command: "grantAsk", ...target, registrationId, conversationId, share: false };
     const { generation } = await app.send(grant);
     const [remote, local] = InMemoryTransport.createLinkedPair();
     const session = app.sessions.open(local, registrationId, { conversationId, generation })!;
@@ -3847,7 +3848,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     }
     // Restore the queue as it existed at version 1, before feedback drafts and decision facts.
     const previous = new Database(path);
-    previous.exec(`DROP TABLE conversations; DROP INDEX idx_ask_errors;
+    previous.exec(`DROP TABLE messages; DROP TABLE conversations; DROP INDEX idx_ask_errors;
+      DROP INDEX idx_ask_sessions; DROP INDEX idx_ask_told; ALTER TABLE requests DROP COLUMN told;
       ALTER TABLE sessions DROP COLUMN conversation_id; ALTER TABLE requests DROP COLUMN withheld;
       DROP TABLE schema_hint_closed; DROP TABLE feedback_drafts; DROP TABLE feedback_receipts;
       ALTER TABLE requests DROP COLUMN verdict; ALTER TABLE requests DROP COLUMN access;
@@ -3855,7 +3857,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     previous.close();
     stamp(1);
     const next = await start(dir, [billing]);
-    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(6);
+    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(7);
     expect(get(next.ctx, requestId)?.state).toBe("pending");
     expect(next.ctx.db.prepare("SELECT registration_id FROM request_targets").pluck().get()).toBe(
       access.registrationId,
@@ -4118,7 +4120,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(grants).toMatchObject([{ registrationId, allowed: 1 }]);
     await app.close();
     const previous = new Database(join(dir, "app.sqlite"));
-    previous.exec(`DROP TABLE conversations; DROP INDEX idx_ask_errors;
+    previous.exec(`DROP TABLE messages; DROP TABLE conversations; DROP INDEX idx_ask_errors;
+      DROP INDEX idx_ask_sessions; DROP INDEX idx_ask_told; ALTER TABLE requests DROP COLUMN told;
       ALTER TABLE sessions DROP COLUMN conversation_id; ALTER TABLE requests DROP COLUMN withheld;
       PRAGMA user_version=5`);
     previous.close();
@@ -4128,7 +4131,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       profiles: [billing],
       agents: { [registrationId]: agent },
     });
-    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(6);
+    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(7);
     expect(await next.grants()).toEqual(grants);
     const fresh = await connect(next, secret);
     await fresh.client.callTool(label);

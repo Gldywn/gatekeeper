@@ -71,7 +71,14 @@ try {
     launchNonce: randomUUID(),
     childGeneration: randomUUID(),
   };
-  const input = { launch, stateDir: root, socketDir: root, seed: [...randomBytes(32)], version };
+  const input = {
+    launch,
+    stateDir: root,
+    socketDir: root,
+    seed: [...randomBytes(32)],
+    askKey: [...randomBytes(32)],
+    version,
+  };
   const replies = createInterface({ input: control });
   control.write(`${JSON.stringify(input)}\n`);
   const { value } = await replies[Symbol.asyncIterator]().next();

@@ -7,7 +7,8 @@ use crate::{
     profiles::Setup,
     trust::{Check, Refusal},
 };
-use std::ffi::{CStr, CString, OsStr};
+use std::collections::BTreeMap;
+use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs;
 use std::io::{self, Read};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
@@ -20,6 +21,7 @@ use std::os::{
     },
 };
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -203,6 +205,75 @@ fn exited(pid: i32) -> Result<Option<bool>, ()> {
         }
         Ok((info.si_pid() != 0).then(|| info.si_code == libc::CLD_EXITED && info.si_status() == 0))
     }
+}
+
+/// Runs one agent of Ask in this process's own group. The whole group ends when the agent leaves,
+/// or when the service lets go of descriptor 3, even by crashing.
+pub fn watch_agent(mut command: impl Iterator<Item = OsString>) {
+    use std::os::fd::FromRawFd;
+    unsafe {
+        // The agent must not inherit the descriptor that ends it.
+        if libc::getpgrp() != libc::getpid() || libc::fcntl(3, libc::F_SETFD, libc::FD_CLOEXEC) != 0
+        {
+            return;
+        }
+        let mut socket = UnixStream::from_raw_fd(3);
+        let Some(program) = command.next() else {
+            return;
+        };
+        let Ok(mut agent) = std::process::Command::new(program).args(command).spawn() else {
+            return;
+        };
+        thread::spawn(move || {
+            let _ = agent.wait();
+            libc::killpg(libc::getpid(), libc::SIGKILL);
+        });
+        while matches!(socket.read(&mut [0]), Err(e) if e.kind() == io::ErrorKind::Interrupted) {}
+        libc::killpg(libc::getpid(), libc::SIGKILL);
+    }
+}
+
+// How long the person's startup files may take before Ask goes on without their agents.
+const ENVIRONMENT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
+
+/// What the person's own terminal gives a program, read once from their login shell.
+pub(crate) fn environment(root: &Path, stop: &AtomicBool) -> Result<BTreeMap<String, String>, ()> {
+    let account = Account::resolve(root)?;
+    // Startup files can print anything, but not this.
+    let mark = Uuid::new_v4().simple().to_string();
+    let line = format!(
+        "/usr/bin/awk 'BEGIN {{ printf \"{mark}\"; for (k in ENVIRON) printf \"%s=%s{mark}\", k, ENVIRON[k] }}' </dev/null"
+    );
+    let group = Group::spawn(&account, 1, &line, root)?;
+    let until = Instant::now() + ENVIRONMENT;
+    let mut text = Vec::new();
+    loop {
+        // Asked before the last read, which then finds the last writes.
+        let over = exited(group.pid)?.is_some();
+        let mut buf = [0; LIMIT];
+        while let Ok(n @ 1..) = (&group.output).read(&mut buf) {
+            text.extend_from_slice(&buf[..n]);
+            // No environment is that long, and it must fit one message to the service.
+            if text.len() > 256 * 1024 {
+                return Err(());
+            }
+        }
+        if over {
+            break;
+        }
+        if Instant::now() >= until || stop.load(Ordering::Acquire) {
+            return Err(());
+        }
+        group.wait_for_output();
+    }
+    let text = String::from_utf8_lossy(&text);
+    let mut values: Vec<_> = text.split(&mark).skip(1).collect();
+    values.pop().ok_or(())?;
+    Ok(values
+        .into_iter()
+        .filter_map(|value| value.split_once('='))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect())
 }
 
 // A separate leader owns no command or target. Its inherited socket is
