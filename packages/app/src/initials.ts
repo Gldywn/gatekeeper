@@ -2,10 +2,9 @@
 // Measure once in em and keep the same cap height for narrow and wide pairs.
 const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
 const em = 64;
-export const inkRatio = 0.82;
 const measured = new Map<string, { width: number; x: number; y: number }>();
 
-export function measure(label: string) {
+function measure(label: string) {
   const cached = measured.get(label);
   if (cached) return cached;
   context.font = `650 ${em}px "Gatekeeper Geist", system-ui, sans-serif`;
@@ -41,7 +40,7 @@ const fit = new ResizeObserver((entries) => {
     const label = node.dataset.label ?? node.textContent;
     if (!label || !contentRect.width) continue;
     const { width, x, y } = measure(label);
-    const room = node.parentElement!.getBoundingClientRect().width * inkRatio;
+    const room = node.parentElement!.getBoundingClientRect().width * 0.82;
     const scale = Math.min(1, room / (width * Number.parseFloat(getComputedStyle(node).fontSize)));
     node.style.transform = `scaleX(${scale}) translate(${x}em, ${y}em)`;
   }
