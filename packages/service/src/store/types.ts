@@ -46,6 +46,7 @@ export interface GatekeeperRequest {
   profileId: string | null;
   destinationRevision: string | null;
   released: boolean;
+  withheld?: boolean;
   // The one reservation an executing request is under; null in every other state.
   attemptId: string | null;
 }
@@ -86,7 +87,7 @@ export type Outcome =
       gatekeeperWarnings?: string[];
       declinedBy?: "human";
     }
-  | { status: "failed"; error: string; archive?: Buffer };
+  | { status: "failed"; error: string | null; databaseMessage?: string; archive?: Buffer };
 
 export interface SessionMeta {
   sessionId: string;

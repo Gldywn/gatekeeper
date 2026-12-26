@@ -18,6 +18,7 @@ import {
   currentMode,
   decide,
   drain,
+  grantAsk,
   interruptOpenings,
   lastCovered,
   listGrants,
@@ -137,6 +138,10 @@ const command = z.discriminatedUnion("command", [
     })
     .strict(),
   z.object({ command: z.literal("list") }).strict(),
+  z.object({ command: z.literal("registerAsk"), agent }).strict(),
+  z
+    .object({ command: z.literal("grantAsk"), registrationId, conversationId: id, ...destination })
+    .strict(),
   z.object({ command: z.literal("roster") }).strict(),
   z.object({ command: z.literal("dismissSchema"), ...destination }).strict(),
   feedbackCommand,
@@ -400,15 +405,22 @@ export async function serveAdmin(
         for (const entry of entries.slice(0, 20)) {
           const meta = ctx.db
             .prepare(`SELECT json_extract(policy_json,'$.sentCount') AS sentCount,
+            withheld IS NOT NULL AND result_json IS NULL AS unshared,
             json_extract(policy_json,'$.truncated') AS truncated, destination_revision != ? AS previous
             FROM requests WHERE id=? AND released=1 AND profile_id=?`)
             .get(input.destinationRevision, entry.id, input.profileId) as
-            | { sentCount: number | null; truncated: number | null; previous: number }
+            | {
+                sentCount: number | null;
+                truncated: number | null;
+                previous: number;
+                unshared: number;
+              }
             | undefined;
           if (!meta) throw Error();
           const item = {
             ...entry,
             sentCount: meta.sentCount,
+            ...(meta.unshared && { shared: false }),
             truncated: meta.truncated === 1,
             ...(meta.previous && { previousDestination: true }),
           };
@@ -446,8 +458,14 @@ export async function serveAdmin(
           models.drop(action.leaseId);
         return reply;
       }
+      case "grantAsk": {
+        const agent = host.agents.get(input.registrationId);
+        return agent ? host.update(() => grantAsk(ctx, input, agent.harness)) : null;
+      }
+      case "registerAsk":
       case "register": {
-        const access = accesses.register();
+        const access =
+          input.command === "registerAsk" ? accesses.registerAsk() : accesses.register();
         if (input.agent) host.agents.set(access.registrationId, input.agent);
         return access;
       }

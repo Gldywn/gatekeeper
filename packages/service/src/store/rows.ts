@@ -25,6 +25,7 @@ export interface RawRow {
   destination_revision: string | null;
   released: number;
   attempt_id?: string | null;
+  withheld?: number | null;
 }
 
 export interface SessionRow {
@@ -72,6 +73,7 @@ export function toRequest(raw: RawRow): GatekeeperRequest {
     destinationRevision: raw.destination_revision,
     released: raw.released === 1,
     attemptId: raw.attempt_id ?? null,
+    ...(raw.withheld != null && { withheld: raw.withheld !== 0 }),
   };
 }
 

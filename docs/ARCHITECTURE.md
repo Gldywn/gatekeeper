@@ -186,9 +186,11 @@ heartbeat timer. Disconnecting ends the session, its waits and its presence.
 incomplete handshakes. Each session owns its label, proposals, results and
 idempotency keys. A new session starts empty even with the same registration.
 
-`AccessRegistry` stores a random `registrationId`, the channel and a digest of
-the secret in SQLite. Only relay registrations can authenticate, renew or hold
-active grants. The host can list and revoke older registrations under their
+`AccessRegistry` stores a random `registrationId`, the channel and, for a relay,
+a digest of the secret in SQLite. Only a relay can authenticate or renew.
+An internal Ask registration has no secret. The host grants it access to a
+conversation's destination. Each tool checks the original grant generation.
+The host can list and revoke older registrations under their
 original channel. Renewal keeps the ID. Both renewal and revocation close all
 streams for that ID. A registration alone grants no database access.
 
@@ -348,7 +350,7 @@ remain indefinitely in the local store, including SQL, intent, state, timestamps
 metadata and Auto mode records; the store itself refuses to delete a request
 (`requests_keep`). Referenced sessions survive cleanup.
 
-Every approved result is kept twice, for two readers.
+An approved result shared with the agent has two copies.
 
 - **The agent's copy**, in `requests.result_json`, in clear, is what `get_query_result` reads.
   Agent reads and retries with the same idempotency key withhold rows and fields once the
@@ -362,6 +364,12 @@ Every approved result is kept twice, for two readers.
   in [`SECURITY.md`](../SECURITY.md#desktop-app).
 
 For a failed statement the host seals the database message and detail in the same
-`results` table. Only the window can open this copy. The agent gets the fixed failure
-text and SQLSTATE when known. Neither the database message nor the detail enters
-`requests`, technical events or model inputs.
+`results` table. Only the window can open this copy. A relay gets fixed failure
+text and SQLSTATE when known. For a shared Ask failure, the primary message
+can also enter `requests.result_json` for the same ten minutes as shared rows.
+The detail stays in the sealed copy.
+
+At dispatch the service freezes the Ask conversation's sharing choice in
+`requests.withheld`. If sharing is off or uncertain, the host sends only the
+sealed copy, status and counts. No agent copy is created. Reads, retries and
+polls report a settled request. An unknown execution outcome stays explicit.

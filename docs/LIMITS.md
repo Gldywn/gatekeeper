@@ -37,6 +37,7 @@ New connections start in `verify-full` by default. The certificate checks below 
 | You go back to an older version, use it, then update again | A signer you trusted shows as a chosen file. |
 | Your login shell is neither zsh nor bash | A connection with **Before connecting** commands does not open. |
 | The database stops answering while nobody looks at Gatekeeper | For the first few seconds after you come back, the countdown beside the connection is too long. |
+| You restore Keychain without the matching Gatekeeper history | A saved Ask agent can no longer get access. Choose **Revoke access…** for that agent before asking again. |
 
 ## What Auto mode does not see
 
@@ -75,8 +76,13 @@ New connections start in `verify-full` by default. The certificate checks below 
 | Case | What happens today |
 | --- | --- |
 | Your login can read more than 64,000 tables and views | **Permissions** shows Unavailable instead of the list. |
-| Your login can read more than 5,000 tables and views, or their structure including enum labels exceeds 8 MiB | With **Schema access** on, the agent gets an incomplete list and is told so. |
+| Your login can read more than 5,000 tables and views, or their structure including enum labels and `CHECK` constraints exceeds 8 MiB | With **Schema access** on, the agent gets an incomplete list and is told so. |
 | An enum is wrapped more than once, as in an array of domains over an enum | `get_schema` returns the column type without its labels. |
+| A `CHECK` lists values in another form, such as `status IS NULL OR status IN ('new', 'paid')`, or a column has two lists | `get_schema` returns the column type without the values. |
+| A `CHECK` list is on a partition or a table that inherits from another, on the elements of an array, on a domain under another domain or on the table behind a view | `get_schema` returns the column type without the values. |
+| Another `CHECK` refuses some labels of an enum or some values of a list, such as `n > 1` beside `n IN (1, 2)` | `get_schema` returns the whole list. |
+| A `CHECK` converts a constant to another value, such as `1.6::int` | `get_schema` returns the constant as written. |
+| A table with a `CHECK` stays locked for more than five seconds, as during a migration that rewrites it | `get_schema` answers that the database is unavailable until the lock ends. |
 | You rename a marked table or column in the database | The mark [stays on the old name](APP-READS.md#permissions). Set it again in **Permissions**. |
 
 ## Approving and running
@@ -88,6 +94,7 @@ New connections start in `verify-full` by default. The certificate checks below 
 | An agent has 32 open requests in one session | Gatekeeper refuses the next one until another is settled. |
 | A label with a tag or read-only protection matches another saved name or label | Gatekeeper refuses that target. Change the name or tag of the connection whose label includes the suffix. Give the new labels to your agents. |
 | You reuse a label for a different connection | New requests with that `target` go to the connection that now has the label. Access stays with each connection. |
+| Ask has sharing off and the connection fails between the final check and sending SQL | The agent learns only that the request settled. The Audit Trail can say “query failed” even if the statement never reached PostgreSQL. |
 | Another window covers Gatekeeper completely while you turn on Write or Destructive | The dialog can close. Open it again. |
 | Auto mode hands a read back to you, or the next read appears late, just as you click | **Approve** can be active at once, so that click approves the read. Changes are not affected. |
 | You change the decision model while the local one is still loading, with a request open | The app uses slightly more processor time until that request is settled. |

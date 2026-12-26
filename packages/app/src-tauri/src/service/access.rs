@@ -251,7 +251,18 @@ impl Access {
 
 impl Registration {
     pub(super) fn name(&self) -> String {
+        if self.ask {
+            return ask_name(&self.client).unwrap_or("Other").into();
+        }
         agent_name(&self.client, self.number)
+    }
+}
+
+pub(super) fn ask_name(client: &str) -> Option<&'static str> {
+    match client {
+        "codex-cli" => Some("Codex in Ask"),
+        "claude-code" => Some("Claude in Ask"),
+        _ => None,
     }
 }
 

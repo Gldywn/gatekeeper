@@ -9,8 +9,10 @@ MCP server 1.3.1 are described in the
 
 ## Threat model
 
-Gatekeeper treats agent input as untrusted. Agents propose SQL only through the relay
+Gatekeeper treats agent input as untrusted. External agents propose SQL through the relay
 over a private Unix socket. The service checks the relay credential on every message.
+An internal Ask registration has no credential. Only the native host can grant it access.
+Each tool call checks that the grant still covers the conversation's destination and generation.
 Agents see results, never credentials. Unless the connection uses `verify-full`, a
 program that takes the place of the server can [receive the password](#desktop-app).
 Auto mode delegates eligible reads on one connection. Everything else waits for the person. PostgreSQL enforces a
@@ -224,6 +226,14 @@ person even with Schema access off. It sends neither that catalog nor the
 settings to agents through the proposal tool. Only the focused local view
 can accept a batch. Withdrawing the grant removes its pending proposals.
 
+With Schema access on, an agent allowed on the connection gets the structure
+the login can read: tables, columns, types, keys, the labels of an enum and the
+values a `CHECK` lists for one column. None of them is read from a row. Whoever
+designed the database wrote these labels and values, so they can still be
+private. The app leaves out a `CHECK` with a single value, and those of a
+partition or a table that inherits from another. Both can name the customers
+whose rows a table holds.
+
 Remember mode keeps local destination and column identifiers, the setting
 and its count or mute state. A marker on the request prevents repeat
 counting after a correction or a repeated decision. Only the native host
@@ -360,6 +370,14 @@ key in its own Keychain item and authenticates the request ID. The service store
 copy with the decision. A missing key or failed seal leaves no readable
 archive. Copy and export send plaintext to the clipboard or the file chosen
 in the system save panel.
+
+For Ask, the service freezes the sharing choice just before dispatch. With sharing
+off, the host sends only the sealed copy, status and counts. The agent learns that
+the request settled, without rows, counts, SQLSTATE or a database message.
+An unknown execution outcome remains explicit. With sharing on, the agent can
+also read PostgreSQL's primary error message. It can quote a value from a row.
+The detail and the Stop note stay private. If the host cannot seal a result or
+confirm the sharing choice, it withholds the result from Ask.
 
 The decision records data mark categories and the model's name, ID, policy
 and alert IDs. An unavailable check records a reason only if the statement

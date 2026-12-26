@@ -114,7 +114,16 @@ On rejection, `terminal.reason` contains only the user's note, when available.
 of `Database unavailable.` can hide an earlier outcome after access changes.
 Never infer that a change did not run from this warning.
 For a confirmed statement failure, `get_query_result` can include the
-five-character PostgreSQL `sqlstate`. Server messages stay private.
+five-character PostgreSQL `sqlstate`. Server messages stay private for relays.
+
+Internal Ask sessions expose only `set_session_label`, `submit_query`,
+`poll_results`, `get_query_result`, `cancel_query` and `get_schema`.
+They omit `target` and check the host's grant generation on every call.
+Dispatch returns `withheld` for Ask. With sharing off the host sends counts
+and status alongside the sealed copy. Reads report `settled` with
+`shared: false` for both success and failure, except for `execution_unknown`.
+With sharing on, the agent can read the primary database error message
+for up to ten minutes. The detail stays sealed.
 
 Use the exact connection label as `target` with `get_connection_info`
 or `get_schema`. Each can request access before the first query.
@@ -132,8 +141,14 @@ default, an identity or a generated value. Both flags are omitted when false.
 Default expressions stay in the database.
 
 An enum column lists its type's labels in `enum.values`, in declaration order.
-This includes arrays of enums and domains over enums. A list longer than 100
-labels has `enum.incomplete` set to true. The response omits lists that
+This includes arrays of enums and domains over enums. Any other column lists
+there the values of its `CHECK`, or of its domain's, as text and in the order
+written. The `CHECK` must be validated and list at least two constants for that
+column alone, with `IN`, `= ANY (ARRAY[...])` or `=` joined by `OR`. Otherwise
+the column has no `enum`. A partition, or a table that inherits from another,
+gives only the values of its domains. The host sends the definitions in `checks`, and the
+service keeps only their values. A list longer than 100 values has
+`enum.incomplete` set to true. The response omits lists that
 would displace tables and says how many in `hint`.
 
 `propose_permissions` needs an existing grant to the exact connection
@@ -240,7 +255,9 @@ Stop an interrupted export with `stop` and the token. Discard partial files.
 Resolution carries at most 8 MiB of ordered fields and array rows, plus an
 optional 9 MiB sealed copy encoded as base64. Only the archive reply allows
 12 MiB of base64. Other control replies stay within 1 MiB. The service records
-the number of rows sent and any cut alongside the decision. An unknown total
+the number of rows the host retained after applying the cap (`sentCount`) and
+any cut alongside the decision. History marks an unshared Ask outcome with
+`shared: false`, even when sharing was on but sealing failed. An unknown total
 stays unknown after the retained rows expire.
 
 If the permission plan would take a claim over the reply limit, the
@@ -359,12 +376,15 @@ before reporting success.
 | `command` | Other fields | Reply |
 | --- | --- | --- |
 | `register` | Optional `agent` with its `harness` and `project` names | `registrationId`, `secret` |
+| `registerAsk` | `agent` | `registrationId` |
+| `grantAsk` | `registrationId`, `conversationId` and destination | `generation` or `null` |
 | `list` | None | `accesses` with each `registrationId` and `channel` |
 | `renew` | `registrationId` | `secret` |
 | `revoke` | `registrationId` | `{}` even if already absent |
 
 Only a digest survives issuance or renewal. Renewal keeps the ID. Renewal and
 revocation close every stream for that ID. A new registration gets a new ID.
-Registrations saved for other channels remain visible to `list` and can be
+Ask has no secret and can hold a grant only from the host. Registrations
+saved for channels other than `relay` and `ask` remain visible to `list` and can be
 revoked. They cannot authenticate or renew. Attaching the host drops their
 grants and rejects unsent requests.

@@ -77,8 +77,8 @@ export function createTemporaryTables({ db }: StoreContext) {
   CREATE INDEX temp.metadata_grant ON metadata(generation);
   CREATE TEMP TABLE metadata_timeouts (generation TEXT PRIMARY KEY, expires INTEGER NOT NULL);
   CREATE TEMP VIEW current_grants AS
-    SELECT g.*, p.name, p.label, p.schema_access FROM grants g JOIN registrations r ON r.id = g.registration_id
-    JOIN profiles p USING (installation_id, profile_id, destination_revision) WHERE r.channel = 'relay';
+    SELECT g.*, r.channel, p.name, p.label, p.schema_access FROM grants g JOIN registrations r ON r.id = g.registration_id
+    JOIN profiles p USING (installation_id, profile_id, destination_revision) WHERE r.channel IN ('relay','ask');
   CREATE TEMP VIEW current_metadata AS
     SELECT m.*,g.allowed,g.profile_id,g.destination_revision,g.schema_access,g.registration_id
     FROM metadata m JOIN current_grants g USING (generation) WHERE m.target=g.label;
@@ -481,8 +481,10 @@ export function pollSession(ctx: StoreContext, sessionId: string) {
   // Only open tickets count toward backpressure. Bound recent decisions separately
   // so even 2,000 fully escaped characters per intent fit the relay's 32 MiB frame.
   const limit = 200;
-  const list = `SELECT id AS requestId, intent, CASE WHEN state IN ('expired','cancelled')
-    OR EXISTS (SELECT 1 FROM current_targets WHERE request_id = r.id) THEN state ELSE 'rejected' END AS state
+  const list = `SELECT id AS requestId, intent, CASE WHEN state IN ('expired','cancelled') THEN state
+    WHEN NOT EXISTS (SELECT 1 FROM current_targets WHERE request_id = r.id) THEN 'rejected'
+    WHEN withheld IS NOT NULL AND state IN ('approved','failed') AND result_json IS NULL THEN 'settled'
+    ELSE state END AS state
     FROM requests r WHERE session_id = ?`;
   const open = ctx.db
     .prepare<[string], { state: string }>(`${list} AND state IN ${OPEN_STATES} ORDER BY created_at`)
@@ -519,13 +521,81 @@ function checkReplay(
     throw new StoreError("IDEMPOTENCY_MISMATCH", "Target mismatch.");
 }
 
+export type AskBinding = { conversationId: string; generation: string };
+
+export function grantAsk(
+  { db }: StoreContext,
+  {
+    registrationId,
+    conversationId,
+    profileId,
+    destinationRevision,
+  }: Destination & {
+    registrationId: string;
+    conversationId: string;
+  },
+  agent: string,
+) {
+  db.prepare(`INSERT INTO conversations (id,agent,profile_id,destination_revision)
+    VALUES (?,?,?,?) ON CONFLICT(id) DO NOTHING`).run(
+    conversationId,
+    agent,
+    profileId,
+    destinationRevision,
+  );
+  const grant = db
+    .prepare(`INSERT INTO grants
+    (installation_id,registration_id,profile_id,destination_revision,generation,allowed)
+    SELECT p.installation_id,r.id,p.profile_id,p.destination_revision,?,1
+    FROM profiles p JOIN conversations c USING(profile_id,destination_revision)
+    JOIN registrations r ON r.id=? AND r.channel='ask'
+    WHERE c.id=? AND c.agent=? AND p.profile_id=? AND p.destination_revision=?
+    ON CONFLICT(installation_id,registration_id,profile_id,destination_revision)
+    DO UPDATE SET allowed=1 RETURNING generation`)
+    .get(randomUUID(), registrationId, conversationId, agent, profileId, destinationRevision);
+  if (!grant) throw Error();
+  return grant;
+}
+
+export function askTarget(
+  { db }: StoreContext,
+  registrationId: string,
+  ask: AskBinding,
+  agent: string,
+) {
+  return db
+    .prepare(`SELECT g.* FROM current_grants g JOIN conversations c USING(profile_id,destination_revision)
+    WHERE g.channel='ask' AND g.allowed AND g.registration_id=? AND g.generation=?
+    AND c.id=? AND c.agent=?`)
+    .get(registrationId, ask.generation, ask.conversationId, agent) as
+    | {
+        label: string;
+        installation_id: string;
+        profile_id: string;
+        destination_revision: string;
+        generation: string;
+        allowed: number;
+      }
+    | undefined;
+}
+
 export function bindTarget(
   ctx: StoreContext,
   registrationId: string,
   sessionId: string,
-  target: string,
+  target: string | AskBinding,
 ) {
+  if (typeof target !== "string") {
+    const agent = ctx.db
+      .prepare("SELECT harness FROM sessions WHERE session_id=? AND conversation_id=?")
+      .pluck()
+      .get(sessionId, target.conversationId) as string | undefined;
+    const bound = agent && askTarget(ctx, registrationId, target, agent);
+    if (!bound) throw Error();
+    return bound;
+  }
   const [match] = ctx.db.prepare("SELECT * FROM targets WHERE label = ?").all(target) as {
+    label: string;
     installation_id: string;
     profile_id: string;
     destination_revision: string;
@@ -535,12 +605,14 @@ export function bindTarget(
   const key = [match.installation_id, registrationId, match.profile_id, match.destination_revision];
   ctx.db
     .prepare(`INSERT INTO grants (installation_id,registration_id,profile_id,destination_revision,generation)
-      VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`)
-    .run(...key, randomUUID());
+      SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM registrations WHERE id=? AND channel='relay')
+      ON CONFLICT DO NOTHING`)
+    .run(...key, randomUUID(), registrationId);
   const grant = ctx.db
     .prepare(`SELECT generation,allowed FROM current_grants
-      WHERE installation_id=? AND registration_id=? AND profile_id=? AND destination_revision=?`)
-    .get(...key) as { generation: string; allowed: number };
+      WHERE channel='relay' AND installation_id=? AND registration_id=? AND profile_id=? AND destination_revision=?`)
+    .get(...key) as { generation: string; allowed: number } | undefined;
+  if (!grant) throw Error();
   ctx.db
     .prepare("INSERT OR IGNORE INTO session_targets VALUES (?,?)")
     .run(sessionId, grant.generation);
@@ -553,12 +625,20 @@ export function submitTargeted(
   ctx: StoreContext,
   registrationId: string,
   ready: () => boolean,
-  input: Parameters<typeof submit>[1] & { target: string },
+  input: Parameters<typeof submit>[1] & { target: string | AskBinding },
 ) {
   return queueTransaction(ctx, () => {
     const { request, created } = submit(ctx, input);
     if (!created) {
-      checkReplay(ctx, request, registrationId, input.target);
+      if (typeof input.target === "string") checkReplay(ctx, request, registrationId, input.target);
+      else if (
+        !ctx.db
+          .prepare(
+            "SELECT 1 FROM current_targets WHERE request_id=? AND registration_id=? AND generation=?",
+          )
+          .get(request.id, registrationId, input.target.generation)
+      )
+        throw Error();
       return { request, created };
     }
     // No approval in any mode can run it, so it never becomes a card.
@@ -566,7 +646,11 @@ export function submitTargeted(
     if (verdict === "blocked") throw new StoreError("BLOCKED", "Blocked statement.");
     const match = bindTarget(ctx, registrationId, input.sessionId, input.target);
     // Roll back the ticket too so a corrected label can use the same key.
-    if (!match && targetRefusal(ctx, registrationId, input.target) !== unavailable)
+    if (
+      !match &&
+      typeof input.target === "string" &&
+      targetRefusal(ctx, registrationId, input.target) !== unavailable
+    )
       throw new LabelRequired();
     const generation = match?.generation ?? null;
     const destination = {
@@ -592,7 +676,7 @@ export function submitTargeted(
       .run(
         request.id,
         registrationId,
-        input.target,
+        match?.label ?? input.target,
         destination.profileId,
         destination.destinationRevision,
         match?.installation_id ?? null,

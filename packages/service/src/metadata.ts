@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { MAX_WAIT_MS } from "./config.js";
-import { bindTarget, currentMode, expireMetadata } from "./queue.js";
+import { type AskBinding, bindTarget, currentMode, expireMetadata } from "./queue.js";
 import { sanitizeSchema } from "./schema.js";
 import { type ConnectionInfo, type SchemaFilter, schemaPayload } from "./schema-payload.js";
 import { notifyDecision, queueTransaction, type StoreContext } from "./store/db.js";
@@ -30,7 +30,7 @@ export function requestMetadata(
   ctx: StoreContext,
   session: string,
   registration: string,
-  target: string,
+  target: string | AskBinding,
   filter?: SchemaFilter,
 ) {
   return queueTransaction(ctx, () => {
@@ -52,7 +52,7 @@ export function requestMetadata(
         id,
         session,
         bound.generation,
-        target,
+        bound.label,
         filter ? JSON.stringify(filter) : null,
         ctx.now() + MAX_WAIT_MS,
       );
