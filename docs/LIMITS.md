@@ -103,4 +103,7 @@ New connections start in `verify-full` by default. The certificate checks below 
 | You restore the history without the matching Keychain | Earlier questions and replies no longer open. Their requests stay in the Audit Trail. |
 | You remove a connection | Its conversations are no longer reachable. Their text stays sealed on this Mac. |
 | You leave a very long conversation while reading its earlier messages | You can come back at another place. Choose **Show earlier messages** again. Requests waiting there stay in Queue. |
-| Your agent stops, or reaches its usage limit, while it replies about a decision | The reply says so. The result stays in its card. Ask again to have it explained. |
+| Your agent stops or reaches its usage limit while it replies about a decision | The result stays in its card. If the agent can no longer read it, asking again may not help. |
+| You share one result and the agent cannot start, needs sign-in, reaches its limit or misses its ten minutes, or the service restarts | The card still says Shared. The result was available to the agent, even if it never read it. You can still see the result but cannot share it again. |
+| You withdraw access and later grant it again | Results from the earlier grant stay private. |
+| A saved failure has no separate primary database message | You can read the note, but cannot share it with the agent. |

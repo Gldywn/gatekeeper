@@ -255,6 +255,11 @@ SQL card, approval rules and results grid as Queue. Leave each request in its tu
 Point to pending requests outside the visible pane. Follow a reply only while the
 person is at the end. Keep their place and draft when they switch conversations.
 
+In Ask, open **Share this result** from **Not shared with Codex** on the saved
+grid or private error. After sharing, replace that control with **Shared with Codex**
+and keep focus there. Keep the grid and the conversation's switch in place.
+Audit Trail shows the sharing time with the decision and offers no action.
+
 Keep independent selections. Queue starts with Pending approval and its count,
 then Recently resolved without a count. Audit Trail groups by month, day and
 session. Open the newest day. Export from the tab header, with period, format

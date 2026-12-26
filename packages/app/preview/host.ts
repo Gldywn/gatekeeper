@@ -172,7 +172,8 @@ function settle(body: Body) {
     (body.flags as { checked?: boolean })?.checked || row.automatic ? row.decision : null;
   const record = (state: Entry["state"]) => {
     pending = pending.filter((r) => r !== row);
-    const rows = state === "approved" ? (chat.result(row.id) ?? result(row.sql)) : null;
+    const saved = state === "approved" ? (chat.result(row.id) ?? result(row.sql)) : null;
+    const rows = saved && "rows" in saved ? saved : null;
     const shared = chat.settle(row.id, state === "approved");
     if (rows && row.sql === SQL.check) followUp = voidDuplicates(row);
     decided.get(row.profileId)?.unshift({
@@ -428,13 +429,15 @@ function shell(body: Body): unknown {
       const entry = decided.get(String(body.id))?.find((e) => e.id === body.requestId);
       if (!entry?.kept) throw Error("no rows");
       if (stopNotes.has(entry.id)) return { note: stopNotes.get(entry.id) };
+      const saved = chat.result(entry.id);
+      if (saved) return saved;
       if (scenario.changes === "user" && entry.state === "failed")
         return { note: "The database user “nova” didn’t match “lino”." };
       if (entry.state === "failed")
         return {
           note: '23514  new row for relation "items" violates check constraint "minimum_price"\nFailing row contains (184, 9.00).',
         };
-      return chat.result(entry.id) ?? result(entry.sql);
+      return result(entry.sql);
     }
     case "autoMode":
       if (body.enabled) automatic.add(String(body.profileId));

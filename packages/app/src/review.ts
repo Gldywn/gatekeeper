@@ -4,7 +4,7 @@ import { visibleControls } from "../../sql/src/sanitize";
 import { clock, relAge } from "../../ui/src/html";
 import { checkIcon, historyIcon, terminalIcon, xCircleIcon } from "../../ui/src/icons";
 import { overflowCue, SCROLL_NOTE } from "../../ui/src/overflow-cue";
-import { detailHtml } from "../../ui/src/render/detail";
+import { decisionTime, detailHtml } from "../../ui/src/render/detail";
 import {
   auditItem,
   emptyListHtml,
@@ -385,7 +385,10 @@ export function inbox(
       cardView,
       readResult,
       () => tab(queueTab),
-      refresh,
+      (id, sharedAt) => {
+        if (id && sharedAt) trail.shared(id, sharedAt);
+        refresh();
+      },
     );
     chat.show();
     chat.paint(rows);
@@ -1058,7 +1061,7 @@ export function inbox(
     const kept = entry.kept
       ? ((await invoke("rows", { id: profile.profileId, requestId: item.id }).catch(() => null)) as
           | Result
-          | { note: string }
+          | { note: string; databaseMessage?: string }
           | null)
       : null;
     if (item.status === "failed" && kept && "note" in kept) item.note = kept.note;
@@ -1080,7 +1083,8 @@ export function inbox(
         rowCount: entry.rowCount ?? null,
         truncated: true,
       };
-    return { data, table, grid };
+    const shareable = !!data || !!(kept && "note" in kept && kept.databaseMessage);
+    return { data, table, grid, shareable };
   }
   async function showResult(item: HistItem, entry: Entry, completed: boolean) {
     const opening = generation;
@@ -1093,12 +1097,17 @@ export function inbox(
       !grid || !table?.rows.length,
       entry.sentCount,
       recordedFindings(item.sensitivity),
-      entry.shared,
+      entry.sharedAt ? false : entry.shared,
     );
-    if (entry.shared === false)
+    if (entry.shared === false || entry.sharedAt)
       detail
         .querySelector(".dt-result .dt-fact,.dt-msg")
-        ?.insertAdjacentHTML("afterend", sharing(false));
+        ?.insertAdjacentHTML("afterend", sharing(!!entry.sharedAt));
+    if (entry.sharedAt) {
+      const time = document.createElement("time");
+      time.textContent = decisionTime(entry.sharedAt);
+      detail.querySelector(".sharing")?.append(time);
+    }
     if (completed && item.status === "approved" && entry.approval?.source === "human")
       signal(detail.querySelector(".dt-status.ok .dt-st"), "cap");
     const title = document.createElement("h2");

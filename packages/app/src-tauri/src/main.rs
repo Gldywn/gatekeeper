@@ -51,7 +51,9 @@ fn needs_gesture(body: &Value, protected: bool) -> bool {
     match body["action"].as_str() {
         Some("ask") => {
             let input = &body["input"];
-            input["action"] == "send" || (input["action"] == "share" && input["share"] == true)
+            input["action"] == "send"
+                || input["action"] == "shareResult"
+                || (input["action"] == "share" && input["share"] == true)
         }
         Some("mode" | "autoMode" | "connect" | "trust") => true,
         Some("review") => match body["decision"].as_str() {
@@ -425,7 +427,8 @@ fn ask_requires_one_foreground_gesture_for_the_exact_send_or_share() {
     let send =
         ask(json!({"action":"send","conversationId":"a","text":"Which orders?","share":false}));
     let share = ask(json!({"action":"share","conversationId":"a","share":true}));
-    for action in [&send, &share] {
+    let result = ask(json!({"action":"shareResult","conversationId":"a","requestId":"r"}));
+    for action in [&send, &share, &result] {
         assert!(attended(action, || Ok(true), || Ok(false)).is_err());
         assert!(attended(action, || Ok(false), || Ok(true)).is_err());
         assert!(needs_gesture(action, false));
@@ -435,6 +438,7 @@ fn ask_requires_one_foreground_gesture_for_the_exact_send_or_share() {
         assert!(consume_gesture(action, &mut pending).is_err());
         for field in [
             "conversationId",
+            "requestId",
             "profileId",
             "destinationRevision",
             "text",

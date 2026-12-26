@@ -3,6 +3,7 @@ import {
   arrowUpCircleIcon,
   botIcon,
   checkIcon,
+  chevronDown,
   chevronLeft,
   downloadIcon,
   harnessIcon,
@@ -20,8 +21,12 @@ import { helpAuto } from "./modes";
 import { identity } from "./rail";
 
 export const codexMark = agentBadge("codex-cli", "Codex", true);
-export const sharing = (shared: boolean) =>
-  `<span class="sharing">${shared ? "Shared" : "Not shared"} with Codex ${codexMark}</span>`;
+export function sharing(shared: boolean, offer = false) {
+  const label = `${shared ? "Shared" : "Not shared"} with Codex ${codexMark}`;
+  return !shared && offer
+    ? `<button type="button" class="plain sharing" aria-haspopup="dialog">${label}${chevronDown}</button>`
+    : `<span class="sharing" tabindex="-1">${label}</span>`;
+}
 
 export const tray =
   '<svg viewBox="0 0.9 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 13 6 5H18L21 13V19H3ZM3 13H9L10 15H14L15 13H21"/></svg>';

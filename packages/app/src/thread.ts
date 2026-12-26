@@ -44,6 +44,7 @@ export type ReadResult = (
   data: Result | null;
   table: ReturnType<typeof positional> | null;
   grid: typeof import("./results") | null;
+  shareable: boolean;
 }>;
 
 function fold(button: HTMLButtonElement, content: HTMLElement) {
@@ -53,7 +54,13 @@ function fold(button: HTMLButtonElement, content: HTMLElement) {
   };
 }
 
-function receipt(host: HTMLElement, entry: Entry, item: HistItem, profile: Profile) {
+function receipt(
+  host: HTMLElement,
+  entry: Entry,
+  item: HistItem,
+  profile: Profile,
+  shareable: boolean,
+) {
   const { label, attr, message, line } = outcome(item);
   const done = item.status === "approved";
   const failed = item.status === "failed";
@@ -65,7 +72,7 @@ function receipt(host: HTMLElement, entry: Entry, item: HistItem, profile: Profi
   const shared = done || (failed && item.note !== EXECUTION_UNKNOWN);
   const id = `proof-${escapeHtml(item.id)}`;
   host.className = "query-receipt";
-  host.innerHTML = `<div class="line">${fact}<time>${dayTime(item.resolvedAt)}</time>${shared ? sharing(entry.shared !== false) : ""}
+  host.innerHTML = `<div class="line">${fact}<time>${dayTime(item.resolvedAt)}</time>${shared ? sharing(entry.shared !== false, shareable && !entry.previousDestination) : ""}
     <button class="plain sql-toggle" aria-expanded="false" aria-controls="${id}">${chevronDown}SQL</button></div>
     <div class="proof" id="${id}" hidden><div class="query-source">${escapeHtml(item.id)}
     ${entry.previousDestination ? "" : `<span>${escapeHtml(profile.database)}</span>`}<span>${escapeHtml(attr || label)}</span></div></div>`;
@@ -143,7 +150,7 @@ export function thread(
     const block = document.createElement("div");
     block.className = person ? "user" : "answer";
     block.innerHTML = `<span class="sr-only">${person ? "You" : "Codex"}</span>`;
-    turn.append(block);
+    turn.insertBefore(block, turn.querySelector(".continue"));
     messages.set(m.id, block);
     return block;
   }
@@ -232,12 +239,12 @@ export function thread(
     slot.decided = entry;
     const { host } = slot;
     const item = auditItem(entry, entry.previousDestination ? null : profile);
-    const { data, table, grid } = await read(item, entry);
+    const { data, table, grid, shareable } = await read(item, entry);
     if (!host.isConnected) return;
     slot.card?.destroy();
     slot.card = undefined;
     host.inert = false;
-    receipt(host, entry, item, profile);
+    receipt(host, entry, item, profile, shareable);
     if (!data || !grid || !table?.rows.length) return placeCards();
     const pane = document.createElement("div");
     const n = data.rows.length,
