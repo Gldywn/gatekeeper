@@ -1,5 +1,12 @@
 import { expect, it, vi } from "vitest";
-import { commandRows, connectionError, controls, startEditor, statusText } from "./controls";
+import {
+  commandRows,
+  connectionError,
+  controls,
+  layout,
+  startEditor,
+  statusText,
+} from "./controls";
 
 it("releases the native form when a draft cannot be read and allows another press", async () => {
   const form = {
@@ -26,6 +33,13 @@ it("releases the native form when a draft cannot be read and allows another pres
   );
   try {
     await controls();
+    // A lock erases the output in the host, so no bar has anything left to show.
+    const show = { remove: vi.fn() };
+    const all = vi.spyOn(document, "querySelectorAll");
+    all.mockReturnValueOnce([show] as unknown as NodeListOf<Element>);
+    desktop.__TAURI__.event.listen.mock.calls[0][1]({ payload: '{"clear":true}' });
+    expect(all).toHaveBeenNthCalledWith(1, ".opening .show, .before .opening");
+    expect(show.remove).toHaveBeenCalledOnce();
     const read = vi
       .fn()
       .mockResolvedValueOnce({ invalid: "ca" })
@@ -86,4 +100,72 @@ it("uses the transport address for readiness and the verified identity for TLS",
   expect(text("command")).toBe("Command 2 failed.");
   expect(text("checking")).toBe("Checking server…");
   expect(text("connecting")).toBe("Connecting…");
+});
+
+// The page as an opening goes on and ends. The connection menu comes before the bar and names
+// the attempt only while it runs. Every end but a failure takes the bar away.
+it("leaves AppKit nothing of an opening that ended", async () => {
+  const [first, second] = [crypto.randomUUID(), crypto.randomUUID()];
+  type Node = { is: string[]; dataset: Record<string, string> };
+  let page: Node[] = [];
+  const control = (kind: string) => ({
+    is: ["[data-control]"],
+    dataset: { control: kind },
+    matches: () => false,
+    closest: () => null,
+    getClientRects: () => [{}],
+    getBoundingClientRect: () => ({ x: 0, y: 0, width: 90, height: 24 }),
+  });
+  const show = (menu: string, bar?: string, ...controls: string[]) => {
+    page = [{ is: ["[data-attempt]"], dataset: { attempt: menu } }];
+    if (bar) page.push({ is: ["[data-attempt]", ".opening"], dataset: { attempt: bar } });
+    page.push(...controls.map(control));
+  };
+  // The host refuses a layout that names no real attempt, and AppKit keeps the one before.
+  let kept: { attempt?: string; controls: string[] } = { controls: [] };
+  const invoke = vi.fn(async (_: string, args: Record<string, unknown>) => {
+    const attempt = args.attempt as string | undefined;
+    if (attempt !== undefined && attempt.length !== 36) throw Error("invalid attempt");
+    kept = { attempt, controls: (args.areas as { kind: string }[]).map((area) => area.kind) };
+  });
+  vi.stubGlobal("window", { __TAURI__: { core: { invoke } } });
+  vi.stubGlobal("getComputedStyle", () => ({ visibility: "visible" }));
+  const label = { textContent: "Hide output" };
+  const frame = {
+    is: [".opening pre", ".opening pre:not([hidden])"],
+    dataset: {},
+    hidden: false,
+    parentElement: { querySelector: () => label },
+  };
+  vi.stubGlobal("document", {
+    querySelector: (selector: string) => page.find((n) => n.is.includes(selector)) ?? null,
+    querySelectorAll: (selector: string) => page.filter((n) => n.is.includes(selector)),
+  });
+  const drawn = async () => {
+    await layout().catch(() => {});
+    return kept;
+  };
+  try {
+    show(first, first, "output");
+    expect(await drawn(), "running").toEqual({ attempt: first, controls: ["output"] });
+    show("");
+    expect(await drawn(), "ended").toEqual({ attempt: undefined, controls: [] });
+    show("", first, "output", "retry");
+    expect(await drawn(), "failed").toEqual({ attempt: first, controls: ["output", "retry"] });
+    show(second, second);
+    expect(await drawn(), "again").toEqual({ attempt: second, controls: [] });
+
+    // An open frame stays with its text, and closes once a sheet or a dialog covers it.
+    show(second, second, "output", "tail");
+    page.push(frame);
+    await drawn();
+    expect(frame.hidden).toBe(false);
+    show(second, second);
+    page.push(frame);
+    await drawn();
+    expect(frame.hidden).toBe(true);
+    expect(label.textContent).toBe("Show output");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
