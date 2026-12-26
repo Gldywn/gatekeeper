@@ -12,6 +12,7 @@ import type { Profile } from "./profile";
 import { vignette } from "./queue";
 
 export type Entry = ActivityEntry & {
+  shared?: false;
   sentCount: number | null;
   truncated: boolean;
   previousDestination?: true;

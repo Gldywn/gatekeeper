@@ -93,12 +93,14 @@ struct Send {
     text: String,
     // Only on the first one of a conversation.
     share: Option<bool>,
+    #[serde(default)]
+    enable_schema: bool,
 }
 
 impl Host {
     /// What the window reads and asks for. `clicked` says that native code has just consumed the
     /// person's own click or Enter for this very body. Without it nothing is sent to an agent and
-    /// no result starts to be shared. Nothing in the app calls this yet.
+    /// no result starts to be shared.
     pub fn ask_command(&mut self, input: &Value, clicked: bool) -> Result<Value, ()> {
         match input["action"].as_str().ok_or(())? {
             "send" if clicked => self.send_ask(input),
@@ -114,9 +116,33 @@ impl Host {
 
     fn send_ask(&mut self, input: &Value) -> Result<Value, ()> {
         let send: Send = Deserialize::deserialize(input).map_err(|_| ())?;
+        if send.text.trim().is_empty()
+            || send.text.contains('\0')
+            || send.text.encode_utf16().count() > 40_000
+        {
+            return Err(());
+        }
         // Nothing leaves before the person has answered. They can turn it off again later.
         if send.share.is_some() && !self.profiles.shares_schema(send.profile_id) {
-            return Ok(json!({"schemaAccess":false}));
+            if !send.enable_schema {
+                return Ok(json!({"schemaAccess":false}));
+            }
+            // Enable and send is one gesture. Never wait for a second IPC after a settings save.
+            self.profiles
+                .current(send.profile_id, send.destination_revision)
+                .ok_or(())?;
+            let Response::Done(list) = self.handle(&json!({"action":"profiles"}))? else {
+                return Err(());
+            };
+            let mut profile = list
+                .as_array()
+                .ok_or(())?
+                .iter()
+                .find(|p| p["profileId"] == input["profileId"])
+                .ok_or(())?
+                .clone();
+            profile["settings"]["schemaAccess"] = json!(true);
+            self.handle(&json!({"action":"settings","editId":profile["editId"],"settings":profile["settings"]}))?;
         }
         let (registration, generation) = self.grant_ask(
             &send.agent,

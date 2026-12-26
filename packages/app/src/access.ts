@@ -22,6 +22,7 @@ type Session = {
   targets?: string[];
 };
 export type Agent = {
+  ask?: boolean;
   id: string;
   name: string;
   client: string;
@@ -305,8 +306,9 @@ export function presence(
   const strip = main.querySelector<HTMLElement>(".agents-strip");
   if (!strip || !link) return;
   const active = roster.agents.flatMap((agent) => sessionEntries(agent, profile, numbers));
-  const label = roster.agents.length ? "Agents" : "Connect an agent";
-  link.classList.toggle("invite", !roster.agents.length);
+  const connected = roster.agents.some((a) => !a.ask);
+  const label = connected ? "Agents" : "Connect an agent";
+  link.classList.toggle("invite", !connected);
   link.disabled = !profile && !roster.agents.length;
   if (link.textContent !== label) link.innerHTML = botIcon + label;
   if (active.length) {

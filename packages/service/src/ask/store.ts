@@ -92,10 +92,12 @@ export class Conversations {
     })[];
   }
 
-  /** The first words the person wrote. */
-  question(conversation: string) {
+  /** Read the preview from the sealed question. Never copy it into the title column. */
+  question(conversation: string, latest = false) {
     const row = this.ctx.db
-      .prepare("SELECT id,payload FROM messages WHERE conversation_id=? ORDER BY id LIMIT 1")
+      .prepare(
+        `SELECT id,payload FROM messages WHERE conversation_id=? AND author='person' ORDER BY id ${latest ? "DESC" : "ASC"} LIMIT 1`,
+      )
       .get(conversation) as { id: number; payload: Buffer };
     const [part] = this.unseal(conversation, row.id, row.payload) ?? [];
     return part && "text" in part ? part.text.trim().slice(0, 80).toWellFormed() : null;

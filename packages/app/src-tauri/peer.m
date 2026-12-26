@@ -356,25 +356,21 @@ bool relay_peer(int fd, const char *path) {
     if (!message.frameInfo.mainFrame || ![web.URL.absoluteString isEqual:@"tauri://localhost/"] ||
         !web.window.keyWindow || !web.window.visible || ![message.body isKindOfClass:NSString.class]) return;
     NSData *data = [message.body dataUsingEncoding:NSUTF8StringEncoding];
-    if (!data.length || data.length > 2048) return;
+    // A question can contain 40,000 UTF-16 code units, six bytes each when JSON escapes them.
+    if (!data.length || data.length > 256 * 1024) return;
     self.accept(data.bytes, data.length);
 }
 @end
 
-void bind_gestures(void *ptr,void (*accept)(const void *,size_t),bool proof) {
+void bind_gestures(void *ptr,void (*accept)(const void *,size_t),bool proof,const char *script) {
     WKWebView *web = (__bridge WKWebView *)ptr;
     WKContentWorld *world = [WKContentWorld worldWithName:@"GatekeeperActions"];
     WKUserContentController *controller = web.configuration.userContentController;
     GKGesture *handler = [GKGesture new];
     handler.accept = accept;
     [controller addScriptMessageHandler:handler contentWorld:world name:@"gesture"];
-    NSString *source = [NSString stringWithFormat:
-        @"if (!window.bound) { window.bound = true; addEventListener('click', e => {"
-         "if ((!e.isTrusted && !%@) || e.detail > 1) return;"
-         "const el = e.target.closest('button[data-gesture],input[data-gesture]');"
-         "if (el && !el.disabled && !el.closest('[inert]') && el.getClientRects().length)"
-         "window.webkit.messageHandlers.gesture.postMessage(el.dataset.gesture);"
-         "},true); }", proof ? @"true" : @"false"];
+    NSString *source = [NSString stringWithFormat:@"window.proof = %@; %s",
+        proof ? @"true" : @"false", script];
     [controller addUserScript:[[WKUserScript alloc] initWithSource:source
         injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:world]];
     [web evaluateJavaScript:source inFrame:nil inContentWorld:world completionHandler:nil];

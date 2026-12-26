@@ -1,6 +1,20 @@
 export const delay = 160;
 const minimum = 360;
 
+export function sendKey(e: KeyboardEvent) {
+  return (
+    e.isTrusted &&
+    e.key === "Enter" &&
+    !e.shiftKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    !e.ctrlKey &&
+    !e.repeat &&
+    !e.isComposing &&
+    e.keyCode !== 229
+  );
+}
+
 // One read at a time, and one more for whatever changed during it. A failed read is left to the
 // next one.
 export function latest(read: () => Promise<void>) {

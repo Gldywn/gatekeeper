@@ -46,6 +46,7 @@ const num = (key: string, fallback: number) => {
 
 const automaticRead = num("judging", 0) > 0 && num("auto", 0) === 1;
 export const scenario = {
+  ask: params.get("ask"),
   manual: params.has("manual"),
   view: params.get("view") ?? (automaticRead ? "pending" : null),
   model: params.get("model"),
@@ -61,8 +62,8 @@ export const scenario = {
   tables: num("tables", 4),
   longNames: params.has("longNames"),
   peers: params.has("peers"),
-  queue: num("queue", automaticRead || invoices ? 1 : 3),
-  history: num("history", invoices ? 5 : 12),
+  queue: num("queue", params.has("ask") ? 0 : automaticRead || invoices ? 1 : 3),
+  history: num("history", params.has("ask") ? 0 : invoices ? 5 : 12),
   audit: params.get("audit"),
   // 1 shows a running read. Larger values set the elapsed seconds.
   running: num("running", 0),
@@ -810,7 +811,7 @@ const NUMERIC = 1700;
 const DATE = 1082;
 const INT = 20;
 
-function table(fields: [string, number][], rows: (string | null)[][]): Result {
+export function table(fields: [string, number][], rows: (string | null)[][]): Result {
   return {
     fields: fields.map(([name, typeOid]) => ({ name, typeOid })),
     rows,

@@ -21,8 +21,8 @@ const hive = `<span class="auto-hive" aria-hidden="true"><svg viewBox="-110 -21 
 export const swarm = `<span aria-hidden="true" class="auto-signal">${hive}</span>`;
 export const approved = `<span class="accepted">${autoIcon}${AUTO_APPROVED}</span><span aria-hidden="true" class="auto-signal">${checkIcon}</span>`;
 
-export function evaluating(name: string, visible: boolean) {
-  const description = `<span id="auto-evaluation" ${visible ? 'class="sr-only"' : "hidden"}>${escapeName(evalNote(name))}</span>`;
+export function evaluating(name: string, visible: boolean, id = "auto-evaluation") {
+  const description = `<span id="${escapeName(id)}" ${visible ? 'class="sr-only"' : "hidden"}>${escapeName(evalNote(name))}</span>`;
   if (!visible) return description;
   return `${description}<span aria-hidden="true"><span class="evaluating">Evaluating…</span></span>${swarm}`;
 }

@@ -29,7 +29,139 @@ if (view) {
       mode.value = tls;
       mode.dispatchEvent(new Event("input", { bubbles: true }));
     }
-    if (view === "create-tag") {
+    if (view === "ask") {
+      await click('[aria-controls="listAsk"]');
+      if (scenario.ask === "list") {
+        await find("#listAsk [data-open]");
+        await click(".pane-back");
+      } else if (
+        scenario.ask &&
+        !["none", "start", "new", "ready", "auto"].includes(scenario.ask)
+      ) {
+        const row = await find(
+          scenario.ask === "old" ? ".chat-row:last-child [data-open]" : ".chat-row [data-open]",
+        );
+        if (scenario.stage === "measure") {
+          const heap = () =>
+            (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory
+              ?.usedJSHeapSize;
+          const before = heap();
+          const start = performance.now();
+          const observer = new MutationObserver(() => {
+            const last = document.querySelector(
+              scenario.ask === "manyResults"
+                ? ".turn:nth-child(30) .grid-slot .tabulator"
+                : ".turn:nth-child(100) .answer",
+            );
+            if (!last?.getBoundingClientRect().height) return;
+            observer.disconnect();
+            const ms = performance.now() - start;
+            // Some browsers reuse the previous heap sample within a frame.
+            setTimeout(() => {
+              document.title = JSON.stringify({ ms, before, after: heap() });
+            }, 200);
+          });
+          observer.observe(document.querySelector("#queue")!, { subtree: true, childList: true });
+        }
+        row.click();
+        if (scenario.ask === "reveal") {
+          const sql = await find(".turn:nth-child(2) .card .sql");
+          const pane = await find<HTMLElement>("#detailBody");
+          // Leave the end below the pane. Only the shrinking card can reveal it.
+          pane.scrollTop +=
+            sql.getBoundingClientRect().bottom - pane.getBoundingClientRect().bottom - 50;
+          await click(".turn:first-child [data-reject]");
+          await find(".turn:first-child .query-receipt");
+          await find(".turn:nth-child(2) [data-approve]");
+        }
+        if (
+          scenario.stage === "settle" ||
+          scenario.stage === "clamp" ||
+          scenario.stage === "finish"
+        ) {
+          const sql = await find<HTMLElement>(".turn:nth-child(2) .card .sql");
+          const section = sql.closest<HTMLElement>(".review-slot")!;
+          section.scrollIntoView({ block: "center" });
+          section.scrollTop = section.scrollHeight;
+          sql.scrollTop = sql.scrollHeight;
+          const button = await find(".turn:nth-child(2) [data-approve]");
+          const pane = await find<HTMLElement>("#detailBody");
+          pane.scrollTop =
+            scenario.stage === "finish"
+              ? pane.scrollHeight
+              : scenario.stage === "clamp"
+                ? pane.scrollHeight - pane.clientHeight - 80
+                : 0;
+          const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+          await frame();
+          const top = button.getBoundingClientRect().top;
+          if (button.disabled) throw Error("Scrolling held Approve");
+          if (scenario.stage === "settle") {
+            // Make the same scroll event see both the receipt and a manual scroll.
+            const changes = new MutationObserver(() => {
+              if (!pane.querySelector(".query-receipt")) return;
+              changes.disconnect();
+              pane.scrollTop += 8;
+            });
+            changes.observe(pane, { subtree: true, childList: true });
+          }
+          if (scenario.stage === "finish") await find(".live-bar[hidden]");
+          else {
+            await click(".turn:first-child [data-reject]");
+            await find(".turn:first-child .query-receipt");
+          }
+          await frame();
+          if (button.getBoundingClientRect().top === top || !button.disabled)
+            throw Error("Missing hold on the next request");
+          await find(".turn:nth-child(2) [data-approve]");
+          button.scrollIntoView({ block: "center" });
+          pane.dataset.settled = "";
+        }
+        if (scenario.stage === "menu") await click(".pane-back");
+        if (scenario.ask === "fold") {
+          await find(".turn:nth-child(5) .grid-slot");
+          for (const button of document.querySelectorAll<HTMLButtonElement>(
+            ".turn:not(:last-child) .row-toggle",
+          ))
+            button.click();
+        }
+        if (scenario.ask === "resume" || scenario.ask === "stream") {
+          const pane = await find<HTMLElement>("#detailBody");
+          const field = await find<HTMLTextAreaElement>(".compose textarea");
+          await find(".turn:nth-child(50)");
+          const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+          await frame();
+          field.value = "A draft\nwith two lines";
+          field.dispatchEvent(new Event("input"));
+          await frame();
+          if (pane.scrollHeight - pane.scrollTop - pane.clientHeight > 4)
+            throw Error("The composer hid the last line");
+          pane.scrollTop = 500;
+          await frame();
+          if (scenario.ask === "resume") {
+            await click(".chat-row:last-child [data-open]");
+            await find(".grid-slot");
+            await click(".chat-row [data-open]");
+            await find(".turn:nth-child(50)");
+          } else await find("[data-newtext]:not([hidden])");
+          await frame();
+          if (pane.scrollTop === 500 && field.value === "A draft\nwith two lines")
+            pane.dataset.resumed = "";
+        }
+        if (scenario.ask === "stopped") await click("[data-edit]");
+      }
+      if (scenario.stage === "status" || scenario.ask === "busy" || scenario.ask === "arrival") {
+        const field = await find<HTMLTextAreaElement>(".compose textarea");
+        field.value = "What counts as paid?";
+        field.dispatchEvent(new Event("input"));
+        if (scenario.stage === "status") {
+          // A capture can't send. Render the same refusal as a foreground Send.
+          const { busy, statusLine } = await import("../src/thread");
+          const button = await find(".ask-home, .turn:last-child [data-ask-retry]");
+          statusLine(button.closest(".turn") ?? button, busy, "draft");
+        }
+      }
+    } else if (view === "create-tag") {
       await click(".cell .plain");
       await click(".ct-trigger");
       const input = await find<HTMLInputElement>(".ct-search input");

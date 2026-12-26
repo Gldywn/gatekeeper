@@ -106,7 +106,7 @@ fn ask_needs_a_click_and_the_schema_then_finds_the_agent_and_replies() {
         send,
     } = chat("good");
     let list = json!({"action":"list","profileId":send["profileId"]});
-    // The window has no way in yet.
+    // The general command path must never bypass the gesture check.
     assert!(host.handle(&json!({"action":"ask","input":list})).is_err());
     assert!(host.ask_command(&send, false).is_err());
     let share = json!({"action":"share","conversationId":send["conversationId"],"share":true});
@@ -121,12 +121,13 @@ fn ask_needs_a_click_and_the_schema_then_finds_the_agent_and_replies() {
         Ok(json!({"schemaAccess":false}))
     );
     assert!(host.grants().unwrap().is_empty() && !host.agents.looking());
-    share_schema(&mut host);
     let first = host.ask_command(&list, false).unwrap();
     assert_eq!(first["agents"], json!({}));
     assert!(host.agents.looking());
     // Sent before the shell has answered: the reply waits for it.
     let mut hello = send.clone();
+    hello["enableSchema"] = json!(true);
+    assert!(host.ask_command(&hello, false).is_err());
     hello["text"] = json!("say hello");
     assert_eq!(host.ask_command(&hello, true), Ok(json!({})));
     let open = json!({"action":"open","conversationId":send["conversationId"]});
@@ -137,6 +138,19 @@ fn ask_needs_a_click_and_the_schema_then_finds_the_agent_and_replies() {
         thread["messages"][1]["end"] == "done"
     });
     assert!(asked);
+    let mut off = share.clone();
+    off["share"] = json!(false);
+    assert_eq!(host.ask_command(&off, false), Ok(json!({})));
+    assert!(host.ask_command(&share, false).is_err());
+    assert_eq!(
+        host.ask_command(&open, false).unwrap()["conversation"]["share"],
+        false
+    );
+    assert_eq!(host.ask_command(&share, true), Ok(json!({})));
+    assert_eq!(
+        host.ask_command(&open, false).unwrap()["conversation"]["share"],
+        true
+    );
     let agents = host.ask_command(&list, false).unwrap()["agents"].clone();
     assert_eq!(
         agents,

@@ -49,11 +49,16 @@ extern "C" fn record_gesture(data: *const u8, len: usize) {
 
 fn needs_gesture(body: &Value, protected: bool) -> bool {
     match body["action"].as_str() {
+        Some("ask") => {
+            let input = &body["input"];
+            input["action"] == "send" || (input["action"] == "share" && input["share"] == true)
+        }
         Some("mode" | "autoMode" | "connect" | "trust") => true,
-        Some("review") => matches!(
-            body["decision"].as_str(),
-            Some("approve" | "confirm" | "run")
-        ),
+        Some("review") => match body["decision"].as_str() {
+            Some("approve" | "confirm" | "run") => true,
+            Some("reject") => !body["reason"].is_null(),
+            _ => false,
+        },
         Some("save") => !body["testId"].is_null() || (protected && body["readOnly"] == false),
         _ => false,
     }
@@ -100,6 +105,12 @@ fn key_page(body: &Value) -> Result<tauri::Url, ()> {
 
 // What only the person can start. Everything else reads, or follows a run already under way.
 fn decides(body: &Value) -> bool {
+    if body["action"] == "ask" {
+        return !matches!(
+            body["input"]["action"].as_str(),
+            Some("list" | "open" | "requests")
+        );
+    }
     matches!(
         body["action"].as_str(),
         Some(
@@ -373,6 +384,14 @@ fn run(window: WebviewWindow, body: &Value) -> Result<Value, ()> {
     if body["action"] == "permissions" {
         return Host::permissions(&host, &body["input"]);
     }
+    if body["action"] == "ask" {
+        // Consume before waiting for a busy host. A later gesture belongs to another action.
+        let clicked = needs_gesture(body, false);
+        if clicked {
+            consume_gesture(body, &mut *GESTURE.lock().map_err(|_| ())?)?;
+        }
+        return Host::for_form(&host, false)?.ask_command(&body["input"], clicked);
+    }
     // Let the supervisor renew the lease and provision relays during a slow probe.
     let (response, probes) = {
         let test = body["action"] == "test" || body["action"] == "trust";
@@ -399,6 +418,44 @@ fn run(window: WebviewWindow, body: &Value) -> Result<Value, ()> {
         return Ok(status);
     }
     Ok(result)
+}
+
+#[test]
+fn ask_requires_one_foreground_gesture_for_the_exact_send_or_share() {
+    use serde_json::json;
+    let ask = |input: Value| json!({"action":"ask","input":input});
+    let send =
+        ask(json!({"action":"send","conversationId":"a","text":"Which orders?","share":false}));
+    let share = ask(json!({"action":"share","conversationId":"a","share":true}));
+    for action in [&send, &share] {
+        assert!(attended(action, || Ok(true), || Ok(false)).is_err());
+        assert!(attended(action, || Ok(false), || Ok(true)).is_err());
+        assert!(needs_gesture(action, false));
+        assert!(consume_gesture(action, &mut None).is_err());
+        let mut pending = Some((Instant::now(), action.clone()));
+        assert!(consume_gesture(action, &mut pending).is_ok());
+        assert!(consume_gesture(action, &mut pending).is_err());
+        for field in [
+            "conversationId",
+            "profileId",
+            "destinationRevision",
+            "text",
+            "agent",
+            "share",
+            "enableSchema",
+        ] {
+            let mut other = action.clone();
+            other["input"][field] = json!("different");
+            let mut pending = Some((Instant::now(), action.clone()));
+            assert!(consume_gesture(&other, &mut pending).is_err());
+            assert!(pending.is_none());
+        }
+    }
+    assert!(!needs_gesture(
+        &ask(json!({"action":"share","share":false})),
+        false
+    ));
+    assert!(!decides(&ask(json!({"action":"open"}))));
 }
 
 #[test]
@@ -496,6 +553,12 @@ fn gestures_cover_mode_changes_and_each_approval_step() {
             true
         ));
     }
+    let note =
+        json!({"action":"review","decision":"reject","reference":"one","reason":"Count only"});
+    assert!(needs_gesture(&note, false));
+    assert!(consume_gesture(&note, &mut None).is_err());
+    let mut pending = Some((Instant::now(), note.clone()));
+    assert!(consume_gesture(&note, &mut pending).is_ok());
     assert!(!needs_gesture(&json!({"action":"disconnect"}), true));
 }
 
@@ -796,9 +859,16 @@ fn main() {
                         ptr: *mut std::ffi::c_void,
                         accept: extern "C" fn(*const u8, usize),
                         proof: bool,
+                        script: *const std::ffi::c_char,
                     );
                 }
-                bind_gestures(web.inner().cast(), record_gesture, cfg!(feature = "proof"));
+                let script = std::ffi::CString::new(include_str!("../gestures.js")).unwrap();
+                bind_gestures(
+                    web.inner().cast(),
+                    record_gesture,
+                    cfg!(feature = "proof"),
+                    script.as_ptr(),
+                );
             })?;
             Ok(())
         })

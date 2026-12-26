@@ -248,7 +248,13 @@ pending. Only then show the green arrow, which opens General.
   Keep the database and agent strip within the available width. Show the
   dismissible Schema access suggestion below Agents.
 
-## Queue and Audit Trail
+## Queue, Ask and Audit Trail
+
+Open Queue first. Keep the agent bar in place across tabs. In Ask, keep the field
+and the conversation’s sharing switch available while requests wait. Use the same
+SQL card, approval rules and results grid as Queue. Leave each request in its turn.
+Point to pending requests outside the visible pane. Follow a reply only while the
+person is at the end. Keep their place and draft when they switch conversations.
 
 Keep independent selections. Queue starts with Pending approval and its count,
 then Recently resolved without a count. Audit Trail groups by month, day and

@@ -206,10 +206,17 @@ export function historyItem(ctx: StoreContext, destination: Destination, entry: 
 /** Requests of one conversation, open ones included. What does not fit is left to ask again. */
 export function listRequests(
   ctx: StoreContext,
-  destination: Destination,
+  profileId: string,
   conversation: string,
   ids: string[],
 ) {
+  // Compare with the current destination, as in history. A conversation keeps its original one.
+  const destination = ctx.db
+    .prepare(
+      "SELECT profile_id AS profileId, destination_revision AS destinationRevision FROM profiles WHERE profile_id=?",
+    )
+    .get(profileId) as Destination | undefined;
+  if (!destination) return [];
   const read =
     ctx.db.prepare(`${ACTIVITY_COLUMNS} FROM requests r JOIN sessions s USING (session_id)
     WHERE r.id=? AND s.conversation_id=?`);

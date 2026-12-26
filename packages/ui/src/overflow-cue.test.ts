@@ -45,7 +45,13 @@ function target() {
 function fakes(
   content = 300,
   view = 300,
-  { focused = false, card = false, rewrap = 0, direct = true } = {},
+  {
+    focused = false,
+    card = false,
+    rewrap = 0,
+    direct = true,
+    outer = { top: 0, bottom: 800 },
+  } = {},
 ) {
   const classes = new Set<string>();
   const frame = {
@@ -61,6 +67,7 @@ function fakes(
     defaultView: { innerHeight: 800 },
   };
   const inbox = { inert: false };
+  const thread = {} as HTMLElement;
   const note = { id: "why", hidden: true };
   const request = { sqlPinned: false };
   let changed = () => {};
@@ -130,12 +137,13 @@ function fakes(
     card
       ? {
           request,
+          outer: { getBoundingClientRect: () => outer } as HTMLElement,
           pane: {
             getBoundingClientRect: () => pane,
             get scrollTop() {
               return pane.scrollTop;
             },
-            closest: () => inbox,
+            closest: (selector: string) => (selector === ".messages" ? thread : inbox),
           } as unknown as HTMLElement,
           bar: { getBoundingClientRect: () => bar } as HTMLElement,
           note: note as HTMLElement,
@@ -156,6 +164,7 @@ function fakes(
     rect,
     pane,
     inbox,
+    thread,
     request,
     note,
     changed: () => changed(),
@@ -175,6 +184,21 @@ function fakes(
 
 describe("overflowCue", () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it("waits for the last line to clear both the conversation header and the message field", () => {
+    const outer = { top: 100, bottom: 420 };
+    const f = fakes(300, 300, { card: true, outer });
+    f.bar.top = 550;
+    f.resize();
+    expect(f.ended).not.toHaveBeenCalled();
+    outer.top = 495;
+    outer.bottom = 700;
+    f.scroll();
+    expect(f.ended).not.toHaveBeenCalled();
+    outer.top = 100;
+    f.scroll();
+    expect(f.ended).toHaveBeenCalledOnce();
+  });
 
   it("pins Copy on a two-step card without adding a hold or tab stop", () => {
     const f = fakes(300, 300, { card: true, direct: false });
@@ -261,7 +285,8 @@ describe("overflowCue", () => {
 
   it("releases on resize only when both the pane and the actions leave the end visible", () => {
     const f = fakes(300, 300, { card: true });
-    expect(f.observed.size).toBe(3);
+    expect(f.observed.size).toBe(5);
+    expect(f.observed.has(f.thread)).toBe(true);
     f.pane.bottom = 400;
     f.bar.top = 520;
     f.resize();
