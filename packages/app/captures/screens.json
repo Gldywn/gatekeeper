@@ -168,12 +168,12 @@
     "see button.choose-agent[data-agent=claude]"
   ],
   "ask-claude-generating": [
-    "view=ask&ask=generating&agent=claude",
+    "view=ask&ask=generating&agent=claude-only",
     "see .questions [role=status]",
     "see .choose-agent[data-agent=claude]"
   ],
   "ask-claude-enable": [
-    "view=ask&ask=start&sharing=0&agent=two",
+    "view=ask&ask=start&sharing=0&agent=claude-only",
     "click [data-schema]",
     "see dialog.confirm-change[open]"
   ],
