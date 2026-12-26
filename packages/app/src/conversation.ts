@@ -424,9 +424,8 @@ export function conversations(
     atEnd = !opening && endInView(at);
   };
   // The end of the content, whatever room a card left under it.
-  const endInView = (scroll = pane.scrollTop) =>
-    !root.lastElementChild ||
-    edge(root.lastElementChild, "bottom") + pane.scrollTop - scroll <= pane.clientHeight + 4;
+  const endInView = (scroll = pane.scrollTop, end = root.lastElementChild) =>
+    !end || edge(end, "bottom") + pane.scrollTop - scroll <= pane.clientHeight + 4;
   // The room added above does not come back with the conversation.
   const kept = () => pane.scrollTop - (Number.parseFloat(root.style.marginTop) || 0);
   function rest() {
@@ -745,20 +744,11 @@ export function conversations(
         root.before(more);
       }
     }
-    const reading = !loading && !atEnd && !unread && !endInView(at);
     const grew = current.update(messages, active.current);
     paint(rows);
-    if (grew && !loading && !endInView(at)) {
-      unread = true;
-      if (reading) {
-        const { paragraph, offset } = grew;
-        const prior = boundary.parentNode;
-        boundary.remove();
-        prior?.normalize();
-        const text = paragraph.firstChild as Text;
-        paragraph.insertBefore(boundary, offset ? text.splitText(offset) : text);
-      }
-    }
+    // Reserve the strip before placing the result so it cannot cover the bottom of the card.
+    const arriving = !loading && !unread && grew;
+    if (arriving && !endInView(at)) unread = true;
     const ids = current.unresolved;
     while (ids.length) {
       const { requests } = await ask<{ requests: Entry[] }>("requests", {
@@ -778,10 +768,23 @@ export function conversations(
       atEnd = false;
       move(within(draft.top));
     }
+    // A result can replace a taller request. The retry button alone is not new text.
+    const tail = root.lastElementChild?.lastElementChild;
+    if (endInView(at, tail?.matches(".continue") ? tail.previousElementSibling : tail))
+      unread = false;
+    else if (arriving) {
+      unread = true;
+      const { paragraph, offset } = arriving;
+      const prior = boundary.parentNode;
+      boundary.remove();
+      prior?.normalize();
+      boundary.toggleAttribute("data-start", offset === 0);
+      const text = paragraph.firstChild as Text;
+      paragraph.insertBefore(boundary, offset ? text.splitText(offset) : text);
+    }
     loading = false;
     delete frame.dataset.loading;
     known = true;
-    if (endInView(at)) unread = false;
     controls();
   });
   function refresh() {

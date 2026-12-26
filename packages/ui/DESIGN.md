@@ -278,7 +278,8 @@ ordinary text for rows and Message. Match each arrow to its label. Count the row
 their bar and keep the range and pager in the enlarged view. Put SQL last. Start open for
 review and folded for results. Folding never counts as seeing the end.
 
-While the person reads above the end, mark the first new text in the open conversation.
+Mark the first new text when a reply goes out of view, including below a result.
+Put the mark beside the new line when a paragraph continues.
 Keep **New text below** on its own line, clear of the last visible text. Keep the mark
 when jumping to the end. Move instantly while an approval waits.
 

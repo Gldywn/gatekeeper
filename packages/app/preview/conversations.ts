@@ -681,7 +681,7 @@ export function conversations(
       const reply = chat.messages.find((m) =>
         m.parts?.some((p) => "request" in p && p.request === id),
       );
-      if (reply) {
+      if (reply && scenario.stage !== "longReply") {
         reply.end = "done";
         chat.replying = false;
         if (approved && shared && explanation[key]) reply.parts!.push({ text: explanation[key]! });

@@ -279,10 +279,13 @@ export function thread(
           const old = p.textContent ?? "";
           if (old !== part.text) {
             const append = text instanceof Text && part.text.startsWith(old);
-            if (append) text.appendData(part.text.slice(old.length));
+            const added = append ? part.text.slice(old.length) : part.text;
+            if (append) text.appendData(added);
             else p.textContent = part.text;
-            if (m.author === "agent" && part.text)
-              grew ??= { paragraph: p, offset: append ? old.length : 0 };
+            if (!grew && m.author === "agent") {
+              const start = added.search(/\S/);
+              if (start >= 0) grew = { paragraph: p, offset: append ? old.length + start : 0 };
+            }
           }
           if (!node) block.append(p);
           if (!before && m.author === "person") p.setAttribute("data-retry-source", "");

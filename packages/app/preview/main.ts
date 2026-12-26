@@ -271,6 +271,24 @@ async function play(name: string) {
       before < 0 || away <= 1,
       `The request moved by ${Math.round(away)} px, from ${before} to ${top(host())}`,
     );
+    if (scenario.stage === "longReply") {
+      const start = "Most orders have shipped.";
+      agent(start);
+      await until(() => host().nextElementSibling?.textContent === start, "No short reply");
+      const jump = () => $("[data-newtext]:not([hidden])");
+      expect(!jump() && !$(".reading-mark"), "Marked a reply in view");
+      const held = top(host());
+      agent(Array.from({ length: 18 }, (_, i) => `\nOrder ${1842 + i} is waiting.`).join(""));
+      await until(jump, "No jump for the long reply");
+      const mark = $(".turn:last-child .reading-mark");
+      expect(mark?.previousSibling?.textContent?.trim() === start, "Missed the first new order");
+      expect(Math.abs(top(host()) - held) <= 1, "The reply moved the result");
+      jump()!.click();
+      await sleep(100);
+      agent("\nI can list the others.");
+      await sleep(1100);
+      expect(mark?.isConnected && !jump(), "The jump lost the mark or stopped following");
+    }
   } else if (name === "fold") {
     const button = $(".turn:nth-child(3) .sql-toggle")!;
     pane.scrollTop += top(button) - pane.clientHeight + 40;
@@ -365,17 +383,41 @@ if (view) {
         if (scenario.ask === "updates") {
           const pane = await find<HTMLElement>("#detailBody");
           await find(".turn:nth-child(2) .grid-slot .tabulator");
+          const inline = scenario.stage === "inline";
+          const streaming = inline || scenario.stage === "append";
+          if (streaming) {
+            const start = inline ? "North has" : "North has two orders.\nWest has one.";
+            later(() => chat.write(start), 0, "ask");
+            await find(".turn:last-child .answer p:not(:empty)");
+            if (pane.querySelector(".reading-mark")) throw Error("Marked a reply in view");
+          }
           await new Promise((resolve) => setTimeout(resolve, 300));
           pane.scrollTop -= 90;
           await new Promise((resolve) => pane.addEventListener("scroll", resolve, { once: true }));
           const before = pane.scrollTop;
-          later(() => chat.answer(), 0, "ask");
+          const more = inline ? " two orders." : "\n\nStart with order 1842.";
+          later(() => (streaming ? chat.write(more) : chat.answer()), 0, "ask");
           await find("[data-newtext]:not([hidden])");
           if (Math.abs(before - pane.scrollTop) > 1) throw Error("New text moved the reader");
-          if (scenario.stage === "jump") {
+          if (scenario.stage === "jump" || streaming) {
             await click("[data-newtext]");
             await new Promise((resolve) => setTimeout(resolve, 1100));
             const mark = await find(".reading-mark");
+            if (streaming) {
+              const next = document.createRange();
+              const text = mark.nextSibling as Text;
+              next.selectNodeContents(text);
+              next.setStart(text, text.data.search(/\S/));
+              const line = next.getClientRects()[0]!;
+              const y = mark.getBoundingClientRect().top;
+              const badge = await find(".turn:last-child .speaker");
+              if (mark.getBoundingClientRect().left < badge.getBoundingClientRect().right)
+                throw Error("Mark overlaps the agent");
+              if (y < line.top || y > line.bottom) {
+                document.title = `Mark at ${y}, new line from ${line.top} to ${line.bottom}`;
+                throw Error(document.title);
+              }
+            }
             if (
               mark.getBoundingClientRect().top < pane.getBoundingClientRect().top ||
               pane.scrollHeight - pane.clientHeight - pane.scrollTop > 1

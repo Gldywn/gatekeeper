@@ -221,6 +221,7 @@
 }
 .messages {
   --block-height: 36px;
+  overflow-anchor: none;
   font: 450 14px / 1.5 var(--font-ui);
   color: var(--text);
   overflow-wrap: anywhere;
@@ -589,6 +590,7 @@
 }
 #queue.messages .pd-who {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding-right: 0;
@@ -753,8 +755,9 @@
 .pane-detail:has(.review-slot) .working .ask-progress {
   display: none;
 }
-.live-bar .btn {
+.live-bar .stop {
   margin-left: auto;
+  order: 1;
 }
 .live-bar .plain {
   color: var(--honey);
@@ -769,19 +772,16 @@
 .live-bar:has([data-newtext]:not([hidden])) .working {
   display: none;
 }
-.messages {
-  overflow-anchor: none;
-}
 .reading-mark {
   position: absolute;
-  left: -21px;
+  left: -7px;
   margin-top: 0.55em;
   width: 5px;
   height: 5px;
   background: var(--honey);
   border-radius: 50%;
 }
-.reading-mark:first-child {
+.reading-mark[data-start] {
   top: -9px;
   left: -29px;
   right: 0;
@@ -810,9 +810,6 @@
   flex: 1;
   background: #ffca7138;
   height: 1px;
-}
-.live-bar .stop {
-  order: 1;
 }
 .pane-detail:not(:has(.review-slot)) .live-bar [data-newtext]::before {
   content: "";
@@ -863,9 +860,6 @@
 .partial > .res .tabulator-tableholder {
   overflow-y: hidden;
 }
-.mac .grid-slot .results-overlay .gk-grid.tabulator {
-  max-height: none;
-}
 @media (max-width: 540px) {
   .mac .pane-detail:has(.messages) {
     --detail-pad: 10px;
@@ -907,9 +901,6 @@
   border-radius: 0;
   background: none;
   box-shadow: none;
-}
-#queue.messages .pd-who {
-  flex-wrap: wrap;
 }
 .send-info,
 .to-wait {

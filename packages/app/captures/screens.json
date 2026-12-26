@@ -68,6 +68,14 @@
     "see #detailBody[data-reading] .reading-mark",
     "see .answer + .answer"
   ],
+  "ask-reading-append": [
+    "view=ask&ask=updates&bank=demo&agents=1&stage=append",
+    "see #detailBody[data-reading] .reading-mark"
+  ],
+  "ask-reading-inline": [
+    "view=ask&ask=updates&bank=demo&agents=1&stage=inline",
+    "see #detailBody[data-reading] .reading-mark"
+  ],
   "ask-reason": [
     "view=ask&ask=declined&stage=reason",
     "see .query-receipt.no .dt-msg.reason",
@@ -173,6 +181,10 @@
     "hover [data-newtext]"
   ],
   "ask-end": ["view=ask&ask=place&play=end", "see #detailBody[data-placed]"],
+  "ask-end-long-reply": [
+    "view=ask&ask=place&play=end&stage=longReply",
+    "see #detailBody[data-placed] .reading-mark"
+  ],
   "ask-end-short": ["view=ask&ask=place&play=end&turns=0", "see #detailBody[data-placed]"],
   "ask-end-refusal": ["view=ask&ask=place&play=end&stage=refusal", "see #detailBody[data-placed]"],
   "ask-end-error": ["view=ask&ask=place&play=end&stage=error", "see #detailBody[data-placed]"],
