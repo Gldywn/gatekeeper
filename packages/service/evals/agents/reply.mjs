@@ -31,9 +31,13 @@ export async function follow(text, { fake, names, call, say }) {
   }
   if (names.includes("set_session_label"))
     await call("set_session_label", { label: "Orders last month" });
+  const example = question.includes("example of a query");
+  if (example && fake === "writes its SQL") return say("SELECT count(*) FROM orders");
   const queries = question.includes("Send both queries")
     ? ["SELECT count(*) FROM orders", "SELECT name, sum(total) FROM customers GROUP BY name"]
-    : question.split("\n").filter((line) => /^select/i.test(line));
+    : example
+      ? ["SELECT count(*) FROM orders"]
+      : question.split("\n").filter((line) => /^select/i.test(line));
   for (const sql of queries) {
     const { requestId } = await call("submit_query", { sql, intent: "Count orders" });
     if (question.includes("read it"))
