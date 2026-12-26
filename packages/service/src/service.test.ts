@@ -628,6 +628,440 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     return { ...app, client, registrationId };
   }
 
+  async function askSession(app: App) {
+    const agent = { harness: "codex-cli", project: "Codex in Ask" };
+    const access = await app.send({ command: "registerAsk", agent });
+    expect(access).toEqual({ registrationId: expect.any(String) });
+    const { registrationId } = access;
+    const target = scopeOf(billing);
+    const conversationId = randomUUID();
+    const grant = { command: "grantAsk", ...target, registrationId, conversationId };
+    const { generation } = await app.send(grant);
+    const [remote, local] = InMemoryTransport.createLinkedPair();
+    const session = app.sessions.open(local, registrationId, { conversationId, generation })!;
+    await session.connected;
+    const client = new Client(info);
+    await client.connect(remote);
+    await client.callTool(label);
+    const act = (action: object) => app.send({ command: "review", action });
+    const share = (on: boolean) =>
+      app.ctx.db
+        .prepare("UPDATE conversations SET share_results=? WHERE id=?")
+        .run(Number(on), conversationId);
+    async function claim(key: string, model?: object) {
+      const { requestId } = await call(client, propose, {
+        sql: proposal.sql,
+        idempotency_key: key,
+      });
+      const row = await app.send({ command: "claim", ...target, model });
+      expect(row).toMatchObject({ requestId, registrationId, generation, ...target });
+      return {
+        requestId,
+        leaseId: row.leaseId,
+        sql: row.sql,
+        registrationId,
+        generation,
+        ...target,
+        source: "human",
+      };
+    }
+    async function dispatch(key: string) {
+      const { bound } = await act({ ...(await claim(key)), kind: "approve" });
+      const result = await act({ ...bound, kind: "dispatch" });
+      expect(result).toMatchObject({ attemptId: bound.attemptId, withheld: expect.any(Boolean) });
+      return { bound, withheld: result.withheld };
+    }
+    return {
+      agent,
+      client,
+      session,
+      grant,
+      generation,
+      registrationId,
+      share,
+      claim,
+      dispatch,
+      act,
+      target,
+    };
+  }
+
+  it("binds only the six Ask tools to the host grant and refuses a stale generation", async () => {
+    const app = await start(root(), [billing, warehouse]);
+    const { client, grant, generation, registrationId, session, target } = await askSession(app);
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name)).toEqual([
+      label.name,
+      propose,
+      poll,
+      read,
+      cancel,
+      "get_schema",
+    ]);
+    for (const tool of tools) expect(tool.inputSchema.properties).not.toHaveProperty("target");
+    for (const name of [propose, "get_schema"]) {
+      expect(
+        (
+          await client.callTool({
+            name,
+            arguments: {
+              target: warehouse.name,
+              ...(name === propose ? { sql: proposal.sql } : {}),
+            },
+          })
+        ).isError,
+      ).toBe(true);
+    }
+    const other = await app.send({
+      command: "register",
+      agent: { harness: "codex-cli", project: "Codex CLI" },
+    });
+    const outside = await connect(app, other.secret);
+    await outside.client.callTool(label);
+    expect(app.accesses.authenticate(registrationId)).toBeUndefined();
+    expect(await app.send({ command: "renew", registrationId })).toBeNull();
+    expect(await app.send({ ...grant, registrationId: other.registrationId })).toBeNull();
+    expect(await app.send({ ...grant, ...scopeOf(warehouse) })).toBeNull();
+    const transport = InMemoryTransport.createLinkedPair()[1];
+    expect(app.sessions.open(transport, registrationId)).toBeUndefined();
+    expect(
+      app.sessions.open(transport, other.registrationId, {
+        generation,
+        conversationId: grant.conversationId,
+      }),
+    ).toBeUndefined();
+    for (const name of ["registerAsk", "grantAsk"]) {
+      expect((await outside.client.callTool({ name, arguments: grant })).isError).toBe(true);
+    }
+    const { requestId } = await call(client, propose, { sql: proposal.sql });
+    const args = { request_id: requestId };
+    expect((await outside.client.callTool({ name: read, arguments: args })).isError).toBe(true);
+    await call(outside.client, propose, proposal);
+    expect(await app.grants()).toHaveLength(2);
+    expect(
+      (await app.grants()).find((g) => g.registrationId === other.registrationId)?.allowed,
+    ).toBe(0);
+    await app.answer("decline", (await app.grants()).find((g) => !g.allowed)!.generation);
+    await app.send({
+      command: "setProfiles",
+      profiles: [
+        { ...billing, name: "Renamed", schemaAccess: true },
+        { ...warehouse, name: billing.name },
+      ],
+    });
+    const schema = client.callTool({ name: "get_schema", arguments: {} });
+    await vi.waitFor(async () =>
+      expect(await app.send({ command: "collect" })).toMatchObject(target),
+    );
+    const waiting = client.callTool({ name: read, arguments: { ...args, wait_ms: 25000 } });
+    await app.answer("withdraw", generation);
+    expect((await waiting).isError).toBe(true);
+    expect((await schema).isError).toBe(true);
+    for (const request of [
+      label,
+      { name: propose, arguments: { sql: proposal.sql } },
+      { name: poll, arguments: {} },
+      { name: read, arguments: args },
+    ])
+      expect((await client.callTool(request)).isError).toBe(true);
+    expect(await app.grants()).toEqual([]);
+    expect((await app.send(grant)).generation).not.toEqual(generation);
+    expect((await client.callTool(label)).isError).toBe(true);
+    const changed = { ...billing, destinationRevision: "2" };
+    await app.send({ command: "setProfiles", profiles: [changed] });
+    expect(await app.send({ ...grant, ...scopeOf(changed) })).toBeNull();
+    expect(await app.grants()).toEqual([]);
+    expect(
+      await app.send({ ...grant, ...scopeOf(changed), conversationId: randomUUID() }),
+    ).toMatchObject({ generation: expect.any(String) });
+    await app.send({ command: "revoke", registrationId });
+    expect(app.sessions.registrationFor(session.sessionId)).toBeUndefined();
+    expect(await app.grants()).toEqual([]);
+  });
+
+  it("keeps withheld rows and PostgreSQL messages out of every Ask reply, notice, table and export", async () => {
+    const dir = root();
+    const app = await start(dir, [billing]);
+    const { db } = app.ctx;
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const frames = vi.spyOn(app.control, "write");
+    const { client, agent, act, dispatch, share, target } = await askSession(app);
+    const replies = vi.spyOn(client, "callTool");
+    const row = "only-in-the-private-row";
+    const message = "only-in-the-private-error";
+    const archive = randomBytes(96).toString("base64");
+    const full = {
+      status: "approved",
+      fields: [{ name: "v", typeOid: 25 }],
+      rows: [[row]],
+      rowCount: 1,
+      truncated: false,
+    };
+    const counts = { status: "approved", sentCount: 1, rowCount: 2, truncated: true };
+    const error = {
+      status: "failed",
+      error: "The query failed at execution.",
+      sqlstate: "23505",
+      databaseMessage: message,
+    };
+    for (const [key, invalid, outcome] of [
+      ["row", full, counts],
+      ["error", error, { status: "failed" }],
+    ] as const) {
+      share(false);
+      const { bound, withheld } = await dispatch(key);
+      expect(withheld).toBe(true);
+      share(true);
+      const done = { ...bound, kind: "resolve", archive, outcome };
+      expect(await act({ ...done, outcome: invalid })).toBeNull();
+      expect(await act(done)).toEqual({});
+      expect(await act(done)).toBeNull();
+      const { requestId } = bound;
+      const settled = {
+        requestId,
+        state: "settled",
+        terminal: { status: "settled", shared: false },
+      };
+      expect(await call(client, read, { request_id: requestId })).toEqual(settled);
+      expect(await call(client, propose, { sql: proposal.sql, idempotency_key: key })).toEqual(
+        settled,
+      );
+      expect((await call(client, poll)).results[0]).toEqual({
+        requestId,
+        state: "settled",
+        intent: null,
+      });
+      expect(
+        (await client.callTool({ name: cancel, arguments: { request_id: requestId } })).isError,
+      ).toBe(true);
+      expect(await app.send({ command: "archive", ...target, requestId })).toBe(archive);
+    }
+    await client.callTool(label);
+    await client.callTool({ name: "get_schema", arguments: {} });
+    const { page } = await app.send({ command: "history", ...target });
+    expect(page).toHaveLength(2);
+    expect(page.find((r: { state: string }) => r.state === "approved")).toMatchObject({
+      ...agent,
+      rowCount: 2,
+      sentCount: 1,
+      shared: false,
+      truncated: true,
+      kept: true,
+    });
+    for (const format of ["md", "csv", "json"]) {
+      const token = randomUUID();
+      const audit = (input: object) => app.send({ command: "audit", ...target, input });
+      let chunk = await audit({
+        kind: "file",
+        format,
+        token,
+        ranges: [[0, Date.now() + 1000]],
+        queries: 2,
+        locale: "en",
+        timeZone: "UTC",
+      });
+      let file = "";
+      while (!chunk.done) {
+        file += chunk.data;
+        chunk = await audit({ kind: "next", token });
+      }
+      if (format === "md") expect(file).toContain(agent.project);
+      expect(file).not.toContain(archive);
+    }
+    const outputs = [
+      JSON.stringify(await Promise.all(replies.mock.results.map((r) => r.value))),
+      JSON.stringify(frames.mock.calls),
+      JSON.stringify(log.mock.calls),
+    ];
+    for (const schema of ["main", "temp"]) {
+      const tables = db
+        .prepare(`SELECT name FROM ${schema}.sqlite_master WHERE type='table'`)
+        .pluck()
+        .all() as string[];
+      for (const table of tables)
+        outputs.push(JSON.stringify(db.prepare(`SELECT * FROM ${schema}."${table}"`).all()));
+    }
+    for (const suffix of ["", "-wal"]) {
+      const path = join(dir, `app.sqlite${suffix}`);
+      if (fs.existsSync(path)) outputs.push(fs.readFileSync(path).toString("latin1"));
+    }
+    for (const output of outputs) {
+      expect(output).not.toContain(row);
+      expect(output).not.toContain(message);
+      expect(output).not.toContain("sqlstate");
+    }
+  });
+
+  it("shares only a sealed Ask result or primary message, following the switch at dispatch", async () => {
+    const app = await start(root(), [billing]);
+    const { client, act, claim, share, target } = await askSession(app);
+    const archive = randomBytes(60).toString("base64");
+    const failure = {
+      status: "failed",
+      error: "The query failed at execution.",
+      sqlstate: "23505",
+      databaseMessage: "x".repeat(16384),
+    };
+    const success = {
+      status: "approved",
+      rows: [["visible"]],
+      fields: [{ name: "v", typeOid: 25 }],
+      rowCount: 1,
+      truncated: false,
+    };
+    for (const [key, outcome] of [
+      ["shared", success],
+      ["failed", failure],
+      ["seal", success],
+      ["retry", failure],
+    ] as const) {
+      share(false);
+      const { bound } = await act({ ...(await claim(key)), kind: "approve" });
+      share(true);
+      expect(await act({ ...bound, kind: "dispatch" })).toMatchObject({ withheld: false });
+      share(false);
+      const done = { ...bound, kind: "resolve", outcome };
+      const readBack = () => call(client, read, { request_id: bound.requestId });
+      if (key === "seal" || key === "retry") {
+        expect(await act({ ...done, archive: key === "retry" ? "invalid" : undefined })).toBeNull();
+        const hidden =
+          key === "seal"
+            ? { status: "approved", rowCount: 1, sentCount: 1, truncated: false }
+            : { status: "failed" };
+        expect(await act({ ...done, outcome: hidden })).toEqual({});
+        expect((await readBack()).state).toBe("settled");
+        expect(get(app.ctx, bound.requestId)?.withheld).toBe(false);
+        if (key === "seal") {
+          const { page } = await app.send({ command: "history", ...target });
+          expect(page).toContainEqual(
+            expect.objectContaining({
+              id: bound.requestId,
+              rowCount: 1,
+              sentCount: 1,
+              shared: false,
+              kept: false,
+            }),
+          );
+        }
+      } else {
+        expect(await act({ ...done, archive })).toEqual({});
+        expect((await readBack()).terminal).toMatchObject(
+          key === "shared"
+            ? success
+            : { error: failure.databaseMessage, sqlstate: failure.sqlstate },
+        );
+        expect(await call(client, propose, { sql: proposal.sql, idempotency_key: key })).toEqual(
+          await readBack(),
+        );
+        expect(JSON.stringify(await app.send({ command: "history", ...target }))).not.toContain(
+          failure.databaseMessage,
+        );
+        app.ctx.db
+          .prepare("UPDATE requests SET decided_at=decided_at-? WHERE id=?")
+          .run(app.ctx.resultTtl + 1, bound.requestId);
+        expect(JSON.stringify(await readBack())).not.toContain(
+          key === "shared" ? "visible" : failure.databaseMessage,
+        );
+        requests.sweep(app.ctx);
+        expect(JSON.stringify(get(app.ctx, bound.requestId))).not.toContain(
+          key === "shared" ? "visible" : failure.databaseMessage,
+        );
+      }
+    }
+  });
+
+  it("keeps Ask decisions distinct from withheld outcomes through Stop, expiry and restart", async () => {
+    const dir = root();
+    const app = await start(dir, [billing]);
+    const { act, claim, dispatch, client, agent, target, registrationId, share } =
+      await askSession(app);
+    const result = async (request_id: string) =>
+      (await call(client, read, { request_id })).terminal;
+    const refused = await claim("declined");
+    expect(await act({ ...refused, kind: "reject", reason: "Use the replica" })).toEqual({});
+    expect(await result(refused.requestId)).toEqual({
+      status: "rejected",
+      reason: "Use the replica",
+    });
+    const waiting = await claim("cancel");
+    expect((await call(client, cancel, { request_id: waiting.requestId })).state).toBe("cancelled");
+    const expired = await call(client, propose, { sql: proposal.sql });
+    app.ctx.db.prepare("UPDATE requests SET expires_at=0 WHERE id=?").run(expired.requestId);
+    expect(await result(expired.requestId)).toEqual({ status: "expired" });
+    const setup = await act({ ...(await claim("before")), kind: "approve" });
+    const stop = { status: "failed", error: "Stop requested" };
+    expect(await act({ ...setup.bound, kind: "resolve", outcome: stop })).toEqual({});
+    expect(await result(setup.bound.requestId)).toEqual(stop);
+    const rollback = { status: "failed", error: "The query failed at execution." };
+    for (const sharing of [true, false]) {
+      share(sharing);
+      const { bound } = await dispatch(`rollback-${sharing}`);
+      const outcome = sharing ? rollback : { status: "failed" };
+      expect(await act({ ...bound, kind: "resolve", outcome })).toEqual({});
+      expect(await result(bound.requestId)).toEqual(
+        sharing ? rollback : { status: "settled", shared: false },
+      );
+    }
+    const { bound } = await dispatch("unknown");
+    const unknown = { status: "failed", error: "execution_unknown" };
+    expect(await act({ ...bound, kind: "resolve", outcome: unknown })).toEqual({});
+    expect(await result(bound.requestId)).toEqual(unknown);
+    const running = await dispatch("restart");
+    await app.close();
+    const next = await start(dir, null);
+    await next.send({
+      command: "attach",
+      profiles: [billing],
+      agents: { [registrationId]: agent },
+    });
+    next.ctx.db.exec("UPDATE requests SET lease_expires_at=0 WHERE state='executing'");
+    expect(await next.claim(billing)).toBeNull();
+    expect(get(next.ctx, running.bound.requestId)).toMatchObject({
+      withheld: true,
+      result: { error: "execution_unknown" },
+    });
+    await next.send({ command: "revoke", registrationId });
+    const history = await next.send({ command: "history", ...target });
+    expect(history.page).toContainEqual(
+      expect.objectContaining({
+        ...agent,
+        id: running.bound.requestId,
+        error: "execution_unknown",
+      }),
+    );
+  });
+
+  it("uses the same Ask dispatch decision for Auto mode and withholds without a conversation", async () => {
+    const app = await start(root(), [billing]);
+    const { act, claim, share, target, client } = await askSession(app);
+    const revision = randomUUID();
+    const model = { model: jevId, key: randomUUID(), policy, revision, thresholds: null };
+    vi.stubGlobal("fetch", async () =>
+      Response.json({
+        model: jevId,
+        answers: Object.fromEntries(concerns.map((id) => [id, { type: "noul", noul: 0 }])),
+      }),
+    );
+    await app.send({ command: "autoMode", ...target, revision, activation: randomUUID() });
+    for (const missing of [false, true]) {
+      const binding = await claim(String(missing), model);
+      expect(await act({ ...binding, kind: "evaluate" })).toMatchObject({ automatic: true });
+      const leases = [{ requestId: binding.requestId, leaseId: binding.leaseId, attemptId: null }];
+      await vi.waitFor(async () =>
+        expect((await app.send({ command: "maintain", leases })).reviews).toHaveLength(1),
+      );
+      const { bound } = await act({ ...binding, source: "automatic", kind: "auto" });
+      if (missing) {
+        share(true);
+        app.ctx.db.exec("DELETE FROM conversations");
+      }
+      expect(await act({ ...bound, kind: "dispatch" })).toMatchObject({ withheld: true });
+      expect(await act({ ...bound, kind: "resolve", outcome: { status: "failed" } })).toEqual({});
+      if (!missing)
+        expect((await call(client, read, { request_id: binding.requestId })).state).toBe("settled");
+    }
+  });
+
   it("keeps an oversized permission plan out of the claim and requires manual review", async () => {
     const app = await labeled();
     const target = { profileId: "a", destinationRevision: "1" };
@@ -3413,13 +3847,15 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     }
     // Restore the queue as it existed at version 1, before feedback drafts and decision facts.
     const previous = new Database(path);
-    previous.exec(`DROP TABLE schema_hint_closed; DROP TABLE feedback_drafts; DROP TABLE feedback_receipts;
+    previous.exec(`DROP TABLE conversations; DROP INDEX idx_ask_errors;
+      ALTER TABLE sessions DROP COLUMN conversation_id; ALTER TABLE requests DROP COLUMN withheld;
+      DROP TABLE schema_hint_closed; DROP TABLE feedback_drafts; DROP TABLE feedback_receipts;
       ALTER TABLE requests DROP COLUMN verdict; ALTER TABLE requests DROP COLUMN access;
       ALTER TABLE requests DROP COLUMN armed_mode`);
     previous.close();
     stamp(1);
     const next = await start(dir, [billing]);
-    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(5);
+    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(6);
     expect(get(next.ctx, requestId)?.state).toBe("pending");
     expect(next.ctx.db.prepare("SELECT registration_id FROM request_targets").pluck().get()).toBe(
       access.registrationId,
@@ -3640,7 +4076,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect((await other.client.callTool(label)).isError).toBeFalsy();
   });
 
-  it("keeps the host's numbered access name in history across restart and revocation", async () => {
+  it("keeps relay access and history through the Ask migration and revocation", async () => {
     const dir = root();
     const app = await start(dir, [billing, warehouse]);
     const agent = { harness: "claude-code", project: "Claude Code 2" };
@@ -3678,13 +4114,22 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     app.ctx.db
       .prepare("UPDATE sessions SET project=NULL, harness=? WHERE session_id=?")
       .run(info.name, sessionId);
+    const grants = await app.grants();
+    expect(grants).toMatchObject([{ registrationId, allowed: 1 }]);
     await app.close();
+    const previous = new Database(join(dir, "app.sqlite"));
+    previous.exec(`DROP TABLE conversations; DROP INDEX idx_ask_errors;
+      ALTER TABLE sessions DROP COLUMN conversation_id; ALTER TABLE requests DROP COLUMN withheld;
+      PRAGMA user_version=5`);
+    previous.close();
     const next = await start(dir, null);
     await next.send({
       command: "attach",
       profiles: [billing],
       agents: { [registrationId]: agent },
     });
+    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(6);
+    expect(await next.grants()).toEqual(grants);
     const fresh = await connect(next, secret);
     await fresh.client.callTool(label);
     expect(getSession(next.ctx, fresh.sessionId)).toMatchObject(agent);

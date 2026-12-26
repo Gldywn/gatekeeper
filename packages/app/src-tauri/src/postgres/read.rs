@@ -248,6 +248,7 @@ fn run_child(change: bool, private: bool) -> Result<(), ()> {
     // Only the app's private pipe carries server text. Keep the executor contract value-free.
     if !private && let Some(fields) = result.as_object_mut() {
         fields.remove("databaseMessage");
+        fields.remove("databaseDetail");
     }
     // The parent can reap a stalled rollback without losing the settled outcome.
     serde_json::to_writer(io::stdout().lock(), &result).map_err(|_| ())?;
@@ -261,20 +262,18 @@ fn run_child(change: bool, private: bool) -> Result<(), ()> {
 impl Rows {
     fn failure(&self, kind: &str, code: String) -> Value {
         let mut result = failure(kind, true, Some(code));
-        let parts: Vec<_> = [pq::PG_DIAG_MESSAGE_PRIMARY, pq::PG_DIAG_MESSAGE_DETAIL]
-            .into_iter()
-            .filter_map(|field| {
-                let ptr = unsafe { pq::PQresultErrorField(self.0, field as i32) };
-                if ptr.is_null() {
-                    return None;
-                }
-                // The server controls the size. Bound the text before copying it into JSON.
-                let text = unsafe { CStr::from_ptr(ptr) }.to_str().ok()?;
-                Some(&text[..text.floor_char_boundary(16 * 1024)])
-            })
-            .collect();
-        if !parts.is_empty() {
-            result["databaseMessage"] = json!(parts.join("\n"));
+        for (field, name) in [
+            (pq::PG_DIAG_MESSAGE_PRIMARY, "databaseMessage"),
+            (pq::PG_DIAG_MESSAGE_DETAIL, "databaseDetail"),
+        ] {
+            let ptr = unsafe { pq::PQresultErrorField(self.0, field as i32) };
+            if ptr.is_null() {
+                continue;
+            }
+            // The server controls the size. Bound the text before copying it into JSON.
+            if let Ok(text) = unsafe { CStr::from_ptr(ptr) }.to_str() {
+                result[name] = json!(&text[..text.floor_char_boundary(16 * 1024)]);
+            }
         }
         result
     }

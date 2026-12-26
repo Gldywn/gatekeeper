@@ -302,7 +302,14 @@ export function resolve(
             typedReason: outcome.typedReason,
             gatekeeperWarnings: outcome.gatekeeperWarnings,
           }
-        : { error: outcome.error };
+        : { databaseMessage: outcome.databaseMessage, error: outcome.error };
+  // A missing archive also closes sharing, without changing the dispatch decision.
+  const hidden =
+    outcome.status === "failed"
+      ? outcome.error === null || (row.withheld && outcome.error !== "execution_unknown")
+      : outcome.status === "approved" &&
+        row.withheld !== undefined &&
+        (row.withheld || !outcome.archive);
   const now = ctx.now();
   ctx.db.transaction(() => {
     const info = ctx.db
@@ -313,7 +320,7 @@ export function resolve(
       )
       .run(
         state,
-        JSON.stringify(result),
+        hidden ? null : JSON.stringify(result),
         policy == null ? null : JSON.stringify(policy),
         now,
         // -1 when the host cut the rows: knownCount reads it as unknown, so the history never
@@ -345,11 +352,21 @@ export function resolve(
             : null
           : outcome.status === "rejected"
             ? (outcome.reason ?? null)
-            : outcome.error,
+            : hidden
+              ? null
+              : outcome.error,
     });
   })();
   notifyDecision(ctx);
-  return { ...row, state, result, policy, decidedAt: now, leaseId: null, leaseExpiresAt: null };
+  return {
+    ...row,
+    state,
+    result: hidden ? null : result,
+    policy,
+    decidedAt: now,
+    leaseId: null,
+    leaseExpiresAt: null,
+  };
 }
 
 /** Withdraw a request the agent no longer wants (owner-checked). */
@@ -470,6 +487,10 @@ export function sweep(ctx: StoreContext): void {
   // Take the write lock before reading counts. A concurrent heartbeat could otherwise
   // invalidate the snapshot before the first update and abort the entire purge.
   const purge = ctx.db.transaction(() => {
+    ctx.db
+      .prepare(`UPDATE requests SET result_json=json_remove(result_json,'$.databaseMessage')
+      WHERE state='failed' AND withheld=0 AND result_json GLOB '{"databaseMessage":*' AND decided_at < ?`)
+      .run(now - ctx.resultTtl);
     // Rows nested past SQLite's 1000-level JSON cap would fail this whole SELECT on every
     // sweep; such a result is still purged, with unknown counts.
     const expiredResults = ctx.db
