@@ -12,7 +12,7 @@ import { AccessRegistry } from "./access.js";
 import { type Launch, nativeHost, serveAdmin } from "./admin.js";
 import * as config from "./config.js";
 import { requirePrivateDir } from "./private.js";
-import { createTemporaryTables, expireMetadata, invalidate } from "./queue.js";
+import { askTarget, createTemporaryTables, expireMetadata, invalidate } from "./queue.js";
 import { ServiceSessions } from "./sessions.js";
 import { listenSocket } from "./socket.js";
 import {
@@ -53,14 +53,27 @@ export function appSessions(
   { ready, agents }: Pick<ReturnType<typeof nativeHost>, "ready" | "agents">,
 ) {
   const present = new Map<string, () => boolean>();
-  const sessions = new ServiceSessions((registrationId) => {
+  const sessions = new ServiceSessions((registrationId, ask) => {
+    const granted = () => {
+      const agent = agents.get(registrationId);
+      return !!(ask && agent && askTarget(ctx, registrationId, ask, agent.harness));
+    };
+    if (
+      ask
+        ? !granted()
+        : !ctx.db
+            .prepare("SELECT 1 FROM registrations WHERE id=? AND channel='relay'")
+            .get(registrationId)
+    )
+      return;
     const sessionId = `sess_${randomUUID()}`;
     const server = new McpServer(
       { name: "gatekeeper-app", version },
       // Well above the largest valid call, 50 permission changes or about 300 values.
-      { instructions, maxToolInputElements: 1000 },
+      { instructions: ask ? undefined : instructions, maxToolInputElements: 1000 },
     );
-    const authorized = () => sessions.registrationFor(sessionId) === registrationId;
+    const authorized = () =>
+      sessions.registrationFor(sessionId) === registrationId && (!ask || granted());
     server.server.oninitialized = () => {
       const client = server.server.getClientVersion();
       if (!client || present.has(sessionId) || !authorized()) return;
@@ -71,6 +84,12 @@ export function appSessions(
           ...agents.get(registrationId),
           harnessVersion: client.version,
         });
+        if (ask) {
+          ctx.db
+            .prepare("UPDATE sessions SET conversation_id=? WHERE session_id=?")
+            .run(ask.conversationId, sessionId);
+          ctx.db.prepare("INSERT INTO session_targets VALUES (?,?)").run(sessionId, ask.generation);
+        }
         present.set(sessionId, authorized);
         announce(ctx);
       } catch {
@@ -95,6 +114,7 @@ export function appSessions(
       sessionId,
       registrationId,
       () => ready() && present.has(sessionId) && authorized(),
+      ask,
     );
     return { server, sessionId, finalize };
   }, ready);

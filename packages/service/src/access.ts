@@ -24,6 +24,16 @@ export class AccessRegistry {
     return { registrationId, secret };
   }
 
+  registerAsk() {
+    const registrationId = randomUUID();
+    // The existing unique, non-null column can hold the public ID. Its 36 bytes
+    // cannot equal a relay digest, and no credential is issued.
+    this.db
+      .prepare("INSERT INTO registrations (id, channel, digest) VALUES (?, 'ask', ?)")
+      .run(registrationId, Buffer.from(registrationId));
+    return { registrationId };
+  }
+
   list() {
     return this.db
       .prepare("SELECT id AS registrationId, channel FROM registrations ORDER BY rowid")
