@@ -510,6 +510,24 @@ describe("the life of a reply", () => {
     expect(words(await chat.say(decided([requestId])))).not.toContain(marker);
   });
 
+  it("withdraws a shared result before its first read even if access returns", async () => {
+    const app = await boot(folder());
+    const chat = await talk(app, "reads nothing", false);
+    await chat.say("select 1");
+    const [[requestId, claim]] = await claims(app);
+    await claim.run({ status: "failed" });
+    const { conversationId } = chat;
+    const result = { status: "failed", error: marker };
+    const input = { action: "shareResult", ...target, conversationId, requestId, result };
+    expect(await app.ask(input)).toEqual({ sharedAt: expect.any(Number) });
+    await until(() => chat.prompts().length === 2);
+    const [{ generation }] = (await app.send({ command: "grants" })).grants;
+    expect(await app.send({ command: "decide", generation, decision: "withdraw" })).toEqual({});
+    expect((await chat.replied(2)).end).toBe("stopped");
+    await talk(app, "good", false, chat);
+    expect(words(await chat.say(decided([requestId])))).toContain('"status":"rejected"');
+  });
+
   it("forgets the delivery on restart and refuses earlier grants even after access returns", async () => {
     const dir = folder();
     const app = await boot(dir);
