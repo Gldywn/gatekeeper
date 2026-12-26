@@ -36,7 +36,7 @@ if (view) {
         await click(".pane-back");
       } else if (
         scenario.ask &&
-        !["none", "start", "new", "ready", "auto"].includes(scenario.ask)
+        !["none", "start", "new", "ready", "auto", "looking"].includes(scenario.ask)
       ) {
         const row = await find(
           scenario.ask === "old" ? ".chat-row:last-child [data-open]" : ".chat-row [data-open]",

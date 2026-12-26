@@ -769,3 +769,6 @@
 .ask-home h1 {
   overflow-wrap: anywhere;
 }
+.compose.looking .send-info {
+  visibility: hidden;
+}

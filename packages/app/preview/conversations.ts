@@ -365,7 +365,7 @@ export function conversations(
     if (error && error !== EXECUTION_UNKNOWN && chat.share)
       reply.parts.push({ text: "I used the wrong column. I can check tracking_number instead." });
   }
-  if (scene && !["none", "start", "new"].includes(scene)) {
+  if (scene && !["none", "start", "new", "looking"].includes(scene)) {
     query(create("Payments for order 1842"), "payments", "done", 1660);
     const tracking = create("Missing tracking numbers", undefined, undefined, scene !== "failed");
     if (scene === "failed" || scene === "error") query(tracking, "failed", "error");
@@ -562,10 +562,13 @@ export function conversations(
       const { action, profileId, conversationId, share, text } = input;
       if (action === "list")
         return {
-          agents: {
-            "codex-cli": scene === "none" ? "notFound" : "found",
-            claude: scenario.agent ? "found" : "notFound",
-          },
+          agents:
+            scene === "looking"
+              ? {}
+              : {
+                  "codex-cli": scene === "none" ? "notFound" : "found",
+                  claude: scenario.agent ? "found" : "notFound",
+                },
           conversations: chats.filter((c) => c.profileId === profileId),
           more: false,
         };

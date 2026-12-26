@@ -57,6 +57,7 @@
   "ask-too-long": ["view=ask&ask=tooLong", "see .answer .notice"],
   "ask-busy": ["view=ask&ask=busy", "see .compose .notice:not([hidden])"],
   "ask-unavailable": ["view=ask&ask=unavailable", "see .answer"],
+  "ask-looking": ["view=ask&ask=looking", "see .compose.looking"],
   "ask-agents": ["view=ask&ask=ready&agent=two", "see button.choose-agent"],
   "ask-agents-menu": [
     "view=ask&ask=ready&agent=two",

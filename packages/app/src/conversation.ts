@@ -238,6 +238,8 @@ export function conversations(
   let active: Conversation | undefined;
   const found = () => present(states);
   const agent = () => active?.agent ?? draft.agent ?? chosen ?? "codex-cli";
+  // A question names its agent, so a new one waits until the host has looked for them.
+  const looking = () => !active && !Object.keys(states).length;
   // The host has looked, and this one is not there.
   const missing = () => states[agent()] === "notFound";
   let view: ReturnType<typeof thread> | undefined;
@@ -304,6 +306,7 @@ export function conversations(
       !!draft.sending ||
       (!!active?.replying && !active.waiting) ||
       missing() ||
+      looking() ||
       active?.current === false;
     const choice = slot.querySelector("button");
     if (choice) choice.disabled = !!draft.sending;
@@ -363,6 +366,8 @@ export function conversations(
     const key = c?.id ?? fresh;
     const saved = drafts.get(key);
     draft = saved && (c || !saved.sending) ? saved : { text: "" };
+    // Only what is written keeps its agent.
+    if (!c && !draft.text) draft.agent = chosen;
     drafts.set(key, draft);
     view = thread(root, profile, agent(), card, read, showQueue);
     frame.dataset.show = "detail";
@@ -387,16 +392,18 @@ export function conversations(
       destinationRevision,
     });
     composer.toggleAttribute("data-new", !c);
+    composer.classList.toggle("looking", looking());
     const name = askAgents[agent()];
     const mark = askMark(agent());
     // With one agent there is nothing to choose.
-    slot.innerHTML =
-      found().length > 1
+    slot.innerHTML = looking()
+      ? ""
+      : found().length > 1
         ? `<button type="button" class="plain choose-agent" data-agent="${agent()}" aria-haspopup="dialog">${mark}<span>${name}</span>${chevronDown}</button>`
         : `<span class="choose-agent" data-agent="${agent()}">${mark}<span>${name}</span></span>`;
     const label = `Share ${c ? "future " : ""}results with ${name}`;
     toggle.setAttribute("aria-label", label);
-    toggle.nextElementSibling!.innerHTML = `${label} ${mark}`;
+    toggle.nextElementSibling!.innerHTML = looking() ? "" : `${label} ${mark}`;
     field.placeholder = c ? `Message ${name}…` : `Ask about ${profile.database}…`;
     field.value = draft.text;
     field.disabled = c?.current === false || missing();
@@ -445,12 +452,13 @@ export function conversations(
       if (!page.more || i + 1 === pages) {
         items = next;
         listRows(page.more);
-        const look = () => `${agent()} ${missing()} ${found().length > 1}`;
+        const look = () => `${agent()} ${missing()} ${looking()} ${found().length > 1}`;
         const before = look();
         states = page.agents;
         // Kept once set: neither a reply elsewhere nor another connection changes who a draft is for.
         chosen = nextAgent(states, chosen, items);
-        if (draft.agent) draft.agent = nextAgent(states, draft.agent, []);
+        if (!active)
+          draft.agent = nextAgent(states, draft.agent, chosen ? [{ agent: chosen }] : []);
         if (before !== look()) return open(active, document.activeElement === field);
         break;
       }
@@ -656,7 +664,6 @@ export function conversations(
   });
   field.oninput = () => {
     draft.text = field.value;
-    if (!active) draft.agent = draft.text ? agent() : undefined;
     resize();
     say();
   };
@@ -684,9 +691,10 @@ export function conversations(
       const other = id !== agent();
       d.close();
       chosen = id;
+      if (!other) return;
       const written = drafts.get(fresh);
-      if (written?.agent) written.agent = id;
-      if (other) open();
+      if (written) written.agent = id;
+      open();
     };
   };
   send.onclick = (e) => {
