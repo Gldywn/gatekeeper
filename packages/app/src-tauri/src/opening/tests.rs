@@ -539,3 +539,47 @@ fn only_a_form_test_carries_a_check_and_hands_over_what_the_server_showed() {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[test]
+#[ignore = "runs an agent for the service, see service/ask.rs"]
+fn agent() {
+    // The runner's own words went elsewhere. The agent speaks on the output it was given.
+    unsafe {
+        libc::dup2(4, 1);
+        libc::close(4);
+    }
+    watch_agent(std::env::args_os().skip_while(|arg| arg != "--").skip(1));
+}
+
+#[test]
+fn the_environment_is_the_one_the_persons_terminal_has() {
+    let root = fixture_root();
+    let home = root.join("fixture home");
+    let stop = AtomicBool::new(false);
+    fs::write(
+        home.join(".zshrc"),
+        "echo 'Welcome=back'; echo oops >&2\nexport TOKEN='a=b\nsecond line' EMPTY=\nPRIVATE=not-exported\n",
+    )
+    .unwrap();
+    let env = environment(&root, &stop).unwrap();
+    assert_eq!(env["TOKEN"], "a=b\nsecond line");
+    assert_eq!(env["EMPTY"], "");
+    assert_eq!(env["HOME"], home.to_str().unwrap());
+    assert_eq!(env["FIXTURE_LOGIN"], "yes");
+    assert!(env["PATH"].contains("/usr/bin"));
+    for name in ["PRIVATE", "Welcome", "CARGO_MANIFEST_DIR"] {
+        assert!(!env.contains_key(name), "{name}");
+    }
+    // A startup file that hangs, one that floods, and an app that quits.
+    let at = Instant::now();
+    fs::write(home.join(".zshrc"), "sleep 30\n").unwrap();
+    assert!(environment(&root, &stop).is_err());
+    fs::write(home.join(".zshrc"), "yes\n").unwrap();
+    assert!(environment(&root, &stop).is_err());
+    fs::write(home.join(".zshrc"), "sleep 30\n").unwrap();
+    stop.store(true, Ordering::Release);
+    assert!(environment(&root, &stop).is_err());
+    assert!(at.elapsed() < Duration::from_secs(15));
+    fs::write(home.join("unsupported"), "").unwrap();
+    assert!(environment(&root, &AtomicBool::new(false)).is_err());
+}

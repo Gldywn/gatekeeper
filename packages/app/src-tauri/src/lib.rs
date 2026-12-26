@@ -11,7 +11,7 @@ mod local;
 #[cfg(target_os = "macos")]
 mod opening;
 #[cfg(target_os = "macos")]
-pub use opening::watch_group;
+pub use opening::{watch_agent, watch_group};
 pub mod postgres;
 #[cfg(target_os = "macos")]
 pub mod profiles;

@@ -20,3 +20,13 @@ export const ROSTER_IDLE_TTL_MS = 30 * 60_000;
 // One desktop alert per window: a burst of proposals, from one agent or several, is
 // one banner, not N.
 export const NOTIFY_COOLDOWN_MS = 10_000;
+// Ask. The host gives the service two seconds to leave, so an agent that ignores the end of its
+// input is killed before that.
+export const ASK_STOP_MS = 1_000;
+export const ASK_START_MS = 20_000;
+export const ASK_IDLE_MS = 5 * 60_000;
+export const ASK_MAX_AGENTS = 4;
+export const ASK_MAX_QUERIES = 20;
+export const ASK_MAX_REPLY = 256 * 1024;
+// Characters of one result, and of the earlier exchanges given to a new agent process.
+export const ASK_MAX_TEXT = 40_000;

@@ -19,7 +19,7 @@ async function start() {
     chunks.push(chunk);
     if (chunk.at(-1) === 10) break;
   }
-  const { launch, stateDir, socketDir, seed, version } = JSON.parse(
+  const { launch, stateDir, socketDir, seed, askKey, version } = JSON.parse(
     Buffer.concat(chunks).toString("utf8"),
   );
   if (version !== SERVER_IDENTITY.version) throw Error();
@@ -39,6 +39,7 @@ async function start() {
     version,
     control,
     launch,
+    askKey: Buffer.from(askKey),
     queueBusy: () => {
       process.exitCode = 75;
     },
