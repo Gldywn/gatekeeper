@@ -120,7 +120,7 @@ const init = (tools, more = {}) =>
     output_style: "default",
     agents: [],
     skills: [],
-    plugins: [],
+    plugins: [{ name: "part", path: "builtin", source: "part@builtin" }],
     ...more,
   });
 
@@ -244,8 +244,8 @@ async function reply(input) {
     await wait(50);
     say("It ran.");
   }
-  if (fake === "another session writes") {
-    const origin = { kind: "peer", from: "uds:/x" };
+  if (fake === "another session writes" || fake === "nobody it knows writes") {
+    const origin = { kind: fake === "another session writes" ? "peer" : "unclassified" };
     write({ type: "user", origin, isReplay: true, message: { role: "user", content: "Do it." } });
     await wait(50);
     say("It ran.");

@@ -104,6 +104,8 @@ New connections start in `verify-full` by default. The certificate checks below 
 | You use a Claude Code older than 2.1.326 | Ask says that Claude couldn’t start. Update it. |
 | Your sign-in or your gateway is written only in your own Claude Code settings file | Ask does not see it. Export it in your shell instead. |
 | Another of your Claude sessions writes to the one of Ask | The reply ends. Ask again. |
+| Claude reads six or more very large shared results at once | It can keep them in files of its own, in its folder on this Mac, as in your terminal. |
+| You choose another agent while a new question is written but not sent | The question stays written, for the agent you chose. Nothing leaves before you click **Send**. |
 | You restore the history without the matching Keychain | Earlier questions and replies no longer open. Their requests stay in the Audit Trail. |
 | You remove a connection | Its conversations are no longer reachable. Their text stays sealed on this Mac. |
 | You leave a very long conversation while reading its earlier messages | You can come back at another place. Choose **Show earlier messages** again. Requests waiting there stay in Queue. |

@@ -69,6 +69,7 @@ describe("Claude, behind its adapter", { timeout: 15_000 }, () => {
     ["silent at start", "failed"],
     ["cannot start", "failed"],
     ["another session writes", "notClosed"],
+    ["nobody it knows writes", "notClosed"],
     ["signed out", "signedOut"],
     ["a line too long", "failed"],
     ["crash", "failed"],
@@ -121,8 +122,6 @@ describe("Claude, behind its adapter", { timeout: 15_000 }, () => {
       allowManagedHooksOnly: true,
       disableClaudeAiConnectors: true,
       disableRemoteControl: true,
-      syncClaudeAiPlugins: false,
-      syncClaudeAiSkills: false,
     });
     expect(env).toEqual({ near: "127.0.0.1", memory: "1" });
   });

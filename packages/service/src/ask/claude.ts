@@ -3,7 +3,7 @@ import { ASK_LIST_MS } from "../config.js";
 import { SERVER_IDENTITY } from "../version.js";
 import { adapter } from "./adapter.js";
 import { type AskAgent, type AskEvent, AskFailure, type AskStart } from "./agent.js";
-import { type Json, Refused, Session, start } from "./session.js";
+import { type Json, Session, start } from "./session.js";
 
 const SERVER = "gatekeeper";
 // Codes of the Agent Client Protocol.
@@ -15,20 +15,17 @@ const POLICY = {
   allowManagedHooksOnly: true,
   disableClaudeAiConnectors: true,
   disableRemoteControl: true,
-  syncClaudeAiPlugins: false,
-  syncClaudeAiSkills: false,
 };
-// Who else can write in a session of Claude: another one, a server, a task.
-const OUTSIDERS = ["channel", "coordinator", "observer", "peer", "task-notification"];
 
-/** What Claude says of itself at the start of each reply, and its mode when that changes. */
+/** What Claude says of itself at the start of each reply, its mode, and each message it is given. */
 interface Said {
   type?: string;
   subtype?: string;
   permissionMode?: string;
   tools?: string[];
   mcp_servers?: { name: string }[];
-  plugins?: unknown[];
+  plugins?: { path: string }[];
+  origin?: { kind: string };
 }
 interface Update {
   sessionUpdate?: string;
@@ -48,54 +45,51 @@ class Claude extends Session {
   private listed = false;
 
   async open({ cwd, rules }: AskStart) {
-    try {
-      await this.request("initialize", {
-        protocolVersion: 1,
-        clientInfo: { name: "gatekeeper", title: "Gatekeeper", ...SERVER_IDENTITY },
-        clientCapabilities: {
-          fs: { readTextFile: false, writeTextFile: false },
-          terminal: false,
-          // Otherwise the adapter writes its notices inside the reply, and shows a compaction as a tool.
-          session: { notices: {}, compaction: {} },
-        },
-      });
-      const { sessionId } = await this.request("session/new", {
-        cwd,
-        mcpServers: [{ type: "acp", name: SERVER, serverId: SERVER }],
-        _meta: {
-          systemPrompt: rules,
-          claudeCode: {
-            options: {
-              tools: [],
-              settingSources: [],
-              strictMcpConfig: true,
-              persistSession: false,
-              // The adapter would run a command or open a file named in the question.
-              verbatimPrompts: true,
-              allowDangerouslySkipPermissions: false,
-              allowedTools: [`mcp__${SERVER}`],
-              managedSettings: POLICY,
-            },
-            emitRawSDKMessages: [
-              { type: "system", subtype: "init" },
-              { type: "system", subtype: "status" },
-              ...OUTSIDERS.map((origin) => ({ type: "user", origin })),
-            ],
+    await this.request("initialize", {
+      protocolVersion: 1,
+      clientInfo: { name: "gatekeeper", title: "Gatekeeper", ...SERVER_IDENTITY },
+      clientCapabilities: {
+        fs: { readTextFile: false, writeTextFile: false },
+        terminal: false,
+        // Otherwise the adapter writes its notices inside the reply, and shows a compaction as a tool.
+        session: { notices: {}, compaction: {} },
+      },
+    });
+    const { sessionId } = await this.request("session/new", {
+      cwd,
+      mcpServers: [{ type: "acp", name: SERVER, serverId: SERVER }],
+      _meta: {
+        systemPrompt: rules,
+        claudeCode: {
+          options: {
+            tools: [],
+            settingSources: [],
+            strictMcpConfig: true,
+            persistSession: false,
+            // The adapter would run a command or open a file named in the question.
+            verbatimPrompts: true,
+            allowDangerouslySkipPermissions: false,
+            allowedTools: [`mcp__${SERVER}`],
+            managedSettings: POLICY,
           },
+          emitRawSDKMessages: [
+            { type: "system", subtype: "init" },
+            { type: "system", subtype: "status" },
+            { type: "user" },
+          ],
         },
-      });
-      this.id = sessionId;
-      // Without it the adapter can start in a mode that approves by itself.
-      await this.request("session/set_mode", { sessionId, modeId: "default" });
-      this.manual = true;
-    } catch (error) {
-      throw this.signedOut(error) ?? error;
-    }
+      },
+    });
+    this.id = sessionId;
+    // Without it the adapter can start in a mode that approves by itself.
+    await this.request("session/set_mode", { sessionId, modeId: "default" });
+    this.manual = true;
   }
 
-  private signedOut(error: unknown) {
-    if (error instanceof Refused && error.code === AUTH_REQUIRED)
-      return new AskFailure("signedOut");
+  protected meaning(code: number, words: string) {
+    if (code === AUTH_REQUIRED) return new AskFailure("signedOut");
+    // The adapter has no code for it. Said another way, it is a start that failed.
+    if (!this.id && /\bis too old\b/.test(words)) return new AskFailure("unsupported");
   }
 
   protected heard(method: string, params: Json, id?: Id) {
@@ -106,7 +100,8 @@ class Claude extends Session {
     else if (method === "session/update") this.update(params.update as Update);
   }
 
-  private check({ type, subtype, permissionMode, tools = [], mcp_servers = [], plugins }: Said) {
+  private check(said: Said) {
+    const { type, subtype, permissionMode, tools = [], mcp_servers = [], plugins, origin } = said;
     if (subtype === "init") {
       this.listed =
         permissionMode === "default" &&
@@ -114,13 +109,13 @@ class Claude extends Session {
         tools.every((name) => this.names.has(name)) &&
         mcp_servers.length === 1 &&
         mcp_servers[0].name === SERVER &&
-        plugins?.length === 0;
+        // What is part of Claude Code itself says so in place of a folder.
+        !!plugins?.every(({ path }) => path === "builtin");
       if (this.listed) return;
-    } else if (
-      type === "system" &&
-      (!this.manual || !permissionMode || permissionMode === "default")
-    )
-      return;
+    } else if (type === "user") {
+      // Another session, a server or a task can write here too, and Claude names them. What we write has no origin.
+      if (!origin || origin.kind === "human") return;
+    } else if (!this.manual || !permissionMode || permissionMode === "default") return;
     throw new AskFailure("notClosed");
   }
 
@@ -181,7 +176,7 @@ class Claude extends Session {
       (error) => {
         if (error.code === QUOTA_EXCEEDED) end({ end: "limit" });
         // Claude may be gone behind the adapter, or signed out. The next question starts it again.
-        else this.end(this.signedOut(error) ?? error);
+        else this.end(error);
       },
     );
   }

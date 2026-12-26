@@ -31,13 +31,9 @@ interface Reply {
   stop: AbortController;
 }
 
-/** The agent answered a request with an error. Its words can hold a question, so they do not stay. */
+/** The agent answered a request with an error. Its words can hold a question, so only the code stays. */
 export class Refused extends Error {
-  constructor(
-    readonly code?: number,
-    /** It does not know what we asked for, or Claude's adapter says that Claude is too old. */
-    readonly old = false,
-  ) {
+  constructor(readonly code: number) {
     super("Refused.");
   }
 }
@@ -77,6 +73,8 @@ export abstract class Session implements AskSession {
   protected abstract ask(text: string): Promise<void>;
   /** Asks the agent to end the reply that runs. */
   protected abstract cancel(): void;
+  /** What an error of this agent means for the person, when it means more than a failure. */
+  protected abstract meaning(code: number, words: string): AskFailure | undefined;
   /** Takes what the agent says or, with an `id`, asks. */
   protected abstract heard(method: string, params: Json, id?: Id): void;
 
@@ -135,8 +133,7 @@ export abstract class Session implements AskSession {
     this.waiting.delete(id!);
     if (error !== undefined) {
       const { code = 0, message = "" } = error ?? {};
-      const old = (code <= -32600 && code >= -32602) || /\bis too old\b/.test(message);
-      answer?.reject(new Refused(code, old));
+      answer?.reject(this.meaning(code, message) ?? new Refused(code));
     } else answer?.resolve(result ?? {});
   }
 
@@ -237,8 +234,7 @@ export async function start(
     return session;
   } catch (error) {
     session.end(error as Error);
-    // Only a version that does not know this start is told to the person as one to update.
-    throw error instanceof Refused && error.old ? new AskFailure("unsupported") : error;
+    throw error;
   } finally {
     clearTimeout(late);
     signal.removeEventListener("abort", cancel);

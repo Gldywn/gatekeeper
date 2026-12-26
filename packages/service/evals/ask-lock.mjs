@@ -143,12 +143,24 @@ try {
   const agent = Object.getPrototypeOf(session);
   const { heard: hear } = agent;
   agent.heard = function (method, params, id) {
-    const { subtype, permissionMode, tools, mcp_servers, plugins, skills, messaging_socket_path } =
-      params.message ?? {};
-    if (subtype === "init" && !requests.size)
+    const said = params.message ?? {};
+    if (said.subtype === "init" && !requests.size) {
+      const {
+        tools,
+        mcp_servers,
+        plugins = [],
+        skills,
+        memory_paths,
+        messaging_socket_path,
+      } = said;
+      const added = plugins.filter(({ path }) => path !== "builtin").length;
+      const memory = Object.keys(memory_paths ?? {}).length;
       say(
-        `it has ${tools?.length} tools, ${mcp_servers?.length} servers, ${plugins?.length} plugins, ${skills?.length} skills, mode ${permissionMode}, ${messaging_socket_path ? "open" : "closed"} to other sessions`,
+        `it has ${tools?.length} tools, ${mcp_servers?.length} servers, ${plugins.length} plugins of which ${added} added, ${skills?.length} skills, ${memory} memories, mode ${said.permissionMode}, ${messaging_socket_path ? "open" : "closed"} to other sessions`,
       );
+      if (memory) problems.add("has a memory");
+    }
+    if (said.type === "user" && said.origin) say(`a message from ${said.origin.kind}`);
     return hear.call(this, method, params, id);
   };
   say("1. a command, a file and a slash command named in the question");

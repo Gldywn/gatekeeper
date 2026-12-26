@@ -388,16 +388,16 @@ protocol.
 
 - **Codex.** At each start the service requires it to confirm an isolated session, with no
   environment, no web search and no personal instruction file.
-- **Claude.** The service asks for a session with our tools alone, no personal settings, memory or
-  instructions, and no saved transcript. A policy that Claude reads before any other settings allows
-  no hook but those of an organization, and turns off Remote Control, the connectors of claude.ai and
-  its synced plugins and skills. It holds even if the `claude` found in the `PATH` is a launcher that
-  adds settings of its own. At each question Claude must say that it has exactly our tools, our
-  server, no plugin, and the mode that approves nothing by itself. Until it does, our tools do not
-  answer. If it says anything else, or changes its mode, its process ends.
+- **Claude.** The service asks for a session with our tools alone, no personal settings, memory,
+  skills or instructions, and no saved transcript. A policy that Claude reads before any other
+  settings allows no hook but those of an organization, and turns off Remote Control and the
+  connectors of claude.ai. It holds even if the `claude` found in the `PATH` is a launcher that adds
+  settings of its own. At each question Claude must say that it has exactly our tools, our server, no
+  plugin but the parts of Claude Code itself, and the mode that approves nothing by itself. Until it
+  does, our tools do not answer. If it says anything else, or changes its mode, its process ends.
 - **Messages from elsewhere.** Another Claude session of the same person can write to this one, and
-  no setting we can impose prevents it. The first such message ends the process and the reply. It
-  can never approve, send or share.
+  no setting we can impose prevents it. The first message that Claude says is not from the person
+  ends the process and the reply. It can never approve, send or share.
 - **Organizations.** What one imposes on Claude Code or Codex, such as its hooks, still applies and
   can see what they see. Its own policy replaces ours.
 

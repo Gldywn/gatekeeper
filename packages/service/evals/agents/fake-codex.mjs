@@ -120,7 +120,9 @@ createInterface({ input: process.stdin })
     if (method === "thread/start") {
       note({ start: params });
       names = params.dynamicTools.map(({ name }) => name);
-      if (fake === "an old version") return write({ id, error: { code: -32602, message: "no" } });
+      if (fake === "an old version") return write({ id, error: { code: -32600, message: "no" } });
+      if (fake === "refuses the folder")
+        return write({ id, error: { code: -32602, message: "no" } });
       return write({
         id,
         result: {

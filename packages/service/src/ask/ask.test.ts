@@ -389,6 +389,7 @@ describe("the limits", () => {
     ["not isolated", "unsupported"],
     ["an old version", "unsupported"],
     ["silent at start", "failed"],
+    ["refuses the folder", "failed"],
     ["a broken call", "failed"],
     ["signed out", "signedOut"],
     ["a line too long", "failed"],

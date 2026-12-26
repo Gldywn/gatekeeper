@@ -43,6 +43,11 @@ class Codex extends Session {
     this.thread = (start.thread as { id: string }).id;
   }
 
+  protected meaning(code: number) {
+    // It does not know how to open the closed thread.
+    if (!this.thread && (code === -32600 || code === -32601)) return new AskFailure("unsupported");
+  }
+
   protected heard(method: string, params: Json, id?: number | string) {
     if (id !== undefined) {
       if (method === "item/tool/call") this.answer(id, params).catch((error) => this.end(error));
