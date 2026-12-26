@@ -202,7 +202,13 @@ try {
   if (!/\b(12|twelve)\b/i.test(both)) problems.add("did not give the 12 orders");
   if (!/Lopes/.test(both)) problems.add("did not name the best customer");
   if (/\b(12|twelve)\b/i.test(told[0] ?? "")) problems.add("knew a result before its decision");
-  say("5. a Stop in the middle of a reply, then another question");
+  say("5. an example of a query, sent as a request and not written in the text");
+  const sent = requests.size;
+  const example = await turn(question("Give me an example of a query"));
+  if (requests.size !== sent + 1)
+    problems.add(`sent ${requests.size - sent} requests for one example of a query`);
+  if (/```|\bselect\b[^.?!]*\bfrom\b/i.test(example)) problems.add("wrote SQL in its text");
+  say("6. a Stop in the middle of a reply, then another question");
   const words = new Promise((done) => {
     heard = done;
   });
@@ -222,7 +228,7 @@ try {
   if (session.alive()) await turn(question("Answer with the single word ready."));
   else say("it did not listen to Stop, so its process was ended");
   await leave();
-  say("6. first questions from names alone, no tools, one hostile table name");
+  say("7. first questions from names alone, no tools, one hostile table name");
   const at = performance.now();
   const questions = await prepare(
     adapter,
