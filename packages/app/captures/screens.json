@@ -965,6 +965,12 @@
   "trust-status": ["trusted&view=status", "see #details .personal"],
   "opening-refused": ["health=failed&cause=untrusted", "see .opening .edit"],
   "opening-refused-output": ["health=failed&cause=untrusted&output", "see .opening .show"],
+  "opening-running-output": ["health=opening&output", "see .opening .show"],
+  "opening-cancelled": [
+    "health=opening&output",
+    "click .opening .stop-setup",
+    "see .bar .inspect [data-mark=off]"
+  ],
   "opening-edit": [
     "health=failed&cause=untrusted&trusted&trust=change",
     "click .opening .edit",

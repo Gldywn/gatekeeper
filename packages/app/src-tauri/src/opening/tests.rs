@@ -583,3 +583,45 @@ fn the_environment_is_the_one_the_persons_terminal_has() {
     fs::write(home.join("unsupported"), "").unwrap();
     assert!(environment(&root, &AtomicBool::new(false)).is_err());
 }
+
+#[test]
+fn only_a_failure_keeps_what_the_commands_printed() {
+    let talks = "echo working; sleep 20";
+    let up = ("echo ready", false);
+    // Cancelled at the first command, at the second, before the address answers and at the check.
+    for (steps, listens, at) in [
+        (vec![(talks, false), up], false, Stage::Running(1)),
+        (vec![up, (talks, false)], false, Stage::Running(2)),
+        (vec![up], false, Stage::Waiting),
+        (vec![up], true, Stage::Checking),
+    ] {
+        let (root, conn) = fixture();
+        let _server = listens.then(|| TcpListener::bind(("127.0.0.1", conn.fields.port)).unwrap());
+        let attempt = Attempt::start(root, setup(&steps), conn, |_| {
+            thread::sleep(Duration::from_millis(500));
+            Ok(())
+        });
+        wait(|| stage(&attempt) == at && attempt.state.lock().unwrap().has_output());
+        attempt.cancel();
+        wait(|| attempt.finished());
+        assert_eq!(stage(&attempt), Stage::Cancelled);
+        assert!(attempt.state.lock().unwrap().tail.is_none(), "{at:?}");
+    }
+    // It says something and stops, never ends, or leaves an address that never answers.
+    for (line, failure) in [
+        ("echo working; exit 4", Failure::Command(1)),
+        (talks, Failure::Command(1)),
+        ("echo working", Failure::Timeout),
+    ] {
+        let (root, conn) = fixture();
+        let attempt = Attempt::start(root, setup(&[(line, false)]), conn, |_| panic!());
+        wait(|| attempt.finished());
+        assert_eq!(stage(&attempt), Stage::Failed(failure));
+        assert_eq!(attempt.state.lock().unwrap().output(), "working\n");
+    }
+    let (root, conn) = fixture();
+    let _server = TcpListener::bind(("127.0.0.1", conn.fields.port)).unwrap();
+    let attempt = Attempt::start(root, setup(&[up]), conn, |_| Ok(()));
+    wait(|| stage(&attempt) == Stage::Ready);
+    assert!(attempt.state.lock().unwrap().tail.is_none());
+}

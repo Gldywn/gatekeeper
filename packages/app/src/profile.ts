@@ -298,6 +298,7 @@ export function editProfile(
   let testing: string | undefined;
   let testId: string | undefined;
   let failedAttempt: string | undefined;
+  let forgotten: Promise<unknown> | undefined;
   let focusMode = false;
   const trust = authority({
     form,
@@ -336,6 +337,18 @@ export function editProfile(
     body.inert = false;
     update();
   };
+  // The host keeps what a failed test printed only as long as its Show output is there.
+  function forget() {
+    if (failedAttempt && !forgotten)
+      forgotten = invoke("shell", { action: "cancelOpening", attempt: failedAttempt })
+        .then(() => {
+          failedAttempt = undefined;
+        })
+        .finally(() => {
+          forgotten = undefined;
+        });
+    return forgotten;
+  }
   async function stop() {
     if (!testing) return;
     const attempt = testing;
@@ -356,7 +369,12 @@ export function editProfile(
     if (mode.value === "require") mode.setAttribute("aria-describedby", "tls-note");
     else mode.removeAttribute("aria-describedby");
     result.replaceChildren();
-    form.querySelector(".before .opening")?.remove();
+    const printed = form.querySelector(".before .opening");
+    if (printed) {
+      printed.remove();
+      // The next read asks again if the host refused.
+      forget()?.catch(() => {});
+    }
     const source = profile?.hasPassword ? profile : token ? url : undefined;
     if (
       source &&
@@ -619,10 +637,7 @@ export function editProfile(
     focusMode = tls === "require";
   }
   async function read(retry?: RetryMode, proving = false) {
-    if (failedAttempt) {
-      await invoke("shell", { action: "cancelOpening", attempt: failedAttempt });
-      failedAttempt = undefined;
-    }
+    await forget();
     if (retry) switchMode(retry);
     const chosen = mode.value === "require" ? undefined : file.files?.[0];
     const ca = chosen ? await readCertificate(chosen) : undefined;

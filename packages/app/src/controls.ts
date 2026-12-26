@@ -118,7 +118,14 @@ export async function layout() {
             areas.push(area(node, node.dataset.control!));
         }
       }
-      const attempt = surface.querySelector<HTMLElement>("[data-attempt]")?.dataset.attempt;
+      // AppKit drops the output when a sheet or a dialog covers it. Its empty frame closes too.
+      if (
+        !areas.some(({ kind }) => kind === "tail") &&
+        document.querySelector(".opening pre:not([hidden])")
+      )
+        clear();
+      // The connection menu names an attempt too, empty once nothing runs. Only the bar counts here.
+      const attempt = surface.querySelector<HTMLElement>(".opening")?.dataset.attempt;
       // AppKit keeps the offer its button is for, so the draft cannot name another one.
       const offer = surface.querySelector<HTMLElement>("[data-offer]")?.dataset.offer;
       const args = {
@@ -215,7 +222,8 @@ export async function controls() {
       if (result) editor.finish(action, result);
     }
   });
-  const schedule = () => void layout().catch(() => {});
+  const schedule = () =>
+    void layout().catch(() => console.warn("Could not lay out the native controls."));
   window.addEventListener("resize", schedule);
   window.addEventListener("blur", clear);
   document.addEventListener("scroll", schedule, true);
