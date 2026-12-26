@@ -21,7 +21,7 @@ separate driver process.
 
 `packages/app` embeds a static Vite build in one local Tauri window. The title bar
 supports drag and double-click zoom. Navigation away, new windows and downloads
-are disabled. On first launch it shows Add connection. The chooser stays available until a connection is saved. The profile stores a display color and capitalizes the first letter of the saved name without changing database identifiers. The native shell handles profile changes and connection tests.
+are disabled. On first launch it shows Add connection. The chooser stays available until a connection is saved. The app capitalizes the first letter of the saved name and of each tag without changing database identifiers. Profiles refer to one optional shared tag by ID. The app saves the tags and their assignments together. A label combines the name, tag and read-only protection. The native shell handles profile changes and connection tests.
 The webview receives profile summaries and opaque edit identifiers. A URL import
 returns a temporary handle for the password. Only Save commits the draft.
 Test uses a disposable libpq process. New connections default to `verify-full`.
@@ -322,7 +322,7 @@ shorter one while an opening, a prompt or a retry is under way, and the renewal 
 
 ## The loop (non-blocking)
 
-1. The agent calls `submit_query` with a saved database name as `target`. The service enqueues
+1. The agent calls `submit_query` with the exact connection label as `target`. The service enqueues
    the proposal and returns its `requestId` immediately; it does not block.
 2. The native host claims the proposal under a lease and shows it in the window.
 3. The person approves or rejects it, or Auto mode approves an eligible read. On approval the

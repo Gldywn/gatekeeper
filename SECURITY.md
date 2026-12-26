@@ -25,7 +25,8 @@ app's private files and sockets.
 
 The app stores connection details, profile identities, destination revisions,
 passwords, custom roots and Before connecting commands in Keychain.
-Renaming preserves access. Changing the destination or any command, its
+Renaming, changing a tag and switching read-only protection preserve access.
+They change the label agents must send. A pending query stays on its original profile. Changing the destination or any command, its
 position or its wait choice rotates the revision and withdraws access. An
 older build cannot open a directory with setup, a separate TLS identity,
 `require` or an underscore in Host or Server name.
@@ -118,7 +119,7 @@ connection accepts. An older build shows the signer as a chosen file.
 Add connection checks whether Beekeeper Studio's `app.db` exists on this Mac and
 opens nothing. If the person asks for the list, the app opens that file
 read-only and closes it before showing anything. It takes the name, address,
-user, color and protection of each saved connection. Settings that can hold a
+user and protection of each saved connection. Settings that can hold a
 certificate path or a cloud key only give a yes or no.
 If Beekeeper Studio changes how it writes the file at that very moment, SQLite
 can still update a temporary file beside it.

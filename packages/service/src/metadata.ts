@@ -52,7 +52,7 @@ export function requestMetadata(
         id,
         session,
         bound.generation,
-        bound.name,
+        bound.label,
         filter ? JSON.stringify(filter) : null,
         ctx.now() + MAX_WAIT_MS,
       );

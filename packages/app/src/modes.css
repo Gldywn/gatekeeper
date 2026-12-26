@@ -711,10 +711,18 @@
   bottom: 100%;
   inset-inline: 0;
 }
-.mac .mode-help strong {
+.mac .mode-help p {
+  margin: 7px 0 0;
+  color: #d4d5dd;
+  font: 450 12.5px / 1.55 var(--font-ui);
+}
+.mac .mode-help strong,
+.mac .mode-help.locked p {
   display: flex;
   align-items: center;
   gap: 7px;
+}
+.mac .mode-help strong {
   color: #fafafd;
   font-weight: 625;
   font-size: 13px;
@@ -728,20 +736,17 @@
   width: 16px;
   height: 16px;
 }
-.mac .mode-help p {
-  margin: 7px 0 0;
-  color: #d4d5dd;
-  font: 450 12.5px / 1.55 var(--font-ui);
-}
 .mac .mode-help.explain i svg {
   fill: currentColor;
 }
 .mac .mode-help.locked {
   --tone: var(--honey);
-  width: 229px;
+  width: max-content;
+  padding: 5px 9px;
+  border-radius: 7px;
 }
 .mac .mode-help.locked p {
-  margin-top: 5px;
+  margin: 0;
 }
 .schema-tip {
   display: flex;

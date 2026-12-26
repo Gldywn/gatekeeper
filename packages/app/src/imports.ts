@@ -48,7 +48,7 @@ export function importRow(row: Candidate, profiles: Profile[], saved?: Profile) 
   const state = saved ? "Added" : match ? "May already exist" : "Import";
   const title = name || database || host || "Connection name";
   const identity = connectionName(
-    { name: title, settings: { color: saved?.settings.color ?? row.color } },
+    { name: title, tag: saved?.tag, readOnly: saved?.readOnly ?? row.readOnly },
     { address },
   );
   return {
@@ -99,7 +99,7 @@ function browse(
   if (!rows.length) {
     const add = list.querySelector<HTMLButtonElement>(".btn")!;
     add.onclick = () =>
-      editProfile(main, undefined, close, profiles, undefined, undefined, {
+      editProfile(main, undefined, close, profiles, undefined, {
         label: "Import connections",
         go: () => {
           main.replaceChildren(list);
@@ -141,7 +141,7 @@ function browse(
       target.focus({ preventScroll: true });
       target.scrollIntoView({ block: "nearest" });
     }
-    editProfile(main, undefined, back, profiles, row, undefined, {
+    editProfile(main, undefined, back, profiles, row, {
       label: "Import connections",
       go: back,
     });

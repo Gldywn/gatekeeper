@@ -163,7 +163,6 @@ it("keeps the import's reminder removable once an authority is set", () => {
     user: "analyst",
     database: "books",
     tls: "verify-full" as const,
-    color: "Sky" as const,
     readOnly: true,
     caCertificate: true,
     clientCertificate: true,
