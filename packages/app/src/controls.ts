@@ -191,7 +191,11 @@ export async function controls() {
   });
   await window.__TAURI__.event.listen("controls", ({ payload }) => {
     const value = JSON.parse(payload);
-    if (value.clear) return clear();
+    if (value.clear) {
+      // The host erased the output. Nothing refreshes the bar of a test that already failed.
+      document.querySelector(".before .opening")?.remove();
+      return clear();
+    }
     if (value.choices) {
       if (
         editor?.form.isConnected &&
