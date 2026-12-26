@@ -220,3 +220,40 @@ export async function play(stage: string) {
   }
   pane.dataset.away = "";
 }
+
+// With two agents and neither used yet, the names of the tables wait for the person's choice.
+export async function recipient() {
+  const { core } = window.__TAURI__;
+  const { invoke } = core;
+  const asked: string[] = [];
+  core.invoke = (command, body) => {
+    const { action, input } = body as { action: string; input?: Record<string, string> };
+    if (action === "permissions" && input?.kind === "suggest") asked.push(input.agent!);
+    return invoke(command, body);
+  };
+  const tab = () => $('[aria-controls="listAsk"]');
+  await until(tab, "No tab");
+  tab()!.click();
+  await until(() => $("button.choose-agent"), "No choice of agent");
+  for (let i = 0; i < 2; i++) {
+    later(() => {});
+    await sleep(300);
+  }
+  expect(!asked.length, `The names went to ${asked} before a choice`);
+  // The first is the one the field already shows. To choose it is a choice too.
+  for (const [id, name] of [
+    ["codex-cli", "Codex"],
+    ["claude", "Claude"],
+  ] as const) {
+    asked.length = 0;
+    $("button.choose-agent")!.click();
+    await until(() => $(`[data-choice="${id}"]`), "No menu");
+    $(`[data-choice="${id}"]`)!.click();
+    await until(
+      () => $(".questions [role=status]")?.textContent?.startsWith(name),
+      `${name} prepares nothing`,
+    );
+    expect(asked.length && asked.every((agent) => agent === id), `The names went to ${asked}`);
+  }
+  $("#detailBody")!.dataset.away = "";
+}

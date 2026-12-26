@@ -511,17 +511,16 @@ export function conversations(
     }
   }
   if (scene === "chat" || scene === "busy") chats[0].messages.at(-1)!.next = "What counts as paid?";
-  const preparing =
-    scene !== "generating"
-      ? undefined
-      : scenario.agent?.startsWith("claude")
-        ? "claude"
-        : "codex-cli";
+  let preparing: string | undefined;
   return {
-    suggestions() {
-      return preparing
-        ? { preparing }
-        : { questions: [samples.count.question, samples.empty.question, samples.refunds.question] };
+    suggestions(agent: string) {
+      if (scene === "generating") {
+        preparing = agent;
+        return { preparing };
+      }
+      return {
+        questions: [samples.count.question, samples.empty.question, samples.refunds.question],
+      };
     },
     presence(roster: Agent[]) {
       if (!scene) return roster;

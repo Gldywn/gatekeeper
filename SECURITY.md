@@ -245,12 +245,14 @@ partition or a table that inherits from another. Both can name the customers
 whose rows a table holds.
 
 Opening Ask to start a conversation with Schema access on, or enabling
-it there, can send table and column names to the selected local agent
-and its model provider **without clicking Send**. With Ask as the first
-tab, opening the app or choosing a connection opens Ask. The selected
-agent is the one the person last chose or used in Ask, or the only one
-installed. With two and neither used yet, no name leaves until the person
-chooses one or enables Schema access under its name. This can use the
+it there, can send table and column names to the local agent shown in
+the field and its model provider **without clicking Send**. With Ask as
+the first tab, opening the app or choosing a connection opens Ask. The
+agent shown is the one last chosen since the app opened, else the one of
+the latest conversation on this connection, else the only one installed.
+With two and none of these, the field shows one, but no name leaves until
+the person chooses in the menu or enables Schema access under its name.
+Choosing an agent there can send the names at once. This can use the
 person's quota. Schema access alone allows this, even before a first
 conversation or after withdrawing an agent's query access. Turn it off
 to stop automatic suggestions. Names already sent cannot be recalled.

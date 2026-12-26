@@ -273,6 +273,11 @@
     "view=ask&ask=chat&queue=3&arrive=650&away=prepared",
     "see #detailBody[data-away] [data-approve]"
   ],
+  "ask-recipient": [
+    "view=ask&ask=generating&agent=two&away=recipient",
+    "see #detailBody[data-away] .questions [role=status]",
+    "see .choose-agent[data-agent=claude]"
+  ],
   "ask-stays": [
     "view=ask&ask=chat&queue=3&arrive=650&away=stays",
     "see #detailBody[data-away] [data-approve]"

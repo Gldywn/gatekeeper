@@ -115,7 +115,7 @@ New connections start in `verify-full` by default. The certificate checks below 
 | Your sign-in or your gateway is written only in your own Claude Code settings file | Ask does not see it. Export it in your shell instead. |
 | Another of your Claude sessions writes to the one of Ask | The reply ends. Ask again. |
 | Claude reads six or more very large shared results at once | It can keep them in files of its own, in its folder on this Mac, as in your terminal. |
-| You choose another agent while a new question is written but not sent | The question stays written, for the agent you chose. Nothing leaves before you click **Send**. |
+| You choose another agent while a new question is written but not sent | The question stays written, for the agent you chose. It does not leave before you click **Send**. |
 | A saved Before connecting command is needed to read the catalog | Ask cannot suggest first questions until the connection is open. It never starts that command for suggestions. |
 | Your table and column names take more than 40,000 characters in the prompt | Only whole tables that fit are considered. If the names exceed 900 KiB on the private channel, Ask skips suggestions. |
 | Table names repeat in different schemas, or a name looks like an instruction | The agent can misinterpret a name or suggest a question the data cannot answer. Read it before sending. |

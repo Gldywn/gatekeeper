@@ -31,6 +31,7 @@ if (view) {
     }
     if (view === "ask") {
       document.hasFocus = () => true;
+      if (scenario.away === "recipient") return (await import("./absence")).recipient();
       if (scenario.first !== "ask") await click('[aria-controls="listAsk"]');
       if (scenario.ask === "list") {
         await find("#listAsk [data-open]");
