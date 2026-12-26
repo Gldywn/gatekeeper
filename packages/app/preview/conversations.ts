@@ -511,12 +511,12 @@ export function conversations(
     }
   }
   if (scene === "chat" || scene === "busy") chats[0].messages.at(-1)!.next = "What counts as paid?";
-  let preparing: string | undefined;
+  const preparing = new Map<string, string>();
   return {
-    suggestions(agent: string) {
+    suggestions(profileId: string, agent: string) {
       if (scene === "generating") {
-        preparing = agent;
-        return { preparing };
+        if (!preparing.has(profileId)) preparing.set(profileId, agent);
+        return { preparing: preparing.get(profileId) };
       }
       return {
         questions: [samples.count.question, samples.empty.question, samples.refunds.question],
@@ -591,7 +591,7 @@ export function conversations(
                     scene === "none" || scenario.agent === "claude-only" ? "notFound" : "found",
                   claude: scenario.agent ? "found" : "notFound",
                 },
-          preparing,
+          preparing: preparing.get(profileId),
           conversations: chats.filter((c) => c.profileId === profileId),
           more: false,
         };

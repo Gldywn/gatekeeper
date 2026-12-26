@@ -563,8 +563,13 @@ function shell(body: Body): unknown {
       Object.assign(kev, { state: "download", received: undefined, failed: false });
       return structuredClone(models);
     case "permissions": {
-      const input = body.input as { kind: string; agent: string; changes: Change[] };
-      if (input.kind === "suggest") return chat.suggestions(input.agent);
+      const input = body.input as {
+        kind: string;
+        profileId: string;
+        agent: string;
+        changes: Change[];
+      };
+      if (input.kind === "suggest") return chat.suggestions(input.profileId, input.agent);
       if (input.kind === "save" || input.kind === "correct") {
         for (const c of input.changes) savedMarks.set(key(c, c.property), c);
       }

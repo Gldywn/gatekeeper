@@ -221,7 +221,7 @@ export async function play(stage: string) {
   pane.dataset.away = "";
 }
 
-// The names go to the agent in the field, only with Schema access.
+// The field selects an agent for a new preparation, never for one already running.
 export async function recipient() {
   const { core } = window.__TAURI__;
   const { invoke } = core;
@@ -242,7 +242,7 @@ export async function recipient() {
   tab()!.click();
   await until(() => $("button.choose-agent"), "No choice of agent");
   await until(() => asked.length, "No preparation on first visit");
-  expect(asked.length === 1 && asked[0] === "codex-cli", `The names went to ${asked}`);
+  expect(asked.length === 1 && asked[0] === "codex-cli", `Asked ${asked}`);
   // Codex, the default, is accepted by name on the next connection. This one was used with Claude.
   // Neither decides for the other.
   const [here] = (await invoke("shell", { action: "profiles" })) as { profileId: string }[];
@@ -265,11 +265,12 @@ export async function recipient() {
     await until(() => $("button.choose-agent"), "No choice of agent");
   };
   const only = async (id: string) => {
-    await until(() => asked.length, `${id} prepares nothing`);
+    await until(() => asked.length, `No request for ${id}`);
     await sleep(300);
+    expect($(".questions [role=status]")?.textContent?.startsWith("Codex"), "Preparation changed");
     expect(
       asked.every((agent) => agent === id),
-      `The names went to ${asked}, not to ${id}`,
+      `Asked ${asked} instead of ${id}`,
     );
   };
   await visit(2, "Analytics");
@@ -284,20 +285,13 @@ export async function recipient() {
   later(() => {});
   await only("claude");
   // The menu wins over both, on the next connection too.
-  for (const [id, name] of [
-    ["codex-cli", "Codex"],
-    ["claude", "Claude"],
-  ] as const) {
+  for (const id of ["codex-cli", "claude"]) {
     asked.length = 0;
     $("button.choose-agent")!.click();
     const choice = () => $(`dialog[open] [data-choice="${id}"]`);
     await until(choice, "No menu");
     choice()!.click();
-    await until(
-      () => $(".questions [role=status]")?.textContent?.startsWith(name),
-      `${name} prepares nothing`,
-    );
-    expect(asked.length && asked.every((agent) => agent === id), `The names went to ${asked}`);
+    await only(id);
   }
   await visit(2, "Analytics");
   await only("claude");

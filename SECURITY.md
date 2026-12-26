@@ -245,14 +245,16 @@ partition or a table that inherits from another. Both can name the customers
 whose rows a table holds.
 
 Opening Ask to start a conversation with Schema access on, or enabling
-it there, can send table and column names to the local agent shown in
-the field and its model provider **without clicking Send**. With Ask as
-the first tab, opening the app or choosing a connection opens Ask. The
+it there, can send table and column names **without clicking Send**.
+The agent shown in the field when preparation starts and its model
+provider receive the names. With Ask as the first tab, opening the app
+or choosing a connection opens Ask. The
 field uses the last agent chosen in the menu since the app opened, then
 the last one used on this connection, then the first available in the
-menu (Codex when both are installed).
-A draft keeps its agent. Even with two agents and no previous choice,
-names can leave as soon as Ask opens. This can use the
+menu (Codex when both are installed). A draft keeps its agent.
+Even with two agents and no previous choice, names can leave as soon
+as Ask opens. Choosing another agent does not restart a preparation.
+The first agent can still receive the names after the switch. This can use the
 person's quota. Schema access alone allows this, even before a first
 conversation or after withdrawing an agent's query access. Turn it off
 to stop automatic suggestions. Names already sent cannot be recalled.
@@ -264,8 +266,9 @@ rows, conversation or draft. The agent starts under the same lock with
 no tools, no grant and no query session. This run cannot request SQL.
 The app seals the questions locally and keeps a keyed fingerprint of the
 names for this connection. Matching names reuse the questions or the
-agent's choice to suggest none. A failed attempt can retry on opening
-Ask after 24 hours. A next question comes in the ordinary reply itself.
+agent's choice to suggest none. After a failed attempt, both agents wait
+24 hours before trying again for the same names on this connection.
+A next question comes in the ordinary reply itself.
 
 Remember mode keeps local destination and column identifiers, the setting
 and its count or mute state. A marker on the request prevents repeat

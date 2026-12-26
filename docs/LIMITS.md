@@ -119,7 +119,8 @@ New connections start in `verify-full` by default. The certificate checks below 
 | A saved Before connecting command is needed to read the catalog | Ask cannot suggest first questions until the connection is open. It never starts that command for suggestions. |
 | Your table and column names take more than 40,000 characters in the prompt | Only whole tables that fit are considered. If the names exceed 900 KiB on the private channel, Ask skips suggestions. |
 | Table names repeat in different schemas, or a name looks like an instruction | The agent can misinterpret a name or suggest a question the data cannot answer. Read it before sending. |
-| New readable tables or partitions appear regularly | Each change of names can use quota on the next visit to Ask. A failed preparation leaves no questions for those names for 24 hours. |
+| New readable tables or partitions appear regularly | Each change of names can use quota on the next visit to Ask. |
+| An agent fails to prepare questions | Both agents wait 24 hours before trying again for the same table and column names on this connection. You can still send a message. |
 | You restore the history without the matching Keychain | Earlier questions and replies no longer open. Their requests stay in the Audit Trail. |
 | You remove a connection | Its conversations are no longer reachable. Their text stays sealed on this Mac. |
 | You hide or cover Gatekeeper just as a minute without mouse or keyboard ends in Ask | A waiting request may open in Queue only when you come back. |

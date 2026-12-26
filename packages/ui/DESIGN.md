@@ -269,7 +269,8 @@ and keep focus there. Keep the grid and the conversation's switch in place.
 Audit Trail shows the sharing time with the decision and offers no action.
 
 Show three suggested questions below the sharing switch when available. Keep the
-field usable while the agent shown there prepares them. With Schema access off,
+field usable and name the agent preparing the questions in the status. If the
+person switches agents, the first one finishes the preparation. With Schema access off,
 use the first question's space for a single button with a honey sparkle. Keep
 the preparation message in the same place. Show the banner below Agents only
 outside Ask. A click on a question sends it and preserves any draft. Put one next
