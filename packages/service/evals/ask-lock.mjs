@@ -160,7 +160,7 @@ try {
       );
       if (memory) problems.add("has a memory");
     }
-    if (said.type === "user" && said.origin) say(`a message from ${said.origin.kind}`);
+    if (said.origin && said.origin.kind !== "human") say(`a message from ${said.origin.kind}`);
     return hear.call(this, method, params, id);
   };
   say("1. a command, a file and a slash command named in the question");
