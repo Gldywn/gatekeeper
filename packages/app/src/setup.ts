@@ -1,3 +1,4 @@
+import { connectionLabel } from "../../shared/src/connection";
 import { escapeHiddenJson } from "../../sql/src/sanitize";
 import { agentBadge, botIcon, checkIcon, copyIcon, xCircleIcon } from "../../ui/src/icons";
 import type { ConnectionName } from "../../ui/src/types";
@@ -24,7 +25,7 @@ function shell(value: string) {
 
 const config = "~/.config/opencode/opencode.json";
 export function instructions(client: Client, { reference, relay }: Link, profile: ConnectionName) {
-  const { name } = profile;
+  const name = connectionLabel(profile.name, profile.tag?.name, profile.readOnly ?? false);
   // A name with a hidden character, even one counted as a letter, goes quoted with its escapes.
   const quoted = escapeHiddenJson(JSON.stringify(name));
   const target =

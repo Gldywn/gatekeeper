@@ -19,7 +19,6 @@ it("keeps the rail letters and full accessible names in compact contexts", () =>
       name,
       profileId: name,
       database: "store",
-      settings: { color: "Honey" as const },
     })),
   );
   expect(profiles[0].label).not.toBe(profiles[1].label);

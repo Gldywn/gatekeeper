@@ -161,6 +161,12 @@ if (view) {
           statusLine(button.closest(".turn") ?? button, busy, "draft");
         }
       }
+    } else if (view === "create-tag") {
+      await click(".cell .plain");
+      await click(".ct-trigger");
+      const input = await find<HTMLInputElement>(".ct-search input");
+      input.value = "production";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
     } else if (view === "url") {
       await click("main .btn");
       (await find<HTMLInputElement>(".profile [name=url]")).value =

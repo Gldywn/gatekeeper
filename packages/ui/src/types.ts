@@ -46,7 +46,12 @@ export interface StopState {
   error?: string;
 }
 
-export type ConnectionName = { name: string; settings?: { color?: string }; label?: string };
+export type ConnectionName = {
+  name: string;
+  tag?: { name: string; color: string } | null;
+  readOnly?: boolean;
+  label?: string;
+};
 
 export interface HistItem {
   verdict: ActivityEntry["verdict"];

@@ -68,7 +68,7 @@ impl Agent {
     fn submit(&mut self, sql: &str) {
         self.call(
             "tools/call",
-            json!({"name":"submit_query","arguments":{"target":"Billing","sql":sql}}),
+            json!({"name":"submit_query","arguments":{"target":"Billing (read-only)","sql":sql}}),
         );
     }
 }

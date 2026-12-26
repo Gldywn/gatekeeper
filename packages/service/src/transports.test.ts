@@ -71,7 +71,7 @@ beforeEach(() => {
   migrate(ctx.db);
   accesses = new AccessRegistry(ctx.db);
   createTemporaryTables(ctx);
-  setProfiles(ctx, "installation", [database]);
+  setProfiles(ctx, "installation", [{ ...database, readOnly: false }]);
   relayAccess = register();
   vi.spyOn(console, "error").mockImplementation(() => {});
   ({ sessions: service, resume } = appSessions(ctx, "0.0.0", {

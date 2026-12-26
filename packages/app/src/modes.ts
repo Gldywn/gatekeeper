@@ -11,6 +11,7 @@ import {
   xIcon,
 } from "../../ui/src/icons";
 import { autoIcon } from "../../ui/src/render/auto";
+import { connectionName, description } from "../../ui/src/render/connection";
 import { sqlBody, UNREAD_SENTENCE } from "../../ui/src/render/queue";
 import { setText } from "./appearance";
 import { type ConnectionFailure, connectionError } from "./controls";
@@ -84,19 +85,17 @@ function popup(trigger: HTMLButtonElement, pop: HTMLElement, position: () => voi
   return close;
 }
 
-const reasons = {
-  Gatekeeper: "Read-only connection is on.",
-  Database: "This database only allows reads.",
-};
 export function protection(profile: Pick<Profile, "readOnly">, current?: ConnectionMode) {
-  if (profile.readOnly !== false) return { source: "Gatekeeper", text: reasons.Gatekeeper };
-  if (current?.databaseReadOnly) return { source: "Database", text: reasons.Database };
+  if (profile.readOnly !== false) return "Read-only connection is on.";
+  if (current?.databaseReadOnly) return "This database only allows reads.";
 }
 export function explain(trigger: HTMLButtonElement, reason?: ReturnType<typeof protection>) {
   const pop = document.createElement("span");
   pop.className = `mode-help ${reason ? "locked" : "explain"}`;
   pop.hidden = true;
-  pop.innerHTML = `<strong><i>${reason ? lock : autoIcon}</i>${reason?.source ?? "Auto mode"}</strong><p>${reason?.text ?? "Auto mode only approves reads. Write and Destructive always need your approval."}</p>`;
+  pop.innerHTML = reason
+    ? `<p><i>${lock}</i>${reason}</p>`
+    : `<strong><i>${autoIcon}</i>Auto mode</strong><p>Auto mode only approves reads. Write and Destructive always need your approval.</p>`;
   trigger.after(pop);
   popup(trigger, pop, () => {
     const r = trigger.getBoundingClientRect(),
@@ -212,10 +211,11 @@ export function connectionControls(
       const inline = group.classList.contains("inline");
       if (inline)
         group.closest(".execution")!.querySelector(".set-desc")!.textContent =
-          reason?.text ?? modeDescription;
+          reason ?? modeDescription;
       if (reason) {
         group.innerHTML = `<button data-mode-trigger><span>Read</span>${lock}</button>`;
         const trigger = group.querySelector("button")!;
+        trigger.setAttribute("aria-label", `Read. ${reason}`);
         explain(trigger, reason);
         if (focused) trigger.focus({ preventScroll: true });
         continue;
@@ -350,12 +350,34 @@ export function nextCheck(age: number) {
 }
 function connectionStatus(
   panel: HTMLElement,
-  p: Profile,
+  p: Profile & { label?: string },
   edit: (retest?: boolean) => void,
   send: (request: object) => Promise<void>,
 ) {
   const trigger = panel.querySelector<HTMLButtonElement>(".bar .inspect")!;
   trigger.setAttribute("aria-controls", "details");
+  function fitTag() {
+    if (!trigger.isConnected) return observer.disconnect();
+    trigger.classList.remove("ct-wide");
+    const chip = trigger.querySelector<HTMLElement>(".ct-pair");
+    if (!chip) return;
+    const name = chip.querySelector<HTMLElement>(".ct-name")!;
+    if (
+      name.clientWidth < Math.min(40, name.scrollWidth) ||
+      chip.scrollWidth > chip.clientWidth + 1
+    )
+      trigger.classList.add("ct-wide");
+  }
+  const observer = new ResizeObserver(fitTag);
+  observer.observe(panel);
+  let tag = p.tag,
+    letters = p.label;
+  function hint() {
+    if (p.tag || p.readOnly) trigger.dataset.connectionHint = `${description(p)}, ${p.database}`;
+    else delete trigger.dataset.connectionHint;
+    fitTag();
+  }
+  hint();
   let lastFace = "";
   let recovering = false;
   const emblem = document.createElement("i");
@@ -380,6 +402,15 @@ function connectionStatus(
     );
   });
   return (mode: ConnectionMode | undefined, ready: boolean, loss?: { seconds: number | null }) => {
+    // A shared edit can change the tag or initials without replacing the open request.
+    if (tag !== p.tag || letters !== p.label) {
+      tag = p.tag;
+      letters = p.label;
+      trigger.querySelector(".destination")!.outerHTML = identity(p);
+      trigger.querySelector(".mini-cell")!.append(emblem);
+      delete pop.dataset.mark;
+      hint();
+    }
     const state = connectionMark(mode, ready, loss?.seconds);
     const lost = state === "lost",
       live = !lost && state !== "start" && state !== "off";
@@ -390,7 +421,7 @@ function connectionStatus(
       mode?.cause && (lost || (live && state !== "ok")) ? connectionError(mode.cause, p) : "";
     trigger.setAttribute(
       "aria-label",
-      p.name +
+      description(p) +
         ", " +
         p.database +
         ", " +
@@ -434,9 +465,12 @@ function connectionStatus(
       const clipped = Array.from(trigger.querySelectorAll("b,code")).some(
         (e) => e.scrollWidth > e.clientWidth,
       );
-      const name = clipped
-        ? `<div class="full-name"><strong>${escapeName(p.name)}</strong><code>${escapeName(p.database)}</code></div>`
-        : "";
+      const name =
+        p.tag || p.readOnly
+          ? `<div class="full-name ct-facts"><strong>${connectionName(p)}</strong><code>${escapeName(p.database)}</code></div>`
+          : clipped
+            ? `<div class="full-name"><strong>${escapeName(p.name)}</strong><code>${escapeName(p.database)}</code></div>`
+            : "";
       const reason = cause ? `<div class="check-line">${escapeName(cause)}</div>` : "";
       const own = lost ? "" : statusHtml(p);
       const change = own
