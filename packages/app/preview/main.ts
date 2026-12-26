@@ -1,8 +1,186 @@
 // The fixture host first: the window asks it for its version and profiles as it loads.
-import { desktop, invalidCommandReply } from "./host";
+import { chat, desktop, invalidCommandReply, later } from "./host";
 import "../src/main";
 import clouds from "../../service/src/cloud-models.json";
 import { scenario } from "./fixtures";
+
+// Plays one rule of who moves a conversation, and fails with what the person would have seen.
+async function play(name: string) {
+  const $ = <T extends HTMLElement = HTMLElement>(selector: string) =>
+    document.querySelector<T>(selector);
+  const pane = $("#detailBody")!;
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const expect = (ok: unknown, what: string) => {
+    if (ok) return;
+    document.title = what;
+    throw Error(what);
+  };
+  async function until(ready: () => unknown, what: string) {
+    for (let i = 0; i < 80 && !ready(); i++) await sleep(50);
+    expect(ready(), what);
+  }
+  const approve = () => $<HTMLButtonElement>(".turn:last-child [data-approve]");
+  const card = () => $(".turn:last-child .review-slot")!;
+  const host = () => $(".turn:last-child [data-request]")!;
+  const top = (e: Element) => e.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+  const whole = (e: Element) => top(e) >= -1 && top(e) + e.clientHeight <= pane.clientHeight + 1;
+  const agent = (text: string) => later(() => chat.write(text), 0, "ask");
+  const bottom = () => pane.scrollHeight - pane.clientHeight;
+  // Reads the whole statement, as the person has to.
+  async function read() {
+    await until(approve, "No request");
+    pane.scrollTop += top(card()) + card().clientHeight - pane.clientHeight + 1;
+    await until(() => !approve()!.disabled, "Approve stayed grey after the end was shown");
+  }
+  // How far the foot of the card went from where it was, in the last watched frames.
+  let drift = 0;
+  async function watched(act: () => Promise<unknown>) {
+    const states: string[] = [];
+    let live = true;
+    const foot = () => card().getBoundingClientRect().bottom;
+    const start = foot();
+    drift = 0;
+    const look = () => {
+      const button = approve();
+      const state = !button ? "gone" : button.disabled ? "grey" : "ready";
+      if (states.at(-1) !== state) states.push(state);
+      drift = Math.max(drift, Math.abs(foot() - start));
+      if (live) requestAnimationFrame(look);
+    };
+    look();
+    await act();
+    await sleep(100);
+    live = false;
+    return states.join(" ");
+  }
+  await until(approve, "No request");
+  await sleep(400);
+  if (name === "steady") {
+    pane.scrollTop = bottom();
+    await read();
+    const scrolled = await watched(async () => {
+      for (let i = 0; i < 12; i++) {
+        pane.scrollTop += i % 2 ? 24 : -24;
+        // A look of the window can come before the scroll event.
+        later(() => {});
+        await sleep(40);
+      }
+    });
+    expect(scrolled === "ready", `Approve while scrolling: ${scrolled}`);
+
+    const written = await watched(async () => {
+      for (let i = 0; i < 6; i++) {
+        agent("I will compare this with last month once it has run.\n");
+        await sleep(90);
+      }
+    });
+    expect(host().nextElementSibling, "The agent wrote nothing");
+    expect(written === "ready", `Approve while the agent writes: ${written}`);
+    expect(drift <= 1, `The writing moved the card by ${drift} px`);
+
+    const hits = [{ schema: "public", table: "orders", property: "client_data" as const }];
+    const checked = await watched(async () => {
+      later(() => Object.assign(chat.waiting()!, { facts: [] }));
+      await sleep(150);
+      const row = chat.waiting()!;
+      later(() => (row.permissions = { unresolved: false, refreshing: true, hits: [] }));
+      await sleep(150);
+      later(() => (row.permissions = { unresolved: false, hits: [] }));
+      await sleep(150);
+    });
+    expect(checked === "ready", `Approve after a check that found nothing: ${checked}`);
+    expect(drift <= 1, `The check moved the card by ${drift} px`);
+
+    const adjust = () => $(".turn:last-child .cs-legend .correct");
+    const columns = [{ schema: "public", table: "orders", column: "status" }];
+    later(() => (chat.waiting()!.permissions = { unresolved: false, hits: [], columns }));
+    await sleep(200);
+    expect(!adjust() && !$(".turn:last-child .cs-legend")!.textContent, "Columns with no column");
+    // Something new to read is a change. It takes the button back once.
+    const warned = await watched(async () => {
+      later(() => (chat.waiting()!.permissions = { unresolved: false, hits, columns }));
+      await sleep(2000);
+    });
+    expect(adjust(), "Nothing to correct the mark with");
+    expect(warned === "ready grey ready", `Approve after a warning: ${warned}`);
+    expect(drift <= 1, `The warning moved the card by ${drift} px`);
+  } else if (name === "guard") {
+    await read();
+    // From its first line, the request comes back with another statement, taller than the pane.
+    pane.scrollTop += top(card());
+    await sleep(100);
+    const columns = Array.from({ length: 40 }, (_, i) => `count(*) AS copy_${i}`);
+    later(() => {
+      const row = chat.waiting()!;
+      row.reference += "+";
+      row.sql = row.sql.replace("count(*) AS orders", `${columns}, count(*) AS orders`);
+    });
+    await until(() => approve()?.disabled, "Another statement kept Approve");
+    pane.scrollTop += top(card());
+    await sleep(1200);
+    expect(approve()!.disabled, "Approve came before the end of the statement");
+    expect($(".turn:last-child .nb-msg")?.checkVisibility(), "No reason beside Approve");
+    const { bottom: foot } = approve()!.getBoundingClientRect();
+    expect(foot <= pane.getBoundingClientRect().bottom, "Approve is out of reach");
+    await read();
+    pane.scrollTop += top(card());
+    await sleep(300);
+    expect(!approve()!.disabled, "Reading it again took Approve back");
+  } else if (name === "end" || name === "middle") {
+    pane.scrollTop = bottom();
+    await read();
+    if (name === "middle") {
+      for (let i = 0; i < 90; i++) agent("I will compare this with last month once it has run.\n");
+      await until(() => bottom() - pane.scrollTop > 900, "The request is at the end");
+      pane.scrollTop += top(card()) - 40;
+      await sleep(200);
+    }
+    const before = top(host());
+    const decide = scenario.stage === "refusal" ? "[data-reject]" : "[data-approve]";
+    const button = $(`.turn:last-child ${decide}`)!;
+    button.focus({ preventScroll: true });
+    button.click();
+    let away = 0;
+    let live = true;
+    const look = () => {
+      away = Math.max(away, Math.abs(top(host()) - before));
+      if (live) requestAnimationFrame(look);
+    };
+    look();
+    await until(() => host().matches(".query-receipt"), "No result");
+    await sleep(500);
+    live = false;
+    expect(whole(host()), `The result is at ${top(host())} of ${pane.clientHeight}`);
+    // A card taller than the pane has its first line above it, and its result comes back into view.
+    expect(before < 0 || away <= 1, `The request moved by ${Math.round(away)} px`);
+  } else if (name === "fold") {
+    const button = $(".turn:nth-child(3) .sql-toggle")!;
+    pane.scrollTop += top(button) - pane.clientHeight + 40;
+    await sleep(200);
+    const before = top(button);
+    button.click();
+    await sleep(700);
+    const sql = $(".turn:nth-child(3) .proof .sql")!;
+    expect(top(sql) >= 0, `The statement starts at ${top(sql)}`);
+    expect(whole(sql), `The statement ends at ${top(sql) + sql.clientHeight}`);
+    button.click();
+    await sleep(700);
+    expect(Math.abs(top(button) - before) <= 1, `Folding left the button at ${top(button)}`);
+  } else if (name === "back") {
+    pane.scrollTop = 150;
+    await sleep(200);
+    const mark = $(".turn:nth-child(2)")!;
+    const before = top(mark);
+    $('[aria-controls="listQueue"]')!.click();
+    await sleep(300);
+    $('[aria-controls="listAsk"]')!.click();
+    await until(() => $(".turn:nth-child(2) .grid-slot .tabulator"), "No conversation");
+    await sleep(400);
+    expect(Math.abs(top($(".turn:nth-child(2)")!) - before) <= 1, "Coming back moved the place");
+  }
+  document.title = "played";
+  pane.dataset.placed = "";
+}
 
 const { view } = scenario;
 if (view) {
@@ -66,15 +244,20 @@ if (view) {
           observer.observe(document.querySelector("#queue")!, { subtree: true, childList: true });
         }
         row.click();
+        if (scenario.ask === "place" && scenario.play) return play(scenario.play);
         if (scenario.away) return (await import("./absence")).play(scenario.away);
         if (scenario.ask === "reveal") {
           const sql = await find(".turn:nth-child(2) .card .sql");
           const pane = await find<HTMLElement>("#detailBody");
-          // Leave the end below the pane. Only the shrinking card can reveal it.
+          // The end is below the pane, and the other card that shrinks does not bring it up.
           pane.scrollTop +=
             sql.getBoundingClientRect().bottom - pane.getBoundingClientRect().bottom - 50;
           await click(".turn:first-child [data-reject]");
           await find(".turn:first-child .query-receipt");
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+          if (document.querySelector(".turn:nth-child(2) [data-approve]:enabled"))
+            throw Error("Approve came before the end of the statement");
+          pane.scrollTop = pane.scrollHeight;
           await find(".turn:nth-child(2) [data-approve]");
         }
         if (
@@ -84,9 +267,7 @@ if (view) {
         ) {
           const sql = await find<HTMLElement>(".turn:nth-child(2) .card .sql");
           const section = sql.closest<HTMLElement>(".review-slot")!;
-          section.scrollIntoView({ block: "center" });
-          section.scrollTop = section.scrollHeight;
-          sql.scrollTop = sql.scrollHeight;
+          section.scrollIntoView({ block: "end" });
           const button = await find(".turn:nth-child(2) [data-approve]");
           const pane = await find<HTMLElement>("#detailBody");
           pane.scrollTop =
@@ -114,8 +295,10 @@ if (view) {
             await find(".turn:first-child .query-receipt");
           }
           await frame();
-          if (button.getBoundingClientRect().top === top || !button.disabled)
-            throw Error("Missing hold on the next request");
+          const moved = button.getBoundingClientRect().top !== top;
+          if (scenario.stage === "finish") {
+            if (moved || button.disabled) throw Error("The end of the reply moved or held Approve");
+          } else if (!moved || !button.disabled) throw Error("Missing hold on the next request");
           await find(".turn:nth-child(2) [data-approve]");
           button.scrollIntoView({ block: "center" });
           pane.dataset.settled = "";

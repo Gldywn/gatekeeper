@@ -26,6 +26,7 @@ import { showDialog } from "./sheet";
 import {
   busy,
   type CardFactory,
+  type Fold,
   type Message,
   outside,
   type ReadResult,
@@ -210,13 +211,7 @@ export function conversations(
   changed: (requestId?: string, sharedAt?: number) => void,
 ) {
   const frame = pane.closest<HTMLElement>("#inbox")!;
-  const layout = new ResizeObserver(() => {
-    if (!active || !view) return;
-    view.place();
-    if (loading) return;
-    if (!readingAbove && !root.querySelector(".review-slot")) end();
-    else indicator();
-  });
+  const layout = new ResizeObserver(() => settle());
   const { profileId, destinationRevision } = profile;
   const fresh = `${profileId}/${destinationRevision}`;
   const foot = document.createElement("div");
@@ -277,12 +272,10 @@ export function conversations(
     sharing = false,
     sharingOne = false,
     composing = false;
-  let readingAbove = false,
-    loading = false,
+  let loading = false,
     unread = false,
     older = false,
     first: number | undefined;
-  let settled = -1;
   // Whether `active` says what the service last answered.
   let known = false;
   const visible = () => !list.hidden && list.isConnected && !!view;
@@ -291,21 +284,154 @@ export function conversations(
     error.hidden = !text;
     setText(error, text);
   };
+  // Only `move` writes the scroll, so that a change nobody asked for keeps what the person looks
+  // at in place. The whole rule is in packages/ui/DESIGN.md, Queue, Ask and Audit Trail.
+  type Held = { node: Element; side: "top" | "bottom"; at: number };
+  let held: Held[] = [];
+  // Where the scroll was left, or glides to, and where the cards last saw it.
+  let at = 0,
+    seen = 0;
+  let atEnd = true;
+  // WebKit scrolls by whole pixels. What a move could not do is left to the next one.
+  let lag = 0;
+  let gliding: ReturnType<typeof setTimeout> | undefined;
+  let decided: HTMLElement | undefined;
+  let unfolded: { button: Element; top: number } | undefined;
+  const limit = () => Math.max(0, pane.scrollHeight - pane.clientHeight);
+  const within = (to: number) => Math.max(0, Math.min(limit(), to));
+  const edge = (node: Element, side: Held["side"] = "top") =>
+    node.getBoundingClientRect()[side] - pane.getBoundingClientRect().top;
+  const inView = (node: Element) => edge(node, "bottom") > 0 && edge(node) < pane.clientHeight;
+  function mark() {
+    if (!gliding) at = within(pane.scrollTop);
+    // By its foot: a finding that arrives above the statement then moves neither it nor Approve.
+    const waiting = (view?.pending ?? []).filter(inView);
+    const node =
+      waiting[0]?.closest("[data-request]") ??
+      (decided?.isConnected && inView(decided)
+        ? decided
+        : [...root.querySelectorAll(".user, .answer > :not(.sr-only)")].find(inView));
+    const place = (node: Element, side: Held["side"]) => ({
+      node,
+      side,
+      at: edge(node, side) + pane.scrollTop,
+    });
+    held = waiting.map((card) => place(card, "bottom"));
+    if (node) held.push(place(node, "top"));
+  }
+  // `scrolled` is how far the person already scrolled. `own` counts this move as theirs too.
+  function move(to: number, { scrolled = 0, own = false, smooth = false } = {}) {
+    const from = pane.scrollTop;
+    if (to < 0) {
+      root.style.marginTop = `${Number.parseFloat(getComputedStyle(root).marginTop) - to}px`;
+      to = 0;
+    }
+    // A card that shrinks at the end leaves its room to the reply, or everything above would drop.
+    const short = to - limit();
+    if (short > 0) root.style.minHeight = `${root.offsetHeight + short}px`;
+    clearTimeout(gliding);
+    gliding = undefined;
+    if (
+      smooth &&
+      Math.abs(to - pane.scrollTop) > 1 &&
+      matchMedia("(prefers-reduced-motion: no-preference)").matches
+    ) {
+      at = to;
+      // The scroll event of the last pixel can be missing.
+      gliding = setTimeout(rest, 1000);
+      pane.scrollTo({ top: to, behavior: "smooth" });
+    } else {
+      if (pane.scrollTop !== to) pane.scrollTop = to;
+      lag = Math.abs(to - pane.scrollTop) < 1 ? to - pane.scrollTop : 0;
+    }
+    placed(scrolled + (own ? pane.scrollTop - from : 0));
+  }
+  function placed(scrolled: number) {
+    view?.place(scrolled);
+    seen = pane.scrollTop;
+    mark();
+    indicator();
+  }
+  function settle(result?: HTMLElement) {
+    if (!active || !view || !pane.clientHeight) return;
+    if (loading) return view.place();
+    // The browser itself pulls the scroll back when the content gets shorter.
+    const pulled = at > limit() + 0.5 && pane.scrollTop >= limit() - 1;
+    const scrolled = pulled ? 0 : pane.scrollTop - seen;
+    if (scrolled < 0 && !gliding) atEnd = false;
+    const waiting = view.pending;
+    const place =
+      held.find((h) => waiting.includes(h.node as HTMLElement)) ??
+      held.find((h) => h.node === decided) ??
+      held.find((h) => h.node.isConnected);
+    const shift = lag + (place ? edge(place.node, place.side) + pane.scrollTop - place.at : 0);
+    const follow = atEnd && !root.querySelector(".review-slot");
+    if (follow && !decided) return move(limit(), { scrolled });
+    if (pulled || Math.abs(shift) > 0.5)
+      move((gliding || pulled ? at : pane.scrollTop) + shift, { scrolled, smooth: !!gliding });
+    else {
+      lag = shift;
+      placed(scrolled);
+    }
+    if (!decided || waiting.some(inView)) return;
+    if (result === decided) reveal(decided);
+    if (follow) {
+      const to = Math.min(limit(), pane.scrollTop + edge(decided) - 8);
+      if (to > pane.scrollTop) move(to);
+    }
+  }
+  function reveal(node: Element) {
+    const top = edge(node);
+    const over = edge(node, "bottom") + 8 - pane.clientHeight;
+    const by = top < 0 ? top - 8 : over > 0 ? Math.min(over, top - 8) : 0;
+    if (by) move(within(pane.scrollTop + by));
+  }
+  const around: Fold = (button, content, toggle) => {
+    const opening = content.hidden;
+    const top = edge(button);
+    const back = unfolded?.button === button ? unfolded.top : top;
+    decided = undefined;
+    toggle();
+    move(pane.scrollTop + edge(button) - top, { own: true });
+    const over = edge(content, "bottom") + 8 - pane.clientHeight;
+    const to = !opening ? back : over > 0 ? Math.max(Math.min(8, top), top - over) : top;
+    unfolded = opening ? { button, top } : undefined;
+    move(pane.scrollTop + top - to, { own: true, smooth: true });
+    atEnd = !opening && endInView(at);
+  };
+  // The end of the content, whatever room a card left under it.
+  const endInView = (scroll = pane.scrollTop) =>
+    !root.lastElementChild ||
+    edge(root.lastElementChild, "bottom") + pane.scrollTop - scroll <= pane.clientHeight + 4;
+  function rest() {
+    clearTimeout(gliding);
+    gliding = undefined;
+    // The room a card left goes as soon as it is out of view.
+    const room = Number.parseFloat(root.style.minHeight);
+    if (room) root.style.minHeight = `${Math.max(0, room - limit() + pane.scrollTop)}px`;
+    const ended = endInView();
+    atEnd = !unfolded && ended;
+    if (ended) unread = false;
+    draft.top = atEnd ? undefined : pane.scrollTop;
+    lag = 0;
+    seen = pane.scrollTop;
+    mark();
+    indicator();
+  }
+  function end() {
+    root.style.minHeight = root.style.marginTop = "";
+    decided = unfolded = undefined;
+    atEnd = true;
+    unread = false;
+    move(limit(), { own: true });
+  }
   const resize = () => {
-    const top = pane.scrollTop;
+    const top = pane.scrollTop,
+      left = limit() - top;
     field.style.height = "auto";
     field.style.height = `${Math.min(84, field.scrollHeight)}px`;
-    if (!active || loading) return;
-    if (readingAbove) pane.scrollTop = top;
-    else end();
+    if (active && !loading) move(within(atEnd ? limit() - left : top), { own: true });
   };
-  function end() {
-    readingAbove = unread = false;
-    indicator();
-    pane.scrollTop = pane.scrollHeight;
-    settled = pane.scrollTop;
-    view?.place();
-  }
   const offscreen = () =>
     view?.pending.length ? outside(pane.getBoundingClientRect(), view.pending) : undefined;
   function indicator() {
@@ -379,8 +505,12 @@ export function conversations(
   function hide() {
     epoch++;
     if (view && active && !loading && pane.clientHeight)
-      draft.top = readingAbove ? pane.scrollTop : undefined;
+      draft.top = endInView() ? undefined : pane.scrollTop;
     pane.onscroll = null;
+    clearTimeout(gliding);
+    gliding = decided = unfolded = undefined;
+    held = [];
+    root.style.minHeight = root.style.marginTop = "";
     layout.disconnect();
     view?.destroy();
     view = undefined;
@@ -404,15 +534,15 @@ export function conversations(
     else opened.delete(fresh);
     first = undefined;
     loading = !!c;
-    settled = -1;
-    older = readingAbove = unread = composing = sharing = sharingOne = false;
+    atEnd = true;
+    older = unread = composing = sharing = sharingOne = false;
     const key = c?.id ?? fresh;
     const saved = drafts.get(key);
     draft = saved && (c || !saved.sending) ? saved : { text: "" };
     // Only what is written keeps its agent.
     if (!c && !draft.text) draft.agent = nextAgent(states, chosen, items);
     drafts.set(key, draft);
-    view = thread(root, profile, agent(), card, read, () => showQueue());
+    view = thread(root, profile, agent(), card, read, () => showQueue(), around, settle);
     frame.dataset.show = "detail";
     root.className = c ? "messages" : "ask-home";
     pane.scrollTop = 0;
@@ -462,19 +592,27 @@ export function conversations(
     if (focusField || frame.querySelector<HTMLElement>(".pane-back")?.offsetWidth) focus();
     pane.onscroll = () => {
       if (loading || !active || !pane.clientHeight) return;
-      if (pane.scrollTop === settled) return indicator();
-      view?.place(true);
-      settled = -1;
-      readingAbove = pane.scrollTop + pane.clientHeight < pane.scrollHeight - 4;
-      if (!readingAbove) unread = false;
-      draft.top = readingAbove ? pane.scrollTop : undefined;
-      indicator();
+      if (pane.scrollTop === seen) return indicator();
+      if (at > limit() + 0.5) return settle();
+      placed(pane.scrollTop - seen);
+      if (gliding && Math.abs(pane.scrollTop - at) >= 1) return;
+      if (!gliding) decided = unfolded = undefined;
+      rest();
     };
     void refresh();
   }
   function paint(current: Review[]) {
     rows = current;
+    const before = view?.pending ?? [];
+    const watched = before.filter(inView);
     view?.paint(rows);
+    if (active && view) {
+      const done = watched.find((card) => !view!.pending.includes(card));
+      if (done) decided = done.closest<HTMLElement>("[data-request]") ?? undefined;
+      settle();
+      const fresh = view.pending.find((card) => !before.includes(card));
+      if (fresh && atEnd && !loading && !watched.length) reveal(fresh);
+    }
     controls();
   }
   async function suggest() {
@@ -537,13 +675,10 @@ export function conversations(
     active = page.conversation;
     root.setAttribute("aria-label", title(active));
     root.setAttribute("aria-busy", String(active.replying));
-    const follow = loading || (!readingAbove && !root.querySelector(".review-slot"));
     const messages = page.messages;
     if (older && first) {
       const earlier = await ask<Open>("open", { conversationId, before: first });
       if (version !== epoch) return;
-      const top = pane.scrollTop,
-        height = pane.scrollHeight;
       current.prepend(earlier.messages);
       first = earlier.messages[0]?.id;
       if (!earlier.more) {
@@ -554,8 +689,7 @@ export function conversations(
         more.remove();
       }
       older = false;
-      pane.scrollTop = top + pane.scrollHeight - height;
-      current.place();
+      settle();
     }
     if (initial) {
       first = messages[0]?.id;
@@ -563,8 +697,7 @@ export function conversations(
         root.before(more);
       }
     }
-    if (current.update(messages, active.current) && !loading && (readingAbove || !follow))
-      unread = true;
+    if (current.update(messages, active.current) && !loading) unread = true;
     paint(rows);
     const ids = current.unresolved;
     while (ids.length) {
@@ -579,14 +712,15 @@ export function conversations(
     }
     if (version !== epoch) return;
     current.update([], active.current);
-    if (loading && draft.top !== undefined) {
-      pane.scrollTop = draft.top;
-      current.place();
-      readingAbove = true;
-    } else if (follow && !readingAbove) end();
+    if (!loading) settle();
+    else if (draft.top === undefined) end();
+    else {
+      atEnd = false;
+      move(within(draft.top));
+    }
     loading = false;
     known = true;
-    if (pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 4) unread = false;
+    if (endInView()) unread = false;
     controls();
   });
   function refresh() {
@@ -867,10 +1001,18 @@ export function conversations(
       void submit(false, offer.textContent);
   };
   below.onclick = end;
+  // In the middle, or from its first line if it is too tall.
+  const middle = (node: Element) =>
+    within(
+      pane.scrollTop +
+        Math.min(edge(node) - 8, (edge(node) + edge(node, "bottom") - pane.clientHeight) / 2),
+    );
   jump.onclick = () => {
     const el = offscreen()?.section;
-    el?.scrollIntoView({ block: "center" });
-    el?.focus({ preventScroll: true });
+    if (!el) return;
+    move(middle(el), { own: true });
+    atEnd = endInView();
+    el.focus({ preventScroll: true });
   };
   stop.onclick = async () => {
     if (!active?.replying) return;
@@ -952,9 +1094,9 @@ export function conversations(
     // It belongs to this conversation, so its card comes into view here.
     frame.dataset.show = "detail";
     if (!outside(pane.getBoundingClientRect(), [card])) return;
-    card.scrollIntoView({ block: "center" });
-    // Before the scroll event, which would pass for the person's own and skip the hold.
-    view?.place();
+    // The person did not ask for it: Approve waits.
+    move(middle(card));
+    atEnd = endInView();
   }
   return {
     show() {

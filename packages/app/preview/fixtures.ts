@@ -60,6 +60,9 @@ export const scenario = {
   view: params.get("view") ?? (automaticRead ? "pending" : null),
   model: params.get("model"),
   stage: params.get("stage"),
+  // With ask=place, how many answered questions stand above the request, and what is played there.
+  turns: num("turns", 6),
+  play: params.get("play"),
   local: params.get("local") === "1",
   imports: params.get("imports") ?? (params.get("view") === "import" ? "standard" : null),
   invoices,

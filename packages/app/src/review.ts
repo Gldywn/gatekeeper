@@ -27,7 +27,7 @@ import { setText } from "./appearance";
 import { assessment, type TableFacts } from "./assessment";
 import { openExport } from "./audit-export";
 import type { conversations, Draft } from "./conversation";
-import { corrections, forgetClosed } from "./corrections";
+import { corrected, corrections, forgetClosed } from "./corrections";
 import { type Entry, historyList } from "./history";
 import {
   checkingRead,
@@ -182,13 +182,41 @@ export function afterDecision(rows: Review[], current: Review | undefined, state
   const pending = rows.filter((r) => !r.startedAt && r.expiresAt > Date.now());
   return pending.find((r) => r.createdAt > current.createdAt) ?? pending[0];
 }
-type ApprovalPosition = { top: number; left: number; scrollTop: number; end: number };
-export function approvalMoved(last: ApprovalPosition, next: ApprovalPosition, scrolled: boolean) {
-  // When the pane grows, the browser can pull it back without the person scrolling.
-  const pulled = next.end < last.end && last.scrollTop > next.end + 1;
-  const scroll = scrolled && !pulled ? next.scrollTop - last.scrollTop : 0;
+type ApprovalPosition = { top: number; left: number };
+// `scrolled` is how far the person scrolled in between. The bar stops at the foot of the pane, so
+// it follows all of that distance, a part or none. Anything else moved by itself.
+export function approvalMoved(last: ApprovalPosition, next: ApprovalPosition, scrolled: number) {
   const dy = next.top - last.top;
-  return Math.abs(next.left - last.left) > 1 || (Math.abs(dy) > 1 && Math.abs(dy + scroll) > 1);
+  return (
+    Math.abs(next.left - last.left) > 1 ||
+    dy < Math.min(0, -scrolled) - 1 ||
+    dy > Math.max(0, -scrolled) + 1
+  );
+}
+
+// What there is to read on a card before approving it, besides the statement. A check that runs,
+// or that finds nothing, adds nothing.
+export function toRead(
+  row: Review,
+  { schema, loadResult, notRun }: Pick<Card, "schema" | "loadResult" | "notRun">,
+  approval: object = {},
+) {
+  const { reference, startedAt, hold, permissions, decision } = row;
+  return new Set(
+    [
+      { ...approval, reference, running: !!startedAt, notRun },
+      hold,
+      permissions?.unresolved && "unresolved",
+      ...(permissions?.hits ?? []),
+      ...(loadResult?.lines ?? []),
+      ...(schema?.pii ?? []).map((name) => ["pii", name]),
+      ...(schema?.client ?? []).map((name) => ["client", name]),
+      schema?.complete === false && "incomplete",
+      decision?.concerns?.length !== 0 && decision,
+    ]
+      .filter(Boolean)
+      .map((item) => JSON.stringify(item)),
+  );
 }
 
 // Auto-advance can put another Approve under the pointer. After the person's own decision a
@@ -738,7 +766,16 @@ export function inbox(
   }
   function cardView(queue: HTMLElement, pane: HTMLElement, inline = true) {
     const outer = inline ? (pane.closest<HTMLElement>("#detailBody") ?? undefined) : undefined;
-    let place: ((scrolled: boolean) => void) | undefined;
+    let place: ((scrolled: number) => void) | undefined;
+    let hold: (() => void) | undefined;
+    // What the person had in front of them, for a redraw not to ask for it again.
+    type Shown = {
+      card: Card;
+      items: Set<string>;
+      note?: boolean;
+      at?: ApprovalPosition;
+    };
+    let current: Shown | undefined;
     const find = <T extends HTMLElement = HTMLElement>(s: string) => queue.querySelector<T>(s)!;
     let selected = "",
       shown = "",
@@ -747,12 +784,13 @@ export function inbox(
     let release: (() => void) | undefined;
     let confirmation: HTMLDialogElement | undefined;
     let openDraft: (() => void) | undefined;
-    let updateApproval: ((current: Review) => void) | undefined;
+    let updateApproval: ((current: Review, drawn: boolean) => void) | undefined;
     function destroy() {
       generation++;
       shown = "";
       release?.();
-      release = openDraft = updateApproval = confirmation = place = undefined;
+      hold?.();
+      release = openDraft = updateApproval = confirmation = place = hold = current = undefined;
       queue.replaceChildren();
     }
     function update(row: Review) {
@@ -785,9 +823,10 @@ export function inbox(
         // Refresh late findings without taking focus or losing a change request.
         const draft = keep?.draft ?? null;
         const focused = draft === document.activeElement;
+        const before = current && { ...current, held: !!hold, focused: document.activeElement };
         destroy();
         shown = next;
-        showCard(row, draft, focused, finding, evaluation);
+        showCard(row, draft, focused, finding, evaluation, before);
         keep?.restore();
       }
       updateName(queue, row);
@@ -805,7 +844,8 @@ export function inbox(
             .insertAdjacentHTML("beforeend", '<span class="sql-trace" aria-hidden="true"></span>');
         if (!evaluating) card.querySelector(".sql-trace")?.remove();
       }
-      updateApproval?.(row);
+      // What a press keeps off the card is not read yet.
+      updateApproval?.(row, keep !== "defer");
       modelHtml = finding;
       if (row.startedAt)
         queue.querySelector(".card")?.classList.toggle("long", now - row.startedAt >= LONG_RUN_MS);
@@ -820,18 +860,29 @@ export function inbox(
       focused: boolean,
       finding: string,
       evaluation: string,
+      before?: Shown & { held: boolean; focused: Element | null },
     ) {
       const opening = generation;
       const card = proposal(row);
       if (failed === row.reference) card.notRun = true;
       Object.assign(card, assessment(card.sql, row.facts));
       const minutes = profile.settings.autoStopMinutes ?? 0;
+      const same = before?.card.id === row.id && before.card.sql === row.sql ? before : undefined;
+      card.sqlPinned = same?.card.sqlPinned;
+      const items = (latest: Review) => toRead(latest, card, { protection, minutes });
+      const display: Shown = { ...same, card, items: same?.items ?? items(row) };
+      current = display;
       queue.innerHTML = `<div class="pd-who">${sessionHtml(card.session, card.sessionId, "approval")}</div>${reviewCard(card, row, protection, minutes)}`;
       if (!inline) find(".pd-who").append(close);
       const note = find(".cs-auto");
       const legend = find(".cs-legend");
+      // Adjust corrects a mark the person can see, or one they have just changed.
+      const marked =
+        legend.childElementCount ||
+        row.permissions?.hits.some((hit) => hit.property !== "always_ask") ||
+        corrected(row.reference);
       const columns =
-        row.verdict === "read" && !row.startedAt && !row.permissions?.unresolved
+        marked && row.verdict === "read" && !row.startedAt && !row.permissions?.unresolved
           ? row.permissions?.columns
           : undefined;
       if (legend.childElementCount || columns?.length)
@@ -886,7 +937,7 @@ export function inbox(
         try {
           const flags =
             decision === "reject" || decision === "approve"
-              ? { heavy: card.loadResult?.heavy === true, checked: !!current.decision }
+              ? { heavy: card.loadResult?.heavy === true, checked: !!latest.decision }
               : undefined;
           let token: unknown;
           if (decision === "approve" && unread) {
@@ -949,50 +1000,53 @@ export function inbox(
         approval,
         (exempt) => void decide("approve", undefined, exempt),
       );
-      let current = row;
+      let latest = row;
       const bar = find(".dbar");
       const cue = bar.querySelector<HTMLElement>(".nb-msg");
+      // Only a statement that can be approved has one.
       const indicator = queue.querySelector<HTMLElement>(".sql-frame");
       const sql = find(".card .sql");
+      card.endSeen = !!indicator && !!same?.card.endSeen;
+      if (cue && card.endSeen) cue.hidden = !display.note;
+      let restoreFocus = !!before?.focused?.matches("[data-approve]");
       const syncApproval = () => {
-        const owned = setApproval(approve, current, !!hold || !card.endSeen || busy);
+        const owned = setApproval(approve, latest, !indicator || !!hold || !card.endSeen || busy);
         if (indicator && cue) approvalCue(approve, sql, cue, owned, !!card.endSeen, evaluation);
         menu?.sync();
+        display.note = !!cue && !cue.hidden;
+        if (!restoreFocus || approve.disabled) return;
+        if (document.activeElement === document.body) approve.focus({ preventScroll: true });
+        restoreFocus = false;
       };
-      updateApproval = (latest) => {
-        current = latest;
-        syncApproval();
-      };
-      let restoreFocus = false;
       const resume = () => {
         hold = undefined;
         if (!inline) advanced = "";
         syncApproval();
-        if (restoreFocus && document.activeElement === document.body)
-          approve.focus({ preventScroll: true });
-        restoreFocus = false;
       };
-      let hold = holdApproval(row, inline ? row.id : advanced, inline || arrived, resume);
+      const wait = () => {
+        hold?.();
+        restoreFocus ||= document.activeElement === approve;
+        hold = holdApproval(row, row.id, true, resume);
+      };
+      updateApproval = (next, drawn) => {
+        latest = next;
+        if (drawn) {
+          const read = items(next);
+          if ([...read].some((item) => !display.items.has(item))) wait();
+          display.items = read;
+        }
+        syncApproval();
+      };
+      if (same ? same.held : inline) wait();
+      else if (!same) hold = holdApproval(row, advanced, arrived, resume);
       if (inline && outer) {
         // A grid loading or a card settling above can move Approve under the pointer.
-        const measure = () => {
-          const { top, left } = approve.getBoundingClientRect();
-          return {
-            top,
-            left,
-            scrollTop: outer.scrollTop,
-            end: outer.scrollHeight - outer.clientHeight,
-          };
-        };
-        let last = measure();
         place = (scrolled) => {
-          const next = measure();
-          const moved = approvalMoved(last, next, scrolled);
-          last = next;
+          const next = approve.getBoundingClientRect();
+          const moved = approvalMoved(display.at ?? next, next, scrolled);
+          display.at = next;
           if (!moved) return;
-          hold?.();
-          restoreFocus ||= document.activeElement === approve;
-          hold = holdApproval(row, row.id, true, resume);
+          wait();
           syncApproval();
         };
       }
@@ -1005,10 +1059,9 @@ export function inbox(
             card.endSeen = true;
             syncApproval();
           },
-          { pane, outer, bar, note: cue, request: card },
+          { pane, outer, bar, note: card.endSeen ? null : cue, request: card },
         );
       release = () => {
-        hold?.();
         correcting?.release();
         menu?.close();
         confirmation?.close();
@@ -1072,7 +1125,7 @@ export function inbox(
       };
       if (draft) edit(draft);
     }
-    return { update, destroy, place: (scrolled: boolean) => place?.(scrolled) };
+    return { update, destroy, place: (scrolled: number) => place?.(scrolled) };
   }
   async function readResult(item: HistItem, entry: Entry) {
     const kept = entry.kept

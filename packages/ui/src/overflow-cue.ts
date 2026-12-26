@@ -137,7 +137,9 @@ export function overflowCue(
     // The table matrix and legend above the SQL arrive independently of the statement.
     if (card.bar.parentElement) resize.observe(card.bar.parentElement);
   }
-  place();
+  // In a conversation, the scroll finds its place after the card is drawn. The observer measures
+  // it then, before the paint.
+  if (!card?.outer) place();
   return () => {
     modal?.disconnect();
     doc.removeEventListener("visibilitychange", place);

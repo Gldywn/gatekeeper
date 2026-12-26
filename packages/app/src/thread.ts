@@ -67,7 +67,9 @@ export type Message = {
   tool?: string | null;
   next?: string;
 };
-type CardView = { update(row: Review): void; place(scrolled: boolean): void; destroy(): void };
+type CardView = { update(row: Review): void; place(scrolled: number): void; destroy(): void };
+/** Shows or folds `content` under `button`, and keeps the person's place around it. */
+export type Fold = (button: HTMLElement, content: HTMLElement, toggle: () => void) => void;
 export type CardFactory = (queue: HTMLElement, pane: HTMLElement) => CardView;
 export type ReadResult = (
   item: HistItem,
@@ -79,11 +81,12 @@ export type ReadResult = (
   shareable: boolean;
 }>;
 
-function fold(button: HTMLButtonElement, content: HTMLElement) {
-  button.onclick = () => {
-    content.hidden = !content.hidden;
-    button.setAttribute("aria-expanded", String(!content.hidden));
-  };
+function fold(button: HTMLButtonElement, content: HTMLElement, around: Fold) {
+  button.onclick = () =>
+    around(button, content, () => {
+      content.hidden = !content.hidden;
+      button.setAttribute("aria-expanded", String(!content.hidden));
+    });
 }
 
 function receipt(
@@ -92,6 +95,7 @@ function receipt(
   item: HistItem,
   profile: Profile,
   shareable: boolean,
+  around: Fold,
 ) {
   const { label, attr, message, line } = outcome(item);
   const done = item.status === "approved";
@@ -118,7 +122,7 @@ function receipt(
     () => proof.insertAdjacentHTML("beforeend", sqlBlockHtml(item.sql, false, "postgresql")),
     { once: true },
   );
-  fold(button, proof);
+  fold(button, proof, around);
   if (line) host.insertAdjacentHTML("beforeend", `<p>${escapeHtml(line)}</p>`);
   if (
     message &&
@@ -163,6 +167,9 @@ export function thread(
   card: CardFactory,
   read: ReadResult,
   showQueue: () => void,
+  around: Fold,
+  // The content changed. The owner of the scroll keeps the person's place, then calls `place`.
+  settle: (decided?: HTMLElement) => void,
 ) {
   const name = askAgents[agent];
   const slots = new Map<string, Slot>();
@@ -279,12 +286,23 @@ export function thread(
     }
     return grew;
   }
+  // WebKit can lay out a card half drawn. The conversation is then too short for its scroll, which
+  // drops, up to the top, and nothing brings it back.
+  function freeze() {
+    const { minHeight } = root.style;
+    root.style.minHeight = `${root.offsetHeight}px`;
+    return () => {
+      root.style.minHeight = minHeight;
+    };
+  }
   function connecting(slot: Slot) {
     if (!slot.card && slot.host.hasChildNodes()) return;
+    const release = freeze();
     slot.card?.destroy();
     slot.card = undefined;
     slot.host.inert = false;
     slot.host.innerHTML = '<p class="notice">Connecting…</p>';
+    release();
   }
   async function resolve(entry: Entry) {
     const slot = slots.get(entry.id);
@@ -298,11 +316,17 @@ export function thread(
     const item = auditItem(entry, entry.previousDestination ? null : profile);
     const { data, table, grid, shareable } = await read(item, entry);
     if (!host.isConnected) return;
+    const live = slot.card && host;
+    const release = freeze();
+    const drawn = () => {
+      release();
+      settle(live);
+    };
     slot.card?.destroy();
     slot.card = undefined;
     host.inert = false;
-    receipt(host, entry, item, profile, shareable);
-    if (!data || !grid || !table?.rows.length) return placeCards();
+    receipt(host, entry, item, profile, shareable, around);
+    if (!data || !grid || !table?.rows.length) return drawn();
     const pane = document.createElement("div");
     const n = data.rows.length,
       cols = data.fields.length;
@@ -321,17 +345,15 @@ export function thread(
       pane.querySelector<HTMLButtonElement>(".cut")!.onclick = () =>
         pane.querySelector<HTMLButtonElement>("[data-result-zoom]")!.click();
     }
-    fold(host.querySelector<HTMLButtonElement>(".row-toggle")!, pane);
+    fold(host.querySelector<HTMLButtonElement>(".row-toggle")!, pane, around);
     // Reserve the preview height above, but only mount a full grid near the viewport.
     previews.set(pane, () => {
       slot.release = grid.showGrid(pane, item, data, table, showQueue);
     });
-    placeCards();
-  }
-  function placeCards(scrolled = false) {
-    if (pending.length) for (const slot of slots.values()) slot.card?.place(scrolled);
+    drawn();
   }
   function paint(rows: Review[]) {
+    const release = freeze();
     pending = [];
     for (const [id, slot] of slots) {
       if (slot.decided) continue;
@@ -351,7 +373,7 @@ export function thread(
       if (!row.startedAt) pending.push(slot.host.querySelector("section")!);
       slot.card.update(row);
     }
-    placeCards();
+    release();
   }
   return {
     update,
@@ -362,14 +384,15 @@ export function thread(
     },
     paint,
     resolve,
-    place(scrolled = false) {
+    // `scrolled` is how far the person scrolled since the last time.
+    place(scrolled = 0) {
       for (const [pane, mount] of previews) {
         const rect = pane.getBoundingClientRect();
         if (!rect.height || rect.bottom < -innerHeight || rect.top > innerHeight * 2) continue;
         previews.delete(pane);
         mount();
       }
-      placeCards(scrolled);
+      if (pending.length) for (const slot of slots.values()) slot.card?.place(scrolled);
     },
     prepend(batch: Message[]) {
       const current = turn,

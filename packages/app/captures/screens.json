@@ -49,6 +49,25 @@
     "view=ask&ask=review&stage=finish",
     "see #detailBody[data-settled] [data-approve]:enabled"
   ],
+  "ask-steady": ["view=ask&ask=place&play=steady", "see #detailBody[data-placed]"],
+  "ask-steady-short": ["view=ask&ask=place&play=steady&turns=0", "see #detailBody[data-placed]"],
+  "ask-again": ["view=ask&ask=place&play=again", "see #detailBody[data-placed]"],
+  "ask-guard": ["view=ask&ask=place&play=guard", "see #detailBody[data-placed]"],
+  "ask-end": ["view=ask&ask=place&play=end", "see #detailBody[data-placed]"],
+  "ask-end-short": ["view=ask&ask=place&play=end&turns=0", "see #detailBody[data-placed]"],
+  "ask-end-refusal": ["view=ask&ask=place&play=end&stage=refusal", "see #detailBody[data-placed]"],
+  "ask-end-error": ["view=ask&ask=place&play=end&stage=error", "see #detailBody[data-placed]"],
+  "ask-middle": ["view=ask&ask=place&play=middle", "see #detailBody[data-placed]"],
+  "ask-middle-refusal": [
+    "view=ask&ask=place&play=middle&stage=refusal",
+    "see #detailBody[data-placed]"
+  ],
+  "ask-middle-error": [
+    "view=ask&ask=place&play=middle&stage=error",
+    "see #detailBody[data-placed]"
+  ],
+  "ask-unfold": ["view=ask&ask=place&play=fold", "see #detailBody[data-placed]"],
+  "ask-return": ["view=ask&ask=place&play=back", "see #detailBody[data-placed]"],
   "ask-unconfirmed": ["view=ask&ask=unconfirmed", "see .line strong.err", "see .dt-msg"],
   "ask-reveal": [
     "view=ask&ask=reveal",

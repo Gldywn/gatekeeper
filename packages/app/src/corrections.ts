@@ -27,6 +27,11 @@ export function forgetClosed(references: Set<string>) {
   for (const reference of edits.keys()) if (!references.has(reference)) edits.delete(reference);
 }
 
+export const corrected = (reference: string) => {
+  const state = edits.get(reference);
+  return !!state && (state.busy || state.changes.length > 0);
+};
+
 export function undoValue(stack: Receipt[], edit: Receipt) {
   const same = stack.filter((c) => key(c, c.property) === key(edit, edit.property));
   const remaining = same.filter((c) => c !== edit);
