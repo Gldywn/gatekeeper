@@ -3985,7 +3985,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     }
     // Restore the queue as it existed at version 1, before feedback drafts and decision facts.
     const previous = new Database(path);
-    previous.exec(`DROP TABLE messages; DROP TABLE conversations; DROP INDEX idx_ask_errors;
+    previous.exec(`DROP TABLE ask_questions; DROP TABLE messages; DROP TABLE conversations; DROP INDEX idx_ask_errors;
       DROP INDEX idx_ask_sessions; DROP INDEX idx_ask_told; ALTER TABLE requests DROP COLUMN told;
       ALTER TABLE sessions DROP COLUMN conversation_id; ALTER TABLE requests DROP COLUMN withheld;
       DROP TABLE schema_hint_closed; DROP TABLE feedback_drafts; DROP TABLE feedback_receipts;
@@ -3994,7 +3994,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     previous.close();
     stamp(1);
     const next = await start(dir, [billing]);
-    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(7);
+    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(8);
     expect(get(next.ctx, requestId)?.state).toBe("pending");
     expect(next.ctx.db.prepare("SELECT registration_id FROM request_targets").pluck().get()).toBe(
       access.registrationId,
@@ -4257,7 +4257,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(grants).toMatchObject([{ registrationId, allowed: 1 }]);
     await app.close();
     const previous = new Database(join(dir, "app.sqlite"));
-    previous.exec(`DROP TABLE messages; DROP TABLE conversations; DROP INDEX idx_ask_errors;
+    previous.exec(`DROP TABLE ask_questions; DROP TABLE messages; DROP TABLE conversations; DROP INDEX idx_ask_errors;
       DROP INDEX idx_ask_sessions; DROP INDEX idx_ask_told; ALTER TABLE requests DROP COLUMN told;
       ALTER TABLE sessions DROP COLUMN conversation_id; ALTER TABLE requests DROP COLUMN withheld;
       PRAGMA user_version=5`);
@@ -4268,7 +4268,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       profiles: [billing],
       agents: { [registrationId]: agent },
     });
-    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(7);
+    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(8);
     expect(await next.grants()).toEqual(grants);
     const fresh = await connect(next, secret);
     await fresh.client.callTool(label);

@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
 import { ASK_MAX_TEXT } from "../config.js";
 import { OPEN_STATES, type StoreContext } from "../store/db.js";
 import type { Destination } from "../store/types.js";
@@ -59,6 +59,42 @@ export class Conversations {
     } catch {
       return null;
     }
+  }
+
+  // The key covers the entire visible set even when only a prefix fits in a prompt.
+  fingerprint({ profileId, destinationRevision }: Destination, names: string[]) {
+    return createHmac("sha256", this.key)
+      .update(JSON.stringify([profileId, destinationRevision, names]))
+      .digest("hex");
+  }
+
+  questions(fingerprint: string, profileId: string) {
+    const row = this.ctx.db
+      .prepare(
+        "SELECT attempted_at, payload FROM ask_questions WHERE profile_id=? AND fingerprint=?",
+      )
+      .get(profileId, fingerprint) as { attempted_at: number; payload: Buffer | null } | undefined;
+    if (!row) return;
+    if (!row.payload) return this.ctx.now() - row.attempted_at < 86_400_000 ? [] : undefined;
+    return this.unseal(fingerprint, 0, row.payload)?.flatMap((p) => ("text" in p ? [p.text] : []));
+  }
+
+  keepQuestions(
+    { profileId, destinationRevision }: Destination,
+    fingerprint: string,
+    questions?: string[],
+  ) {
+    // Reserve the attempt before starting. A crash must not spend quota again on every launch.
+    const payload = questions
+      ? this.seal(
+          fingerprint,
+          0,
+          questions.map((text) => ({ text })),
+        )
+      : null;
+    this.ctx.db
+      .prepare("INSERT OR REPLACE INTO ask_questions VALUES (?,?,?,?,?)")
+      .run(profileId, destinationRevision, fingerprint, this.ctx.now(), payload);
   }
 
   get(id: string) {

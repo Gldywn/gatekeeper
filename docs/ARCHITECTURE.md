@@ -263,6 +263,17 @@ is left out for the whole repository (`ignoredOptionalDependencies` in `pnpm-wor
     └────── mcp/message ───────────┴──────────── our tools ───────────┘
 ```
 
+**Suggestions.** On a new conversation screen with Schema access, the host uses the
+permissions catalog to read visible table and column names without starting a saved
+command. The service checks the destination and Schema access before starting an
+agent, giving it names and saving the result. It starts with no tools and has one
+minute to return three plain questions or none. It leaves its place to a Send.
+The window checks the catalog again before showing the result. A keyed fingerprint
+of the sorted names and destination binds the sealed questions to this connection.
+It ignores column order and the choice of agent. Failed or interrupted attempts
+wait 24 hours. A completed reply can carry one more question on its last line.
+The service separates it from the answer when reading the message.
+
 **Tools.** Each conversation has one ordinary MCP session on an in-memory transport. The service
 fills in the connection. The session keeps its ID when the agent or the service starts again, so
 the next process can read the requests of the one before. One delivery holds at most

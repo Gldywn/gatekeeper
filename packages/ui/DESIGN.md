@@ -267,6 +267,11 @@ grid or private error. After sharing, replace that control with **Shared with** 
 and keep focus there. Keep the grid and the conversation's switch in place.
 Audit Trail shows the sharing time with the decision and offers no action.
 
+Show three suggested questions below the sharing switch when available. Keep the
+field usable while they are prepared. With Schema access off, offer Enable in
+their place. A click sends the question and preserves any draft. Put one next
+question to the left of Try again. A status message takes its place.
+
 Keep independent selections. Queue starts with Pending approval and its count,
 then Recently resolved without a count. Audit Trail groups by month, day and
 session. Open the newest day. Export from the tab header, with period, format

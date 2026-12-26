@@ -98,6 +98,59 @@ fn share_schema(host: &mut Host) {
 
 #[test]
 #[ignore = "uses the bundled service and Unix sockets"]
+fn suggestions_use_only_catalog_names_and_create_no_grant() {
+    let Chat {
+        root,
+        log,
+        mut host,
+        send,
+    } = chat("good");
+    let profile = Uuid::deserialize(&send["profileId"]).unwrap();
+    let revision = Uuid::deserialize(&send["destinationRevision"]).unwrap();
+    let list = json!({"action":"list","profileId":profile});
+    host.ask_command(&list, false).unwrap();
+    turn_until(&mut host, "no agent", |host, _| {
+        host.ask_command(&list, false).unwrap()["agents"]["codex-cli"] == "found"
+    });
+    let mut input = json!({"agent":"codex-cli","checkOnly":false,"tables":[{"table":"injected"}]});
+    let rows =
+        [json!({"schema":"private","table":"orders","columns":["total"],"comment":"ignored"})];
+    assert!(
+        host.suggest_questions(profile, revision, &input, &rows)
+            .is_err()
+    );
+    share_schema(&mut host);
+    let large = [json!({"table":"orders","columns":["x".repeat(900 * 1024)]})];
+    assert_eq!(
+        host.suggest_questions(profile, revision, &input, &large),
+        Ok(json!({}))
+    );
+    assert_eq!(
+        host.suggest_questions(profile, revision, &input, &rows),
+        Ok(json!({"preparing":"codex-cli"}))
+    );
+    turn_until(&mut host, "still preparing", |host, _| {
+        host.ask_command(&list, false).unwrap()["preparing"].is_null()
+    });
+    input["checkOnly"] = json!(true);
+    let kept = host
+        .suggest_questions(profile, revision, &input, &rows)
+        .unwrap();
+    assert_eq!(kept["questions"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        notes(&log, "prompt"),
+        [json!(
+            "Gatekeeper: table and column names\n[[\"orders\",\"total\"]]"
+        )]
+    );
+    assert_eq!(notes(&log, "pid").len(), 1);
+    assert!(host.grants().unwrap().is_empty());
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
 fn ask_needs_a_click_and_the_schema_then_finds_the_agent_and_replies() {
     let Chat {
         root,
@@ -111,6 +164,15 @@ fn ask_needs_a_click_and_the_schema_then_finds_the_agent_and_replies() {
     assert!(host.ask_command(&send, false).is_err());
     let share = json!({"action":"share","conversationId":send["conversationId"],"share":true});
     assert!(host.ask_command(&share, false).is_err());
+    let injected = json!({"action":"suggest","profileId":send["profileId"],
+        "destinationRevision":send["destinationRevision"],"agent":"codex-cli",
+        "checkOnly":false,"tables":[{"table":"injected","columns":[]}]});
+    assert!(host.ask_command(&injected, true).is_err());
+    let locked = Mutex::new(host);
+    let mut automatic = injected.clone();
+    automatic["kind"] = json!("suggest");
+    assert!(Host::permissions(&locked, &automatic).is_err());
+    let mut host = locked.into_inner().unwrap();
     for action in ["agents", "send", "other"] {
         let input = json!({"action":action,"paths":{},"env":{},"guard":["/bin/sh"]});
         assert!(host.ask_command(&input, true).is_err(), "{action}");
@@ -130,6 +192,7 @@ fn ask_needs_a_click_and_the_schema_then_finds_the_agent_and_replies() {
     assert!(host.ask_command(&hello, false).is_err());
     hello["text"] = json!("say hello");
     assert_eq!(host.ask_command(&hello, true), Ok(json!({})));
+    assert!(host.ask_command(&injected, true).is_err());
     let open = json!({"action":"open","conversationId":send["conversationId"]});
     let mut asked = false;
     turn_until(&mut host, "no reply", |host, turn| {

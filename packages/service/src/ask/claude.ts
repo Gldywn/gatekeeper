@@ -101,10 +101,11 @@ class Claude extends Session {
   }
 
   private check(said: Said) {
-    const { type, subtype, permissionMode, tools = [], mcp_servers = [], plugins, origin } = said;
+    const { type, subtype, permissionMode, tools, mcp_servers = [], plugins, origin } = said;
     if (subtype === "init") {
       this.listed =
         permissionMode === "default" &&
+        !!tools &&
         new Set(tools).size === this.names.size &&
         tools.every((name) => this.names.has(name)) &&
         mcp_servers.length === 1 &&

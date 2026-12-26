@@ -111,8 +111,8 @@ struct ShareResult {
 
 impl Host {
     /// What the window reads and asks for. `clicked` says that native code has just consumed the
-    /// person's own click or Enter for this very body. Without it nothing is sent to an agent and
-    /// no result starts to be shared.
+    /// person's own click or Enter for this very body. Only then can a question be sent
+    /// or sharing turned on. Suggestions use the host's catalog path instead.
     pub fn ask_command(&mut self, input: &Value, clicked: bool) -> Result<Value, ()> {
         match input["action"].as_str().ok_or(())? {
             "send" if clicked => self.send_ask(input),
@@ -193,6 +193,33 @@ impl Host {
         self.ask_service(&json!({
             "action":"send","conversationId":send.conversation_id,"registrationId":registration,
             "generation":generation,"text":send.text
+        }))
+    }
+
+    pub(super) fn suggest_questions(
+        &mut self,
+        profile: Uuid,
+        revision: Uuid,
+        input: &Value,
+        rows: &[Value],
+    ) -> Result<Value, ()> {
+        let agent = input["agent"].as_str().ok_or(())?;
+        access::ask_name(agent).ok_or(())?;
+        if !self.profiles.shares_schema(profile) {
+            return Err(());
+        }
+        // Only the driver's catalog can supply names. An oversized frame would close
+        // the service channel, so leave large catalogs to ordinary questions.
+        let names: Vec<_> = rows
+            .iter()
+            .map(|r| json!({"table":r["table"],"columns":r["columns"]}))
+            .collect();
+        if serde_json::to_vec(&names).map_err(|_| ())?.len() > 900 * 1024 {
+            return Ok(json!({}));
+        }
+        self.ask_service(&json!({
+            "action":"suggest","profileId":profile,"destinationRevision":revision,
+            "agent":agent,"tables":names,"checkOnly":input["checkOnly"] == true
         }))
     }
 

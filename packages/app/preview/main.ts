@@ -30,13 +30,14 @@ if (view) {
       mode.dispatchEvent(new Event("input", { bubbles: true }));
     }
     if (view === "ask") {
+      document.hasFocus = () => true;
       await click('[aria-controls="listAsk"]');
       if (scenario.ask === "list") {
         await find("#listAsk [data-open]");
         await click(".pane-back");
       } else if (
         scenario.ask &&
-        !["none", "start", "new", "ready", "auto", "looking"].includes(scenario.ask)
+        !["none", "start", "new", "ready", "auto", "looking", "generating"].includes(scenario.ask)
       ) {
         const row = await find(
           scenario.ask === "old" ? ".chat-row:last-child [data-open]" : ".chat-row [data-open]",

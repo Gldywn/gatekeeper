@@ -161,7 +161,8 @@ document. Native code checks the visible, focused window and consumes the matchi
 action once within one second. The script also accepts Enter in the Request
 changes field, in the Ask message field or on the sharing switch, outside
 composition. It reads the note, question or sharing choice from the controls
-at that gesture. Try again reads the last question from the conversation
+at that gesture. A click on a suggestion sends the text on that button
+through the same check as Send. Try again reads the last question from the conversation
 or, after a refused Send, the draft still in the field. The page supplies
 the conversation and destination identifiers. The host checks the current
 destination and the service checks the conversation and agent. Neither can
@@ -242,6 +243,23 @@ designed the database wrote these labels and values, so they can still be
 private. The app leaves out a `CHECK` with a single value, and those of a
 partition or a table that inherits from another. Both can name the customers
 whose rows a table holds.
+
+Opening Ask to start a conversation with Schema access on, or enabling
+it there, can send table and column names to the selected local agent
+and its model provider **without clicking Send**. This can use the
+person's quota. Schema access alone allows this, even before a first
+conversation or after withdrawing an agent's query access. Turn it off
+to stop automatic suggestions. Names already sent cannot be recalled.
+
+The host reads only the catalog for this login. The prompt contains fixed
+instructions and unqualified table and column names, which can themselves
+be sensitive. It includes no connection details, types, keys, comments,
+rows, conversation or draft. The agent starts under the same lock with
+no tools, no grant and no query session. This run cannot request SQL.
+The app seals the questions locally and keeps a keyed fingerprint of the
+names for this connection. Matching names reuse the questions or the
+agent's choice to suggest none. A failed attempt can retry on opening
+Ask after 24 hours. A next question comes in the ordinary reply itself.
 
 Remember mode keeps local destination and column identifiers, the setting
 and its count or mute state. A marker on the request prevents repeat
@@ -404,8 +422,8 @@ from the click. It stays in memory. Restarting the service ends access to it.
 This changes neither the sharing switch nor any other request.
 
 Ask starts an agent installed on this Mac, with the sign-in and the environment the person's own
-terminal gives it. Whatever reaches that agent, from the person or from the database, it can only
-call Gatekeeper's six tools. Nothing it calls approves, sends or shares anything: a change always
+terminal gives it. During a conversation it can only call Gatekeeper's six tools.
+Nothing it calls approves, sends or shares anything: a change always
 needs the person, and only a click or Enter checked by native code can send a question, send a
 change request or start sharing results. The service refuses every permission. If the agent names a
 tool that is not ours, even once, its process ends with everything it started. This check is the

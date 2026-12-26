@@ -1,6 +1,21 @@
 // What both stand-ins do with a text. The question says it, so that a test reads as one conversation.
 export async function follow(text, { fake, names, call, say }) {
   if (fake === "reads nothing" && text.startsWith("Gatekeeper: ")) await new Promise(() => {});
+  if (!names.length) {
+    if (fake === "tries our tool") await call("submit_query", { sql: "select 1" });
+    if (fake === "slow suggestions") await new Promise((done) => setTimeout(done, 600));
+    const questions = [
+      "How many orders were delivered?",
+      "Which customers spent the most?",
+      "How do totals vary by status?",
+    ];
+    if (fake === "too many") questions.push("Who placed the most orders?");
+    if (fake === "long question") questions[0] = `${"A".repeat(1999)}?`;
+    if (fake === "html") questions[1] = "Which <b>customers</b>?";
+    if (fake === "command") questions[1] = "/plugin list?";
+    if (fake !== "no answer") say(JSON.stringify(fake === "abstain" ? [] : questions));
+    return;
+  }
   const decided = text.match(/^Gatekeeper: th(?:is|ese) requests? (?:is|are) decided: ([^.]+)\./m);
   if (decided) {
     for (const request_id of decided[1].split(", ")) {

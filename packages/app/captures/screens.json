@@ -1,8 +1,19 @@
 {
   "ask-start": ["view=ask&ask=start&sharing=0", "see .schema-request"],
-  "ask-ready": ["view=ask&ask=ready", "see .ask-home textarea"],
+  "ask-ready": ["view=ask&ask=ready", "see .questions .suggest:nth-child(3)"],
+  "ask-generating": [
+    "view=ask&ask=generating",
+    "see .questions [role=status]",
+    "focus .ask-field textarea"
+  ],
+  "ask-suggest-focus": ["view=ask&ask=ready", "focus .questions .suggest"],
+  "ask-next-hover": ["view=ask&ask=chat", "hover .continue .suggest"],
   "ask-list": ["view=ask&ask=list", "see .pane-tab[aria-selected=true]"],
-  "ask-chat": ["view=ask&ask=chat", "see .grid-slot .tabulator"],
+  "ask-chat": [
+    "view=ask&ask=chat",
+    "see .grid-slot .tabulator",
+    "see .continue .suggest + [data-ask-retry]"
+  ],
   "ask-review": ["view=ask&ask=review", "see .review-slot [data-approve]"],
   "ask-running": ["view=ask&ask=running", "see .review-slot [data-stop]"],
   "ask-long": ["view=ask&ask=long", "see .review-slot [data-approve]"],

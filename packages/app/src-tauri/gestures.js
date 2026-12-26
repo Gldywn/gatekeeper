@@ -63,10 +63,12 @@ if (!window.bound) {
     const enableSchema = target.matches('dialog.confirm-change[open] [data-gesture="ask-enable"]');
     const retry = target.matches('#queue [data-ask-retry][data-gesture="ask-retry"]');
     const resend = target.matches('#queue [data-ask-retry][data-gesture="ask-resend"]');
-    if (!enableSchema && !retry && !resend && target !== (enter ? field : send)) return;
+    const suggested = target.matches('#queue button[data-gesture="ask-suggest"]');
+    if (!enableSchema && !retry && !resend && !suggested && target !== (enter ? field : send))
+      return;
     const source = retry && document.querySelector("#queue [data-retry-source]");
     if (retry && !enabled(source)) return;
-    const text = retry ? source.textContent : field.value;
+    const text = suggested ? target.textContent : retry ? source.textContent : field.value;
     if (!text?.trim()) return;
     const input = { action: "send", conversationId, profileId, destinationRevision, agent, text };
     if (composer.hasAttribute("data-new")) input.share = toggle.checked;

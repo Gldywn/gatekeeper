@@ -218,6 +218,29 @@ it("retries a refused Send from the live field with the same checks as Send", as
   ]);
 });
 
+it("binds a suggestion to the visible button, never the draft or a scripted click", async () => {
+  const { emit, control, composer, posted, ids, send } = await windowEvents();
+  const button = control("ask-suggest");
+  button.textContent = "Which orders are late?";
+  emit("click", button, { isTrusted: false });
+  await Promise.resolve();
+  button.hidden = true;
+  emit("click", button);
+  button.hidden = false;
+  send.disabled = true;
+  emit("click", button);
+  send.disabled = false;
+  emit("click", button);
+  composer.first = false;
+  button.textContent = "Which orders are those?";
+  emit("click", button);
+  const input = { ...ids, action: "send", agent: "codex-cli" };
+  expect(posted).toEqual([
+    { action: "ask", input: { ...input, text: "Which orders are late?", share: false } },
+    { action: "ask", input: { ...input, text: button.textContent } },
+  ]);
+});
+
 it("binds a change request to the note beside its own button on click and Enter", async () => {
   const { emit, dom, note, posted } = await windowEvents();
   const one = note("a"),

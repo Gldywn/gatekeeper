@@ -369,7 +369,7 @@ export function conversations(
     });
     if (chat.share && explanation[key] && !declined) reply.parts.push({ text: explanation[key]! });
   }
-  if (scene && !["none", "start", "new", "looking"].includes(scene)) {
+  if (scene && !["none", "start", "new", "looking", "generating"].includes(scene)) {
     query(create("Payments for order 1842"), "payments", "done", 1660);
     const tracking = create("Missing tracking numbers", undefined, undefined, scene !== "failed");
     if (scene === "failed" || scene === "error") query(tracking, "failed", "error");
@@ -510,7 +510,19 @@ export function conversations(
       }
     }
   }
+  if (scene === "chat" || scene === "busy") chats[0].messages.at(-1)!.next = "What counts as paid?";
+  const preparing =
+    scene !== "generating"
+      ? undefined
+      : scenario.agent?.startsWith("claude")
+        ? "claude"
+        : "codex-cli";
   return {
+    suggestions() {
+      return preparing
+        ? { preparing }
+        : { questions: [samples.count.question, samples.empty.question, samples.refunds.question] };
+    },
     presence(roster: Agent[]) {
       if (!scene) return roster;
       const shown = [...roster].reverse().map((agent) => {
@@ -580,6 +592,7 @@ export function conversations(
                     scene === "none" || scenario.agent === "claude-only" ? "notFound" : "found",
                   claude: scenario.agent ? "found" : "notFound",
                 },
+          preparing,
           conversations: chats.filter((c) => c.profileId === profileId),
           more: false,
         };

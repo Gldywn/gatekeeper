@@ -23,6 +23,7 @@ import { claude } from "./claude.js";
 import { codex } from "./codex.js";
 import { decided, earlier, question, rules } from "./rules.js";
 import { type Conversation, Conversations, type End, type Part } from "./store.js";
+import { followUp, namesOf, prepare, suggest } from "./suggest.js";
 import { cut, openTools } from "./tools.js";
 
 const exact = (text: string) => !text.includes("\0") && toUSVString(text) === text;
@@ -54,6 +55,7 @@ export const askCommand = z
   .object({
     command: z.literal("ask"),
     input: z.discriminatedUnion("action", [
+      suggest,
       // The person's own environment. It can hold a sign-in, so it stays in memory.
       z
         .object({
@@ -161,6 +163,15 @@ export class Ask {
     string,
     { conversationId: string; generation: string; until: number; text: string }
   >();
+  private readonly preparing = new Map<
+    string,
+    {
+      fingerprint: string;
+      stop: AbortController;
+      allowed(): boolean;
+      agent: string;
+    }
+  >();
   /** The last process of a conversation, until it has gone. The next one takes its session. */
   private readonly leaving = new Map<string, Promise<unknown>>();
   /** Replies until their last write, even in a conversation that is already gone. */
@@ -192,6 +203,7 @@ export class Ask {
   command(input: Input): object | null {
     if (input.action === "agents") return this.find(input);
     if (input.action === "list") return this.list(input);
+    if (input.action === "suggest") return this.suggest(input);
     const conversation = this.conversations.get(input.conversationId);
     if (!conversation) return null;
     const { id } = conversation;
@@ -247,12 +259,71 @@ export class Ask {
     const page = this.conversations.list({ profileId, before });
     return {
       agents: this.states,
+      preparing: this.preparing.get(profileId)?.agent,
       conversations: page.slice(0, 100).map((row) => ({
         ...this.summary(row),
         lastQuestion: this.conversations.question(row.id, true),
       })),
       more: page.length > 100,
     };
+  }
+
+  private suggest(input: z.infer<typeof suggest>) {
+    const { profileId, destinationRevision, agent, tables, checkOnly } = input;
+    const allowed = () =>
+      !this.closed &&
+      this.ready() &&
+      !!this.ctx.db
+        .prepare(
+          "SELECT 1 FROM profiles WHERE profile_id=? AND destination_revision=? AND schema_access",
+        )
+        .get(profileId, destinationRevision);
+    if (!allowed()) return null;
+    const names = namesOf(tables);
+    const fingerprint = this.conversations.fingerprint(input, names);
+    const previous = this.preparing.get(profileId);
+    if (previous?.fingerprint === fingerprint) return { preparing: previous.agent };
+    if (previous && !checkOnly) {
+      previous.stop.abort();
+      this.preparing.delete(profileId);
+    }
+    const questions = this.conversations.questions(fingerprint, profileId);
+    if (questions) return { questions };
+    const path = this.agents?.paths[agent];
+    if (
+      checkOnly ||
+      !names.length ||
+      !path ||
+      this.states[agent] !== "found" ||
+      !Object.hasOwn(adapters, agent) ||
+      this.live.size + this.preparing.size >= ASK_MAX_AGENTS
+    )
+      return {};
+
+    this.write(() => this.conversations.keepQuestions(input, fingerprint));
+    const stop = new AbortController();
+    const job = { stop, fingerprint, allowed, agent };
+    this.preparing.set(profileId, job);
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(60_000)]);
+    const start = { path, env: this.agents!.env, guard: this.agents!.guard, cwd: this.cwd, signal };
+    const run = prepare(adapters[agent], start, names, allowed)
+      .then((result) => {
+        if (result && !signal.aborted && allowed())
+          this.write(() => this.conversations.keepQuestions(input, fingerprint, result));
+      })
+      .catch((error) => {
+        if (!signal.aborted && error instanceof AskFailure && error.kind !== "notClosed")
+          this.states[agent] = error.kind;
+      })
+      .finally(() => {
+        if (this.preparing.get(profileId) === job) this.preparing.delete(profileId);
+        this.runs.delete(run);
+        this.tell();
+        this.wake();
+      });
+    this.runs.add(run);
+    detached(run);
+    return { preparing: agent };
   }
 
   private summary(row: ReturnType<Conversations["list"]>[number]) {
@@ -275,8 +346,9 @@ export class Ask {
     let more = false;
     for (const message of this.conversations.messages(id, before)) {
       if (message.id < from) break;
-      const shown =
-        message.id === reply?.id ? { ...message, parts: reply.parts, tool: reply.tool } : message;
+      const shown = followUp(
+        message.id === reply?.id ? { ...message, parts: reply.parts, tool: reply.tool } : message,
+      );
       room -= Buffer.byteLength(JSON.stringify(shown)) + 1;
       more = room < 0;
       if (more) break;
@@ -323,6 +395,8 @@ export class Ask {
 
   private share(conversation: Conversation, input: Share) {
     const target = this.shareTarget(input);
+    // Once shared it cannot be shared again, so an agent that is not there leaves it private.
+    if (this.states[conversation.agent] === "notFound") return null;
     if (!target || target.state !== input.result.status) return null;
     const { conversationId, requestId, result } = input;
     if (this.live.get(conversationId)?.reply || !this.room(conversationId)) return { busy: true };
@@ -342,7 +416,14 @@ export class Ask {
 
   // Four agents at most. One that waits for nobody leaves its place: it can start again later.
   private room(id: string) {
-    if (this.live.has(id) || this.live.size < ASK_MAX_AGENTS) return true;
+    if (this.live.has(id) || this.live.size + this.preparing.size < ASK_MAX_AGENTS) return true;
+    // A person's question takes precedence over suggestions.
+    const first = this.preparing.entries().next().value;
+    if (first) {
+      first[1].stop.abort();
+      this.preparing.delete(first[0]);
+      return true;
+    }
     const [oldest] = [...this.live.values()]
       .filter(({ reply }) => !reply)
       .sort((a, b) => a.idle - b.idle);
@@ -589,6 +670,7 @@ export class Ask {
   };
 
   private look() {
+    for (const job of this.preparing.values()) if (!job.allowed()) job.stop.abort();
     const now = this.ctx.now();
     for (const [id, copy] of this.shared)
       if (
@@ -632,6 +714,7 @@ export class Ask {
     this.closed = true;
     this.shared.clear();
     clearTimeout(this.telling);
+    for (const job of this.preparing.values()) job.stop.abort();
     for (const live of this.live.values()) detached(this.release(live));
     // The store closes after this.
     await Promise.allSettled([...this.runs, ...this.leaving.values()]);

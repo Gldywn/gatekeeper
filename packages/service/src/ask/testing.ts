@@ -109,15 +109,9 @@ export function folder() {
   return dir;
 }
 
-/** One conversation with the stand-in, in the place of the window and the host. */
-export async function talk(
-  app: App,
-  fake = "good",
-  share = true,
-  access?: { registrationId: string },
-  who: { harness: string; project: string; path?: string } = agent,
-  home = folder(),
-) {
+type Who = { harness: string; project: string; path?: string };
+/** Gives the service the stand-ins, as the host does after it has looked for the agents. */
+export async function discover(app: App, fake = "good", who: Who = agent, home = folder()) {
   const log = join(folder(), "agent.log");
   fs.writeFileSync(log, "");
   await app.ask({
@@ -136,6 +130,25 @@ export async function talk(
     },
     guard: [],
   });
+  const notes = () =>
+    fs
+      .readFileSync(log, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+  return { log, notes, starts: () => notes().filter(({ pid }) => pid).length };
+}
+
+/** One conversation with the stand-in, in the place of the window and the host. */
+export async function talk(
+  app: App,
+  fake = "good",
+  share = true,
+  access?: { registrationId: string },
+  who: Who = agent,
+  home = folder(),
+) {
+  const { log, notes } = await discover(app, fake, who, home);
   const { registrationId } =
     access ??
     (await app.send({
@@ -144,12 +157,6 @@ export async function talk(
     }));
   const conversationId = randomUUID();
   const grant = { command: "grantAsk", ...target, registrationId, conversationId };
-  const notes = () =>
-    fs
-      .readFileSync(log, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
   const open = () => app.ask({ action: "open", conversationId });
   const messages = async () => (await open())?.messages as Message[];
   // One Send: the access, then the question.

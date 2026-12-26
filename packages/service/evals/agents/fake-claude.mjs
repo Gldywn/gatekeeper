@@ -218,6 +218,7 @@ async function reply(input) {
   if (fake === "starts in another mode") init(tools, { permissionMode: "auto" });
   else if (fake === "another server")
     init(tools, { mcp_servers: [{ name: "gatekeeper" }, { name: "elsewhere" }] });
+  else if (fake === "a list it does not give") init(undefined);
   else if (fake === "a plugin") init(tools, { plugins: [{ name: "helper", path: "/x" }] });
   else if (fake !== "no tool list" && (fake !== "no second list" || turn === 1)) init(tools);
   if (fake === "compacts") {
