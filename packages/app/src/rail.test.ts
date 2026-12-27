@@ -87,7 +87,9 @@ it("uses the tag for the letters and color, and a lock for protection only", () 
   expect(labeled(rows).map((p) => p.label)).toEqual(["BP", "BD", "A", "A"]);
   const html = cells(rows);
   expect(html.match(/class="ct-lock"/g)).toHaveLength(1);
-  expect(html).toContain('data-connection-hint="Atlas, Read-only connection"');
+  expect(html).toContain('aria-label="Atlas, Read-only connection"');
+  expect(html).toContain('aria-label="Billing, Prod"');
+  expect(html).not.toContain("data-connection-hint");
   expect(html).toContain('data-color="Rose" data-profile="0"');
   expect(html).toContain('data-color="Graphite" data-profile="3"');
   const same = ["Atlas", "ATLAS", "Billing", "Orders"].map((name, i) => ({

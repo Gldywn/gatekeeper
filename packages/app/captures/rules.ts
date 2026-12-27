@@ -581,6 +581,12 @@ const rules: Record<string, () => Broken[] | Promise<Broken[]>> = {
   windows,
   panels,
   connectionGaps,
+  connectionHover: () =>
+    visible(".ct-tip, .connection-token.hover .name-text, .chip-name.hover[title]").map((e) => ({
+      what: name(e),
+      by: 1,
+      detail: "connection name shown on hover",
+    })),
   fieldFocus: () =>
     visible('[aria-invalid="true"][aria-describedby~="field-error"]')
       .filter((field) => field !== document.activeElement)

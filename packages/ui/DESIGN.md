@@ -128,16 +128,18 @@ a two-line name and `--label-gap` in a sentence or compact label. Use normal
 word spaces around a mention. Quotes enclose the whole name. Punctuation keeps
 the sentence color. The decorative initial stays out of copied text and speech.
 
+Do not show connection names in hover tooltips, even when truncated.
 When a connection is secondary to a sheet title, use the same hexagon and
-distinct letters as the rail. Show its full name and database on hover and
-focus, and include both in its accessible name. Let long table names wrap.
+distinct letters as the rail. Show its full name and database on focus
+and include both in its accessible name. Let long table names wrap.
 Keep names visible when the person is choosing or confirming a connection.
 
 Center the ink of the initials, including accents, within half a point on both
 axes. Keep the same cap height across a row. Fit wide initials horizontally
 on one line, clear of the status badge and the hexagon stroke.
 Center a brand logo by its outer edges and an icon by the weight of its
-drawing within the frame. Correct the shared drawing once.
+drawing within the frame. Leave room inside the SVG for the full stroke
+when the frame falls between pixels. Correct the shared drawing once.
 Use whole pixels for frames and offsets. Keep honeycomb artwork subtle, clipped
 on its own layer and clear of labels and pointer targets.
 

@@ -67,6 +67,7 @@ async function show(steps: string[]) {
     if (action === "scroll") node.scrollIntoView({ block: "start" });
     if (action === "hover") {
       node.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+      node.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
       for (let n: Element | null = node; n; n = n.parentElement) n.classList.add("hover");
     }
     if (action !== "press") await sleep(300);
