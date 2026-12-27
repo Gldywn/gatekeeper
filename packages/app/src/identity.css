@@ -161,7 +161,7 @@ gk-initials {
     inset 0 0 0 1px #ffffff20,
     0 6px 18px #0007;
 }
-.connection-token:is(:hover, :focus) .name-text {
+.connection-token:focus .name-text {
   display: grid;
 }
 :is(

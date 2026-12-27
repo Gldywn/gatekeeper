@@ -39,7 +39,7 @@ import { observePages, signal, trackVisibility } from "./motion";
 import { permissionSettings } from "./permissions";
 import { confirmChange, type Directory, editProfile, type Profile } from "./profile";
 import { queue, sidebar } from "./queue";
-import { cells, connectionHints, labeled } from "./rail";
+import { cells, labeled } from "./rail";
 import { follow, guardPresses, guardScreenClicks, latest, revealTogether } from "./readiness";
 import { inbox, localReviews, type Snapshot, setFirstTab } from "./review";
 import { canManageAgents, service, serviceStatus } from "./service";
@@ -62,7 +62,6 @@ declare global {
 }
 
 function mount(version: string, profiles: Profile[]) {
-  connectionHints();
   document.body.replaceChildren(document.querySelector("template")!.content);
   const main = document.querySelector("main")!;
   guardPresses(window);

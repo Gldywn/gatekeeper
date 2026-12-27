@@ -27,7 +27,7 @@ export function connectionName(
   const database = typeof detail === "string";
   const value = escapeName(database ? detail : (detail?.address ?? ""));
   const content = full
-    ? `<span class="name-text"><b class="chip-name${tag ? " ct-pair" : ""}"${tag || readOnly ? "" : ` title="${text}"`}>${text}</b><span class="technical"${database ? ' aria-label="Database"' : ""}>${database ? dbCylinderIcon : ""}<code title="${value}">${value}</code></span></span>`
+    ? `<span class="name-text"><b class="chip-name${tag ? " ct-pair" : ""}">${text}</b><span class="technical"${database ? ' aria-label="Database"' : ""}>${database ? dbCylinderIcon : ""}<code title="${value}">${value}</code></span></span>`
     : text;
   return `<span class="${full ? "destination" : "mention"}" data-color="${escapeName(connectionColor(profile))}"${literal === undefined && (tag || readOnly) ? ` aria-label="${escapeName(description(profile))}${full ? `, ${value}` : ""}"` : ""}>${mark}${content}${readOnly ? connectionLock(true) : ""}</span>`;
 }

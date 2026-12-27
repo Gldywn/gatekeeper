@@ -128,9 +128,10 @@ a two-line name and `--label-gap` in a sentence or compact label. Use normal
 word spaces around a mention. Quotes enclose the whole name. Punctuation keeps
 the sentence color. The decorative initial stays out of copied text and speech.
 
+Do not show connection names in hover tooltips, even when truncated.
 When a connection is secondary to a sheet title, use the same hexagon and
-distinct letters as the rail. Show its full name and database on hover and
-focus, and include both in its accessible name. Let long table names wrap.
+distinct letters as the rail. Show its full name and database on focus
+and include both in its accessible name. Let long table names wrap.
 Keep names visible when the person is choosing or confirming a connection.
 
 Center the ink of the initials, including accents, within half a point on both

@@ -372,12 +372,7 @@ function connectionStatus(
   observer.observe(panel);
   let tag = p.tag,
     letters = p.label;
-  function hint() {
-    if (p.tag || p.readOnly) trigger.dataset.connectionHint = `${description(p)}, ${p.database}`;
-    else delete trigger.dataset.connectionHint;
-    fitTag();
-  }
-  hint();
+  fitTag();
   let lastFace = "";
   let recovering = false;
   const emblem = document.createElement("i");
@@ -409,7 +404,7 @@ function connectionStatus(
       trigger.querySelector(".destination")!.outerHTML = identity(p);
       trigger.querySelector(".mini-cell")!.append(emblem);
       delete pop.dataset.mark;
-      hint();
+      fitTag();
     }
     const state = connectionMark(mode, ready, loss?.seconds);
     const lost = state === "lost",

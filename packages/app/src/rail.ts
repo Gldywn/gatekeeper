@@ -39,7 +39,6 @@ function mark(name: string, names: string[]) {
   return initial + (different ?? letters.slice(-2).join(""));
 }
 
-// Keep the rail's distinct letters and expose the full target without a delayed native tooltip.
 export function connectionContext(profile: Identity) {
   const name = escapeName(description(profile));
   const database = escapeName(profile.database);
@@ -93,7 +92,7 @@ export function cells(rows: Connection[], selected?: string) {
             ? `<span class="write">${pencilIcon}<span>Write</span></span>`
             : "<span>Read</span>";
       return `<div class="cell" data-color="${escapeName(connectionColor(row))}" data-profile="${escapeName(profileId)}">
-      <button class="select" type="button"${tag || readOnly ? ` data-connection-hint="${spoken}"` : ""}${selected === profileId ? ' aria-current="true"' : ""}>
+      <button class="select" type="button"${selected === profileId ? ' aria-current="true"' : ""}>
       <span class="mark" aria-hidden="true"><gk-initials>${escapeName(label)}</gk-initials></span>
       ${connected ? '<span class="dot" role="img" aria-label="Connected"></span>' : ""}
       ${pending && Number.isSafeInteger(pending) && pending > 0 ? `<span class="count">${pending}</span>` : ""}
@@ -112,49 +111,4 @@ type Identity = Pick<Connection, "name" | "readOnly" | "tag"> & {
 };
 export function identity(profile: Identity) {
   return connectionName(profile, profile.database);
-}
-
-export function connectionHints() {
-  let pending: number | undefined;
-  const tip = document.createElement("span");
-  tip.className = "ct-tip";
-  tip.setAttribute("aria-hidden", "true");
-  function hide() {
-    window.clearTimeout(pending);
-    tip.remove();
-  }
-  function show(e: Event) {
-    if (!(e.target instanceof Element)) return;
-    const button = e.target.closest<HTMLElement>("[data-connection-hint]");
-    if (
-      !button ||
-      (e instanceof MouseEvent &&
-        e.relatedTarget instanceof Node &&
-        button.contains(e.relatedTarget))
-    )
-      return;
-    hide();
-    function reveal() {
-      if (!button?.isConnected || button.matches('[aria-expanded="true"]')) return;
-      tip.textContent = button.dataset.connectionHint!;
-      document.body.append(tip);
-      const box = button.getBoundingClientRect();
-      tip.style.left = `${Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, box.left + 10))}px`;
-      tip.style.top = `${
-        box.bottom + tip.offsetHeight + 12 > innerHeight
-          ? box.top - tip.offsetHeight - 3
-          : box.bottom + 3
-      }px`;
-    }
-    if (e.type === "mouseover") pending = window.setTimeout(reveal, 170);
-    else if (button.matches(":focus-visible")) reveal();
-  }
-  document.addEventListener("mouseover", show);
-  document.addEventListener("focusin", show);
-  document.addEventListener("mouseout", (e) => {
-    const button = e.target instanceof Element && e.target.closest("[data-connection-hint]");
-    if (button && (!(e.relatedTarget instanceof Node) || !button.contains(e.relatedTarget))) hide();
-  });
-  for (const event of ["scroll", "focusout", "pointerdown", "keydown"])
-    document.addEventListener(event, hide, true);
 }
