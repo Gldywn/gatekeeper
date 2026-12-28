@@ -260,8 +260,8 @@ impl Registration {
 
 pub(super) fn ask_name(client: &str) -> Option<&'static str> {
     match client {
-        "codex-cli" => Some("Codex in Ask"),
-        "claude" => Some("Claude in Ask"),
+        "codex-cli" => Some("Codex CLI in Ask"),
+        "claude" => Some("Claude Code in Ask"),
         _ => None,
     }
 }
@@ -283,6 +283,8 @@ pub(super) fn agent_name(client: &str, number: u32) -> String {
 
 #[test]
 fn access_numbers_qualify_the_client_name() {
+    assert_eq!(ask_name("codex-cli"), Some("Codex CLI in Ask"));
+    assert_eq!(ask_name("claude"), Some("Claude Code in Ask"));
     for (client, name) in [
         ("codex-cli", "Codex CLI"),
         ("claude-code", "Claude Code"),

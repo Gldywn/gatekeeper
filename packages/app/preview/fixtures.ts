@@ -2,13 +2,13 @@ import clouds from "../../service/src/cloud-models.json";
 import type { Proposal } from "../../service/src/marks";
 import type { FeedbackDraft } from "../../shared/src/feedback";
 import type { Agent } from "../src/access";
+import { askAgents, clients } from "../src/agents";
 import type { Entry } from "../src/history";
 import type { ImportList } from "../src/imports";
 import type { Catalog, Model } from "../src/models";
 import type { Candidate, Profile } from "../src/profile";
 import type { Result } from "../src/result-row";
 import type { Review } from "../src/review";
-import { clients } from "../src/setup";
 import type { Tag } from "../src/tags";
 import type { Signer } from "../src/trust";
 
@@ -402,12 +402,14 @@ export function session(i: number) {
   };
 }
 
+export const askName = (client: string) => `${askAgents[client]} in Ask`;
+
 export function agents(list: Profile[]): Agent[] {
   if (params.has("askAgents"))
     return [
-      { id: "ask-codex", name: "Codex in Ask", client: "codex-cli", ask: true },
+      { id: "ask-codex", name: askName("codex-cli"), client: "codex-cli", ask: true },
       { id: "codex", name: clients["codex-cli"], client: "codex-cli", ask: false },
-      { id: "ask-claude", name: "Claude in Ask", client: "claude", ask: true },
+      { id: "ask-claude", name: askName("claude"), client: "claude", ask: true },
       { id: "claude", name: clients["claude-code"], client: "claude-code", ask: false },
     ].map((agent) => ({ ...agent, sessions: [], allowed: [] }));
   return Array.from({ length: scenario.agents }, (_, i) => {

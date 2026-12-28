@@ -1,5 +1,10 @@
 import { expect, it } from "vitest";
-import { queue } from "./queue";
+import { queue, sharingLabel } from "./queue";
+
+it("names the product when sharing a result in Ask", () => {
+  expect(sharingLabel(true, "codex-cli")).toContain("Shared with Codex CLI ");
+  expect(sharingLabel(false, "claude")).toContain("Not shared with Claude Code ");
+});
 
 it("keeps an empty installation free of connection and service claims", () => {
   const empty = queue();

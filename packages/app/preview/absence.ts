@@ -267,7 +267,8 @@ export async function recipient() {
   const only = async (id: string) => {
     await until(() => asked.length, `No request for ${id}`);
     await sleep(300);
-    expect($(".questions [role=status]")?.textContent?.startsWith("Codex"), "Preparation changed");
+    const status = $(".questions [role=status]")?.textContent?.trim();
+    expect(status === "Codex CLI is preparing questions…", "Preparation changed");
     expect(
       asked.every((agent) => agent === id),
       `Asked ${asked} instead of ${id}`,
@@ -277,7 +278,7 @@ export async function recipient() {
   await until(() => $("[data-schema]"), "No Enable");
   $("[data-schema]")!.click();
   await until(() => $("dialog.confirm-change [value=yes]"), "No confirmation");
-  expect($("dialog.confirm-change")!.textContent!.includes("Codex will use"), "Another name");
+  expect($("dialog.confirm-change")!.textContent!.includes("Codex CLI will use"), "Another name");
   expect(!asked.length, `The names went to ${asked} before Enable`);
   $("dialog.confirm-change [value=yes]")!.click();
   await only("codex-cli");

@@ -4,7 +4,7 @@ import type { Entry } from "../src/history";
 import type { Profile } from "../src/profile";
 import type { Review } from "../src/review";
 import type { Message } from "../src/thread";
-import { MIN, NOW, scenario, table } from "./fixtures";
+import { askName, MIN, NOW, scenario, table } from "./fixtures";
 
 const late =
   "FROM public.orders WHERE paid_at < now() - interval '24 hours' AND shipped_at IS NULL";
@@ -350,7 +350,7 @@ export function conversations(
     const session = {
       sessionId: chat.id,
       harness: chat.agent,
-      project: chat.agent === "claude" ? "Claude in Ask" : "Codex",
+      project: askName(chat.agent),
       sessionLabel: chat.title,
     };
     const row: Review = {
@@ -641,21 +641,23 @@ export function conversations(
           active: NOW,
           label: codex ? "Invoice review" : "Quarterly revenue",
         }));
-        if (codex && sessions.length && chats[2]?.agent === "codex-cli" && scene !== "old")
-          sessions.push({
-            ...sessions[0],
-            label: chats[0].title,
-            sessionId: chats[0].id,
-            active: chats[0].at,
-          });
         return { ...agent, sessions };
       });
       const [chat] = chats;
-      if (chat?.agent === "claude" && shown.length && scene !== "old") {
-        const [{ sessions, allowed }] = shown;
-        const session = { ...sessions[0], label: chat.title, sessionId: chat.id, active: chat.at };
-        const own = { id: "ask-claude", name: "Claude in Ask", client: "claude", ask: true };
-        shown.push({ ...own, sessions: [session], allowed });
+      if (chat && shown[0]?.sessions.length && scene !== "old") {
+        const client = chat.agent;
+        const id = `ask-${client}`;
+        const allowed = shown[0].allowed
+          .filter((g) => g.profileId === chat.profileId)
+          .map((g) => ({ ...g, generation: `${id}-${g.profileId}` }));
+        const session = {
+          ...shown[0].sessions[0],
+          label: chat.title,
+          sessionId: chat.id,
+          active: chat.at,
+          targets: allowed.map((g) => g.generation),
+        };
+        shown.push({ id, name: askName(client), client, ask: true, sessions: [session], allowed });
       }
       return shown;
     },

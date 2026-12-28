@@ -188,7 +188,8 @@ to the ordinary treatment. Keep the version in Settings, General, under Usage
 statistics. The dashboard corner stays empty until Later leaves an update
 pending. Only then show the green arrow, which opens General.
 
-In Settings > Agents, group Ask registrations above connected agents. Keep the
+In Settings > Agents, show Codex CLI in Ask and Claude Code in Ask above
+the connected agents in a separate group. Keep the
 host's order within each group. End the second group with Connect an agent,
 even when it is the only row. Omit the first group when Ask has no registrations.
 
@@ -271,8 +272,10 @@ Point to pending requests outside the visible pane. Follow a reply only while th
 person is at the end. Keep their place and draft when they switch conversations.
 Name the agent of the conversation wherever it matters: the field, the sharing switch, a result and a
 failure. It never changes in a conversation, so the menu in the field opens a new one, and it exists
-only when two agents are found. Claude in Ask and Claude Code share the Claude Code pixel mascot.
-Keep their names distinct. Never name two agents side by side.
+only when two agents are found. Use Codex CLI and Claude Code throughout Ask.
+Append “in Ask” when identifying a registration. Use the same mark for both
+registrations of each product, including the Claude Code pixel mascot.
+Never name two agents side by side.
 
 In Ask, set the conversation on a darker background. Put the person's questions on the
 right in honey. Leave agent replies on the background with the agent's mark and space

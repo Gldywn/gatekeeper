@@ -1730,7 +1730,7 @@ fn ask_grants_follow_native_sends_and_never_provision_a_relay() {
             .get("secret")
             .is_none()
     );
-    assert_eq!(access.name(), "Codex in Ask");
+    assert_eq!(access.name(), "Codex CLI in Ask");
     let relay = host
         .profiles
         .registry()

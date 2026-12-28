@@ -105,7 +105,11 @@
     "see .grid-slot .tabulator",
     "see .continue .suggest + [data-ask-retry]"
   ],
-  "ask-review": ["view=ask&ask=review", "see .review-slot [data-approve]"],
+  "ask-review": [
+    "view=ask&ask=review",
+    "see .review-slot [data-approve]",
+    "see .agent-chip .harness-badge[aria-label='Codex CLI in Ask']"
+  ],
   "ask-running": ["view=ask&ask=running", "see .review-slot [data-stop]"],
   "ask-long": ["view=ask&ask=long", "see .review-slot [data-approve]"],
   "ask-double": ["view=ask&ask=double", "see .turn:nth-child(2) .review-slot [data-approve]"],
@@ -415,7 +419,11 @@
     "click .done",
     "see #detail .sharing"
   ],
-  "ask-claude-queue": ["view=pending&ask=review&agent=claude", "see .pd-who"],
+  "ask-claude-queue": [
+    "view=pending&ask=review&agent=claude",
+    "see .pd-who .pd-name[title*='Claude Code in Ask']",
+    "see .agent-chip .harness-badge[aria-label='Claude Code in Ask']"
+  ],
   "ask-claude-signed-out": [
     "view=ask&ask=signedOut&agent=claude",
     "see .continue [role=status]:not(:empty) + [data-ask-retry]"

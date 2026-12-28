@@ -154,7 +154,7 @@ it("keeps separate session names and idle times for one grant", () => {
 });
 
 it("groups Ask first and keeps each row tied to its original registration", () => {
-  const ask = { ...agent, id: "ask", ask: true, name: "Codex in Ask" };
+  const ask = { ...agent, id: "ask", ask: true, name: "Codex CLI in Ask" };
   const groups = (agents: Agent[]) =>
     list(agents)
       .split('<div class="bunch">')

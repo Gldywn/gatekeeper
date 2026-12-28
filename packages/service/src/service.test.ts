@@ -735,7 +735,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
   });
 
   async function askSession(app: App) {
-    const agent = { harness: "codex-cli", project: "Codex in Ask" };
+    const agent = { harness: "codex-cli", project: "Codex CLI in Ask" };
     const access = await app.send({ command: "registerAsk", agent });
     expect(access).toEqual({ registrationId: expect.any(String) });
     const { registrationId } = access;
