@@ -58,23 +58,52 @@
     "see .query-receipt.ok .result-title",
     "see .grid-slot .tabulator"
   ],
+  "ask-format": [
+    "view=ask&ask=format&bank=demo&agents=1",
+    "see .grid-slot .tabulator",
+    "see .answer + .answer > p > strong + code"
+  ],
+  "ask-format-sql": [
+    "view=ask&ask=format&bank=demo&agents=1",
+    "see .res-bar:has(span.row-total) + .gk-grid",
+    "click .query-receipt .sql-toggle",
+    "see .proof > .sql",
+    "scroll .query-receipt"
+  ],
+  "ask-literal": [
+    "view=ask&ask=literal&agent=claude-only&bank=demo&agents=1",
+    "see .turn:first-child .answer > p > code",
+    "see .turn:nth-child(2) .answer > p:not(:has(*))"
+  ],
   "ask-updates": [
     "view=ask&ask=updates&bank=demo&agents=1",
-    "see #detailBody[data-reading] .reading-mark",
+    "see #detailBody[data-reading] [data-reading-start]",
     "see [data-newtext]:not([hidden])"
   ],
   "ask-reading": [
     "view=ask&ask=updates&bank=demo&agents=1&stage=jump",
-    "see #detailBody[data-reading] .reading-mark",
+    "see #detailBody[data-reading] [data-reading-start]",
     "see .answer + .answer"
   ],
   "ask-reading-append": [
     "view=ask&ask=updates&bank=demo&agents=1&stage=append",
-    "see #detailBody[data-reading] .reading-mark"
+    "see #detailBody[data-reading] .turn:last-child .answer p:not([data-reading-start])"
   ],
   "ask-reading-inline": [
     "view=ask&ask=updates&bank=demo&agents=1&stage=inline",
-    "see #detailBody[data-reading] .reading-mark"
+    "see #detailBody[data-reading] .turn:last-child .answer p:not([data-reading-start])"
+  ],
+  "ask-reading-format": [
+    "view=ask&ask=updates&bank=demo&agents=1&stage=format",
+    "see #detailBody[data-reading] .turn:last-child .answer strong"
+  ],
+  "ask-reading-closing": [
+    "view=ask&ask=updates&bank=demo&agents=1&stage=closing",
+    "see #detailBody[data-reading] .turn:last-child .answer strong"
+  ],
+  "ask-reading-long": [
+    "view=ask&ask=updates&bank=demo&agents=1&stage=long",
+    "see #detailBody[data-reading] .turn:last-child .answer strong"
   ],
   "ask-reason": [
     "view=ask&ask=declined&stage=reason",
@@ -199,7 +228,7 @@
   "ask-end": ["view=ask&ask=place&play=end", "see #detailBody[data-placed]"],
   "ask-end-long-reply": [
     "view=ask&ask=place&play=end&stage=longReply",
-    "see #detailBody[data-placed] .reading-mark"
+    "see #detailBody[data-placed] .turn:last-child .query-receipt + p:not([data-reading-start])"
   ],
   "ask-end-short": ["view=ask&ask=place&play=end&turns=0", "see #detailBody[data-placed]"],
   "ask-end-refusal": ["view=ask&ask=place&play=end&stage=refusal", "see #detailBody[data-placed]"],
@@ -318,7 +347,7 @@
     "see .ask-home .continue [role=status]:not(:empty) + [data-gesture=ask-resend]"
   ],
   "ask-write": ["view=ask&ask=write", "see .review-slot [data-approve]"],
-  "ask-plain": ["view=ask&ask=plain", "see .answer"],
+  "ask-plain": ["view=ask&ask=plain", "see .answer > p:not(:has(*))"],
   "ask-twenty": ["view=ask&ask=twenty", "see .turn:nth-child(20) .review-slot [data-approve]"],
   "ask-many-messages": ["view=ask&ask=manyMessages", "see .turn:nth-child(100)"],
   "ask-cell": ["view=ask&ask=cell", "see .grid-slot .tabulator"],

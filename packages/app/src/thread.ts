@@ -9,6 +9,7 @@ import { refreshIcon, setText } from "./appearance";
 import type { Entry } from "./history";
 import type { Profile } from "./profile";
 import { askMark, sharing, sharingLabel } from "./queue";
+import { type Arrival, replyText } from "./reply";
 import type { positional, Result } from "./result-row";
 import type { Review } from "./review";
 
@@ -237,7 +238,7 @@ export function thread(
     return block;
   }
   function update(batch: Message[], writable: boolean) {
-    let grew: { paragraph: Element; offset: number } | undefined;
+    let grew: Arrival | undefined;
     const previous = last;
     for (const m of batch) {
       if (messages.has(m.id) && (m.id !== last?.id || last.end)) continue;
@@ -253,21 +254,14 @@ export function thread(
         if ("text" in part) {
           const p = node ?? document.createElement("p");
           p.setAttribute("dir", "auto");
-          // A reading mark may split the paragraph. Only its last text node grows.
-          const text = p.lastChild;
-          const old = p.textContent ?? "";
-          if (old !== part.text) {
-            const append = text instanceof Text && part.text.startsWith(old);
-            const added = append ? part.text.slice(old.length) : part.text;
-            if (append) text.appendData(added);
-            else p.textContent = part.text;
-            if (!grew && m.author === "agent") {
-              const start = added.search(/\S/);
-              if (start >= 0) grew = { paragraph: p, offset: append ? old.length + start : 0 };
-            }
+          if (m.author === "person") {
+            setText(p, part.text);
+            if (!before) p.setAttribute("data-retry-source", "");
+          } else {
+            const added = replyText(p, part.text);
+            grew ??= added;
           }
           if (!node) block.append(p);
-          if (!before && m.author === "person") p.setAttribute("data-retry-source", "");
         } else if (!node) {
           const host = document.createElement("div");
           host.dataset.request = part.request;

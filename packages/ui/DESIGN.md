@@ -297,10 +297,14 @@ with `--scrollbar` so all three rows stay readable. Put SQL last with the arrow
 beside the label and an inset hover target. Start open for review and folded
 for results. Folding never counts as seeing the end.
 
-Mark the first new text when a reply goes out of view, including below a result.
-Put the mark beside the new line when a paragraph continues.
-Keep **New text below** on its own line, clear of the last visible text. Keep the mark
-when jumping to the end. Move instantly while an approval waits.
+Only an agent’s reply can use bold for emphasis and inline mono for field names and
+short examples. Keep both on the same baseline as the prose. Leave other markup
+as text. Never turn a reply into a link, a control or a SQL card.
+
+Keep **New text below** on its own line, clear of the last visible text. Separate a
+new reply block with a thin line, including below a result. For a continuation in the
+same paragraph, the bar alone signals new text. A jump shows the first unread word
+and reaches the end if the rest fits. Move instantly while an approval waits.
 
 Only the person moves a conversation. One function writes its scroll, and follows this order:
 
@@ -489,7 +493,8 @@ focus or with reduced motion. Stop motion behind a window and
 while hidden. Put keyframes and their uses inside
 `@media (prefers-reduced-motion: no-preference)`. The resting state stands alone.
 While Ask prepares a reply, SQL or questions, light the six cells around a steady centre
-in turn over 1.68 seconds. Keep the words visible and stop the light behind other windows.
+at even intervals over 1.68 seconds. Keep the moving light distinct from the dim cells.
+Keep the words visible and stop the light behind other windows.
 
 Check both ends in WebKit at 1200, 1000 and 440 px, also with reduced motion.
 Watch two refreshes, cover and uncover, try pointer and keyboard, then check

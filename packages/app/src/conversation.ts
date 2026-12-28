@@ -22,6 +22,7 @@ import { catalogReader } from "./permissions";
 import { confirmChange, type Profile } from "./profile";
 import { askMark, sharing as resultLabel, vignette } from "./queue";
 import { latest, sendKey } from "./readiness";
+import { type Arrival, unreadLine, unreadStart } from "./reply";
 import type { Review } from "./review";
 import { saveSettings } from "./settings";
 import { showDialog } from "./sheet";
@@ -226,9 +227,6 @@ export function conversations(
   bar.className = "live-bar";
   bar.innerHTML = `<button class="plain" data-newtext hidden>New text below ${chevronDown}</button><span class="working">${honeycomb}<span data-speaking role="status"></span></span><button class="btn stop" data-stopreply><span class="sq"></span>Stop reply</button>`;
   const below = bar.querySelector<HTMLButtonElement>("[data-newtext]")!;
-  const boundary = document.createElement("span");
-  boundary.className = "reading-mark";
-  boundary.setAttribute("aria-hidden", "true");
   const stop = bar.querySelector<HTMLButtonElement>("[data-stopreply]")!;
   const jump = document.createElement("button");
   jump.className = "plain to-wait";
@@ -281,8 +279,8 @@ export function conversations(
     sharing = false,
     sharingOne = false,
     composing = false;
+  let unread: Arrival | undefined;
   let loading = false,
-    unread = false,
     older = false,
     first: number | undefined;
   // Whether `active` says what the service last answered.
@@ -432,14 +430,15 @@ export function conversations(
   // The room added above does not come back with the conversation.
   const kept = () => pane.scrollTop - (Number.parseFloat(root.style.marginTop) || 0);
   function rest() {
+    const arrived = gliding && Math.abs(pane.scrollTop - at) < 1;
     clearTimeout(gliding);
     gliding = undefined;
     // The room a card left goes as soon as it is out of view.
     const room = Number.parseFloat(root.style.minHeight);
     if (room) root.style.minHeight = `${Math.max(0, room - limit() + pane.scrollTop)}px`;
     const ended = endInView();
-    atEnd = !unfolded && ended;
-    if (ended) unread = false;
+    if (!arrived) atEnd = !unfolded && ended;
+    if (ended) unread = undefined;
     draft.top = atEnd ? undefined : kept();
     lag = 0;
     seen = pane.scrollTop;
@@ -449,10 +448,23 @@ export function conversations(
   function end(fromNewText = false) {
     root.style.minHeight = root.style.marginTop = "";
     decided = unfolded = undefined;
-    atEnd = true;
-    unread = false;
+    const first = fromNewText && unread;
+    unread = undefined;
+    if (first) {
+      if (document.activeElement === below) {
+        root.tabIndex = -1;
+        root.focus({ preventScroll: true });
+      }
+      indicator();
+    }
+    const line = first && unreadLine(first);
+    const top = pane.getBoundingClientRect().top;
+    // Keep the first unread line below the fade unless the reader has passed it.
+    const to = line && line.bottom > top ? within(pane.scrollTop + line.top - top - 24) : limit();
+    // The last line can be visible even when the jump stops short of the end.
+    atEnd = to === limit();
     // A jump to new text can also bring Approve under the pointer. Let the card hold it.
-    move(limit(), { own: !fromNewText, smooth: fromNewText });
+    move(to, { own: !fromNewText, smooth: fromNewText });
   }
   const resize = () => {
     const top = pane.scrollTop,
@@ -583,7 +595,8 @@ export function conversations(
     // Where a statement stands now is not where the person will read it.
     if (c) frame.dataset.loading = "true";
     atEnd = true;
-    older = unread = composing = sharing = sharingOne = false;
+    unread = undefined;
+    older = composing = sharing = sharingOne = false;
     const key = c?.id ?? fresh;
     const saved = drafts.get(key);
     draft = saved && (c || !saved.sending) ? saved : { text: "" };
@@ -748,10 +761,12 @@ export function conversations(
       }
     }
     const grew = current.update(messages, active.current);
+    if (unread && unreadStart(unread) === undefined) unread = undefined;
     paint(rows);
     // Reserve the strip before placing the result so it cannot cover the bottom of the card.
     const arriving = !loading && !unread && grew;
-    if (arriving && !endInView(at)) unread = true;
+    const reserved = arriving && !endInView(at);
+    if (reserved) unread = arriving;
     const ids = current.unresolved;
     while (ids.length) {
       const { requests } = await ask<{ requests: Entry[] }>("requests", {
@@ -774,16 +789,12 @@ export function conversations(
     // A result can replace a taller request. The retry button alone is not new text.
     const tail = root.lastElementChild?.lastElementChild;
     if (endInView(at, tail?.matches(".continue") ? tail.previousElementSibling : tail))
-      unread = false;
-    else if (arriving) {
-      unread = true;
-      const { paragraph, offset } = arriving;
-      const prior = boundary.parentNode;
-      boundary.remove();
-      prior?.normalize();
-      boundary.toggleAttribute("data-start", offset === 0);
-      const text = paragraph.firstChild as Text;
-      paragraph.insertBefore(boundary, offset ? text.splitText(offset) : text);
+      unread = undefined;
+    // The person can use the strip while the result is loading.
+    else if (arriving && (!reserved || unread)) {
+      unread = arriving;
+      root.querySelector("[data-reading-start]")?.removeAttribute("data-reading-start");
+      if (!arriving.from) arriving.paragraph.setAttribute("data-reading-start", "");
     }
     loading = false;
     delete frame.dataset.loading;
@@ -882,7 +893,7 @@ export function conversations(
         });
       else {
         view?.refused();
-        boundary.remove();
+        root.querySelector("[data-reading-start]")?.removeAttribute("data-reading-start");
         active!.replying = true;
         field.value = sent.text;
         resize();
