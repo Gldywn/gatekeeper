@@ -206,16 +206,22 @@ gk-initials {
   margin-inline-start: 3px;
 }
 .mac .mention {
-  --mark: 1.13em;
+  --mark: max(1.13em, min(16px, 1lh * 8 / 9));
+  --lock-space: 0px;
   display: inline-block;
   position: relative;
-  padding-left: calc(var(--mark) + var(--label-gap));
+  padding-left: calc(var(--lock-space) + var(--mark) + var(--label-gap));
   max-width: 100%;
   overflow-wrap: anywhere;
+  text-align: left;
   color: var(--tone);
   font-family: var(--font-ui);
   font-weight: 600;
   letter-spacing: -0.02em;
+}
+.mac .mention:has(> .ct-mini-lock),
+.dd-menu:has(.ct-mini-lock) .mention {
+  --lock-space: 14px;
 }
 .mac h2 .mention {
   font-weight: inherit;
@@ -223,11 +229,11 @@ gk-initials {
 }
 .mac .mention .mini-cell {
   position: absolute;
-  left: 0;
+  left: var(--lock-space);
   top: 0.5lh;
   transform: translateY(-50%);
   width: var(--mark);
-  height: 1.26em;
+  height: max(1.26em, min(18px, 1lh));
   font-size: inherit;
   line-height: inherit;
   user-select: none;
@@ -248,13 +254,9 @@ gk-initials {
   line-height: 1.4;
 }
 .mac .confirm-change p .mention {
-  --mark: 12px;
   font-size: 12px;
   font-weight: 580;
   letter-spacing: -0.03em;
-}
-.mac .confirm-change p .mini-cell {
-  height: 14px;
 }
 .mac .confirm-change .database {
   font: 500 0.96em var(--font-mono);
