@@ -46,7 +46,7 @@ import { canManageAgents, service, serviceStatus } from "./service";
 import { preferences } from "./settings";
 import { connectAgent, setup } from "./setup";
 import { allowSetup, screen, updater } from "./update";
-import { welcome } from "./welcome";
+import { chooseSchema, newConnections, welcome } from "./welcome";
 
 customElements.define("gk-initials", Initials);
 
@@ -355,12 +355,25 @@ function mount(version: string, profiles: Profile[]) {
   }
   function finishEdit(saved?: Directory, editing = false) {
     if (!saved) return closePage();
-    const before = profiles.length;
+    const before = profiles;
     profiles = labeled(saved.profiles);
     selected = saved.profileId ?? selected;
-    const created = profiles.find((p) => p.profileId === saved.profileId);
     showQueue(false);
-    if (created && firstConnection(before, editing, saved)) startWelcome(created, 1);
+    if (editing) return;
+    const additions = newConnections(before, profiles);
+    const created = additions.find((p) => p.profileId === saved.profileId);
+    if (!created) return;
+    // Keep the first connection's four screens together after individual import choices.
+    const first = firstConnection(before.length, editing, saved);
+    const pending = additions.filter((p) => !first || p !== created);
+    const next = () => {
+      const profile = pending.shift();
+      if (profile) return chooseSchema(page(), profile, closePage, next);
+      if (first) return startWelcome(created, 1);
+      void refresh();
+      closePage();
+    };
+    next();
   }
   function startWelcome(profile: Profile, step: 1 | 2 | 3) {
     const host = page();
@@ -373,6 +386,7 @@ function mount(version: string, profiles: Profile[]) {
       () => !!roster.automatic?.includes(profile.profileId),
       settings,
       step,
+      () => void refresh(),
     );
   }
   function showConnection(focus = false) {

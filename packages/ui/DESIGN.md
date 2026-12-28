@@ -177,10 +177,17 @@ In Tables and columns, keep the search, schema selector and legend in view.
 Scroll the alphabetical list. With rules includes column overrides. Show
 rules on their rows and leave the default in the legend.
 
-Keep first setup in one sheet. Show the step beside Close and keep Continue
-in the same place through Permissions and Time limit. Use the same tables
-and agent instructions as Settings. Only Save and continue is gold when
-a draft is open. Done finishes setup with or without an agent.
+First setup has four steps in one sheet. Show the position beside Close.
+Start with Schema access, then Permissions (including Edit permissions),
+Time limit and Connect an agent. Keep Continue in the same place.
+Use the central shield and compact choices for Schema access.
+Name the connection. Recommend Enable without selecting Enable or Disable.
+Keep Continue disabled until the person chooses. Back restores the saved answer.
+Explain why names help agents write queries, what Disable limits and that no rows are shared.
+For other new connections, ask the same question without a step number.
+
+Use the same tables and agent instructions as Settings. Only Save and continue
+is gold when a draft is open. Done finishes setup with or without an agent.
 
 Before an agent connects, Connect an agent is the primary title bar action.
 Use its honey fill only for that invitation. Agents returns

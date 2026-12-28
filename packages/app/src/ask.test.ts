@@ -4,6 +4,7 @@ import { firstConnection, missing, permissionPrompt, switchSchemaAccess } from "
 import { batch, quoted } from "./permissions";
 import type { Directory, Profile } from "./profile";
 import { connectAgent, instructions, setupIntro } from "./setup";
+import { newConnections } from "./welcome";
 
 const profile = (id: string, schemaAccess = false) =>
   ({
@@ -33,6 +34,18 @@ it("shows the permissions step only after the very first connection is created",
   // A reply that does not name the saved connection.
   expect(firstConnection(0, false, directory([profile("a")], null))).toBe(false);
   expect(firstConnection(0, false, directory([], "a"))).toBe(false);
+});
+
+it("asks about Schema access once per addition and leaves existing profiles alone", () => {
+  const before = [profile("a", true), profile("b")];
+  const edited = { ...profile("b"), destinationRevision: "r2", editId: "new" };
+  const first = profile("c");
+  const second = profile("d");
+  expect(newConnections(before, [edited, profile("a", true)])).toEqual([]);
+  expect(newConnections(before, [edited, first, profile("a", true), second])).toEqual([
+    first,
+    second,
+  ]);
 });
 
 it("asks for an agent and Schema access only when this connection lacks them", () => {

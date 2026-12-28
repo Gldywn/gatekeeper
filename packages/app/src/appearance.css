@@ -555,7 +555,7 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
 .preferences .set-note {
   color: #b5b6be;
 }
-.preferences .set-rec {
+:is(.preferences, .schema-step) .set-rec {
   border: 0;
   padding: 0;
   letter-spacing: 0;

@@ -13,7 +13,7 @@ export type Settings = {
   schemaAccess: boolean;
   recentlyResolved: number;
   autoStopMinutes?: number;
-  setupStep?: 2 | 3;
+  setupStep?: 1 | 2 | 3;
 };
 
 // Each save rotates the edit id, so every view keeps the saved copy in the shared profile.
@@ -27,6 +27,14 @@ export async function saveSettings(profile: Profile, change: Partial<Settings>) 
   if (!saved) throw Error("missing profile");
   Object.assign(profile, saved);
   return saved;
+}
+
+export function dismissSchema({ profileId, destinationRevision }: Profile) {
+  return window.__TAURI__.core.invoke("shell", {
+    action: "dismissSchema",
+    profileId,
+    destinationRevision,
+  });
 }
 
 export const durations = [0, 1, 5, 15, 30];
@@ -139,7 +147,7 @@ export function preferences(
     slot.className = "schema-tip inline";
     slot.innerHTML =
       schemaIcon +
-      '<span><b>Schema access is off.</b> Help agents write accurate SQL.</span><button class="enable">Enable</button><button class="dismiss" aria-label="Close">' +
+      '<span><b>Schema access is off.</b> Some features are limited.</span><button class="enable">Enable</button><button class="dismiss" aria-label="Close">' +
       xIcon +
       "</button>";
     panel.querySelector(".agents-strip")!.after(slot);
@@ -150,12 +158,7 @@ export function preferences(
       try {
         if (button.classList.contains("enable"))
           await saveSettings(profile, { schemaAccess: true });
-        else
-          await window.__TAURI__.core.invoke("shell", {
-            action: "dismissSchema",
-            profileId,
-            destinationRevision,
-          });
+        else await dismissSchema(profile);
         closed = true;
         slot.remove();
         gear.focus();

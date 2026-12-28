@@ -1032,8 +1032,12 @@ export async function prove() {
   await click(".ct-trigger", ".ct-pick");
   await click(".ct-pick");
   await click(".switch");
-  // The first connection opens the default permissions step once.
-  await click(".profile footer .btn", ".first-step .keep");
+  async function addConnection(ready: string) {
+    await click(".profile footer .btn", ".schema-step .keep:disabled");
+    await click('.schema-step input[value="off"]');
+    await click(".schema-step .keep", ready);
+  }
+  await addConnection(".permissions-step .keep");
   await click(".first-step .keep", ".auto-stop .keep");
   await click(".auto-stop .keep", ".setup .keep");
   await click(".setup .keep", ".cell");
@@ -1076,7 +1080,7 @@ export async function prove() {
     set("host", "db.example.com");
     set("user", "analyst");
     set("database", "ledger");
-    await click(".profile footer .btn", ".cell");
+    await addConnection(".cell");
   }
   const marks = [...document.querySelectorAll(".mark")].map((el) => el.textContent);
   if (marks.join() !== "B,BE,BU,OE,OU") return fail("snapshot");
@@ -1134,7 +1138,7 @@ export async function prove() {
   set("host", "reports.example.com");
   set("user", "offline");
   set("database", "sales");
-  await click(".profile footer .btn", ".cell");
+  await addConnection(".cell");
   await sample("warehouse");
   await snapshot("capture38");
   await sample("claude-code");

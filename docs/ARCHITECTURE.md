@@ -54,9 +54,10 @@ sessions until Disconnect, a destination change, route loss or shutdown.
 Pending requests keep their own deadlines. A failed opening settles only
 unsent work. Retry opens the connection without repeating any request.
 
-Only the first profile keeps a setup step. It starts at Time limit so
-closing Permissions counts as accepting the defaults. Saving the limit
-also advances the step. Done clears it.
+Only the first profile keeps a setup step. A new profile starts at Schema
+access (1) until the person answers. Both answers save Time limit (2) as
+the resume point because closing Permissions accepts the defaults.
+Saving the limit advances to Connect an agent (3). Done clears the step.
 
 Rust claims work
 and maintains leases for every ready profile, even outside the selected view.
