@@ -88,10 +88,12 @@ export function appSessions(
       const client = server.server.getClientVersion();
       if (!client || present.has(sessionId) || !authorized()) return;
       try {
-        // History outlives the access. Keep the host's display name separate from the task label.
+        // Audit Trail and exports read the session name for every decision in the conversation.
+        const agent = agents.get(registrationId);
         upsertSession(ctx, {
           sessionId,
-          ...agents.get(registrationId),
+          harness: agent?.harness,
+          project: kept ? undefined : agent?.project,
           harnessVersion: client.version,
         });
         if (ask) {

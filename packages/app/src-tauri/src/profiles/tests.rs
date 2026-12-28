@@ -859,13 +859,24 @@ fn only_the_first_profile_keeps_its_step_across_restarts() {
     let mut store = reopen();
     let mut request = draft();
     let first = store.handle(&request, no_test).unwrap();
-    assert_eq!(first["profiles"][0]["settings"]["setupStep"], 2);
+    assert_eq!(first["profiles"][0]["settings"]["setupStep"], 1);
+    store = reopen();
+    assert_eq!(store.directory.summaries().unwrap()[0], first["profiles"][0]);
     request["fields"]["name"] = json!("Second");
     let other = store.handle(&request, no_test).unwrap();
     assert!(other["profiles"][1]["settings"].get("setupStep").is_none());
     let mut profile = other["profiles"][0].clone();
-    for (step, minutes) in [(3, 15), (2, 15), (3, 0), (0, 0)] {
+    for (step, minutes, access) in [
+        (1, 15, false),
+        (2, 15, false),
+        (2, 15, true),
+        (3, 15, true),
+        (2, 15, true),
+        (3, 0, true),
+        (0, 0, true),
+    ] {
         let mut settings = profile["settings"].clone();
+        settings["schemaAccess"] = json!(access);
         if step == 0 {
             settings.as_object_mut().unwrap().remove("setupStep");
         } else {
@@ -882,6 +893,11 @@ fn only_the_first_profile_keeps_its_step_across_restarts() {
         store = reopen();
         profile = store.directory.summaries().unwrap().remove(0);
         assert_eq!(profile["settings"], settings);
+        if step != 1 {
+            settings["setupStep"] = json!(1);
+            let reset = json!({"action":"settings","editId":profile["editId"],"settings":settings});
+            assert!(store.handle(&reset, no_test).is_err());
+        }
     }
 }
 
@@ -902,6 +918,9 @@ fn settings_follow_renames_but_never_a_new_destination() {
     invalid["settings"]["autoStopMinutes"] = json!(7);
     assert!(store.handle(&invalid, no_test).is_err());
     let saved = store.handle(&change, no_test).unwrap();
+    // Enabling access outside setup also resolves the pending choice.
+    preference["setupStep"] = json!(2);
+    assert_eq!(saved["profiles"][0]["settings"], preference);
     let id = serde_json::from_value(saved["profiles"][0]["profileId"].clone()).unwrap();
     assert_eq!(store.auto_stop_ms(id), Some(900_000));
     assert!(store.handle(&change, no_test).is_err());

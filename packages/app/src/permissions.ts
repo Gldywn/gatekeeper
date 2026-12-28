@@ -285,7 +285,7 @@ export function permissionSettings(
     main.innerHTML = `<section class="sheet flow catalog ${style}" aria-labelledby="heading">${title}<div class="flowbody">${content}</div></section>`;
     find(".close").onclick = close;
     if (back) find(".back").onclick = back;
-    if (next) setupStep(main, 1, next);
+    if (next) setupStep(main, 2, next);
     find(back ? ".back" : ".close").focus();
   }
   function commit(cancel: Action, save: () => Promise<Action>) {

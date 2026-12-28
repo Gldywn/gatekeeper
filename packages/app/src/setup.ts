@@ -2,6 +2,7 @@ import { connectionLabel } from "../../shared/src/connection";
 import { escapeHiddenJson } from "../../sql/src/sanitize";
 import { agentBadge, botIcon, checkIcon, copyIcon, xCircleIcon } from "../../ui/src/icons";
 import type { ConnectionName } from "../../ui/src/types";
+import { clients } from "./agents";
 import { heading, setupStep } from "./appearance";
 import { askRow, askWindow, type Connect, instruction, setupHint, snippet } from "./ask";
 import type { Profile } from "./profile";
@@ -10,12 +11,6 @@ import { revealTogether } from "./readiness";
 import { canManageAgents, serviceStatus } from "./service";
 import { allowSetup } from "./update";
 
-export const clients = {
-  "codex-cli": "Codex CLI",
-  "claude-code": "Claude Code",
-  opencode: "OpenCode",
-  other: "Other",
-};
 export type Client = keyof typeof clients;
 type Link = { reference: string; relay: string };
 
@@ -136,7 +131,7 @@ export async function setup(
         </div></section>`;
       return () => {
         main.innerHTML = html;
-        if (done) setupStep(main, 3, done);
+        if (done) setupStep(main, 4, done);
         main.querySelector<HTMLButtonElement>(".close")!.onclick = close;
         if (back) main.querySelector<HTMLButtonElement>(".back")!.onclick = back;
         for (const tab of main.querySelectorAll<HTMLButtonElement>("[data-client]")) {

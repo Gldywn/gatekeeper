@@ -177,16 +177,30 @@ In Tables and columns, keep the search, schema selector and legend in view.
 Scroll the alphabetical list. With rules includes column overrides. Show
 rules on their rows and leave the default in the legend.
 
-Keep first setup in one sheet. Show the step beside Close and keep Continue
-in the same place through Permissions and Time limit. Use the same tables
-and agent instructions as Settings. Only Save and continue is gold when
-a draft is open. Done finishes setup with or without an agent.
+First setup has four steps in one sheet. Show the position beside Close.
+Start with Schema access, then Permissions (including Edit permissions),
+Time limit and Connect an agent. Keep Continue in the same place.
+Use the central shield and compact choices for Schema access.
+Name the connection. Recommend Enable without selecting Enable or Disable.
+Keep Continue disabled until the person chooses. Back restores the saved answer.
+Explain why names help agents write queries, what Disable limits and that no rows are shared.
+For other new connections, ask the same question without a step number.
+
+Use the same tables and agent instructions as Settings. Only Save and continue
+is gold when a draft is open. Done finishes setup with or without an agent.
 
 Before an agent connects, Connect an agent is the primary title bar action.
 Use its honey fill only for that invitation. Agents returns
 to the ordinary treatment. Keep the version in Settings, General, under Usage
 statistics. The dashboard corner stays empty until Later leaves an update
 pending. Only then show the green arrow, which opens General.
+
+In Settings > Agents, show Codex CLI in Ask and Claude Code in Ask above
+the connected agents in a separate group. In this list and the Agent access
+identity, put “in Ask” in a small honey badge beside the full product name.
+In Agent access, show the version only for agents outside Ask.
+Keep the host's order within each group. End the second group with Connect an agent,
+even when it is the only row. Omit the first group when Ask has no registrations.
 
 - In the connection's Agents row and the Sessions list in Agent access,
   show each session with its own status. Keep the row scrollable.
@@ -267,8 +281,10 @@ Point to pending requests outside the visible pane. Follow a reply only while th
 person is at the end. Keep their place and draft when they switch conversations.
 Name the agent of the conversation wherever it matters: the field, the sharing switch, a result and a
 failure. It never changes in a conversation, so the menu in the field opens a new one, and it exists
-only when two agents are found. In Ask, Claude has its own name and mark. Claude Code keeps its own in
-Queue, Audit Trail and Agents, for the one of the terminal. Never name two agents side by side.
+only when two agents are found. Use Codex CLI and Claude Code throughout Ask.
+Append “in Ask” when identifying a registration. Use the same mark for both
+registrations of each product, including the Claude Code pixel mascot.
+Never name two agents side by side.
 
 In Ask, set the conversation on a darker background. Put the person's questions on the
 right in honey. Leave agent replies on the background with the agent's mark and space

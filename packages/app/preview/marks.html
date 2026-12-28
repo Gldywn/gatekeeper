@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Access alert icons</title>
+  <h1>Access alert icons</h1>
+  <p>Save each 128 px template in <code>src-tauri/marks</code> when its source changes.</p>
+  <script type="module">
+    import { harnessIcon } from "../../ui/src/icons";
+
+    for (const name of ["codex", "claude-code", "opencode"]) {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 128;
+      const svg = harnessIcon(name).replace("<svg ", '<svg width="128" height="128" ');
+      const image = new Image();
+      image.src = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+      await image.decode();
+      canvas.getContext("2d").drawImage(image, 0, 0);
+      const link = document.createElement("a");
+      link.download = `${name}.png`;
+      link.href = canvas.toDataURL();
+      link.append(canvas, link.download);
+      document.body.append(link);
+    }
+  </script>
+</html>

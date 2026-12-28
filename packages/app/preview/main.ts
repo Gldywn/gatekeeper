@@ -2,6 +2,7 @@
 import { chat, desktop, invalidCommandReply, later } from "./host";
 import "../src/main";
 import clouds from "../../service/src/cloud-models.json";
+import { askAgents } from "../src/agents";
 import { scenario } from "./fixtures";
 
 function visibleWord(pane: HTMLElement, paragraph: Element, word: string) {
@@ -566,8 +567,8 @@ if (view) {
           // A capture can't send. Render the same refusal as a foreground Send.
           const { busy, statusLine } = await import("../src/thread");
           const button = await find(".ask-home, .turn:last-child [data-ask-retry]");
-          const agent = scenario.agent?.startsWith("claude") ? "Claude" : "Codex";
-          statusLine(button.closest(".turn") ?? button, busy(agent), "draft");
+          const agent = scenario.agent?.startsWith("claude") ? "claude" : "codex-cli";
+          statusLine(button.closest(".turn") ?? button, busy(askAgents[agent]), "draft");
         }
       }
     } else if (view === "create-tag") {

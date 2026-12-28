@@ -14,12 +14,13 @@ import {
 import { switchInput } from "../../ui/src/render/controls";
 import { emptyListHtml, groupHeadHtml } from "../../ui/src/render/inbox";
 import { absence, needsPerson } from "./absence";
+import { askAgents } from "./agents";
 import { setText } from "./appearance";
 import type { Entry } from "./history";
 import { glyph } from "./models";
 import { catalogReader } from "./permissions";
 import { confirmChange, type Profile } from "./profile";
-import { askAgents, askMark, sharing as resultLabel, vignette } from "./queue";
+import { askMark, sharing as resultLabel, vignette } from "./queue";
 import { latest, sendKey } from "./readiness";
 import { type Arrival, unreadLine, unreadStart } from "./reply";
 import type { Review } from "./review";

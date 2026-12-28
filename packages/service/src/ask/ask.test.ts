@@ -482,7 +482,8 @@ describe("the life of a reply", () => {
   it("loses no decision and no text across a restart, and starts nothing twice", async () => {
     const dir = folder();
     const app = await boot(dir);
-    const chat = await talk(app);
+    const previous = { ...agent, project: "Codex in Ask" };
+    const chat = await talk(app, "good", true, undefined, previous);
     await chat.say("select 1\nselect 2");
     const [one, two] = await chat.cards();
     const held = await claims(app);
@@ -515,6 +516,13 @@ describe("the life of a reply", () => {
     await until(async () => (await open()).filter((m) => m.end).length === 4);
     await quiet();
     expect(again.prompts()).toHaveLength(2);
+    await again.say("select 3");
+    const [three] = await again.cards();
+    const fresh = await claims(next);
+    await fresh.get(three)!.run();
+    const { page } = await next.send({ command: "history", ...target });
+    expect(page).toContainEqual(expect.objectContaining({ id: two, project: previous.project }));
+    expect(page).toContainEqual(expect.objectContaining({ id: three, project: agent.project }));
   });
 
   it("tells again a decision that a restart cut before the agent read it", async () => {

@@ -1,9 +1,10 @@
 import { visibleControls } from "../../sql/src/sanitize";
 import { escapeName } from "../../ui/src/html";
 import { agentBadge, botIcon, chevronRight } from "../../ui/src/icons";
-import { mention } from "../../ui/src/render/connection";
+import { mention, tagHtml } from "../../ui/src/render/connection";
 import { sessionNameHtml } from "../../ui/src/render/inbox";
 import type { SessionMeta } from "../../ui/src/types";
+import { askAgents } from "./agents";
 import { addBack, type Back, heading, setText } from "./appearance";
 import { opening, type Route } from "./controls";
 import { tabs } from "./models";
@@ -45,15 +46,22 @@ function status(active: number, extra = "") {
   return `<span class="activity ${extra}${idle ? " rest" : ""}" role="img" aria-label="${label}" title="${label}">${signal}${idle ? `<span>${idle} min</span>` : ""}</span>`;
 }
 
+function registrationName({ ask, client, name }: Agent) {
+  if (!ask || !Object.hasOwn(askAgents, client)) return escapeName(name);
+  return `${escapeName(askAgents[client])} ${tagHtml({ name: "in Ask", color: "Honey" })}`;
+}
+
 export function list(agents: Agent[], canConnect = true) {
-  const rows = agents
-    .map(
-      (agent, index) =>
-        `<button type="button" class="lined" data-agent="${index}" data-harness="${escapeName(agent.client)}">${agentBadge(agent.client)}<b>${escapeName(agent.name)}</b>${chevronRight}</button>`,
-    )
-    .join("");
+  let ask = "";
+  let rows = "";
+  for (const [index, agent] of agents.entries()) {
+    const row = `<button type="button" class="lined" data-agent="${index}" data-harness="${escapeName(agent.client)}">${agentBadge(agent.client)}<b>${registrationName(agent)}</b>${chevronRight}</button>`;
+    if (agent.ask) ask += row;
+    else rows += row;
+  }
   return `<section class="sheet flow roster" aria-labelledby="heading">${heading("Settings")}
   <div class="flowbody">${tabs("agents")}
+  ${ask ? `<div class="bunch">${ask}</div>` : ""}
   <div class="bunch">${rows}<button type="button" class="lined add-row connect" ${canConnect ? "" : "disabled"}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Connect an agent</button></div></div></section>`;
 }
 
@@ -67,7 +75,7 @@ function allowed(agent: Agent, profiles: Profile[]) {
   });
 }
 export function detail(agent: Agent, profiles: Profile[], numbers = new Map<string, number>()) {
-  const version = agent.sessions.find((s) => s.version)?.version;
+  const version = agent.ask ? null : agent.sessions.find((s) => s.version)?.version;
   const recent = agent.sessions.length
     ? minutes(Math.max(...agent.sessions.map((s) => s.seen)))
     : null;
@@ -84,7 +92,7 @@ export function detail(agent: Agent, profiles: Profile[], numbers = new Map<stri
     })
     .join("");
   return `<section class="sheet flow access" aria-labelledby="heading">${heading("Agent access", { back: "Agents" })}
- <div class="flowbody"><div class="identity">${agentBadge(agent.client)}<b>${escapeName(agent.name)}${version ? ` <span class="client-version">${escapeName(version)}</span>` : ""}
+ <div class="flowbody" data-harness="${escapeName(agent.client)}"><div class="identity">${agentBadge(agent.client)}<b>${registrationName(agent)}${version ? ` <span class="client-version">${escapeName(version)}</span>` : ""}
  <small>${recent === null ? "" : recent ? `${recent} min ago` : "Just now"}</small></b><button type="button" class="plain danger revoke">Revoke access…</button></div>
  <b>Allowed connections</b>${rows ? `<div class="bunch">${rows}</div>` : ""}<b>Sessions</b>${sessions ? `<div class="bunch">${sessions}</div>` : "<p>No active sessions</p>"}</div></section>`;
 }
@@ -149,10 +157,10 @@ export function accesses(
       find(".models").onclick = () => exit(models);
       find(".permissions").onclick = () => exit(permissions);
       find(".connect").onclick = () => exit(() => connect(find(".flowbody").scrollTop));
-      main.querySelectorAll<HTMLButtonElement>("[data-agent]").forEach((button, i) => {
+      main.querySelectorAll<HTMLButtonElement>("[data-agent]").forEach((button) => {
         button.onclick = () => {
           top = find(".flowbody").scrollTop;
-          selected = roster.agents[i].id;
+          selected = roster.agents[Number(button.dataset.agent)].id;
           paint(selected ? ".back" : ".close");
         };
       });

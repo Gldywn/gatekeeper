@@ -2,13 +2,13 @@ import clouds from "../../service/src/cloud-models.json";
 import type { Proposal } from "../../service/src/marks";
 import type { FeedbackDraft } from "../../shared/src/feedback";
 import type { Agent } from "../src/access";
+import { askAgents, clients } from "../src/agents";
 import type { Entry } from "../src/history";
 import type { ImportList } from "../src/imports";
 import type { Catalog, Model } from "../src/models";
 import type { Candidate, Profile } from "../src/profile";
 import type { Result } from "../src/result-row";
 import type { Review } from "../src/review";
-import { clients } from "../src/setup";
 import type { Tag } from "../src/tags";
 import type { Signer } from "../src/trust";
 
@@ -118,6 +118,7 @@ export const scenario = {
   commands: Math.max(0, Math.min(20, num("commands", 0))),
   changes: params.get("changes"),
   sharing: num("sharing", 1),
+  settings: params.get("settings"),
   service: params.get("service") ?? "running",
   update: params.get("update") ?? "current",
   judging: num("judging", 0),
@@ -402,7 +403,38 @@ export function session(i: number) {
   };
 }
 
+export const askName = (client: string) => `${askAgents[client]} in Ask`;
+
 export function agents(list: Profile[]): Agent[] {
+  if (params.has("askAgents")) {
+    const claude: Agent = {
+      id: "ask-claude",
+      name: askName("claude"),
+      client: "claude",
+      ask: true,
+      sessions: [],
+      allowed: [],
+    };
+    if (list.length) {
+      const [{ profileId, destinationRevision }] = list;
+      const generation = "grant-ask-claude";
+      claude.allowed.push({ profileId, destinationRevision, generation });
+      claude.sessions.push({
+        sessionId: "chat-9",
+        label: "Shipping backlog",
+        version: "0.1.0",
+        active: NOW,
+        seen: NOW,
+        targets: [generation],
+      });
+    }
+    return [
+      { id: "ask-codex", name: askName("codex-cli"), client: "codex-cli", ask: true },
+      { id: "codex", name: clients["codex-cli"], client: "codex-cli", ask: false },
+      claude,
+      { id: "claude", name: clients["claude-code"], client: "claude-code", ask: false },
+    ].map((agent) => ({ sessions: [], allowed: [], ...agent }));
+  }
   return Array.from({ length: scenario.agents }, (_, i) => {
     const start = i * Math.max(1, scenario.sessions);
     const s = session(start);
@@ -420,7 +452,7 @@ export function agents(list: Profile[]): Agent[] {
         return {
           sessionId,
           label: sessionLabel,
-          version: null,
+          version: params.get("clientVersion"),
           active: (i + j) % 3 === 0 ? Date.now() - 10_000 : NOW - (4 + (i + j) * 3) * MIN,
           seen: Date.now() - 5_000,
           targets: allowed.map((g) => g.generation),

@@ -437,10 +437,67 @@ bool copy_result(const void *bytes, size_t count) {
     }
 }
 
+static NSAttributedString *connection_line(NSString *name, NSString *tag, NSColor *tone) {
+    NSFont *font = [NSFont boldSystemFontOfSize:15];
+    NSMutableAttributedString *line = [[NSMutableAttributedString alloc] initWithString:name
+        attributes:@{NSFontAttributeName:font, NSForegroundColorAttributeName:tone}];
+    NSAttributedString *punctuation = [[NSAttributedString alloc] initWithString:@"?"
+        attributes:@{NSFontAttributeName:font, NSForegroundColorAttributeName:NSColor.labelColor}];
+    if (tag.length) {
+        NSAttributedString *title = [[NSAttributedString alloc] initWithString:tag
+            attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightSemibold],
+                         NSForegroundColorAttributeName:tone}];
+        CGFloat end = 3 + ceil(punctuation.size.width);
+        NSSize size = NSMakeSize(ceil(title.size.width) + 12 + end, ceil(title.size.height) + 4);
+        // TextKit fits the entire suffix against the last line, including for shaped text.
+        NSTextAttachment *suffix = [NSTextAttachment new];
+        suffix.image = [NSImage imageWithSize:size flipped:NO drawingHandler:^BOOL(NSRect rect) {
+            NSRect badge = NSMakeRect(0, 0, size.width - end, size.height);
+            NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(badge, 0.5, 0.5) xRadius:5 yRadius:5];
+            [[tone colorWithAlphaComponent:0.14] setFill];
+            [[tone colorWithAlphaComponent:0.24] setStroke];
+            [path fill];
+            [path stroke];
+            [title drawAtPoint:NSMakePoint(6, 2)];
+            [punctuation drawAtPoint:NSMakePoint(NSMaxX(badge) + 3, round((size.height - punctuation.size.height) / 2))];
+            return YES;
+        }];
+        suffix.bounds = NSMakeRect(0, round((font.capHeight - size.height) / 2), size.width, size.height);
+        [line appendAttributedString:[[NSAttributedString alloc] initWithString:@" "
+            attributes:@{NSFontAttributeName:font, NSKernAttributeName:@2}]];
+        [line appendAttributedString:[NSAttributedString attributedStringWithAttachment:suffix]];
+    } else {
+        [line addAttribute:NSKernAttributeName value:@3 range:[name rangeOfComposedCharacterSequenceAtIndex:name.length - 1]];
+        [line appendAttributedString:punctuation];
+    }
+    return line;
+}
+
+static NSTextView *access_label(NSAttributedString *value, CGFloat limit) {
+    // Use the same TextKit layout to measure and draw, without a selectable field editor.
+    NSTextView *label = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, limit, 18)];
+    label.editable = NO;
+    label.selectable = NO;
+    label.drawsBackground = NO;
+    NSLayoutManager *layout = label.layoutManager;
+    label.textContainer.lineFragmentPadding = 2;
+    label.textContainer.containerSize = NSMakeSize(limit, CGFLOAT_MAX);
+    [label.textStorage setAttributedString:value];
+    [layout ensureLayoutForTextContainer:label.textContainer];
+    NSSize size = [layout usedRectForTextContainer:label.textContainer].size;
+    label.frameSize = NSMakeSize(MIN(limit, ceil(size.width) + 4), ceil(size.height));
+    return label;
+}
+
 static NSView *connection_accessory(NSString *name, uint32_t rgb, NSString *question,
                                     NSString *tag, bool readOnly) {
-    NSColor *tone = [NSColor colorWithSRGBRed:(rgb >> 16) / 255.0 green:((rgb >> 8) & 255) / 255.0
+    NSColor *base = [NSColor colorWithSRGBRed:(rgb >> 16) / 255.0 green:((rgb >> 8) & 255) / 255.0
                                       blue:(rgb & 255) / 255.0 alpha:1];
+    // Profile colours come from the dark dashboard. The native alert follows the system.
+    NSColor *tone = [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
+        NSString *match = [appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+        return [match isEqual:NSAppearanceNameAqua] ? [base blendedColorWithFraction:0.55 ofColor:NSColor.blackColor] : base;
+    }];
     NSString *initial = [name substringWithRange:[name rangeOfComposedCharacterSequenceAtIndex:0]].uppercaseString;
     NSImage *mark = [NSImage imageWithSize:NSMakeSize(16, 18) flipped:NO drawingHandler:^BOOL(NSRect rect) {
         NSBezierPath *path = [NSBezierPath bezierPath];
@@ -461,39 +518,27 @@ static NSView *connection_accessory(NSString *name, uint32_t rgb, NSString *ques
         [initial drawAtPoint:NSMakePoint((16 - size.width) / 2, (18 - size.height) / 2) withAttributes:style];
         return YES;
     }];
-    NSMutableAttributedString *text = [[NSMutableAttributedString alloc] initWithString:name
-        attributes:@{NSForegroundColorAttributeName:tone}];
-    if (tag.length) {
-        [text appendAttributedString:[[NSAttributedString alloc] initWithString:@" "]];
-        [text appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@" %@ ", tag]
-            attributes:@{NSForegroundColorAttributeName:tone, NSBackgroundColorAttributeName:[tone colorWithAlphaComponent:0.14]}]];
-    }
-    [text addAttribute:NSKernAttributeName value:@3 range:[text.string rangeOfComposedCharacterSequenceAtIndex:text.length - 1]];
-    [text appendAttributedString:[[NSAttributedString alloc] initWithString:@"?"
-        attributes:@{NSForegroundColorAttributeName:NSColor.labelColor}]];
-    NSTextField *label = [NSTextField wrappingLabelWithString:@""];
-    [text addAttribute:NSFontAttributeName value:[NSFont boldSystemFontOfSize:15] range:NSMakeRange(0, text.length)];
-    label.attributedStringValue = text;
-    label.lineBreakMode = NSLineBreakByCharWrapping;
-    label.maximumNumberOfLines = 0;
-    NSSize size = [label.cell cellSizeForBounds:NSMakeRect(0, 0, 230, CGFLOAT_MAX)];
-    CGFloat width = MIN(230, ceil(size.width));
-    CGFloat height = MAX(18, ceil(size.height));
-    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 252, height)];
-    CGFloat x = floor((252 - width - 19) / 2);
+    const CGFloat available = 252;
+    CGFloat leading = readOnly ? 5 : 0;
+    CGFloat inset = leading + mark.size.width + 5;
+    NSAttributedString *line = connection_line(name, tag, tone);
+    NSTextView *label = access_label(line, available - inset);
+    CGFloat height = MAX(18, label.frame.size.height) + (readOnly ? 2 : 0);
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, available, height)];
+    CGFloat x = floor((available - inset - label.frame.size.width) / 2);
+    label.frameOrigin = NSMakePoint(x + inset, 0);
+    [view addSubview:label];
     NSImageView *image = [NSImageView imageViewWithImage:mark];
-    image.frame = NSMakeRect(x, height - 18, 16, 18);
-    label.frame = NSMakeRect(x + 19, 0, width, height);
+    image.frame = NSMakeRect(x + leading, NSMaxY(label.frame) - 18, 16, 18);
     [view addSubview:image];
     if (readOnly) {
         NSImageView *lock = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:@"lock" accessibilityDescription:nil]];
-        lock.frame = NSMakeRect(x - 5, height - 10, 12, 12);
+        lock.frame = NSMakeRect(x, NSMaxY(image.frame) - 10, 12, 12);
         lock.wantsLayer = YES;
         lock.layer.backgroundColor = NSColor.windowBackgroundColor.CGColor;
         lock.layer.cornerRadius = 6;
         [view addSubview:lock];
     }
-    [view addSubview:label];
     // The mark and the visual line break must not split the spoken question.
     view.accessibilityElement = YES;
     view.accessibilityRole = NSAccessibilityStaticTextRole;
@@ -504,13 +549,14 @@ static NSView *connection_accessory(NSString *name, uint32_t rgb, NSString *ques
 
 bool ask_access(const char *question, const char *connection, uint32_t rgb,
                 const char *tagName, bool readOnly,
-                const void *svg, size_t length, const char *capture) {
+                const void *png, size_t length, const char *capture) {
     __block bool allowed = false;
     dispatch_sync(dispatch_get_main_queue(), ^{
         NSAlert *alert = [[NSAlert alloc] init];
-        NSData *bytes = [NSData dataWithBytes:svg length:length];
+        NSData *bytes = [NSData dataWithBytes:png length:length];
         NSImage *icon = [[NSImage alloc] initWithData:bytes];
         if (icon) {
+            icon.size = NSMakeSize(64, 64);
             icon.template = YES;
             alert.icon = icon;
         }
@@ -529,6 +575,22 @@ bool ask_access(const char *question, const char *connection, uint32_t rgb,
             NSCAssert([alert.accessoryView.accessibilityLabel isEqualToString:sentence] &&
                       alert.accessoryView.isAccessibilityElement && [decline.keyEquivalent isEqualToString:@"\e"],
                       @"Expected the complete access question and the Decline shortcut");
+            NSButton *allow = alert.buttons.lastObject;
+            NSCAssert(alert.window.firstResponder != allow && alert.window.defaultButtonCell != allow.cell &&
+                      !allow.keyEquivalent.length, @"Allow must require a deliberate choice");
+            for (NSView *item in alert.accessoryView.subviews) {
+                NSCAssert(NSContainsRect(alert.accessoryView.bounds, item.frame) &&
+                          (![item isKindOfClass:NSTextView.class] || ![(NSTextView *)item isSelectable]),
+                          @"Expected a visible static connection label");
+            }
+            NSString *sample = @"Billing and recurring customer payments";
+            NSTextView *wrapped = access_label(connection_line(sample, @"Production", NSColor.labelColor), 226);
+            NSRange last;
+            [wrapped.layoutManager lineFragmentRectForGlyphAtIndex:wrapped.layoutManager.numberOfGlyphs - 1
+                                                    effectiveRange:&last];
+            NSCAssert(last.location && NSLocationInRange([wrapped.layoutManager glyphIndexForCharacterAtIndex:sample.length - 1], last) &&
+                      [wrapped.textStorage attribute:NSAttachmentAttributeName atIndex:wrapped.string.length - 1 effectiveRange:NULL],
+                      @"Expected the tag and question mark after the final word on the wrapped line");
             NSView *view = alert.window.contentView;
             NSBitmapImageRep *image = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
             [view cacheDisplayInRect:view.bounds toBitmapImageRep:image];
