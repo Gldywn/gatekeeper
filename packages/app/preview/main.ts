@@ -58,14 +58,14 @@ async function play(name: string) {
     await sleep(400);
     const slot = $(".turn:last-child .grid-slot")!;
     if (name === "rows") {
-      const fold = slot.querySelector<HTMLButtonElement>(".row-toggle")!;
-      fold.click();
-      await sleep(700);
-      pane.scrollTop += top(fold) - pane.clientHeight + 40;
-      await sleep(200);
-      fold.click();
-      await sleep(700);
-      expect(whole(slot), `Rows end at ${top(slot) + slot.clientHeight} of ${pane.clientHeight}`);
+      const sql = $(".turn:last-child .sql-toggle")!;
+      const rows = slot.querySelector<HTMLElement>(".tabulator-row")!;
+      const height = slot.offsetHeight;
+      for (let i = 0; i < 2; i++) {
+        sql.click();
+        await sleep(700);
+        expect(rows.offsetHeight && slot.offsetHeight === height, "SQL changed the result grid");
+      }
     } else {
       const before = top(slot);
       const zoom = slot.querySelector<HTMLButtonElement>(".res-zoom")!;
@@ -347,12 +347,12 @@ if (view) {
       document.hasFocus = () => true;
       if (scenario.away === "recipient") return (await import("./absence")).recipient();
       if (scenario.first !== "ask") await click('[aria-controls="listAsk"]');
-      if (scenario.ask === "list") {
-        await find("#listAsk [data-open]");
+      if (scenario.ask === "list" || scenario.ask === "new") {
+        await find("#listAsk .new-q");
         await click(".pane-back");
       } else if (
         scenario.ask &&
-        !["none", "start", "new", "ready", "auto", "looking", "generating"].includes(scenario.ask)
+        !["none", "start", "ready", "auto", "looking", "generating"].includes(scenario.ask)
       ) {
         const row = await find(
           scenario.ask === "old" ? ".chat-row:last-child [data-open]" : ".chat-row [data-open]",
@@ -486,13 +486,6 @@ if (view) {
           pane.dataset.settled = "";
         }
         if (scenario.stage === "menu") await click(".pane-back");
-        if (scenario.ask === "fold") {
-          await find(".turn:nth-child(5) .grid-slot");
-          for (const button of document.querySelectorAll<HTMLButtonElement>(
-            ".turn:not(:last-child) .row-toggle",
-          ))
-            button.click();
-        }
         if (scenario.ask === "resume" || scenario.ask === "stream") {
           const pane = await find<HTMLElement>("#detailBody");
           const field = await find<HTMLTextAreaElement>(".compose textarea");

@@ -60,7 +60,7 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
       ? '<div class="act-tail-row act-tail-err" role="status">Unavailable</div>'
       : entries.length
         ? activityDaysHtml(entries.map(display), selected(), "postgresql")
-        : emptyListHtml("audit", vignette, profile);
+        : emptyListHtml("audit", vignette);
     const tail = unavailable ? "" : failed ? activityTailError() : more ? activityTailMore() : "";
     audit.innerHTML = `<div class="act-body">${content}</div><div class="act-tail" aria-live="polite">${tail}</div>`;
     for (const button of audit.querySelectorAll<HTMLElement>("[data-day],[data-month]")) {

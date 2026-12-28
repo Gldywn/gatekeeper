@@ -273,12 +273,13 @@ Queue, Audit Trail and Agents, for the one of the terminal. Never name two agent
 In Ask, set the conversation on a darker background. Put the person's questions on the
 right in honey. Leave agent replies on the background with the agent's mark and space
 between messages. Frame a pending request as one block through the decision bar. Start
-each result with a fixed title and outcome. Keep the outcome legible without colour.
-Give rows, messages and SQL the same flat bar directly above what each opens. Put the
-arrow and name on the left, the tools on the right while open. Use honey for SQL and
-ordinary text for rows and Message. Match each arrow to its label. Count the rows in
-their bar and keep the range and pager in the enlarged view. Put SQL last. Start open for
-review and folded for results. Folding never counts as seeing the end.
+each result with its title. Show the execution outcome and the recorded decision
+together, once each, without relying on colour. Keep reasons and errors in view.
+Put the row count in plain text beside the grid tools. Keep the range and pager
+in the enlarged view. Allow for the horizontal scrollbar in the preview height
+with `--scrollbar` so all three rows stay readable. Put SQL last with the arrow
+beside the label and an inset hover target. Start open for review and folded
+for results. Folding never counts as seeing the end.
 
 Mark the first new text when a reply goes out of view, including below a result.
 Put the mark beside the new line when a paragraph continues.
@@ -415,10 +416,11 @@ position. Preserve ambiguous labels and original fields in copy and export.
 
 ## Empty states
 
-Use the existing vignette, a plain title and the next useful action. Keep an
-empty Pending approval compact when Recently resolved has rows. With no agent,
-explain the steps. With agents connected, show what the app is waiting for.
-Keep the empty state specific to the selected tab or import.
+Use the existing vignette and one short line in an empty list. Keep Pending
+approval compact above Recently resolved. In the right pane, name the next
+action or what the app is waiting for. Point to a selectable item when the
+list has one. Keep the warm corner motif quieter than the header. Leave the
+conversation background plain. Inset New conversation like a list row.
 
 Ask once about usage statistics after the person closes a successful read they
 approved in Queue. Keep recent rows visible. Use the empty pane or the space

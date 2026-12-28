@@ -352,9 +352,6 @@ button.lined {
 .gk .ix-row.pend:disabled {
   opacity: 1;
 }
-.awaiting .pe-sub {
-  display: none;
-}
 @media (max-width: 500px) {
   .opening [role="status"] {
     gap: 5px;

@@ -797,17 +797,6 @@ body {
   color: color-mix(in oklab, var(--danger) 78%, var(--text));
 }
 
-.waiting {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--s2);
-  padding: var(--s5) 0;
-  color: var(--faint);
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
-
 .harness-badge {
   display: inline-flex;
   width: 15px;
@@ -2620,7 +2609,6 @@ code.name {
   height: 12px;
   color: var(--amber);
 }
-/* The one explanation box, a reason or an error, under one header whatever it holds. */
 .dt-msg {
   margin-top: 8px;
   padding: 9px 12px;
@@ -2640,13 +2628,6 @@ code.name {
 /* Words the reviewer typed, set apart from the sentences Gatekeeper writes itself. */
 .dt-msg.reason {
   background: color-mix(in oklab, var(--amber) 11%, transparent);
-}
-.dt-msg .q {
-  display: block;
-  margin-bottom: 2px;
-  font-family: var(--font-ui);
-  font-size: 11px;
-  color: var(--faint);
 }
 .dt-result {
   display: grid;
@@ -3230,7 +3211,7 @@ code.name {
 .em-hive-wrap.compact {
   min-height: 0;
   gap: 10px;
-  padding: 6px var(--s3) 18px;
+  padding: var(--s2) var(--s3);
 }
 #listAudit .act-body:has(> .em-hive-wrap) {
   display: grid;
@@ -3247,61 +3228,9 @@ code.name {
   color: var(--text);
   letter-spacing: -0.018em;
 }
-.compact .em-center b {
-  font-size: 14px;
-}
 .em-center > span {
   font-size: 13px;
   color: var(--faint);
-}
-/* An empty right pane walks through what comes: a tile per step, then who is there, its dot
-   coloured as the agents strip colours the most active of them. */
-.em-steps {
-  display: grid;
-  gap: 14px;
-  max-width: 460px;
-  padding: var(--s3);
-}
-.em-steps-title {
-  font-size: 16px;
-  font-weight: 580;
-  color: var(--text);
-  letter-spacing: -0.018em;
-}
-.em-steps ol {
-  display: grid;
-  gap: 18px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.em-steps li {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr);
-  column-gap: 10px;
-  align-items: center;
-  font-size: 13px;
-  color: var(--muted);
-}
-.em-steps li b {
-  font-weight: 600;
-  color: var(--text);
-}
-.em-tile {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  background: color-mix(in oklab, var(--text) 6%, transparent);
-  color: var(--amber);
-}
-.em-tile svg {
-  width: 15px;
-  height: 15px;
-}
-.em-waiting {
-  gap: 10px;
 }
 .pane-back {
   display: none;
@@ -3410,9 +3339,6 @@ code.name {
   }
   .set-row.recommend {
     padding: 10px;
-  }
-  .em-steps li {
-    align-items: start;
   }
   .pane-detail .pd-who {
     padding: 0;
