@@ -113,6 +113,7 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
       expect(first.simple).toEqual([
         "BEGIN TRANSACTION READ ONLY",
         statementLimit(5000),
+        "SELECT pg_catalog.current_database()",
         "ROLLBACK",
       ]);
       await first.closed;

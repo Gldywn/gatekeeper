@@ -81,7 +81,21 @@ fn tool(child: &mut Child, id: u32, name: &str, arguments: Value) -> Result<Valu
 }
 
 fn submit(child: &mut Child, id: u32, target: &str, sql: &str) -> Result<String, ()> {
-    let args = json!({"target":target,"sql":sql,"intent":"Test the connection","idempotency_key":format!("ticket-{id}")});
+    let info = tool(
+        child,
+        id + 100,
+        "get_connection_info",
+        json!({"target":target}),
+    )?;
+    check(
+        info["databaseName"]
+            == if target == "Warehouse (read-only)" {
+                "gatekeeper_warehouse"
+            } else {
+                "gatekeeper_test"
+            },
+    )?;
+    let args = json!({"target":target,"database_ref":info["databaseRef"],"sql":sql,"intent":"Test the connection","idempotency_key":format!("ticket-{id}")});
     let first = tool(child, id, "submit_query", args.clone())?;
     let again = tool(child, id + 1, "submit_query", args)?;
     check(first["requestId"] == again["requestId"])?;
@@ -247,23 +261,24 @@ pub(super) fn exercise(window: &WebviewWindow, stage: &str) -> Result<String, ()
             )?;
             check(access()?["agents"][0]["allowed"] == json!([]))?;
             check(outcome(&mut children[0], 53, &ids[3])?["state"] == "rejected")?;
-            ids.push(submit(
-                &mut children[0],
-                60,
-                "Warehouse (read-only)",
-                "SELECT marker FROM public.stock",
-            )?);
+            check(
+                tool(
+                    &mut children[0],
+                    60,
+                    "get_connection_info",
+                    json!({"target":"Warehouse (read-only)"}),
+                )?
+                .is_null(),
+            )?;
             println!("verified scoped withdrawal, rename continuity and destination invalidation");
         }
-        "restore" if ids.len() == 5 && children.len() == 3 => {
+        "restore" if ids.len() == 4 && children.len() == 3 => {
             check(
                 request(&host, json!({"action":"profiles"}))?[1]["database"]
                     == "gatekeeper_warehouse",
             )?;
             check(access()?["agents"][0]["allowed"] == json!([]))?;
-            for i in [3, 4] {
-                check(outcome(&mut children[0], 70 + i as u32, &ids[i])?["state"] == "rejected")?;
-            }
+            check(outcome(&mut children[0], 73, &ids[3])?["state"] == "rejected")?;
             ids.push(submit(
                 &mut children[2],
                 80,
@@ -272,9 +287,9 @@ pub(super) fn exercise(window: &WebviewWindow, stage: &str) -> Result<String, ()
             )?);
             println!("verified old grants do not revive on restoring Warehouse");
         }
-        "interrupt" if ids.len() == 6 => {
+        "interrupt" if ids.len() == 5 => {
             for _ in 0..50 {
-                if host.lock().map_err(|_| ())?.interrupt_sent(&ids[5])? {
+                if host.lock().map_err(|_| ())?.interrupt_sent(&ids[4])? {
                     println!("verified handoff before service loss");
                     return Ok(String::new());
                 }
@@ -282,7 +297,7 @@ pub(super) fn exercise(window: &WebviewWindow, stage: &str) -> Result<String, ()
             }
             return Err(());
         }
-        "reconnect" if ids.len() == 6 && children.len() == 1 => {
+        "reconnect" if ids.len() == 5 && children.len() == 1 => {
             ids.push(submit(
                 &mut children[0],
                 90,
@@ -290,10 +305,10 @@ pub(super) fn exercise(window: &WebviewWindow, stage: &str) -> Result<String, ()
                 "SELECT marker FROM public.invoices",
             )?);
         }
-        "sleep" if ids.len() == 7 => {
+        "sleep" if ids.len() == 6 => {
             let before = access()?;
             let pending = &before["reviews"][0];
-            check(pending["id"] == ids[6])?;
+            check(pending["id"] == ids[5])?;
             let guard = host.lock().map_err(|_| ())?;
             thread::sleep(Duration::from_secs(32));
             drop(guard);
@@ -304,15 +319,15 @@ pub(super) fn exercise(window: &WebviewWindow, stage: &str) -> Result<String, ()
             let current = access()?;
             check(
                 current["reviews"].as_array().ok_or(())?.len() == 1
-                    && current["reviews"][0]["id"] == ids[6],
+                    && current["reviews"][0]["id"] == ids[5],
             )?;
             println!(
                 "verified owner lease expiry, stale click refusal and no replay after dispatch"
             );
         }
-        "export" if ids.len() == 7 && children.len() == 1 => {
+        "export" if ids.len() == 6 && children.len() == 1 => {
             check(
-                outcome(&mut children[0], 92, &ids[6])?["terminal"]["rows"][0][0] == "billing-only",
+                outcome(&mut children[0], 92, &ids[5])?["terminal"]["rows"][0][0] == "billing-only",
             )?;
             let result = run.root.join(format!("result-{}", std::process::id()));
             let csv = std::fs::read_to_string(result.with_extension("csv")).map_err(|_| ())?;

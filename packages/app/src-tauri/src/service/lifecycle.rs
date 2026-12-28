@@ -61,7 +61,7 @@ impl Host {
             &self.root,
             &self.sockets,
             owner,
-            &self.profiles,
+            &mut self.profiles,
             &mut busy,
             self.kev.clone(),
             self.bell.clone(),

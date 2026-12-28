@@ -55,7 +55,7 @@ fn needs_gesture(body: &Value, protected: bool) -> bool {
                 || input["action"] == "shareResult"
                 || (input["action"] == "share" && input["share"] == true)
         }
-        Some("mode" | "autoMode" | "connect" | "trust") => true,
+        Some("mode" | "autoMode" | "connect" | "trust" | "switchDatabase") => true,
         Some("review") => match body["decision"].as_str() {
             Some("approve" | "confirm" | "run") => true,
             Some("reject") => !body["reason"].is_null(),
@@ -117,6 +117,7 @@ fn decides(body: &Value) -> bool {
         body["action"].as_str(),
         Some(
             "review"
+                | "switchDatabase"
                 | "connect"
                 | "disconnect"
                 | "mode"
@@ -385,6 +386,15 @@ fn run(window: WebviewWindow, body: &Value) -> Result<Value, ()> {
         consume_gesture(body, &mut *GESTURE.lock().map_err(|_| ())?)?;
         feedback::launch(key_page(body)?)?;
         return Ok(true.into());
+    }
+    if matches!(
+        body["action"].as_str(),
+        Some("databases" | "switchDatabase")
+    ) {
+        if needs_gesture(body, false) {
+            consume_gesture(body, &mut *GESTURE.lock().map_err(|_| ())?)?;
+        }
+        return Host::databases(&host, body);
     }
     if body["action"] == "permissions" {
         return Host::permissions(&host, &body["input"]);

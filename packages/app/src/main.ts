@@ -156,6 +156,48 @@ function mount(version: string, profiles: Profile[]) {
       // The host works more for a window someone can see.
       ...(document.hidden && { hidden: true }),
     })) as Roster & Snapshot & { drafts?: number };
+    // A reply can be lost after the host commits a switch. Follow the
+    // authoritative directory even when another panel is now open.
+    const changed = state.modes?.filter(
+      (m) =>
+        m.activation &&
+        profiles.some((p) => p.profileId === m.profileId && p.activation !== m.activation),
+    );
+    if (changed?.length) {
+      const before = profiles;
+      const next = labeled(
+        (await window.__TAURI__.core.invoke("shell", { action: "profiles" })) as Profile[],
+      );
+      if (
+        before !== profiles ||
+        changed.some(
+          (m) => !next.some((p) => p.profileId === m.profileId && p.activation === m.activation),
+        )
+      )
+        return;
+      roster = state;
+      for (const row of next) {
+        const previous = profiles.find((p) => p.profileId === row.profileId);
+        if (previous && row.profileId !== selected) Object.assign(previous, row);
+      }
+      if (changed.some((m) => m.profileId === selected)) {
+        const tab = main.querySelector<HTMLElement>('.pane-tab[aria-selected="true"]');
+        const menu = main.querySelector<HTMLElement>("#details:not([hidden])");
+        const restore =
+          menu?.contains(document.activeElement) || document.activeElement?.matches(".inspect");
+        const tabFocused = document.activeElement === tab;
+        profiles = next;
+        showQueue(false);
+        const destination = tab && main.querySelector<HTMLButtonElement>(`#${tab.id}`);
+        destination?.click();
+        if (tabFocused) destination?.focus();
+        if (restore || menu) {
+          const trigger = main.querySelector<HTMLButtonElement>(".bar .inspect");
+          trigger?.focus();
+          if (menu) trigger?.click();
+        }
+      }
+    }
     drafts.count(state.drafts ?? 0);
     numberSessions(state.agents, state.reviews);
     roster = state;

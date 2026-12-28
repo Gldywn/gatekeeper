@@ -15,6 +15,7 @@ import Database from "better-sqlite3";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AccessRegistry } from "./access.js";
 import { SESSION_HEARTBEAT_MS } from "./config.js";
+import { collect, complete } from "./metadata.js";
 import { MAX_INPUT } from "./protocol.js";
 import { createTemporaryTables, setProfiles } from "./queue.js";
 import { appSessions } from "./service.js";
@@ -52,6 +53,7 @@ const claim = () => claimNext(ctx, "test", 30_000, database);
 
 const cleanup: (() => unknown)[] = [];
 const clientInfo = { name: "test", version: "0" };
+const info = { name: "get_connection_info", arguments: { target: "test" } };
 const submit = {
   name: "submit_query",
   arguments: { target: "test", sql: "SELECT 1", idempotency_key: "same" },
@@ -157,9 +159,41 @@ async function call(client: Client, tool: Parameters<Client["callTool"]>[0]) {
 }
 const unavailable = { error: "Request unavailable." };
 
+async function answerInfo() {
+  await vi.waitFor(() => {
+    const batch = collect(ctx) as { batch?: string };
+    if (!batch.batch) throw Error();
+    expect(
+      complete(ctx, {
+        command: "collected",
+        ...database,
+        batch: batch.batch,
+        result: { databaseName: "billing", schema: "public", capturedAt: ctx.now() },
+      }),
+    ).toEqual({});
+  });
+}
+
+function prepared(value: { databaseName: string; databaseRef: string }) {
+  expect(value.databaseName).toBe("billing");
+  expect(value.databaseRef).toEqual(expect.any(String));
+  return { ...submit, arguments: { ...submit.arguments, database_ref: value.databaseRef } };
+}
+
+async function prepare(client: Client) {
+  const reply = call(client, info);
+  await answerInfo();
+  return prepared(await reply);
+}
+
 async function checkOwners(clients: Client[], registrations: string[]) {
+  const inputs: ReturnType<typeof prepared>[] = [];
+  for (const client of clients) inputs.push(await prepare(client));
+  expect(new Set(inputs.map((input) => input.arguments.database_ref)).size).toBe(clients.length);
+  if (clients.length > 1)
+    expect((await call(clients[1], inputs[0])).error).toContain("get_connection_info");
   const ids = await Promise.all(
-    clients.map(async (client) => (await call(client, submit)).requestId),
+    clients.map(async (client, i) => (await call(client, inputs[i])).requestId),
   );
   expect(new Set(ids).size).toBe(clients.length);
   const sessions = ids.map((id) => get(ctx, id)!.sessionId);
@@ -192,7 +226,7 @@ async function checkOwners(clients: Client[], registrations: string[]) {
       { requestId: ids[i], state: "approved", intent: null },
     ]);
     const own = { requestId: ids[i], terminal: { rows: [{ value: i }] } };
-    expect(await call(client, submit)).toMatchObject(own);
+    expect(await call(client, inputs[i])).toMatchObject(own);
     for (const request_id of ids) {
       expect(
         await call(client, { name: "get_query_result", arguments: { request_id } }),
@@ -343,23 +377,45 @@ it.skipIf(process.platform === "win32")("refuses a relay call before initialize"
   expect(submissions()).toBe(0);
 });
 
-async function connectedRelay() {
+async function connectedRelay(protocolVersion = "2025-06-18") {
   const { path } = socketPath();
   const listener = await startSocket(path);
   cleanup.push(listener.close);
-  const { socket, read } = stream(path, 1);
+  const { socket, read } = stream(path, 1, protocolVersion);
   await read();
   expect(await read()).toBe("Gatekeeper/1");
-  expect(JSON.parse(await read()).result.protocolVersion).toBe("2025-06-18");
+  expect(JSON.parse(await read()).result.protocolVersion).toBe(protocolVersion);
   const send = (message: object) => socket.write(`${JSON.stringify(message)}\n`);
   send({ ...proposal, params: label });
   expect(JSON.parse(await read()).result.isError).toBeFalsy();
-  return { socket, read, send };
+  const prepareCall = async () => {
+    send({ ...proposal, id: 9, params: info });
+    await answerInfo();
+    const params = prepared(JSON.parse(JSON.parse(await read()).result.content[0].text));
+    return { ...proposal, params };
+  };
+  return { socket, read, send, prepareCall };
 }
 
+it.skipIf(process.platform === "win32").each(["2025-06-18", "2025-11-25"])(
+  "requires preparation on %s and keeps the relay session",
+  async (version) => {
+    const { send, read, prepareCall } = await connectedRelay(version);
+    send(proposal);
+    const legacy = JSON.parse(await read()).result;
+    expect(legacy.isError).toBe(true);
+    expect(JSON.stringify(legacy.content)).toContain("database_ref");
+    expect(submissions()).toBe(0);
+    send(await prepareCall());
+    expect(JSON.parse(JSON.parse(await read()).result.content[0].text)).toMatchObject({
+      state: "pending",
+    });
+  },
+);
+
 it.skipIf(process.platform === "win32")("ends a relay wait after sleep", async () => {
-  const { send, read } = await connectedRelay();
-  send(proposal);
+  const { send, read, prepareCall } = await connectedRelay();
+  send(await prepareCall());
   const { requestId } = JSON.parse(JSON.parse(await read()).result.content[0].text);
   vi.useFakeTimers({ toFake: ["Date"] });
   send(waitFor(requestId));
@@ -379,8 +435,8 @@ it.skipIf(process.platform === "win32").each([
   ["disconnect", ""],
   ["disconnect", 10],
 ] as const)("releases the relay wait on %s with ID %j and keeps the proposal", async (end, id) => {
-  const { socket, read, send } = await connectedRelay();
-  send(proposal);
+  const { socket, read, send, prepareCall } = await connectedRelay();
+  send(await prepareCall());
   const { requestId } = JSON.parse(JSON.parse(await read()).result.content[0].text);
   const signals = waitSignals();
   send(end === "revoke" ? waitFor(requestId) : waiting(id));
@@ -761,7 +817,7 @@ it.runIf(nativeRelay)(
     const transport = relayTransport(command, path);
     await client.connect(transport);
     await client.callTool(label);
-    await client.callTool(submit);
+    await client.callTool(await prepare(client));
     for (let id = 10; id < 140; id++) {
       await transport.send(waiting(id));
       await transport.send(cancel(id));
@@ -793,13 +849,14 @@ it.runIf(nativeRelay)(
     cleanup.push(() => client.close());
     await client.connect(relayTransport(command, path), { timeout: 6500 });
     await client.callTool(label);
-    const { requestId } = await call(client, submit);
+    const prior = await prepare(client);
+    const { requestId } = await call(client, prior);
     const original = get(ctx, requestId)!;
     const lost = expect(client.callTool(waitFor(requestId).params)).rejects.toThrow("Audit Trail");
     await vi.waitFor(() => expect(ctx.waiters.size).toBe(1));
     await listener.close();
     await lost;
-    await expect(client.callTool(submit)).rejects.toThrow("unavailable");
+    await expect(client.callTool(prior)).rejects.toThrow("unavailable");
     const connectServer = McpServer.prototype.connect;
     vi.spyOn(McpServer.prototype, "connect").mockImplementationOnce(function (this: McpServer, t) {
       this.server.registerCapabilities({ prompts: {} });
@@ -810,11 +867,15 @@ it.runIf(nativeRelay)(
     const fresh = sessions.mock.results[1].value!.sessionId;
     await vi.waitFor(() => expect(getSession(ctx, fresh)).toBeTruthy());
     expect((await client.listTools()).tools.length).toBeGreaterThan(0);
-    expect(JSON.stringify(await client.callTool(submit))).toContain("set_session_label");
+    expect(JSON.stringify(await client.callTool(prior))).toContain("set_session_label");
     expect(submissions()).toBe(1);
     expect(listSessionRequests(ctx, fresh)).toEqual([]);
     await client.callTool(label);
-    await client.callTool(submit);
+    expect((await call(client, prior)).error).toContain("get_connection_info");
+    expect(submissions()).toBe(1);
+    const current = await prepare(client);
+    expect(current.arguments.database_ref).not.toBe(prior.arguments.database_ref);
+    await client.callTool(current);
     expect(listSessionRequests(ctx, fresh)[0].id).not.toBe(original.id);
     expect(get(ctx, original.id)?.state).toBe("pending");
   },

@@ -1,3 +1,4 @@
+import { switchReason } from "./queue.js";
 import { knownCount } from "./store/rows.js";
 import type { GatekeeperRequest, RequestState } from "./store/types.js";
 
@@ -85,10 +86,15 @@ function terminalOf(req: GatekeeperRequest, resultCutoff: number): TerminalResul
       };
     case "rejected": {
       // Older reasons can mix the person's words with hints, even when reasonTyped is true.
-      const policy = req.policy as { declinedBy?: string; reasonTyped?: boolean } | null;
+      const policy = req.policy as {
+        targetRejection?: string;
+        declinedBy?: string;
+        reasonTyped?: boolean;
+      } | null;
       const typed = policy?.declinedBy === "human" && policy.reasonTyped === true;
       return {
         status: "rejected",
+        ...(policy?.targetRejection === "switch" && { reason: switchReason }),
         ...(typed && result.typedReason && { reason: result.typedReason }),
         ...(result.gatekeeperWarnings?.length && { gatekeeperWarnings: result.gatekeeperWarnings }),
       };

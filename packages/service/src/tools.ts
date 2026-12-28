@@ -6,6 +6,7 @@ import { scanPg } from "../../sql/src/pg/parse.js";
 import { MAX_WAIT_MS, WAIT_STEP_MS } from "./config.js";
 import { finishMetadata, forget, requestMetadata, waitingMetadata } from "./metadata.js";
 import { proposalFields, proposePermissions } from "./permissions.js";
+import { changed, StaleDatabase } from "./preparation.js";
 import {
   type AskBinding,
   LabelRequired,
@@ -26,6 +27,7 @@ export const instructions =
   "Call set_session_label to describe your task in a few words. " +
   "A request can stay pending while Gatekeeper opens its connection. Keep waiting. If opening fails before dispatch, tell the user and do not propose it again until they ask. " +
   "Use the exact connection label as target. If you don't know it, ask. Never guess. Ask which connection to use before trying a suggested label. " +
+  "Call get_connection_info first. If it says it is still waiting, call it again. Verify databaseName before preparing SQL, schema filters or permissions. Pass its databaseRef as database_ref. If the database or access changes, check again. Never attach a new reference to an old request. " +
   "Keep checking with poll_results or get_query_result while a query is pending, leased or executing. " +
   "For a failed poll entry or a lost reply, look up the original request_id with get_query_result while authorized. " +
   "Never repeat a change after uncertainty or reconnect. On execution_unknown, stop and ask the user to check the Audit Trail and the database.";
@@ -44,6 +46,14 @@ const target = z
   .refine((value) => exact(value) && !!value.trim())
   .describe(
     "The exact connection label. Include the tag and read-only protection when present, as in Billing (Prod, read-only). Leave out connection details and secrets.",
+  );
+const reference = z
+  .string({
+    required_error: "Call get_connection_info and verify the database before preparing a request.",
+  })
+  .uuid()
+  .describe(
+    "The databaseRef returned by get_connection_info in this session before preparing this request.",
   );
 const wait_ms = z
   .number()
@@ -108,7 +118,9 @@ export function registerTools(
   authorized: () => boolean,
   ask?: AskBinding,
 ) {
-  const destination: { target?: typeof target } = ask ? {} : { target };
+  const destination: { target?: typeof target; database_ref?: typeof reference } = ask
+    ? {}
+    : { target, database_ref: reference };
   let waits = 0;
   async function call(
     action: () => object | string,
@@ -141,6 +153,7 @@ export function registerTools(
       if ("_meta" in result) return { content: [], _meta: result._meta as Result["_meta"] };
       return encode(result);
     } catch (error) {
+      if (error instanceof StaleDatabase) return fail(changed);
       if (error instanceof StoreError) {
         if (error.code === "QUEUE_FULL") return fail("This session already has 32 open queries.");
         if (error.code === "IDEMPOTENCY_MISMATCH")
@@ -228,7 +241,7 @@ export function registerTools(
         })
         .strict(),
     },
-    ({ target: name, sql, intent, idempotency_key }) =>
+    ({ target: name, database_ref, sql, intent, idempotency_key }) =>
       call(() => {
         if (!getSession(ctx, sessionId)?.sessionLabel)
           return "Set a session label with set_session_label before proposing a query.";
@@ -247,6 +260,7 @@ export function registerTools(
           const { request, created } = submitTargeted(ctx, registrationId, authorized, {
             sessionId,
             target: ask ?? target.parse(name),
+            databaseRef: ask ? undefined : reference.parse(database_ref),
             sql,
             intent,
             idempotencyKey: idempotency_key,
@@ -289,13 +303,15 @@ export function registerTools(
     name: string | AskBinding,
     signal: AbortSignal,
     filter?: { schema?: string; tables?: string[] },
+    databaseRef?: string,
   ) {
     let id: string | undefined;
     try {
       if (!authorized()) return fail("Session unavailable.");
       upsertSession(ctx, { sessionId });
       signal.throwIfAborted();
-      id = requestMetadata(ctx, sessionId, registrationId, name, filter);
+      const expires = ctx.now() + MAX_WAIT_MS;
+      id = requestMetadata(ctx, sessionId, registrationId, name, filter, databaseRef);
       announce(ctx);
       const deadline = performance.now() + MAX_WAIT_MS;
       while (authorized() && waitingMetadata(ctx, id) && performance.now() < deadline) {
@@ -303,9 +319,23 @@ export function registerTools(
         await waitForDecision(ctx, Math.min(remaining, WAIT_STEP_MS), signal);
         signal.throwIfAborted();
       }
-      if (authorized() && performance.now() < deadline)
+      if (authorized() && performance.now() < deadline && ctx.now() < expires)
         return { content: [], _meta: { metadata: id } };
-    } catch {
+      if (authorized() && typeof name === "string" && !filter) {
+        forget(ctx, id);
+        // A refusal removes the grant. A bounded wait can end while the prompt or opening is live.
+        if (
+          ctx.db
+            .prepare(`SELECT 1 FROM session_targets JOIN current_grants USING(generation)
+          WHERE session_id=? AND registration_id=? AND label=? AND (allowed OR prompt_until>?)`)
+            .get(sessionId, registrationId, name, ctx.now())
+        )
+          return fail(
+            "Still waiting for access or the connection. Call get_connection_info again.",
+          );
+      }
+    } catch (error) {
+      if (error instanceof StaleDatabase) return fail(changed);
       // Session teardown can race the wait.
     }
     if (id && ctx.db.open) forget(ctx, id);
@@ -329,16 +359,18 @@ export function registerTools(
       {
         description:
           "Propose up to 50 table or column settings on a database you can access. Use exact names. The user must accept the changes in Pending changes.",
-        inputSchema: z.object({ target, ...proposalFields }).strict(),
+        inputSchema: z.object({ target, database_ref: reference, ...proposalFields }).strict(),
       },
-      ({ target, reason, changes }) =>
-        call(() => proposePermissions(ctx, registrationId, target, reason, changes)),
+      ({ target, database_ref, reason, changes }) =>
+        call(() =>
+          proposePermissions(ctx, registrationId, target, reason, changes, sessionId, database_ref),
+        ),
     );
     server.registerTool(
       "get_connection_info",
       {
         description:
-          "Check the connection label, engine, database and default schema after access is granted.",
+          "Check databaseName, engine and default schema after access is granted. Verify the database before preparing each request. Pass databaseRef as database_ref.",
         inputSchema: z.object({ target }).strict(),
       },
       ({ target }, { signal }) => metadata(target, signal),
@@ -357,14 +389,29 @@ export function registerTools(
         })
         .strict(),
     },
-    ({ target: name, ...filter }, { signal }) =>
-      metadata(ask ?? target.parse(name), signal, filter),
+    ({ target: name, database_ref, ...filter }, { signal }) =>
+      metadata(
+        ask ?? target.parse(name),
+        signal,
+        filter,
+        ask ? undefined : reference.parse(database_ref),
+      ),
   );
   // The SDK validates and copies replies asynchronously. Carry just a reference
   // through validation so a withdrawal before transport.send still takes effect.
   return function finalize(result: Result) {
     try {
-      return deliver(result);
+      const response = deliver(result);
+      if (
+        !ask &&
+        authorized() &&
+        Array.isArray(response.content) &&
+        !response.content.some((item) => item.text === changed) &&
+        ctx.db.prepare("SELECT 1 FROM database_notices WHERE session_id=?").get(sessionId)
+      ) {
+        return { ...response, content: [...response.content, { type: "text", text: changed }] };
+      }
+      return response;
     } finally {
       // Every reply passes here after its write, whatever the tool.
       announce(ctx);

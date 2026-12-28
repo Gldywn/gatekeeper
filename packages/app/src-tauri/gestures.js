@@ -120,7 +120,10 @@ if (!window.bound) {
         !e.ctrlKey
       ) {
         if (e.target.matches(".compose textarea, .compose .switch")) ask(e.target, true);
-        else if (e.target.matches("[data-deny-input]"))
+        else if (e.target.matches('#details input[type="search"]')) {
+          const choices = document.querySelectorAll("#details .db-line");
+          if (choices.length === 1) review(choices[0]);
+        } else if (e.target.matches("[data-deny-input]"))
           review(e.target.closest(".deny-field")?.querySelector("[data-deny]"), e.target);
       }
     },

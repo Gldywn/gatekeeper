@@ -45,6 +45,8 @@ type Fields = {
   tls: "verify-full" | "require" | "disable";
 };
 export type Profile = Fields & {
+  activation?: string;
+  defaultDatabase?: string;
   tag?: Tag | null;
   settings: Settings;
   profileId: string;
@@ -130,7 +132,7 @@ export function sheet(profile?: Profile, imported?: Imported, back?: string) {
       ${notes.length ? `<div class="warning">${alertTriangleIcon}<span>${notes.join("<br>")}</span></div>` : ""}
       <div class="formrow port">${input("name", "Name", "Connection name", fields?.name)}${input("host", "Host", "db.example.com", fields?.host)}${input("port", "Port", "", fields ? String(fields.port ?? "") : "5432")}</div>
       <section class="before"><div class="toolrow"><div><b>Before connecting</b><div class="set-desc">Run setup commands automatically.</div></div><button type="button" class="plain" data-control="add"><span aria-hidden="true">＋</span>Add command</button></div><div class="commands"></div></section>
-      <div class="formrow">${input("database", "Database", "Database name", fields?.database)}${input("user", "User", "User name", fields?.user)}</div>
+      <div class="formrow">${input("database", "Default database", "Database name", fields?.database)}${input("user", "User", "User name", fields?.user)}</div>
       <div class="credentials">${credentials(profile?.hasPassword ? "saved" : url?.token ? "url" : candidate ? "import" : "empty")}</div>
       <div class="formrow transport">
         <div class="field"><span>TLS mode</span><div class="choice">${lock}<select aria-label="TLS mode">${modes.join("")}</select>${chevronDown}</div></div>
@@ -255,6 +257,7 @@ export function editProfile(
   retest = false,
   previous?: { tag: Tag | null; readOnly: boolean },
 ) {
+  if (profile?.defaultDatabase) profile = { ...profile, database: profile.defaultDatabase };
   main.innerHTML = sheet(profile, imported, back?.label);
   const form = main.querySelector<HTMLElement>(".profile")!;
   const find = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>

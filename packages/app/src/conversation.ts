@@ -220,7 +220,7 @@ export function conversations(
   const frame = pane.closest<HTMLElement>("#inbox")!;
   const layout = new ResizeObserver(() => settle());
   const { profileId, destinationRevision } = profile;
-  const fresh = `${profileId}/${destinationRevision}`;
+  const fresh = `${profileId}/${destinationRevision}/${profile.activation ?? ""}`;
   const foot = document.createElement("div");
   foot.className = "foot";
   const bar = document.createElement("div");
@@ -597,7 +597,7 @@ export function conversations(
     atEnd = true;
     unread = undefined;
     older = composing = sharing = sharingOne = false;
-    const key = c?.id ?? fresh;
+    const key = c ? `${fresh}/${c.id}` : fresh;
     const saved = drafts.get(key);
     draft = saved && (c || !saved.sending) ? saved : { text: "" };
     // Only what is written keeps its agent.
@@ -881,7 +881,7 @@ export function conversations(
       delete sent.top;
       if (starting) {
         if (drafts.get(fresh) === sent) drafts.delete(fresh);
-        drafts.set(conversationId, sent);
+        drafts.set(`${fresh}/${conversationId}`, sent);
       }
       if (version !== epoch) return;
       if (starting)
@@ -1138,7 +1138,7 @@ export function conversations(
         button,
         c,
         () => {
-          drafts.delete(c.id);
+          drafts.delete(`${fresh}/${c.id}`);
           if (active?.id === c.id) open(undefined, false);
         },
         () => void refresh(),

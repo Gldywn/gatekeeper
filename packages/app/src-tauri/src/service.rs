@@ -349,7 +349,7 @@ impl Host {
             &self.root,
             &self.sockets,
             owner,
-            &self.profiles,
+            &mut self.profiles,
             &mut self.busy,
             self.kev.clone(),
             self.bell.clone(),
@@ -371,6 +371,8 @@ impl Host {
                 return Err(());
             }
         }
+        self.armed
+            .retain(|id, mode| self.profiles.revision(*id) == Some(mode.destination));
         self.restore_modes(&mut process)?;
         self.service = Some(process);
         self.reconcile()?;
@@ -660,13 +662,9 @@ impl Host {
             registry.registrations.retain(|_, r| r.id != *id);
         }
         for generation in &registry.withdrawing {
-            if self
-                .grants()?
-                .iter()
-                .any(|g| g["generation"] == json!(generation))
-                && self.service()?.call(
-                    json!({"command":"decide","decision":"withdraw","generation":generation}),
-                )? != json!({})
+            if self.service()?.call(
+                json!({"command":"decide","decision":"ensureWithdrawn","generation":generation}),
+            )? != json!({})
             {
                 return Err(());
             }

@@ -757,6 +757,7 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => 
         expect(server.connections[0]?.simple).toEqual([
           "BEGIN TRANSACTION READ ONLY",
           ...(timeoutMs ? [statementLimit(timeoutMs)] : []),
+          "SELECT pg_catalog.current_database()",
           guard,
           "ROLLBACK",
         ]);
@@ -765,6 +766,15 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => 
       }
     },
   );
+  it("refuses a connection that actually opened a different database", async () => {
+    const server = await peer({ actualDatabase: "analytics" });
+    try {
+      expect(await run(server.port, request())).toMatchObject({ ok: false, dispatched: false });
+      expect(server.connections[0].parsed).toEqual([]);
+    } finally {
+      await server.close();
+    }
+  });
   it("sends one unchanged extended statement, preserves text and stops on the first excess row", async () => {
     const columns: [string, number][] = [
       ["a", 20],
@@ -792,6 +802,7 @@ describe.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1")("native read", () => 
       expect(server.connections[0]?.simple).toEqual([
         "BEGIN TRANSACTION READ ONLY",
         statementLimit(1000),
+        "SELECT pg_catalog.current_database()",
         guard,
         "ROLLBACK",
       ]);

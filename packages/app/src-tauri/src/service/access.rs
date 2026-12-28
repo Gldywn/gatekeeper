@@ -72,6 +72,7 @@ pub(super) struct Access {
     prompt: Option<Prompt>,
     watches: BTreeMap<Uuid, health::Watch>,
     manual: BTreeSet<(Uuid, Uuid)>,
+    returning: BTreeSet<(Uuid, Uuid)>,
     // When the window last read the state while someone could see it.
     watched: Option<Instant>,
     openings: BTreeMap<(Uuid, Uuid), Opening>,
@@ -321,12 +322,14 @@ impl Host {
             _ => &[],
         };
         let color = self.profiles.color(grant.profile_id).rgb();
+        let database = &connection.fields.database;
         let connection = std::ffi::CString::new(connection.fields.name.as_str()).map_err(|_| ())?;
         let tag = self.profiles.tag(grant.profile_id);
         let tag = std::ffi::CString::new(tag.map_or("", |t| t.name.as_str())).map_err(|_| ())?;
         let protected = self.profiles.read_only(grant.profile_id);
         let question =
-            std::ffi::CString::new(format!("Allow {} to use", access.name())).map_err(|_| ())?;
+            std::ffi::CString::new(format!("Allow {} to use {database} on", access.name()))
+                .map_err(|_| ())?;
         let (tx, answer) = mpsc::channel();
         #[cfg(feature = "proof")]
         let capture = std::ffi::CString::new(
@@ -487,6 +490,16 @@ impl Host {
     pub(super) fn refresh(&mut self) -> Result<(), ()> {
         let now = Instant::now();
         self.access.collect(now);
+        for key @ (id, revision) in self.access.returning.clone() {
+            if self.profiles.revision(id) != Some(revision) {
+                self.access.returning.remove(&key);
+            } else if !self.reviews.running_on(id) {
+                let name = self.profiles.default_database(id).ok_or(())?.to_owned();
+                if self.activate(id, revision, name, None)?["ok"] == true {
+                    self.access.returning.remove(&key);
+                }
+            }
+        }
         let mut grants = self.current_grants()?;
         if let Some(prompt) = self.access.prompt.take() {
             match prompt.answer.try_recv() {

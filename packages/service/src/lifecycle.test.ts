@@ -10,6 +10,7 @@ import { describe, it, vi } from "vitest";
 import { LEASE_MS, PROPOSAL_TTL_MS, RESULT_TTL_MS } from "./config.js";
 import { concerns, policy } from "./decision.js";
 import { jevId } from "./jev.js";
+import * as preparation from "./preparation.js";
 import { lines } from "./private.js";
 import { startAppService } from "./service.js";
 import * as sockets from "./socket.js";
@@ -591,6 +592,7 @@ class Run {
       key === undefined ? undefined : this.reqs.find((q) => q.session === s && q.key === key);
     const reply = await call(session.client, "submit_query", {
       target,
+      database_ref: randomUUID(),
       sql: SQL[kind],
       ...(key && { idempotency_key: key }),
     });
@@ -1392,7 +1394,10 @@ class Run {
     });
     if (!dest.present) return this.refuse(reply, () => {}, "history of a removed profile");
     const entries = this.reqs
-      .filter((q) => q.released && q.decidedAt !== undefined && q.dest === d)
+      .filter(
+        (q) =>
+          q.released && q.decidedAt !== undefined && q.dest === d && q.revision === dest.revision,
+      )
       .sort((x, y) => y.decidedAt! - x.decidedAt! || (x.id < y.id ? 1 : -1))
       .slice(0, 20);
     const counts = (q: Request) => {
@@ -1882,6 +1887,8 @@ function generate(run: Run, rand: () => number): Command {
 async function play(seed: number, commands?: Command[]) {
   // Every clock the service reads is fake, so a sequence never depends on machine speed.
   // setImmediate stays real: the test yields with it while a model check completes.
+  // This state machine starts at the queue, including unreleased tickets from earlier clients.
+  const verified = vi.spyOn(preparation, "verifyReference").mockImplementation(() => {});
   vi.useFakeTimers({
     toFake: ["Date", "performance", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
     now: T0,
@@ -1923,6 +1930,7 @@ async function play(seed: number, commands?: Command[]) {
     return { log, failure };
   } finally {
     await run.close().catch(() => {});
+    verified.mockRestore();
     vi.unstubAllGlobals();
     vi.useRealTimers();
   }

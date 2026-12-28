@@ -14,6 +14,9 @@ New connections start in `verify-full` by default. The certificate checks below 
 | Two long names start alike and their tags do not distinguish them | The shortened names in **Connections** can look identical. Check the full name in **Edit connection**. |
 | A long connection name does not fit in **Ask** or a confirmation | The end of the name is cut off. |
 | You narrow the window until the connection name no longer fits in the header | With no tag and **Read-only connection** off, the status menu may omit the full name until the status changes. |
+| An edit replaces the saved destination of a connection with Ask history | Message text stays encrypted locally. Titles remain readable in the store. You cannot reopen or delete old conversations individually from the new destination. A temporary database switch lets you see them again when you return. |
+| PostgreSQL reports a different database name in `current_database()` | Gatekeeper refuses the connection. This also applies to existing connections without a tunnel. |
+| You switch to another database and a pooler changes your login or a default role changes your identity | Gatekeeper refuses writes unless both `session_user` and `current_user` match **User**. The identity tested for the default database applies only there. |
 | A connection pooler refuses the startup options the app sends | The connection fails. [Use a direct connection](APP-READS.md#what-enforces-it). |
 | You disconnect a direct connection while **Schema** is open | The map clears. Reconnect or reopen the tab to reload the map. |
 | The service restarts while **Schema** is open without an active connection | The previous map can stay on screen. Reopen the tab to refresh it. |

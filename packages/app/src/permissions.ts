@@ -84,7 +84,7 @@ export function catalogReader<T>(kind: "get" | "count" | "suggest" | "schema") {
   ) => {
     const input = { kind, ...destination(profile), ...options };
     // Direct connections can disconnect and reconnect with the same revision and no route.
-    const key = signal ?? JSON.stringify([profile.editId, input]);
+    const key = signal ?? JSON.stringify([profile.activation, profile.editId, input]);
     while (view.isConnected && !signal?.aborted && (kind !== "schema" || !view.hidden)) {
       const active = loading.get(key);
       if (active) return active;

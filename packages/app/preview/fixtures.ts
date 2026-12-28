@@ -212,6 +212,8 @@ export const scenario = {
   invoices,
   // 0 opens on the first connection screen.
   bank: params.get("bank"),
+  databases: num("databases", 3),
+  switchFailure: params.get("switchFailure"),
   profiles: params.has("bank") ? 4 : Math.min(num("profiles", 2), 3),
   agents: num("agents", 2),
   sessions: num("sessions", 1),
@@ -503,6 +505,8 @@ export function profiles(): Profile[] {
     host: `${c.database}.db.example.com`,
     port: 5432,
     database: c.database,
+    defaultDatabase: c.database,
+    activation: crypto.randomUUID(),
     user: "gatekeeper_test",
     tls: scenario.requireTls ? "require" : "verify-full",
     settings: {

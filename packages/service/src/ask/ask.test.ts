@@ -83,7 +83,7 @@ describe("the life of a reply", () => {
       conversationId: chat.conversationId,
       ids: [two],
     });
-    expect(older.requests).toMatchObject([{ id: two, previousDestination: true }]);
+    expect(older).toBeNull();
   });
 
   it("waits for the host to find the agents, unless the person stops", async () => {
@@ -397,7 +397,19 @@ describe("the life of a reply", () => {
     const history = await app.send({ command: "history", ...target });
     await app.close();
     const { db } = createContext({ path: join(dir, "app.sqlite") });
-    db.exec("DROP TABLE ask_questions; PRAGMA user_version = 7");
+    db.exec(`DROP TABLE last_activation;
+      DROP TABLE schema_hints;
+      ALTER TABLE ask_questions RENAME TO new_questions;
+      CREATE TABLE ask_questions (
+        profile_id TEXT PRIMARY KEY, destination_revision TEXT NOT NULL,
+        fingerprint TEXT NOT NULL, attempted_at INTEGER NOT NULL, payload BLOB
+      );
+      INSERT INTO ask_questions SELECT * FROM new_questions;
+      DROP TABLE new_questions;
+      DROP INDEX idx_requests_activity;
+      CREATE INDEX idx_requests_activity ON requests(profile_id, decided_at DESC, id DESC, session_id)
+        WHERE decided_at IS NOT NULL AND released=1;
+      PRAGMA user_version = 8`);
     db.close();
     const { conversationId, registrationId, grant } = chat;
     const next = await boot(dir, { [registrationId]: agent });
@@ -413,6 +425,40 @@ describe("the life of a reply", () => {
       return messages.at(-1).end && words(messages.at(-1)).includes(marker);
     });
     expect((await next.send({ ...grant, share: false })).generation).toBeTruthy();
+    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(9);
+    expect(
+      next.ctx.db
+        .prepare("SELECT name FROM pragma_index_info('idx_requests_activity') ORDER BY seqno")
+        .pluck()
+        .all(),
+    ).toEqual(["profile_id", "destination_revision", "decided_at", "id", "session_id"]);
+    const original = { ...billing, activation: randomUUID(), revisions: ["1", "2"] };
+    const other = { ...original, destinationRevision: "2", activation: randomUUID() };
+    const open = () => next.ask({ action: "open", conversationId });
+    expect(await next.send({ command: "setProfiles", profiles: [original] })).toEqual({});
+    const prior = await open();
+    expect(
+      await next.send({ command: "switchDatabase", expected: original.activation, profile: other }),
+    ).toEqual({});
+    expect(await open()).toBeNull();
+    expect(
+      (await next.send({ command: "history", profileId: "a", destinationRevision: "2" })).page,
+    ).toEqual([]);
+    expect(await next.ask(share)).toBeNull();
+    expect(
+      await next.send({
+        command: "switchDatabase",
+        expected: other.activation,
+        profile: { ...original, activation: randomUUID() },
+      }),
+    ).toEqual({});
+    expect((await open()).messages).toEqual(prior.messages);
+    expect(
+      (await next.send({ command: "history", ...target })).page.map(
+        (row: { id: string }) => row.id,
+      ),
+    ).toEqual([requestId]);
+    expect(await next.ask(share)).toBeNull();
   });
 
   it("still tells an unknown outcome with sharing off", async () => {
@@ -830,7 +876,7 @@ describe("what is kept", () => {
       command: "setProfiles",
       profiles: [{ ...billing, destinationRevision: "2" }],
     });
-    expect((await chat.open()).conversation.current).toBe(false);
+    expect(await chat.open()).toBeNull();
     expect(await app.send(chat.grant)).toBeNull();
     await app.send({ command: "setProfiles", profiles: [] });
     expect(await chat.open()).toBeNull();

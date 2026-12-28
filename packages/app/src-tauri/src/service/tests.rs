@@ -69,7 +69,34 @@ fn attach_with_grant(host: &mut Host, reference: &str, accept: bool, grant: &[&s
     submit_to("Billing (read-only)", host, reference, accept, grant);
 }
 
-// Submits each statement in `grant` to one connection over the relay, then allows the grant.
+// No database is behind the fixture. Answer the relay's real metadata wait as the host.
+fn prepare_database(host: &mut Host) {
+    let until = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < until {
+        for grant in host.grants().unwrap() {
+            if grant["allowed"] == 0 {
+                assert_eq!(host.service().unwrap().call(json!({"command":"decide","generation":grant["generation"],"decision":"allow"})).unwrap(),json!({}));
+            }
+        }
+        let mut batch = host
+            .service()
+            .unwrap()
+            .call(json!({"command":"collect"}))
+            .unwrap();
+        if batch["batch"].is_string() {
+            let id = Uuid::deserialize(&batch["profileId"]).unwrap();
+            let revision = Uuid::deserialize(&batch["destinationRevision"]).unwrap();
+            let conn = host.profiles.current(id, revision).unwrap();
+            batch.as_object_mut().unwrap().remove("structure");
+            batch["command"] = json!("collected");
+            batch["result"] = json!({"databaseName":conn.fields.database,"schema":"public","capturedAt":crate::executor::now()});
+            assert_eq!(host.service().unwrap().call(batch).unwrap(), json!({}));
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("missing database information request")
+}
 fn submit_to(target: &str, host: &mut Host, reference: &str, accept: bool, grant: &[&str]) {
     let mut relay = Command::new(&host.relay)
         .env_clear()
@@ -125,10 +152,15 @@ fn submit_to(target: &str, host: &mut Host, reference: &str, accept: bool, grant
         let submissions = grant
             .iter()
             .map(|sql| ("submit_query", json!({"target":target,"sql":sql})));
+        let mut database_ref = Value::Null;
         let calls = std::iter::once(label.clone())
+            .chain(std::iter::once((
+                "get_connection_info",
+                json!({"target":target}),
+            )))
             .chain(submissions)
             .chain(std::iter::once(label));
-        for (id, (name, arguments)) in (2..).zip(calls) {
+        for (id, (name, mut arguments)) in (2..).zip(calls) {
             let mut poll = libc::pollfd {
                 fd: output.get_ref().as_raw_fd(),
                 events: libc::POLLIN,
@@ -144,10 +176,21 @@ fn submit_to(target: &str, host: &mut Host, reference: &str, accept: bool, grant
             let response: Value = serde_json::from_str(&frame).unwrap();
             assert_eq!(response["id"], id - 1);
             assert_ne!(response["result"]["isError"], true);
+            if id == 4 {
+                let info: Value = serde_json::from_str(
+                    response["result"]["content"][0]["text"].as_str().unwrap(),
+                )
+                .unwrap();
+                database_ref = info["databaseRef"].clone();
+                assert!(database_ref.is_string());
+            }
+            if name == "submit_query" {
+                arguments["database_ref"] = database_ref.clone()
+            }
             writeln!(input,"{}",json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":arguments}})).unwrap();
-        }
-        while host.grants().unwrap().is_empty() && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(10));
+            if name == "get_connection_info" {
+                prepare_database(host)
+            }
         }
     }
     drop(input);
@@ -158,20 +201,7 @@ fn submit_to(target: &str, host: &mut Host, reference: &str, accept: bool, grant
     if !grant.is_empty() {
         let grants = host.grants().unwrap();
         assert!(!grants.is_empty());
-        for current in grants {
-            if current["allowed"] == 1 {
-                continue;
-            }
-            let generation = &current["generation"];
-            assert_eq!(
-                host.service()
-                    .unwrap()
-                    .call(json!({"command":"decide","generation":generation,"decision":"allow"}))
-                    .unwrap(),
-                json!({})
-            );
-        }
-        assert!(host.grants().unwrap().iter().all(|g| g["allowed"] == 1));
+        assert!(grants.iter().all(|g| g["allowed"] == 1));
     } else if accept {
         let frame: Value = serde_json::from_slice(&output.stdout).expect("initialize reply");
         assert_eq!(frame["result"]["protocolVersion"], "2025-11-25");
@@ -373,6 +403,61 @@ fn received(host: &mut Host, wanted: impl Fn(&Value) -> bool) -> Option<Value> {
 
 // One agent reads under Auto mode with Kev selected, installed and out of memory. The
 // cutoffs let every canned score pass, so only the rules can hold a read.
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_lost_switch_reply_is_resolved_before_reattachment() {
+    let root = private_root();
+    let mut host = start(&root);
+    let saved = host
+        .handle(
+            &json!({"action":"save","fields":{"name":"Billing","host":"127.0.0.1",
+        "port":1,"database":"billing","user":"analyst","tls":"disable"},
+        "password":Uuid::new_v4(),"readOnly":true,"confirmed":false}),
+        )
+        .unwrap()
+        .finish(|_| panic!());
+    let id = Uuid::deserialize(&saved["profileId"]).unwrap();
+    let original = host.profiles.revision(id).unwrap();
+    let first = host.profiles.activation(id).unwrap();
+    let reference = host.setup("codex-cli").unwrap()["reference"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    attach_with_grant(&mut host, &reference, true, &["SELECT total FROM invoices"]);
+    let granted = host.grants().unwrap()[0]["generation"].clone();
+    // An interrupted probe that never published the database must leave the directory alone.
+    host.profiles.stage(id, "analytics".into()).unwrap();
+    host.restart().unwrap();
+    assert_eq!(host.profiles.activation(id), Some(first));
+    assert_eq!(host.grants().unwrap()[0]["generation"], granted);
+
+    let next = host.profiles.stage(id, "analytics".into()).unwrap();
+    let switch = json!({"command":"switchDatabase","profile":next,"expected":first});
+    assert_eq!(host.service().unwrap().call(switch).unwrap(), json!({}));
+    // Do not run finish_switch. The committed receipt is all the next child has.
+    host.restart().unwrap();
+    let later = host.profiles.revision(id).unwrap();
+    assert_ne!(original, later);
+    assert_eq!(json!(host.profiles.activation(id)), next["activation"]);
+    assert_eq!(
+        host.profiles.current(id, later).unwrap().fields.database,
+        "analytics"
+    );
+    assert!(host.grants().unwrap().is_empty());
+    assert!(
+        host.handle(&json!({"action":"disconnect","profileId":id,"destinationRevision":original}))
+            .is_err()
+    );
+
+    host.handle(&json!({"action":"disconnect","profileId":id,"destinationRevision":later}))
+        .unwrap();
+    assert_eq!(host.profiles.revision(id), Some(original));
+    assert_ne!(host.profiles.activation(id), Some(first));
+    assert_eq!(host.grants().unwrap()[0]["generation"], granted);
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
 struct Cold {
     host: Host,
     root: PathBuf,

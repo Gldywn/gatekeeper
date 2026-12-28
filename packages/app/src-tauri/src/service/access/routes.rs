@@ -23,6 +23,12 @@ pub(super) struct Route {
 }
 
 impl Route {
+    pub(super) fn switched(&mut self) {
+        self.waiting.clear();
+        self.metadata.clear();
+        self.catalog_rejection = None;
+    }
+
     // Metadata calls end after one wait. Only the same live grant can
     // keep the opening alive after that timeout, never a departed SQL ticket.
     fn keep_after_timeout(&self, grants: &[Grant]) -> bool {
@@ -281,6 +287,7 @@ impl Access {
         self.routes
             .iter()
             .filter_map(|(&(id, _), route)| route.closing().then_some(id))
+            .chain(self.returning.iter().map(|(id, _)| *id))
     }
 
     pub(in crate::service) fn connection(
@@ -292,7 +299,7 @@ impl Access {
         if self.closing().any(|blocked| blocked == id) {
             return None;
         }
-        let conn = profiles.current(id, revision)?.clone();
+        let conn = profiles.current(id, revision)?;
         if profiles.setup(id).is_none() {
             return Some(conn);
         }
@@ -430,7 +437,7 @@ impl Host {
         metadata: BTreeMap<Uuid, u64>,
     ) -> Result<(), ()> {
         let (id, revision) = key;
-        let conn = self.profiles.current(id, revision).ok_or(())?.clone();
+        let conn = self.profiles.current(id, revision).ok_or(())?;
         let commands = self.profiles.setup(id).ok_or(())?.clone();
         self.access.routes.remove(&key);
         let attempt = Attempt::launch(self.root.clone(), commands, conn, None);

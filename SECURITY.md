@@ -30,6 +30,21 @@ They change the label agents must send. A pending query stays on its original pr
 position or its wait choice rotates the revision and withdraws access. An
 older build cannot open a directory with setup, a separate TLS identity,
 `require` or an underscore in Host or Server name.
+The database menu uses the saved account, route and TLS settings. It cannot
+change the server or run setup commands. PostgreSQL must report the exact
+database name on every connection. Only the native host lists databases.
+Agents learn the current name only after the person grants access to it.
+
+Each database on a saved connection has its own destination revision, grants,
+Schema access, permissions, conversations and history. Switching preserves
+the default database and starts in Read with Auto mode off. A switch cannot
+interrupt a dispatched query. Once the service accepts the switch it refuses
+unsent requests on the previous database. External sessions must check the
+current database and present the reference from that check before proposing
+SQL, requesting a schema or proposing permissions. A reference grants no
+privilege. The service can check the reference, but cannot tell where an
+agent wrote free text.
+
 Saved passwords cannot be reused to test a different endpoint. The database
 driver starts with explicit parameters and an empty environment apart from
 the OpenSSL configuration override. Host and Port determine the route.
@@ -494,7 +509,7 @@ and alert IDs. An unavailable check records a reason only if the statement
 was too long. Audit Trail exports
 label each recorded mark and alert with its source when known. They include
 statements, intent, session information, outcomes and counts from the selected
-days, including earlier destinations of the same saved connection. They
+days for the active database and destination revision. They
 exclude result rows. SQL and free
 text can themselves contain sensitive data. Check the file before sharing it.
 

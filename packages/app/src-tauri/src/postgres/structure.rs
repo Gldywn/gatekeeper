@@ -14,6 +14,26 @@ impl Rows {
     }
 }
 
+pub(super) fn databases(client: &mut Client) -> Result<Value, ()> {
+    let rows=client.query(
+        "SELECT pg_catalog.to_json(datname) FROM pg_catalog.pg_database
+         WHERE datallowconn AND NOT datistemplate AND pg_catalog.has_database_privilege(oid, 'CONNECT')
+         ORDER BY datname",
+        PGRES_TUPLES_OK
+    ).map_err(|_|())?;
+    let mut list = Vec::new();
+    for i in 0..unsafe { pq::PQntuples(rows.0) } {
+        let name = rows.record(i)?;
+        if name
+            .as_str()
+            .is_some_and(|s| crate::connection::plain(s) && !s.trim().is_empty())
+        {
+            list.push(name);
+        }
+    }
+    Ok(Value::Array(list))
+}
+
 fn catalog(client: &mut Client, sql: &str, mut input: Value) -> Result<Rows, ()> {
     // Keep unqualified relation lookup in the original order, but resolve every
     // operator of our pre-approval query in pg_catalog.

@@ -9,6 +9,7 @@ struct Agent {
     input: std::process::ChildStdin,
     output: BufReader<std::process::ChildStdout>,
     id: u64,
+    database_ref: Value,
 }
 
 impl Agent {
@@ -28,6 +29,7 @@ impl Agent {
             output: BufReader::new(relay.stdout.take().unwrap()),
             relay,
             id: 0,
+            database_ref: Value::Null,
         };
         agent.call(
             "initialize",
@@ -49,6 +51,10 @@ impl Agent {
     fn call(&mut self, method: &str, params: Value) {
         self.id += 1;
         self.send(json!({"jsonrpc":"2.0","id":self.id,"method":method,"params":params}));
+        self.answer(method);
+    }
+
+    fn answer(&mut self, method: &str) -> Value {
         // One reply for each call, so nothing is left in the buffer between two of them.
         let mut wait = libc::pollfd {
             fd: self.output.get_ref().as_raw_fd(),
@@ -63,12 +69,23 @@ impl Agent {
         assert_eq!(reply["id"], self.id);
         assert!(reply.get("error").is_none(), "{reply}");
         assert_ne!(reply["result"]["isError"], true, "{reply}");
+        reply
+    }
+
+    fn prepare(&mut self, host: &mut Host) {
+        self.id += 1;
+        self.send(json!({"jsonrpc":"2.0","id":self.id,"method":"tools/call","params":{"name":"get_connection_info","arguments":{"target":"Billing (read-only)"}}}));
+        prepare_database(host);
+        let reply = self.answer("get_connection_info");
+        let info: Value =
+            serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        self.database_ref = info["databaseRef"].clone();
     }
 
     fn submit(&mut self, sql: &str) {
         self.call(
             "tools/call",
-            json!({"name":"submit_query","arguments":{"target":"Billing (read-only)","sql":sql}}),
+            json!({"name":"submit_query","arguments":{"target":"Billing (read-only)","database_ref":self.database_ref,"sql":sql}}),
         );
     }
 }
@@ -270,6 +287,7 @@ fn host_and_service() {
     rest("at rest, window open", &host, 9, Some(&window));
 
     let mut agent = Agent::connect(&relay, &root, &reference);
+    agent.prepare(&mut host.lock().unwrap());
     let (mut seen, mut read) = (vec![], vec![]);
     for i in 0..12 {
         // Never in step with the supervisor.

@@ -2,19 +2,22 @@ import { randomUUID } from "node:crypto";
 import type { AccessMode } from "@gatekeeper/shared";
 import { connectionLabel } from "../../shared/src/connection.js";
 import { tablesPg } from "../../sql/src/pg/inspect.js";
-import { LEASE_MS, NOTIFY_COOLDOWN_MS } from "./config.js";
+import { LEASE_MS, MAX_WAIT_MS, NOTIFY_COOLDOWN_MS } from "./config.js";
 import type { ModelReviews } from "./models.js";
 import { postgresPermissions, postgresVerdict } from "./postgres-input.js";
+import { verifyReference } from "./preparation.js";
 import { handOffAlerts, remindAlerts } from "./store/alerts.js";
 import { logAudit } from "./store/audit.js";
 import { notifyDecision, OPEN_STATES, queueTransaction, type StoreContext } from "./store/db.js";
-import { claimNext, settleQueue, submit } from "./store/requests.js";
+import { claimNext, settleQueue, submit, withdrawExecution } from "./store/requests.js";
 import { type Destination, type GatekeeperRequest, StoreError } from "./store/types.js";
 
 export type Profile = Destination & {
   name: string;
   tag?: string | null;
   schemaAccess?: boolean;
+  activation?: string;
+  revisions?: string[];
   readOnly?: boolean;
 };
 
@@ -53,8 +56,11 @@ export function createTemporaryTables({ db }: StoreContext) {
   END;
   CREATE TEMP TABLE profiles (
     installation_id TEXT NOT NULL, profile_id TEXT PRIMARY KEY, destination_revision TEXT NOT NULL,
+    activation TEXT, revisions TEXT NOT NULL,
     name TEXT NOT NULL, tag TEXT, label TEXT NOT NULL, schema_access INTEGER NOT NULL, read_only INTEGER NOT NULL
   );
+  CREATE TEMP VIEW contexts AS SELECT installation_id,profile_id,destination_revision FROM profiles
+    UNION SELECT installation_id,profile_id,j.value FROM profiles,json_each(revisions) j;
   CREATE TEMP VIEW targets AS SELECT * FROM profiles p WHERE NOT EXISTS (
     SELECT 1 FROM profiles q WHERE q.profile_id<>p.profile_id
     AND (q.label=p.label OR (p.label<>p.name AND q.name=p.label)));
@@ -66,8 +72,17 @@ export function createTemporaryTables({ db }: StoreContext) {
     profile_id TEXT NOT NULL, destination_revision TEXT NOT NULL, activation TEXT NOT NULL,
     revision TEXT NOT NULL, PRIMARY KEY(profile_id, destination_revision)
   );
+  -- Relay sessions cannot outlive this child. A restored request still needs its
+  -- exact revision and grant, but has no live session that can replay its key.
+  CREATE TEMP TABLE preparations (request_id TEXT PRIMARY KEY, activation TEXT NOT NULL);
+  CREATE TEMP TRIGGER forget_preparation AFTER DELETE ON requests BEGIN
+    DELETE FROM preparations WHERE request_id=OLD.id;
+  END;
   CREATE TEMP TABLE session_targets (
-    session_id TEXT NOT NULL, generation TEXT NOT NULL, PRIMARY KEY(session_id,generation)
+    session_id TEXT NOT NULL, generation TEXT NOT NULL, reference TEXT, prompt_until INTEGER, prompt_target TEXT, PRIMARY KEY(session_id,generation)
+  );
+  CREATE TEMP TABLE database_notices (
+    session_id TEXT NOT NULL, profile_id TEXT NOT NULL, PRIMARY KEY(session_id,profile_id)
   );
   CREATE TEMP TABLE metadata (
     id TEXT PRIMARY KEY, session_id TEXT NOT NULL, generation TEXT NOT NULL,
@@ -77,16 +92,22 @@ export function createTemporaryTables({ db }: StoreContext) {
   CREATE INDEX temp.metadata_grant ON metadata(generation);
   CREATE TEMP TABLE metadata_timeouts (generation TEXT PRIMARY KEY, expires INTEGER NOT NULL);
   CREATE TEMP VIEW current_grants AS
-    SELECT g.*, r.channel, p.name, p.label, p.schema_access FROM grants g JOIN registrations r ON r.id = g.registration_id
+    SELECT g.*, r.channel, p.name, p.label, p.schema_access,p.activation AS database_activation FROM grants g JOIN registrations r ON r.id = g.registration_id
     JOIN profiles p USING (installation_id, profile_id, destination_revision) WHERE r.channel IN ('relay','ask');
   CREATE TEMP VIEW current_metadata AS
     SELECT m.*,g.allowed,g.profile_id,g.destination_revision,g.schema_access,g.registration_id
     FROM metadata m JOIN current_grants g USING (generation) WHERE m.target=g.label;
+  CREATE TEMP VIEW pending_access AS
+    SELECT generation FROM current_metadata WHERE NOT allowed
+    UNION SELECT generation FROM session_targets t JOIN current_grants g USING(generation)
+      WHERE NOT allowed AND prompt_until IS NOT NULL AND prompt_target=g.label;
   CREATE TEMP VIEW current_targets AS
     SELECT t.request_id, g.* FROM request_targets t
     JOIN current_grants g USING (installation_id, registration_id, profile_id, destination_revision, generation)
     JOIN requests r ON r.id = t.request_id
-    WHERE r.profile_id = g.profile_id AND r.destination_revision = g.destination_revision
+    LEFT JOIN preparations a USING(request_id)
+    WHERE (a.activation IS NULL OR a.activation=g.database_activation)
+      AND r.profile_id = g.profile_id AND r.destination_revision = g.destination_revision
       AND ((g.allowed AND r.released = 1)
         OR (NOT g.allowed AND r.released = 0 AND r.state = 'pending'));`);
 }
@@ -94,7 +115,8 @@ export function createTemporaryTables({ db }: StoreContext) {
 const unavailable = "Database unavailable.";
 const unavailableResult = { reason: unavailable, gatekeeperWarnings: [unavailable] };
 
-type Retirement = "withdraw" | "decline" | "revoke" | "reconcile" | "restart";
+export const switchReason = "The database changed before the request was sent.";
+type Retirement = "switch" | "withdraw" | "decline" | "revoke" | "reconcile" | "restart";
 
 // Waiting requests are declined unless `keep` holds the drain for the person to decide.
 export function drain(ctx: StoreContext, keep = false) {
@@ -131,7 +153,12 @@ export function reject(
     result_json = ?, lease_id = NULL, lease_expires_at = NULL,
     policy_json = json_set(coalesce(policy_json,'{}'), '$.targetRejection', ?)
     WHERE id = ? AND state IN ('pending','leased')`)
-    .run(ctx.now(), JSON.stringify(unavailableResult), cause, id);
+    .run(
+      ctx.now(),
+      JSON.stringify(cause === "switch" ? { reason: switchReason } : unavailableResult),
+      cause,
+      id,
+    );
   if (!change.changes) throw new Error();
   logAudit(ctx, { requestId: id, event: "rejected", fromState, toState: "rejected" });
   notifyDecision(ctx);
@@ -152,25 +179,101 @@ export function invalidate(ctx: StoreContext, cause: Retirement) {
   notifyDecision(ctx);
 }
 
-export function setProfiles(ctx: StoreContext, installationId: string, profiles: Profile[]) {
-  // Preserve elapsed waits under the previous name before replacing the directory.
-  expireMetadata(ctx);
-  ctx.db.exec("DELETE FROM profiles");
-  const add = ctx.db.prepare("INSERT INTO profiles VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
-  for (const p of profiles)
-    add.run(
-      installationId,
+export function forgetPreparation({ db }: StoreContext, id: string) {
+  db.prepare(`INSERT OR IGNORE INTO database_notices SELECT session_id,profile_id
+    FROM session_targets JOIN current_grants USING(generation) WHERE profile_id=? AND channel='relay'`).run(
+    id,
+  );
+  db.prepare(
+    "UPDATE session_targets SET reference=NULL WHERE generation IN (SELECT generation FROM current_grants WHERE profile_id=?)",
+  ).run(id);
+  db.prepare(
+    "DELETE FROM metadata WHERE (answer IS NULL OR json_extract(answer,'$.end') IS NULL) AND generation IN (SELECT generation FROM current_grants WHERE profile_id=? AND allowed)",
+  ).run(id);
+}
+
+function insertProfile({ db }: StoreContext, installationId: string, p: Profile) {
+  db.prepare("INSERT INTO profiles VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+    installationId,
+    p.profileId,
+    p.destinationRevision,
+    p.activation ?? null,
+    JSON.stringify(p.revisions ?? []),
+    p.name,
+    p.tag ?? null,
+    connectionLabel(p.name, p.tag, p.readOnly),
+    Number(!!p.schemaAccess),
+    Number(p.readOnly !== false),
+  );
+  if (p.schemaAccess)
+    db.prepare("INSERT OR IGNORE INTO schema_hints VALUES (?,?)").run(
       p.profileId,
       p.destinationRevision,
-      p.name,
-      p.tag ?? null,
-      connectionLabel(p.name, p.tag, p.readOnly),
-      Number(!!p.schemaAccess),
-      // A host that does not say keeps the connection protected.
-      Number(p.readOnly !== false),
     );
-  ctx.db.exec(`DELETE FROM schema_hint_closed WHERE profile_id NOT IN (SELECT profile_id FROM profiles);
-    INSERT OR IGNORE INTO schema_hint_closed SELECT profile_id FROM profiles WHERE schema_access;`);
+}
+
+export function switchDatabase(
+  ctx: StoreContext,
+  installationId: string,
+  expected: string,
+  next: Profile,
+) {
+  const { db } = ctx;
+  const id = next.profileId;
+  if (
+    !next.activation ||
+    next.activation === expected ||
+    !db.prepare("SELECT 1 FROM profiles WHERE profile_id=? AND activation=?").get(id, expected)
+  )
+    return null;
+  const open = db
+    .prepare(`SELECT id,state,lease_id,
+    json_extract(policy_json,'$.reservation') IS NOT NULL AND json_extract(policy_json,'$.handedOff') IS NULL AS reserved
+    FROM requests WHERE profile_id=? AND state IN ('pending','leased','executing')`)
+    .all(id) as { id: string; state: string; lease_id: string; reserved: number }[];
+  if (open.some((row) => row.state === "executing" && !row.reserved)) return { busy: true };
+  forgetPreparation(ctx, id);
+  for (const row of open) {
+    if (row.state === "executing") withdrawExecution(ctx, row.id, row.lease_id);
+    reject(ctx, row.id, row.state === "executing" ? "leased" : row.state, "switch");
+  }
+  db.prepare("DELETE FROM auto_modes WHERE profile_id=?").run(id);
+  db.prepare("DELETE FROM modes WHERE profile_id=?").run(id);
+  db.prepare("DELETE FROM grants WHERE profile_id=? AND NOT allowed").run(id);
+  db.prepare("DELETE FROM profiles WHERE profile_id=?").run(id);
+  insertProfile(ctx, installationId, next);
+  db.prepare("INSERT INTO modes VALUES (?,?,?,'read',?)").run(
+    id,
+    next.destinationRevision,
+    Number(next.readOnly !== false),
+    randomUUID(),
+  );
+  db.prepare("INSERT OR REPLACE INTO last_activation VALUES (1,?)").run(next.activation);
+  invalidate(ctx, "switch");
+  return {};
+}
+
+export function setProfiles(ctx: StoreContext, installationId: string, profiles: Profile[]) {
+  expireMetadata(ctx);
+  for (const p of profiles) {
+    if (
+      ctx.db
+        .prepare(`SELECT 1 FROM profiles WHERE profile_id=? AND
+      (destination_revision<>? OR activation IS NOT ? OR schema_access<>? OR read_only<>?)`)
+        .get(
+          p.profileId,
+          p.destinationRevision,
+          p.activation ?? null,
+          Number(!!p.schemaAccess),
+          Number(p.readOnly !== false),
+        )
+    )
+      forgetPreparation(ctx, p.profileId);
+  }
+  ctx.db.exec("DELETE FROM profiles");
+  for (const p of profiles) insertProfile(ctx, installationId, p);
+  ctx.db.exec(`INSERT OR IGNORE INTO schema_hints SELECT profile_id,destination_revision FROM profiles JOIN schema_hint_closed USING(profile_id);
+    DELETE FROM schema_hint_closed;`);
   ctx.db.exec(`DELETE FROM modes WHERE NOT EXISTS (SELECT 1 FROM profiles p
     WHERE p.profile_id = modes.profile_id AND p.destination_revision = modes.destination_revision)`);
   // A new destination, or protection turned on or off, starts in Read under a new generation.
@@ -181,15 +284,18 @@ export function setProfiles(ctx: StoreContext, installationId: string, profiles:
       WHERE m.read_only IS NULL OR m.read_only != p.read_only`)
     .all() as { profile_id: string; destination_revision: string; read_only: number }[])
     start.run(p.profile_id, p.destination_revision, p.read_only, randomUUID());
-  ctx.db.exec("DELETE FROM grants WHERE generation NOT IN (SELECT generation FROM current_grants)");
+  ctx.db.exec(`DELETE FROM grants WHERE NOT EXISTS (SELECT 1 FROM contexts c WHERE
+    grants.installation_id=c.installation_id AND grants.profile_id=c.profile_id AND grants.destination_revision=c.destination_revision)
+    OR (NOT allowed AND generation NOT IN (SELECT generation FROM current_grants))`);
   for (const table of [
+    "schema_hints",
     "auto_modes",
     "permissions",
     "recommendations",
     "dismissed",
     "ask_questions",
   ])
-    ctx.db.exec(`DELETE FROM ${table} WHERE NOT EXISTS (SELECT 1 FROM profiles p
+    ctx.db.exec(`DELETE FROM ${table} WHERE NOT EXISTS (SELECT 1 FROM ${table === "auto_modes" ? "profiles" : "contexts"} p
       WHERE p.profile_id = ${table}.profile_id AND p.destination_revision = ${table}.destination_revision)`);
   ctx.db.exec(`DELETE FROM metadata WHERE id NOT IN
     (SELECT id FROM current_metadata WHERE filter IS NULL OR schema_access)`);
@@ -205,6 +311,18 @@ export function expireMetadata(ctx: StoreContext) {
       SELECT generation,max(expires) FROM current_metadata WHERE expires<=?
       AND allowed AND answer IS NULL AND (filter IS NULL OR schema_access) GROUP BY generation`)
     .run(now);
+  // A bounded tool wait must not shorten the person's time to decide on first access.
+  ctx.db
+    .prepare(`UPDATE session_targets SET prompt_until=expires+?,prompt_target=target
+    FROM current_metadata m WHERE m.session_id=session_targets.session_id
+    AND m.generation=session_targets.generation AND m.expires<=? AND NOT m.allowed
+    AND m.filter IS NULL AND session_targets.prompt_until IS NULL`)
+    .run(ctx.ttl - MAX_WAIT_MS, now);
+  ctx.db
+    .prepare(
+      "UPDATE session_targets SET prompt_until=NULL,prompt_target=NULL WHERE prompt_until<=?",
+    )
+    .run(now);
   ctx.db.prepare("DELETE FROM metadata WHERE expires <= ?").run(now);
 }
 
@@ -217,7 +335,7 @@ function discardEmptyPrompts(ctx: StoreContext) {
   ctx.db
     .prepare(`DELETE FROM grants WHERE NOT allowed AND generation NOT IN
     (SELECT t.generation FROM requests r JOIN current_targets t ON t.request_id = r.id
-    WHERE state = 'pending' AND expires_at > ? UNION SELECT generation FROM current_metadata)`)
+    WHERE state = 'pending' AND expires_at > ? UNION SELECT generation FROM pending_access)`)
     .run(now);
 }
 
@@ -233,7 +351,7 @@ export function listGrants(ctx: StoreContext, after = "") {
     .prepare(`SELECT registration_id AS registrationId, profile_id AS profileId,
     destination_revision AS destinationRevision, generation, allowed,
     generation IN (SELECT t.generation FROM requests r JOIN current_targets t ON t.request_id = r.id
-    WHERE state IN ('pending','leased','executing') UNION SELECT generation FROM current_metadata WHERE NOT allowed) AS pending,
+    WHERE state IN ('pending','leased','executing') UNION SELECT generation FROM pending_access) AS pending,
     generation IN (SELECT t.generation FROM requests r JOIN current_targets t ON t.request_id = r.id
     WHERE state IN ('pending','leased') UNION SELECT generation FROM current_metadata WHERE answer IS NULL) AS unsent,
     (SELECT min(expires) FROM current_metadata m WHERE m.generation=current_grants.generation
@@ -269,9 +387,7 @@ export function decide(
     .run(ctx.now(), generation);
   if (
     !released.changes &&
-    !ctx.db
-      .prepare("SELECT 1 FROM current_metadata WHERE generation=? AND NOT allowed")
-      .get(generation)
+    !ctx.db.prepare("SELECT 1 FROM pending_access WHERE generation=?").get(generation)
   )
     return null;
   if (
@@ -359,7 +475,8 @@ export function opening(
   const finish = ctx.db.prepare("UPDATE metadata SET answer=? WHERE id=?");
   for (const { id } of metadata.all(...args) as { id: string }[])
     finish.run(JSON.stringify({ end }), id);
-  // Disconnect or a lost route returns the connection to Read, with or without waiters.
+  // A stopped route must never accept a preparation from before the disconnect.
+  if (currentMode(ctx, target)) forgetPreparation(ctx, target.profileId);
   armMode(ctx, target, "read");
   notifyDecision(ctx);
   return {};
@@ -473,6 +590,8 @@ export function targetRefusal(ctx: StoreContext, registrationId: string, target:
 
 export function visible(ctx: StoreContext, request: GatekeeperRequest, registrationId: string) {
   if (
+    (request.state === "rejected" &&
+      (request.policy as { targetRejection?: string } | null)?.targetRejection === "switch") ||
     request.state === "expired" ||
     request.state === "cancelled" ||
     ctx.db
@@ -480,6 +599,21 @@ export function visible(ctx: StoreContext, request: GatekeeperRequest, registrat
       .get(request.id, registrationId)
   )
     return request;
+  if (
+    (request.state === "approved" || request.state === "failed") &&
+    ctx.db
+      .prepare(`SELECT 1 FROM request_targets t
+    JOIN grants g USING (installation_id, registration_id, profile_id, destination_revision, generation)
+    WHERE t.request_id=? AND g.allowed AND g.registration_id=?`)
+      .get(request.id, registrationId)
+  ) {
+    if (
+      request.state === "failed" &&
+      (request.result as { error?: string } | null)?.error === "execution_unknown"
+    )
+      return { ...request, result: { error: "execution_unknown" } };
+    return { ...request, withheld: true, result: null };
+  }
   return { ...request, state: "rejected" as const, result: unavailableResult };
 }
 
@@ -488,6 +622,10 @@ export function pollSession(ctx: StoreContext, sessionId: string) {
   // so even 2,000 fully escaped characters per intent fit the relay's 32 MiB frame.
   const limit = 200;
   const list = `SELECT id AS requestId, intent, CASE WHEN state IN ('expired','cancelled') THEN state
+    WHEN state IN ('approved','failed') AND NOT EXISTS (SELECT 1 FROM current_targets WHERE request_id=r.id)
+      AND EXISTS (SELECT 1 FROM request_targets t JOIN grants g USING (installation_id,registration_id,profile_id,destination_revision,generation)
+        WHERE t.request_id=r.id AND g.allowed) THEN
+          CASE WHEN state='failed' AND json_extract(result_json,'$.error')='execution_unknown' THEN 'failed' ELSE 'settled' END
     WHEN NOT EXISTS (SELECT 1 FROM current_targets WHERE request_id = r.id) THEN 'rejected'
     WHEN withheld IS NOT NULL AND state IN ('approved','failed') AND result_json IS NULL THEN 'settled'
     ELSE state END AS state
@@ -551,7 +689,7 @@ export function grantAsk(
       -- A refused first Send leaves the choice open. After a lost reply a retry can
       -- still withhold results, but only the sharing switch can turn them back on.
       ON CONFLICT(id) DO UPDATE SET share_results=excluded.share_results
-      WHERE active_at=0 OR excluded.share_results=0`).run(
+      WHERE profile_id=excluded.profile_id AND destination_revision=excluded.destination_revision AND agent=excluded.agent AND (active_at=0 OR excluded.share_results=0)`).run(
       conversationId,
       agent,
       profileId,
@@ -584,6 +722,7 @@ export function askTarget(
     AND c.id=? AND c.agent=?`)
     .get(registrationId, ask.generation, ask.conversationId, agent) as
     | {
+        database_activation: string | null;
         label: string;
         installation_id: string;
         profile_id: string;
@@ -629,7 +768,7 @@ export function bindTarget(
     .get(...key) as { generation: string; allowed: number } | undefined;
   if (!grant) throw Error();
   ctx.db
-    .prepare("INSERT OR IGNORE INTO session_targets VALUES (?,?)")
+    .prepare("INSERT OR IGNORE INTO session_targets(session_id,generation) VALUES (?,?)")
     .run(sessionId, grant.generation);
   return { ...match, ...grant };
 }
@@ -640,9 +779,18 @@ export function submitTargeted(
   ctx: StoreContext,
   registrationId: string,
   ready: () => boolean,
-  input: Parameters<typeof submit>[1] & { target: string | AskBinding },
+  input: Parameters<typeof submit>[1] & { target: string | AskBinding; databaseRef?: string },
 ) {
   return queueTransaction(ctx, () => {
+    if (typeof input.target === "string")
+      verifyReference(
+        ctx,
+        input.sessionId,
+        registrationId,
+        input.target,
+        input.databaseRef,
+        input.idempotencyKey,
+      );
     const { request, created } = submit(ctx, input);
     if (!created) {
       if (typeof input.target === "string") checkReplay(ctx, request, registrationId, input.target);
@@ -698,6 +846,11 @@ export function submitTargeted(
         match?.installation_id ?? null,
         generation,
       );
+    if (typeof input.target === "string" && match)
+      ctx.db
+        .prepare(`INSERT INTO preparations SELECT ?,activation FROM profiles
+      WHERE profile_id=? AND activation IS NOT NULL`)
+        .run(request.id, destination.profileId);
     if (!stamped.changes || !bound.changes || !ready()) throw new Error();
     // Only a read can run automatically, so only a read defers attention for Auto mode.
     if (match && verdict === "read")
