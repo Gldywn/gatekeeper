@@ -1,4 +1,77 @@
 {
+  "pair-hp": ["bank=pairs", "see .bar [data-label=HP]"],
+  "pair-hp-locked": [
+    "bank=pairs&lock=profile",
+    "see .bar .destination:has(.ct-mini-lock) [data-label=HP]"
+  ],
+  "pair-mw": ["bank=pairs", "click .cell:nth-child(2) .select", "see .bar [data-label=MW]"],
+  "pair-mw-locked": [
+    "bank=pairs&lock=profile",
+    "click .cell:nth-child(2) .select",
+    "see .bar .destination:has(.ct-mini-lock) [data-label=MW]"
+  ],
+  "accent": ["bank=pairs", "click .cell:nth-child(3) .select", "see .bar [data-label=É]"],
+  "accent-locked": [
+    "bank=pairs&lock=profile",
+    "click .cell:nth-child(3) .select",
+    "see .bar .destination:has(.ct-mini-lock) [data-label=É]"
+  ],
+  "mention-hp": [
+    "bank=pairs",
+    "click .cell:nth-child(1) .plain",
+    "click .profile .forget",
+    "see dialog.confirm-change p .mention:not(:has(.ct-mini-lock)) [data-label=HP]"
+  ],
+  "mention-hp-locked": [
+    "bank=pairs&lock=profile",
+    "click .cell:nth-child(1) .plain",
+    "click .profile .forget",
+    "see dialog.confirm-change p .mention:has(.ct-mini-lock) [data-label=HP]"
+  ],
+  "mention-mw": [
+    "bank=pairs",
+    "click .cell:nth-child(2) .plain",
+    "click .profile .forget",
+    "see dialog.confirm-change p .mention:not(:has(.ct-mini-lock)) [data-label=MW]"
+  ],
+  "mention-mw-locked": [
+    "bank=pairs&lock=profile",
+    "click .cell:nth-child(2) .plain",
+    "click .profile .forget",
+    "see dialog.confirm-change p .mention:has(.ct-mini-lock) [data-label=MW]"
+  ],
+  "mention-accent": [
+    "bank=pairs",
+    "click .cell:nth-child(3) .plain",
+    "click .profile .forget",
+    "see dialog.confirm-change p .mention:not(:has(.ct-mini-lock)) [data-label=É]"
+  ],
+  "mention-accent-locked": [
+    "bank=pairs&lock=profile",
+    "click .cell:nth-child(3) .plain",
+    "click .profile .forget",
+    "see dialog.confirm-change p .mention:has(.ct-mini-lock) [data-label=É]"
+  ],
+  "mention-menu": [
+    "bank=pairs&open=settings",
+    "click .tabs .permissions",
+    "click .ask-button",
+    "click .choose-connection",
+    "see .dd-menu .mention .ct-mini-lock",
+    "see .dd-menu [data-label=MW]"
+  ],
+  "mention-prompt": [
+    "bank=pairs&lock=profile&open=settings",
+    "click .tabs .permissions",
+    "click .ask-button",
+    "see .prompt-box .mention:has(.ct-mini-lock) [data-label=HP]"
+  ],
+  "mention-long": [
+    "bank=demo&longNames&lock=profile",
+    "click .cell .plain",
+    "click .profile .remove",
+    "see dialog.confirm-change h2 .mention .ct-mini-lock"
+  ],
   "initials": ["bank=marks&agents=0&queue=0&history=0", "see .bar [data-label=HL]"],
   "initials-wide": [
     "bank=marks&agents=0&queue=0&history=0",

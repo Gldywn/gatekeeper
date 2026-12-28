@@ -127,6 +127,10 @@ the name. Keep the database or address in mono. Leave `--connection-gap` before
 a two-line name and `--label-gap` in a sentence or compact label. Use normal
 word spaces around a mention. Quotes enclose the whole name. Punctuation keeps
 the sentence color. The decorative initial stays out of copied text and speech.
+In a mention, keep the mark beside the first line of the name. Use a 16 × 18 px
+frame when the line allows it, scaling down for shorter lines and up for headings.
+Give the lock its own space before the mark. Reserve that space across the
+connection menu when any option has a lock.
 
 Do not show connection names in hover tooltips, even when truncated.
 When a connection is secondary to a sheet title, use the same hexagon and
@@ -436,11 +440,14 @@ position. Preserve ambiguous labels and original fields in copy and export.
 
 ## Empty states
 
-Use the existing vignette and one short line in an empty list. Keep Pending
-approval compact above Recently resolved. In the right pane, name the next
-action or what the app is waiting for. Point to a selectable item when the
-list has one. Keep the warm corner motif quieter than the header. Leave the
-conversation background plain. Inset New conversation like a list row.
+Use the existing vignette and one short line in an empty list. Center a 16 px
+icon in both fixed frames so the two layers have whole-pixel insets. Keep
+Nothing pending compact above Recently resolved. Center its vignette in the
+request status column (`--ix-mark`) and start its label on the title column.
+In the right pane, name the next action or what the app is waiting for.
+Point to a selectable item when the list has one. Keep the warm corner motif
+quieter than the header. Leave the conversation background plain. Inset
+New conversation like a list row.
 
 Ask once about usage statistics after the person closes a successful read they
 approved in Queue. Keep recent rows visible. Use the empty pane or the space
@@ -505,7 +512,8 @@ Watch two refreshes, cover and uncover, try pointer and keyboard, then check
 Keep the tag beside the connection name. Its first letter is uppercase.
 A connection takes its color only from its shared tag. Use Graphite without
 a tag. Offer the six colors in the tag picker in the connection header.
-Take the rail letters from the name and tag together. A lock on the upper
-left corner of the hexagon means Read-only connection, independent of Read
-mode. Keep the whole tag visible in the bar above a request, even if the
-controls need another line. Leave the approval card unchanged.
+Take the rail letters from the name and tag together. A lock means Read-only
+connection, independent of Read mode. In the rail and two-line destinations,
+place it on the upper left corner of the hexagon. Keep the whole tag visible
+in the bar above a request, even if the controls need another line. Leave
+the approval card unchanged.

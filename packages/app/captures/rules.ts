@@ -397,6 +397,29 @@ function windows() {
     cross(close, box.right - px(border.borderRightWidth) - token("--pad"), center);
   }
 
+  for (const art of visible(".pane-list .vignette")) {
+    const box = art.getBoundingClientRect();
+    const icon = art.lastElementChild!.getBoundingClientRect();
+    // WebKit rounds the two layers independently, even when their centres match in layout.
+    for (const inset of [icon.left - box.left, icon.top - box.top]) {
+      const by = Math.abs(inset - Math.round(inset));
+      if (by > 0.01)
+        issues.push({ what: name(art), by, detail: `fractional inset ${round(inset)}` });
+    }
+    if (!art.closest(".compact")) continue;
+    const row = art.closest(".pane-body")!.querySelector(".ix-row")!;
+    const mark = row.querySelector(".ix-mark")!.getBoundingClientRect();
+    const title = row.querySelector(".ix-title")!.getBoundingClientRect();
+    expect(art, "status column", box.left + box.width / 2, mark.left + mark.width / 2);
+    expect(art, "title column", art.nextElementSibling!.getBoundingClientRect().left, title.left);
+  }
+  for (const lock of visible(".mention > .ct-mini-lock")) {
+    const box = lock.getBoundingClientRect();
+    const mark = lock.parentElement!.querySelector(".mini-cell")!.getBoundingClientRect();
+    expect(lock, "center", middle(box), middle(mark));
+    if (box.right >= mark.left)
+      issues.push({ what: name(lock), by: box.right - mark.left, detail: "lock touches initials" });
+  }
   for (const tab of visible(".pane-tab.focus-visible, .tabs button.focus-visible")) {
     const style = getComputedStyle(tab);
     const gap = Math.min(px(style.paddingLeft), px(style.paddingRight)) + px(style.outlineOffset);

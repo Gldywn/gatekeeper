@@ -2347,11 +2347,15 @@ code.name {
 .ix-group .n:empty {
   display: none;
 }
+.ix-row,
+.em-hive-wrap.compact {
+  --ix-mark: 16px;
+  grid-template-columns: var(--ix-mark) minmax(0, 1fr) auto;
+  column-gap: 9px;
+}
 .ix-row {
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: start;
-  column-gap: 9px;
   padding: 10px 16px;
   border: 0;
   background: none;
@@ -2379,7 +2383,7 @@ code.name {
 .ix-mark {
   display: grid;
   place-items: center;
-  width: 16px;
+  width: var(--ix-mark);
   height: 18px;
 }
 .ix-dot {
@@ -3210,7 +3214,9 @@ code.name {
 /* Under Pending approval, with decisions below it: the same cells, smaller, not the whole pane. */
 .em-hive-wrap.compact {
   min-height: 0;
-  gap: 10px;
+  align-items: center;
+  justify-items: start;
+  text-align: left;
   padding: var(--s2) var(--s3);
 }
 #listAudit .act-body:has(> .em-hive-wrap) {
