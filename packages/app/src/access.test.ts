@@ -181,6 +181,15 @@ it("badges only known Ask registrations in the list and access identity", () => 
   }
 });
 
+it("shows the session version only for external registrations", () => {
+  const sessions = [{ sessionId: "s1", label: null, active: 1, seen: 1, version: "1.2.3" }];
+  const ask = { ...agent, sessions, ask: true, name: "Codex CLI in Ask" };
+  expect(detail(ask, [])).not.toContain("client-version");
+  expect(detail({ ...agent, sessions, ask: false }, [])).toContain(
+    '<span class="client-version">1.2.3</span>',
+  );
+});
+
 it("keeps a single access selectable and shows stale grants nowhere", () => {
   expect(list([agent]).match(/data-agent=/g)).toHaveLength(1);
   expect(

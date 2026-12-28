@@ -191,6 +191,7 @@ pending. Only then show the green arrow, which opens General.
 In Settings > Agents, show Codex CLI in Ask and Claude Code in Ask above
 the connected agents in a separate group. In this list and the Agent access
 identity, put “in Ask” in a small honey badge beside the full product name.
+In Agent access, show the version only for agents outside Ask.
 Keep the host's order within each group. End the second group with Connect an agent,
 even when it is the only row. Omit the first group when Ask has no registrations.
 

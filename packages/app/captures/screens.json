@@ -1101,7 +1101,7 @@
   "agent-access-ask": [
     "open=agents&askAgents",
     "click .roster [data-agent='2']",
-    "see .access .identity .ct-tag + .client-version",
+    "see .access .identity:not(:has(.client-version)) .ct-tag",
     "see .access .grantrow [data-withdraw]"
   ],
   "settings-models": [
@@ -1242,7 +1242,12 @@
     "see .more-data",
     "active .more-data"
   ],
-  "agent-access": ["open=agents", "click [data-agent]", "see [data-withdraw]"],
+  "agent-access": [
+    "open=agents&clientVersion=2.1.0",
+    "click [data-agent]",
+    "see .access .identity .client-version",
+    "see [data-withdraw]"
+  ],
   "agent-revoke": [
     "open=agents",
     "click [data-agent]",

@@ -451,7 +451,7 @@ export function agents(list: Profile[]): Agent[] {
         return {
           sessionId,
           label: sessionLabel,
-          version: null,
+          version: params.get("clientVersion"),
           active: (i + j) % 3 === 0 ? Date.now() - 10_000 : NOW - (4 + (i + j) * 3) * MIN,
           seen: Date.now() - 5_000,
           targets: allowed.map((g) => g.generation),

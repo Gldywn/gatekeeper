@@ -73,7 +73,7 @@ function allowed(agent: Agent, profiles: Profile[]) {
   });
 }
 export function detail(agent: Agent, profiles: Profile[], numbers = new Map<string, number>()) {
-  const version = agent.sessions.find((s) => s.version)?.version;
+  const version = agent.ask ? null : agent.sessions.find((s) => s.version)?.version;
   const recent = agent.sessions.length
     ? minutes(Math.max(...agent.sessions.map((s) => s.seen)))
     : null;
