@@ -199,7 +199,7 @@ it("escapes untrusted session text and preserves unknown clients and idle labels
   const html = detail(
     {
       ...agent,
-      client: "report-bot",
+      client: 'report-"bot"',
       sessions: [
         { sessionId: "s1", label: "<b>Work", active: now, seen: now, version: "<script>" },
         { sessionId: "s2", label: "Other", active: now - 480000, seen: now, version: null },
@@ -209,6 +209,7 @@ it("escapes untrusted session text and preserves unknown clients and idle labels
   );
   expect(html).toContain("Active");
   expect(html).toContain("Idle for 8 min");
+  expect(html).toContain('data-harness="report-&quot;bot&quot;"');
   expect(html).not.toMatch(/<script>|<b>Work/);
   expect(html).toContain("polygon");
 });

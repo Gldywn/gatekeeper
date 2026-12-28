@@ -90,7 +90,7 @@ export function detail(agent: Agent, profiles: Profile[], numbers = new Map<stri
     })
     .join("");
   return `<section class="sheet flow access" aria-labelledby="heading">${heading("Agent access", { back: "Agents" })}
- <div class="flowbody"><div class="identity">${agentBadge(agent.client)}<b>${registrationName(agent)}${version ? ` <span class="client-version">${escapeName(version)}</span>` : ""}
+ <div class="flowbody" data-harness="${escapeName(agent.client)}"><div class="identity">${agentBadge(agent.client)}<b>${registrationName(agent)}${version ? ` <span class="client-version">${escapeName(version)}</span>` : ""}
  <small>${recent === null ? "" : recent ? `${recent} min ago` : "Just now"}</small></b><button type="button" class="plain danger revoke">Revoke access…</button></div>
  <b>Allowed connections</b>${rows ? `<div class="bunch">${rows}</div>` : ""}<b>Sessions</b>${sessions ? `<div class="bunch">${sessions}</div>` : "<p>No active sessions</p>"}</div></section>`;
 }
