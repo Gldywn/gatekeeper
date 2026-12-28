@@ -236,10 +236,13 @@ pub(super) fn tables(client: &mut Client, input: &Value) -> Result<Value, ()> {
     client
         .command("SET LOCAL search_path = pg_catalog")
         .map_err(|_| ())?;
-    let sql = CString::new(concat!(
-        include_str!("readable.sql"),
-        include_str!("tables.sql")
-    ))
+    let schema = input["schema"] == true;
+    let sql = CString::new(if schema {
+        client.command("SET LOCAL jit = off").map_err(|_| ())?;
+        concat!(include_str!("readable.sql"), include_str!("schema.sql"))
+    } else {
+        concat!(include_str!("readable.sql"), include_str!("tables.sql"))
+    })
     .map_err(|_| ())?;
     let value = CString::new(input.to_string()).map_err(|_| ())?;
     // One snapshot and one login even for a large catalog. Bound memory before
@@ -282,10 +285,114 @@ pub(super) fn tables(client: &mut Client, input: &Value) -> Result<Value, ()> {
     if !Rows(unsafe { pq::PQgetResult(client.0) }).0.is_null() {
         return Err(());
     }
-    if input["count"] == true {
+    if schema {
+        diagram(result)
+    } else if input["count"] == true {
         Ok(result.pop().unwrap_or(json!(0)))
     } else {
         Ok(Value::Array(result))
+    }
+}
+
+// PostgreSQL numbers can have gaps after a drop or a partial grant. Only
+// positions within the visible arrays leave the driver, never catalog IDs.
+fn diagram(rows: Vec<Value>) -> Result<Value, ()> {
+    use std::collections::BTreeMap;
+
+    #[derive(serde::Deserialize)]
+    struct Table {
+        id: u32,
+        schema: String,
+        table: String,
+        columns: Vec<(i16, String, Option<String>)>,
+        keys: Vec<(Vec<i16>, u32, Option<Vec<i16>>)>,
+        partial: bool,
+    }
+    let tables: Vec<Table> = rows
+        .into_iter()
+        .map(serde_json::from_value)
+        .collect::<Result<_, _>>()
+        .map_err(|_| ())?;
+    let mut ids = BTreeMap::new();
+    let mut result = Vec::new();
+    for (i, t) in tables.iter().enumerate() {
+        if ids.insert(t.id, i).is_some() || !t.columns.windows(2).all(|c| c[0].0 < c[1].0) {
+            return Err(());
+        }
+        let columns: Vec<_> = t.columns.iter().map(|(_, name, ty)| (name, ty)).collect();
+        result.push(json!({"schema":t.schema,"table":t.table,"columns":columns,
+            "partial":t.partial || t.columns.iter().any(|c| c.2.is_none()),
+            "primaryKey":[],"foreignKeys":[]}));
+    }
+    let positions = |i: usize, key: &[i16]| {
+        key.iter()
+            .map(|n| tables[i].columns.binary_search_by_key(n, |c| c.0).ok())
+            .collect::<Option<Vec<_>>>()
+    };
+    for (i, t) in tables.iter().enumerate() {
+        for (src, id, dst) in &t.keys {
+            if src.is_empty() {
+                return Err(());
+            }
+            let columns = positions(i, src);
+            if *id == 0 && dst.is_none() {
+                if let Some(key) = columns {
+                    result[i]["primaryKey"] = json!(key);
+                } else {
+                    result[i]["partial"] = json!(true);
+                }
+                continue;
+            }
+            let Some(&j) = ids.get(id) else {
+                result[i]["partial"] = json!(true);
+                continue;
+            };
+            let references = dst
+                .as_ref()
+                .filter(|d| d.len() == src.len())
+                .and_then(|d| positions(j, d));
+            if let (Some(a), Some(b)) = (columns, references) {
+                let pairs: Vec<_> = a.into_iter().zip(b).collect();
+                result[i]["foreignKeys"]
+                    .as_array_mut()
+                    .ok_or(())?
+                    .push(json!({"target":j,"pairs":pairs}));
+            } else {
+                result[i]["partial"] = json!(true);
+                result[j]["partial"] = json!(true);
+            }
+        }
+    }
+    Ok(Value::Array(result))
+}
+
+#[test]
+fn diagram_keeps_whole_keys_in_constraint_order_only() {
+    let source = json!({"schema":"a.b","table":"orders","id":13,"partial":false,
+        "columns":[[1,"<id>","integer"],[4,"a.b","text"]],
+        "keys":[[[1,4],0,null],[[4,1],11,[2,1]]]});
+    let target = json!({"schema":"a","table":"orders","id":11,"partial":false,
+        "columns":[[1,"id","integer"],[2,"name","text"]],"keys":[]});
+    let visible = diagram(vec![source.clone(), target.clone()]).unwrap();
+    assert_eq!(
+        visible[0],
+        json!({"schema":"a.b","table":"orders","partial":false,
+        "columns":[["<id>","integer"],["a.b","text"]],"primaryKey":[0,1],
+        "foreignKeys":[{"target":1,"pairs":[[1,1],[0,0]]}]})
+    );
+    let absent = diagram(vec![source.clone()]).unwrap();
+    assert_eq!(absent[0]["foreignKeys"], json!([]));
+    assert_eq!(absent[0]["partial"], true);
+    for side in 0..2 {
+        let mut rows = vec![source.clone(), target.clone()];
+        rows[side]["columns"].as_array_mut().unwrap().pop();
+        let partial = diagram(rows).unwrap();
+        assert_eq!(partial[0]["foreignKeys"], json!([]));
+        assert_eq!(partial[0]["partial"], true);
+        assert_eq!(partial[1]["partial"], true);
+        if side == 0 {
+            assert_eq!(partial[0]["primaryKey"], json!([]));
+        }
     }
 }
 

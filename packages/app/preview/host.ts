@@ -22,6 +22,7 @@ import {
   reviews,
   SQL,
   scenario,
+  schemaCatalog,
   signers,
   TABLES,
   tableMarks,
@@ -153,6 +154,7 @@ export function later(change: () => void, wait?: number, event = "changed") {
 const PAGE = 20;
 let sound = scenario.sound !== "off";
 let askFirst = scenario.first === "ask";
+let tabOrder: unknown;
 let usage: boolean | undefined = scenario.usage === "on" ? true : undefined;
 
 function page(id: string, before?: { decidedAt: number; id: string }) {
@@ -406,7 +408,12 @@ function shell(body: Body): unknown {
         usage: !!usage,
         sound: { enabled: sound, blocked: scenario.soundBlocked },
         askFirst,
+        tabOrder,
       };
+    case "setTabOrder":
+      if (scenario.first === "error") throw Error();
+      tabOrder = body.order;
+      return true;
     case "setFirstTab":
       if (scenario.first === "error") throw Error();
       askFirst = body.ask === true;
@@ -598,6 +605,7 @@ function shell(body: Body): unknown {
         agent: string;
         changes: Change[];
       };
+      if (input.kind === "schema") return schemaCatalog();
       if (input.kind === "suggest") return chat.suggestions(input.profileId, input.agent);
       if (input.kind === "save" || input.kind === "correct") {
         for (const c of input.changes) savedMarks.set(key(c, c.property), c);
@@ -838,6 +846,15 @@ export function invalidCommandReply(action: "save" | "test") {
     result: { invalid: scenario.invalid },
   });
   for (const handler of listeners.get("controls") ?? []) handler({ payload });
+}
+
+export function finishInspection() {
+  pending[0].permissions = { unresolved: true, hits: [] };
+}
+
+export function withdraw(id: string) {
+  const { reference } = pending.find((r) => r.id === id)!;
+  later(() => settle({ action: "review", reference, decision: "cancel" }));
 }
 
 export function desktop(payload: string) {

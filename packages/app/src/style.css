@@ -490,14 +490,6 @@ dialog.results-overlay > .results-card {
     background-color: #ffffff10;
   }
 }
-.pane-head .pane-tabs {
-  flex: 1;
-  min-width: 0;
-}
-.pane-tabs [aria-controls="listAudit"] {
-  margin-left: auto;
-  white-space: nowrap;
-}
 .pane-list .pane-body[hidden] {
   display: none;
 }

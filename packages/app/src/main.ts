@@ -36,12 +36,13 @@ import { offerImport } from "./imports";
 import { Initials } from "./initials";
 import { models } from "./models";
 import { observePages, signal, trackVisibility } from "./motion";
+import { setFirstTab } from "./navigation";
 import { permissionSettings } from "./permissions";
 import { confirmChange, type Directory, editProfile, type Profile } from "./profile";
 import { queue, sidebar } from "./queue";
 import { cells, labeled, rail } from "./rail";
 import { follow, guardPresses, guardScreenClicks, latest, revealTogether } from "./readiness";
-import { inbox, localReviews, type Snapshot, setFirstTab } from "./review";
+import { correctionDrafts, inbox, localReviews, type Snapshot } from "./review";
 import { canManageAgents, service, serviceStatus } from "./service";
 import { preferences } from "./settings";
 import { connectAgent, setup } from "./setup";
@@ -113,6 +114,7 @@ function mount(version: string, profiles: Profile[]) {
   const updates = updater(screen(main, version));
   const drafts = feedback(main, version);
   const conversations = new Map<string, Draft>();
+  const notes = correctionDrafts();
   const title = document.querySelector("header")!;
   let selected = profiles[0]?.profileId;
   const { numbers, refresh: numberSessions } = sessionNumbers();
@@ -129,7 +131,9 @@ function mount(version: string, profiles: Profile[]) {
         .catch(() => console.warn("Could not open GitHub."));
     };
     active?.destroy();
-    active = profile ? inbox(panel, profile, () => void refresh(), conversations) : undefined;
+    active = profile
+      ? inbox(panel, profile, () => void refresh(), conversations, notes)
+      : undefined;
     if (profile)
       updateSettings = preferences(
         panel,
@@ -208,15 +212,15 @@ function mount(version: string, profiles: Profile[]) {
       const profile = profiles.find((p) => p.profileId === id);
       if (!button || !profile) return;
       if (button.matches(".plain")) return edit(profile);
+      if (profile.profileId === selected) return;
       void revealTogether(panel, async () => {
         const content = queue(profile);
         return () => {
-          const changed = selected !== profile.profileId;
           panel.innerHTML = content;
           selected = profile.profileId;
           load(panel, profile);
           renderPresence();
-          if (changed) signal(panel.querySelector(".bar .mini-cell"), "destination-light");
+          signal(panel.querySelector(".bar .mini-cell"), "destination-light");
           list.querySelector("[aria-current]")?.removeAttribute("aria-current");
           button.setAttribute("aria-current", "true");
         };
@@ -384,6 +388,7 @@ function mount(version: string, profiles: Profile[]) {
     profiles = labeled(saved.profiles);
     selected = saved.profileId ?? selected;
     showQueue(false);
+    notes.prune(profiles.flatMap((p) => localReviews(roster.reviews, p)));
     if (editing) return;
     const additions = newConnections(before, profiles);
     const created = additions.find((p) => p.profileId === saved.profileId);
@@ -478,6 +483,7 @@ function mount(version: string, profiles: Profile[]) {
       if ((request && !next) || !leave() || main.querySelector(".flow")) return;
       const profileId = next?.profileId ?? selected;
       if (!active || profileId !== selected) {
+        if (active?.hasDraft()) return;
         selected = profileId;
         showQueue(false);
       }
@@ -540,7 +546,7 @@ async function start() {
         : undefined,
     ]);
     if (typeof version !== "string") throw Error("missing build version");
-    setFirstTab(!!status?.askFirst);
+    setFirstTab(!!status?.askFirst, status?.tabOrder);
     return () => mount(version, labeled(profiles));
   });
   if (import.meta.env.MODE === "proof") await (await import("./proof")).prove();

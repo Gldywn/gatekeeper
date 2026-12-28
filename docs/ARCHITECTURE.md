@@ -94,7 +94,11 @@ response once for the agent and the sealed archive. The grid uses column
 positions internally. If the PostgreSQL syntax tree confirms an unnamed
 expression, the grid displays an italic `Column N` using its original position.
 Ambiguous labels, copies and exports keep the names returned by PostgreSQL.
-The same grants guard connection information and schema requests. Only
+The same grants guard agent requests for connection information and schema.
+The local Schema tab uses the native Permissions catalog check independently
+of agent access. Its reply stays between the host and the window. The host
+checks the profile, edit, destination revision and route before and after the
+read. Only
 the native host reads the catalog. Review annotations use a fixed query
 with relation names bound separately. The service rechecks the grant
 and Schema access before returning structure. A destination change resets

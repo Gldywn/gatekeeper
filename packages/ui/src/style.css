@@ -2189,70 +2189,164 @@ code.name {
   margin-top: var(--s3);
   container-type: size;
   container-name: gk-inbox;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--r);
+  border: 1px solid #ffffff14;
+  box-shadow: var(--polish);
+  overflow: hidden;
   isolation: isolate;
 }
-.inbox-panes {
-  height: 100%;
+.inbox-panes:where(:not([hidden])) {
   display: grid;
+  min-height: 0;
+  flex: 1;
   grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
-  gap: var(--s3);
+  grid-template-rows: minmax(0, 1fr);
+}
+.pane:where(:not(.inbox *)) {
+  border: 1px solid var(--edge);
+  border-radius: var(--r);
 }
 .pane {
   min-height: 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--edge);
-  border-radius: var(--r);
   background: var(--pane-bg);
   overflow: hidden;
 }
-.pane-head {
-  flex: none;
-  display: flex;
-  align-items: stretch;
-  gap: var(--s2);
-  min-height: 46px;
-  padding: 0 var(--s4);
-  border-bottom: 1px solid var(--edge);
-  background: none;
-}
 .pane-tabs {
+  --nav-pad: 8px;
+  --nav-height: 47px;
   display: flex;
-  gap: var(--s4);
+  flex: none;
+  position: relative;
+  height: var(--nav-height);
+  padding-inline: var(--nav-pad);
+  gap: 5px;
+  border-bottom: 1px solid var(--hair);
+  background: linear-gradient(#222329, #1f2026);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
 }
-/* The count takes the label's own size, so it shares its baseline and never sits low. */
 .pane-tab {
-  --tab-inset: 6px;
+  --tab-inset: 9px;
+  min-width: 0;
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  margin-inline: calc(-1 * var(--tab-inset));
-  padding: 0 var(--tab-inset);
+  justify-content: center;
+  gap: 8px;
+  padding: 0 14px;
   border: 0;
   background: none;
-  color: var(--faint);
-  font: inherit;
-  cursor: pointer;
-  letter-spacing: -0.012em;
+  color: #b9bac5;
+  font: 565 15px / 1.2 var(--font-ui);
+  letter-spacing: -0.016em;
+  white-space: nowrap;
+  cursor: grab;
 }
 .pane-tab svg {
-  width: 14px;
-  height: 14px;
+  flex: none;
+  width: 18px;
+  height: 18px;
 }
 .pane-tab:hover {
   color: var(--text);
 }
 .pane-tab[aria-selected="true"] {
-  color: var(--amber);
+  color: var(--honey);
+}
+#tabAudit {
+  flex: none;
+  margin-left: auto;
+  cursor: pointer;
+  isolation: isolate;
+}
+#tabAudit::before {
+  content: "";
+  position: absolute;
+  inset: 0 calc(-1 * var(--nav-pad)) 0 0;
+  z-index: -1;
+  background: linear-gradient(115deg, #ffffff0a, #ffffff19);
+  box-shadow: inset 1px 0 #ffffff25;
+}
+#tabAudit svg {
+  stroke-width: 2.25;
+}
+#tabAudit:not(:hover, [aria-selected="true"]) {
+  color: #e2e3eb;
+}
+#tabAudit[aria-selected="true"]::before {
+  background: linear-gradient(115deg, #ffd17d1a, #ffd17d2e);
+  box-shadow: inset 1px 0 #ffd17d42;
+}
+#tabAudit::after {
+  content: none;
+}
+.pane-tabs:has(.moving) .pane-tab {
+  cursor: grabbing;
+}
+.pane-tabs .moving {
+  z-index: 2;
+  background: #353439;
+  color: var(--honey);
+  border-radius: 8px;
+  box-shadow:
+    inset 0 0 0 1px #ffd17d47,
+    0 3px 8px #0005;
+}
+.pane-tabs.outside .moving {
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+.pane-tabs:has(.moving):not(.outside)::before {
+  content: "";
+  position: absolute;
+  inset: 7px auto 7px var(--slot);
+  width: 3px;
+  border-radius: 3px;
+  background: var(--honey);
+  z-index: 3;
+  pointer-events: none;
+}
+@media (max-width: 610px) {
+  .pane-tabs {
+    --nav-pad: 3px;
+    --nav-height: 45px;
+    gap: 0;
+  }
+  .pane-tab {
+    --tab-inset: 5px;
+    gap: 5px;
+    font-size: 13.5px;
+    padding-inline: 8px;
+  }
+  .pane-tab svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+@media (max-width: 429px) {
+  .pane-tabs {
+    --nav-height: 54px;
+  }
+  .pane-tab {
+    flex-direction: column;
+    flex: 1 0 auto;
+    gap: 3px;
+    font-size: 12.5px;
+    padding-inline: 3px;
+  }
 }
 .pane-tab::after {
   content: "";
   position: absolute;
   inset-inline: var(--tab-inset);
   bottom: -1px;
-  height: 2px;
+  height: 3px;
   border-radius: 2px;
   background: var(--amber);
   transform: scaleX(0.4);
@@ -2279,10 +2373,12 @@ code.name {
   }
 }
 .pane-tab:focus-visible {
-  outline-offset: -2px;
-  border-radius: 4px;
+  outline-offset: -3px;
+  border-radius: 8px;
 }
 .pane-tab .n {
+  margin-left: 5px;
+  font-size: 1em;
   color: var(--amber);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
@@ -3311,8 +3407,7 @@ code.name {
     margin-top: 7px;
   }
   .ix-row,
-  .ix-group,
-  .pane-head {
+  .ix-group {
     padding-inline: 11px;
   }
   .mx thead th:not(:first-child),

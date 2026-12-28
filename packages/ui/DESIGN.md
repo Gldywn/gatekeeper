@@ -283,10 +283,39 @@ even when it is the only row. Omit the first group when Ask has no registrations
   Keep the database and agent strip within the available width. Show the
   dismissible Schema access suggestion below Agents.
 
-## Queue, Ask and Audit Trail
+## Queue, Ask, Schema and Audit Trail
 
-Open on the first tab chosen in General, Queue by default. Changing it swaps Queue and
-Ask and leaves what is open as it is. Keep the agent bar in place across tabs. In Ask,
+Keep one tab bar above both panes, even on narrow windows. Show the pending count on
+Queue. Open the tab chosen in General, Queue by default. This choice swaps Queue and
+Ask until the person sets an order. Drag anywhere on a tab or press Shift with a
+horizontal arrow to reorder Queue, Ask and Schema. Remember the order independently
+of what opens first. A move keeps the open view, focus, selection, draft and scroll.
+Arrows, Home and End select tabs in their displayed order. Explicitly activating
+the selected Queue tab returns to the list. Keep the text and selection of Request
+changes in memory for the same pending request, even across a mode or connection
+change. A draft never carries an approval.
+
+Keep Audit Trail against the right edge, separated by a fine line and tinted for the
+full height. Use gold for its selected state. Only the movable tabs have an underline.
+
+Schema shows the local connection's readable catalog. Group tables by schema. Search
+tables and columns together. Show types, PK and FK on the map. Draw links between
+the actual columns. Gold points out from the selection and blue points in. Keep
+a single status line below the map. Prioritize the selected name and key role or
+direction. Label the gold arrow References and the blue arrow Referenced by.
+Show a destination for one link and put the number of foreign keys in parentheses
+for several. Group repeated table destinations separately in each direction.
+Use full words in the status line and Details. Group clickable names there by
+direction, with the column's position in each composite foreign key.
+Only Details at the right opens the panel. Keep its 82 × 38 px button unframed.
+Place a 17 px panel icon 6 px before the label. Fill its lower section when open
+and show the icon and label in gold. Trace path searches
+all visible relationships. Show the endpoints and ordered table steps without
+implying a foreign key direction. Leave the map's size unchanged. Mark partial coverage. Keep the collapse handle on the
+divider. On narrow windows, open Tables in a drawer below the tabs and show direct
+neighbors around the selection. Keep the search and selection when the drawer closes.
+
+Keep the agent bar in place across tabs. In Ask,
 keep the field and the conversation’s sharing switch available while requests wait. Use
 the same SQL card, approval rules and results grid as Queue. Leave each request in its turn.
 Point to pending requests outside the visible pane. Follow a reply only while the
@@ -355,7 +384,7 @@ conversation, stay there and bring its card into view. Hold **Approve** after an
 
 Keep independent selections. Queue starts with Pending approval and its count,
 then Recently resolved without a count. Audit Trail groups by month, day and
-session. Open the newest day. Export from the tab header, with period, format
+session. Open the newest day. Export from the Audit Trail panel, with period, format
 and the scope beside the action. The service counts the whole period.
 Exported requests exclude result rows. Cancellation leaves the destination intact.
 

@@ -650,7 +650,12 @@ export function conversations(
     );
     resize();
     controls();
-    if (focusField || frame.querySelector<HTMLElement>(".pane-back")?.offsetWidth) focus();
+    if (
+      focusField ||
+      (document.activeElement?.id !== "tabAsk" &&
+        frame.querySelector<HTMLElement>(".pane-back")?.offsetWidth)
+    )
+      focus();
     pane.onscroll = () => {
       if (loading || !active || !pane.clientHeight) return;
       if (pane.scrollTop === seen) return indicator();

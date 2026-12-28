@@ -1,8 +1,9 @@
 // The fixture host first: the window asks it for its version and profiles as it loads.
-import { chat, desktop, invalidCommandReply, later } from "./host";
+import { chat, desktop, finishInspection, invalidCommandReply, later, withdraw } from "./host";
 import "../src/main";
 import clouds from "../../service/src/cloud-models.json";
 import { askAgents } from "../src/agents";
+import type { Snapshot } from "../src/review";
 import { scenario } from "./fixtures";
 
 function visibleWord(pane: HTMLElement, paragraph: Element, word: string) {
@@ -103,7 +104,47 @@ async function play(name: string) {
   }
   await until(approve, "No request");
   await sleep(400);
-  if (name === "steady") {
+  if (name === "corrections") {
+    const note = (i: number) => $<HTMLInputElement>(`.turn:nth-child(${i}) [data-deny-input]`);
+    const write = async (i: number, text: string) => {
+      $(`.turn:nth-child(${i}) [data-deny-open]`)!.click();
+      await until(() => note(i), "No correction field");
+      const input = note(i)!;
+      input.value = text;
+      input.setSelectionRange(2, 6, "backward");
+      return input;
+    };
+    const first = await write(1, "Include the date");
+    const id = first.closest<HTMLElement>("[data-card]")!.dataset.card!;
+    const second = await write(2, "Check the total");
+    const restored = (i: number, original: HTMLInputElement) => {
+      const input = note(i);
+      expect(
+        input &&
+          input !== original &&
+          input.value === original.value &&
+          input.selectionStart === 2 &&
+          input.selectionEnd === 6 &&
+          input.selectionDirection === "backward",
+        "Lost a correction or restored it on another request",
+      );
+    };
+    $("#tabSchema")!.click();
+    await until(() => $(".map-view"), "No map");
+    $("#tabAsk")!.click();
+    await until(() => note(2), "Missing restored correction");
+    restored(1, first);
+    restored(2, second);
+    expect(document.activeElement === $("#tabAsk"), "A correction took focus from Ask");
+    expect(approve()?.disabled, "Skipped the inline approval delay");
+    $("#tabSchema")!.click();
+    withdraw(id);
+    await until(() => $("#queueCount")?.textContent === "1", "Request still pending");
+    $("#tabAsk")!.click();
+    await until(() => $(".turn:first-child .query-receipt") && note(2), "No receipt");
+    expect(!note(1), "Restored a withdrawn correction");
+    restored(2, second);
+  } else if (name === "steady") {
     pane.scrollTop = bottom();
     await read();
     const scrolled = await watched(async () => {
@@ -375,6 +416,13 @@ if (view) {
             shiftKey: !escaping,
           }),
         );
+        if (escaping) {
+          // Both controls are visible in a narrow detail. Only Back leads to the hidden list.
+          const target = (await find("#listQueue")).offsetWidth
+            ? ".pane-tab[aria-selected=true]"
+            : ".pane-back";
+          (await find(target)).dataset.railReturn = "";
+        }
         return;
       }
       const { left, top, height } = source.getBoundingClientRect();
@@ -715,6 +763,171 @@ if (view) {
         picker.selectedIndex = 3;
         picker.dispatchEvent(new Event("input", { bubbles: true }));
         picker.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    } else if (view === "notification") {
+      document.hasFocus = () => true;
+      const first = await find("#listQueue .pend");
+      const second = await find("#listQueue .pend + .pend");
+      if (scenario.play === "reminder") {
+        const notify = async () => {
+          desktop(`queue ${first.dataset.row}`);
+          await find(`[data-card="${first.dataset.row}"]`);
+          await new Promise(requestAnimationFrame);
+          await new Promise(requestAnimationFrame);
+          if (
+            !document.querySelector("[data-approve]:disabled") ||
+            document.querySelector(".card .sql-frame.more")
+          )
+            throw Error("Expected a visible query with an approval delay");
+        };
+        await notify();
+        await click("#tabSchema");
+        await new Promise((resolve) => setTimeout(resolve, 950));
+        await notify();
+        (await find("[data-approve]:enabled")).dataset.reminded = "";
+        return;
+      }
+      await click("#listQueue .pend");
+      await click("[data-deny-open]");
+      const input = await find<HTMLInputElement>("[data-deny-input]");
+      input.value = "Include the date";
+      input.setSelectionRange(2, 6);
+      if (scenario.play === "mode" || scenario.play === "hidden-mode") {
+        const hidden = scenario.play === "hidden-mode";
+        if (hidden) await click("#tabSchema");
+        await click(".bar [data-mode-trigger]");
+        await click(".bar [data-choose=read]");
+        await find(".bar [data-chosen=read]");
+        if (hidden) await click("#tabQueue");
+        const draft = await find<HTMLInputElement>("[data-deny-input]");
+        if (
+          input.isConnected ||
+          draft.value !== input.value ||
+          draft.selectionStart !== 2 ||
+          draft.selectionEnd !== 6 ||
+          !document.querySelector("[data-approve]:disabled") ||
+          (hidden && document.activeElement?.id !== "tabQueue")
+        )
+          throw Error("The new mode lost the correction, focus or approval guard");
+        draft.dataset.modeChanged = "";
+        return;
+      }
+      await find("[data-approve]:enabled");
+      if (scenario.play === "reactivate") {
+        await click("#tabSchema");
+        await click("#tabQueue");
+        const restored = await find("[data-deny-input]");
+        if (document.activeElement?.id !== "tabQueue") throw Error("A correction took Queue focus");
+        await click("#tabQueue");
+        const visible = await find(`#listQueue [data-row="${first.dataset.row}"]`);
+        if (
+          input.isConnected ||
+          restored.isConnected ||
+          !visible.offsetWidth ||
+          document.activeElement?.id !== "tabQueue"
+        )
+          throw Error("Expected the Queue list");
+        const { reviews } = (await window.__TAURI__.core.invoke("shell", {
+          action: "accesses",
+        })) as Snapshot;
+        const profile = reviews.find((r) => r.id === first.dataset.row)!.profileId;
+        desktop(`queue ${reviews.find((r) => r.profileId !== profile)!.id}`);
+        await new Promise(requestAnimationFrame);
+        await click(".cell [aria-current]");
+        if (!visible.isConnected) throw Error("Reselecting the connection replaced the list");
+        await click(".cell:nth-child(2) .select");
+        await click("#listQueue .pend");
+        await find("[data-deny-open]");
+        if (document.querySelector("[data-deny-input]")) throw Error("Correction crossed profiles");
+        await click(".cell:first-child .select");
+        await click(`#listQueue [data-row="${first.dataset.row}"]`);
+        const draft = await find<HTMLInputElement>("[data-deny-input]");
+        if (draft.value !== input.value || draft.selectionStart !== 2 || draft.selectionEnd !== 6)
+          throw Error("Lost the hidden draft");
+        draft.dataset.reopened = "";
+        return;
+      }
+      await click("#tabSchema");
+      finishInspection();
+      desktop(`queue ${second.dataset.row}`);
+      const held = `[data-card="${second.dataset.row}"]:has([data-approve]:disabled)`;
+      await find(held);
+      await click("#tabSchema");
+      await click("#tabQueue");
+      if (!document.querySelector(held)) throw Error("Lost the approval delay");
+      if (document.querySelector<HTMLElement>(".pane-back")?.offsetWidth) await click(".pane-back");
+      await click(`#listQueue [data-row="${first.dataset.row}"]`);
+      const back = await find<HTMLInputElement>("[data-deny-input]");
+      if (back.value !== input.value || back.selectionStart !== 2 || back.selectionEnd !== 6)
+        throw Error("Lost the draft");
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      const heldForReading = () => document.querySelector("[data-approve]:disabled");
+      if (!heldForReading()) throw Error("Skipped a late finding");
+      if (document.querySelector(".card .sql-frame.more")) {
+        await new Promise((resolve) => setTimeout(resolve, 950));
+        if (!heldForReading()) throw Error("Enabled before the SQL end");
+        for (const target of [".card .sql", "#detailBody"]) {
+          const box = await find(target);
+          box.scrollTop = box.scrollHeight;
+        }
+      }
+      await find("[data-approve]:enabled");
+      back.dataset.restored = "";
+    } else if (view === "schema") {
+      document.hasFocus = () => true;
+      await click('[aria-controls="listSchema"]');
+      if (scenario.play === "details") {
+        await click("#tracePath");
+        await click(".schema-tree [data-table='1']");
+        const view = await find(".map-view");
+        const world = await find(".map-world");
+        const before = view.clientHeight;
+        const transform = world.style.transform;
+        const details = await find("#mapDetails");
+        await click("#mapDetails");
+        const step = await find(".map-info .step");
+        if (details.ariaExpanded !== "true" || !step.offsetWidth)
+          throw Error("Details did not open");
+        const stable = () => view.clientHeight === before && world.style.transform === transform;
+        if (!stable()) throw Error("Opening Details moved the map");
+        step.focus();
+        step.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
+        if (!stable() || document.activeElement !== details || step.offsetWidth)
+          throw Error("Escape did not restore the map and focus");
+      }
+      if (scenario.play === "connection") {
+        const map = await find(".map-view");
+        await click(".map-table.hot [data-col='1']");
+        await click(".bar .inspect");
+        await click("#details[data-mark=off] .link-command");
+        await find("#details[data-mark=ok]");
+        if (!map.isConnected || !document.querySelector(".map-column[aria-pressed=true]"))
+          throw Error("Lost selection on connect");
+        await click(".bar .inspect");
+        await click("#details .link-command");
+        await find("#listSchema .pane-empty");
+        if (map.isConnected) throw Error("Old map on disconnect");
+        await click(".bar .inspect");
+        await click("#details[data-mark=off] .link-command");
+        (await find(".map-view")).dataset.reconnected = "";
+      }
+      if (scenario.play === "distant") {
+        await click(".map-table.hot [data-col='5']");
+        await click("#mapDetails");
+        await click(".map-info [data-col]");
+        if ((await find("#showTables")).offsetWidth) await click("#showTables");
+        const selected = () => find(".branch:has([aria-current=true]) [data-expand]");
+        const link = await selected();
+        const bounds = (await find(".branches")).getBoundingClientRect();
+        const leaf = (await find(".leaf[aria-pressed=true]")).getBoundingClientRect();
+        if (leaf.top < bounds.top - 1 || leaf.bottom > bounds.bottom + 1 || !leaf.height)
+          throw Error("Selected column is outside the visible tree");
+        link.click();
+        const folded = await selected();
+        if (link.dataset.expand !== folded.dataset.expand || folded.ariaExpanded !== "false")
+          throw Error("Lost the selected table");
+        folded.dataset.retained = "";
       }
     } else if (view === "audit" || view === "export") {
       await click('[aria-controls="listAudit"]');

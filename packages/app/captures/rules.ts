@@ -420,6 +420,50 @@ function windows() {
     if (box.right >= mark.left)
       issues.push({ what: name(lock), by: box.right - mark.left, detail: "lock touches initials" });
   }
+  for (const bar of visible(".map-line")) {
+    const rect = bar.getBoundingClientRect();
+    expect(bar, "stable status line", rect.height, 38);
+    const action = bar.querySelector("button")!;
+    const box = action.getBoundingClientRect();
+    expect(action, "right edge", box.right, rect.right);
+    expect(action, "hit width", box.width, 82);
+    expect(action, "hit height", box.height, rect.height);
+    const icon = action.querySelector("svg")!.getBoundingClientRect();
+    expect(action, "panel width", icon.width, 17);
+    expect(action, "panel height", icon.height, 17);
+    expect(action, "panel center", middle(icon), middle(rect));
+    const overflow = Math.max(
+      box.right - rect.right,
+      bar.firstElementChild!.getBoundingClientRect().right - box.left,
+      ...[...bar.firstElementChild!.children].map(
+        (node) => node.getBoundingClientRect().right - box.left,
+      ),
+      action.scrollWidth - action.clientWidth,
+    );
+    if (overflow > 1) issues.push({ what: name(bar), by: overflow, detail: "Details is clipped" });
+  }
+  for (const bar of visible(".pane-tabs")) {
+    const rect = bar.getBoundingClientRect();
+    const audit = bar.querySelector("#tabAudit")!;
+    const box = audit.getBoundingClientRect();
+    expect(bar, "fixed edge", box.right + px(getComputedStyle(bar).paddingRight), rect.right);
+    expect(bar, "top", box.top, rect.top);
+    expect(bar, "height", box.height, rect.height - px(getComputedStyle(bar).borderBottomWidth));
+    for (const tab of bar.children) {
+      const bounds = tab.getBoundingClientRect();
+      for (const child of tab.children) {
+        const content = child.getBoundingClientRect();
+        const over = Math.max(bounds.left - content.left, content.right - bounds.right);
+        if (over > 1) issues.push({ what: name(tab), by: over, detail: "tab content overflows" });
+      }
+      if (tab !== audit && tab.getBoundingClientRect().right > box.left)
+        issues.push({
+          what: name(tab),
+          by: tab.getBoundingClientRect().right - box.left,
+          detail: "overlaps Audit Trail",
+        });
+    }
+  }
   for (const tab of visible(".pane-tab.focus-visible, .tabs button.focus-visible")) {
     const style = getComputedStyle(tab);
     const gap = Math.min(px(style.paddingLeft), px(style.paddingRight)) + px(style.outlineOffset);

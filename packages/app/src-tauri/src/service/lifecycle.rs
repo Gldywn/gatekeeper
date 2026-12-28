@@ -92,7 +92,8 @@ impl Host {
             }
         };
         json!({"state":state,"downloading":self.download.as_ref().is_some_and(models::Download::running),
-            "askFirst":self.profiles.registry().ask_first})
+            "askFirst":self.profiles.registry().ask_first,
+            "tabOrder":tab_order(&self.profiles.registry().tab_order)})
     }
 
     pub fn executing(&self) -> bool {
