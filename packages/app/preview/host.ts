@@ -622,8 +622,11 @@ function shell(body: Body): unknown {
           !m.connected &&
           profile?.defaultDatabase &&
           profile.defaultDatabase !== profile.database
-        )
-          activate(profile, profile.defaultDatabase, false);
+        ) {
+          const name = profile.defaultDatabase;
+          if (scenario.wait) later(() => activate(profile, name, false), scenario.wait);
+          else activate(profile, name, false);
+        }
         m.mode = "read";
         m.retry = undefined;
         m.checking = false;
@@ -941,6 +944,10 @@ window.__TAURI__ = {
         const { kind } = (body.input ?? {}) as { kind?: string };
         if (scenario.ask === "resume" && body.action === "ask")
           await new Promise((resolve) => setTimeout(resolve, 40));
+        if (body.action === "ask" && (body.input as Body).action === "send") {
+          if (scenario.wait) await new Promise((resolve) => setTimeout(resolve, scenario.wait));
+          if (scenario.stage === "unconfirmed") throw Error("No reply");
+        }
         if (slow.has(body.action) || (body.action === "permissions" && logsIn.has(kind ?? "")))
           await new Promise((resolve) => setTimeout(resolve, scenario.wait));
         return shell(body);

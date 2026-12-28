@@ -636,10 +636,20 @@ if (view) {
         }
         if (scenario.ask === "stopped") await click("[data-edit]");
       }
-      if (scenario.stage === "status" || scenario.ask === "busy" || scenario.ask === "arrival") {
+      if (
+        scenario.stage === "status" ||
+        scenario.stage === "unconfirmed" ||
+        scenario.ask === "busy" ||
+        scenario.ask === "arrival"
+      ) {
         const field = await find<HTMLTextAreaElement>(".compose textarea");
         field.value = "What counts as paid?";
         field.dispatchEvent(new Event("input"));
+        if (scenario.stage === "unconfirmed") {
+          const note = await find(".compose .notice");
+          note.textContent = (await import("../src/conversation")).uncertain;
+          note.hidden = false;
+        }
         if (scenario.stage === "status") {
           // A capture can't send. Render the same refusal as a foreground Send.
           const { busy, statusLine } = await import("../src/thread");

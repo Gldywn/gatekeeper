@@ -76,10 +76,60 @@ export type Draft = {
   agent?: string;
   share?: boolean;
   sending?: boolean;
+  unconfirmed?: string;
+  awaitingList?: boolean;
 };
+export const uncertain =
+  "Delivery couldn’t be confirmed. Check your conversations before sending again.";
+
+function waitingDraft(drafts: Map<string, Draft>, fresh: string) {
+  for (const [key, draft] of drafts)
+    if (key.startsWith(`${fresh}/unsent/`) && !draft.awaitingList) return { key, draft };
+}
+
+export function keepFirst(
+  drafts: Map<string, Draft>,
+  fresh: string,
+  id: string,
+  sent: Draft,
+  text: string,
+  lost: boolean,
+) {
+  // A list can confirm the first use of an ID, never a later edit or an unsent field.
+  const first = sent.unconfirmed !== id;
+  sent.unconfirmed = lost && (!sent.text || sent.text === text) ? id : undefined;
+  if (drafts.get(fresh) === sent) return;
+  sent.text ||= text;
+  sent.awaitingList = first && !!sent.unconfirmed;
+  drafts.set(`${fresh}/unsent/${id}`, sent);
+}
+
+export function checkFirst(drafts: Map<string, Draft>, fresh: string) {
+  // Only a list started after the lost reply can settle it.
+  const waiting = [...drafts].filter(
+    ([key, saved]) => saved.awaitingList && key.startsWith(`${fresh}/unsent/`),
+  );
+  return (items: Pick<Conversation, "id">[]) => {
+    for (const [key, saved] of waiting) {
+      if (drafts.get(key) !== saved || !saved.awaitingList) continue;
+      // A page missing the ID proves nothing. Keep the delivery warning on the draft.
+      delete saved.awaitingList;
+      if (items.some((c) => c.id === saved.unconfirmed)) drafts.delete(key);
+    }
+  };
+}
+
 export function openDraft(drafts: Map<string, Draft>, fresh: string, id?: string): Draft {
   const key = id ? `${fresh}/${id}` : fresh;
-  const saved = drafts.get(key);
+  let saved = drafts.get(key);
+  if (!id && !saved?.sending && !saved?.text) {
+    const held = waitingDraft(drafts, fresh);
+    if (held) {
+      drafts.delete(held.key);
+      if (saved?.share === false) held.draft.share = false;
+      saved = held.draft;
+    }
+  }
   // A first question in flight belongs to the conversation it will create.
   const draft = saved && (id || !saved.sending) ? saved : { text: "" };
   drafts.set(key, draft);
@@ -662,7 +712,9 @@ export function conversations(
         ? "This connection changed. Start a new conversation."
         : missing()
           ? install(name)
-          : "",
+          : draft.unconfirmed
+            ? uncertain
+            : "",
     );
     resize();
     controls();
@@ -724,6 +776,7 @@ export function conversations(
     const current = view!;
     const next: Conversation[] = [];
     const listing = listDue || !active || !found().length;
+    const checked = listing && checkFirst(drafts, fresh);
     listDue = false;
     for (let i = 0; listing && i < pages; i++) {
       const prior = next.at(-1);
@@ -736,13 +789,24 @@ export function conversations(
       next.push(...page.conversations);
       if (!page.more || i + 1 === pages) {
         items = next;
+        if (checked) checked(next);
         listRows(page.more);
         const look = () => `${agent()} ${missing()} ${looking()} ${found().length > 1}`;
         const before = look();
         states = page.agents;
         // Kept once set: a reply elsewhere does not change who a draft is for.
-        if (!active && !looking()) draft.agent = nextAgent(states, draft.agent ?? chosen, items);
-        if (before !== look()) return open(active, document.activeElement === field);
+        if (!active && !looking() && (!draft.text || !draft.agent))
+          draft.agent = nextAgent(states, draft.agent ?? chosen, items);
+        if (
+          before !== look() ||
+          (!active &&
+            !draft.text &&
+            !draft.sending &&
+            !composing &&
+            frame.dataset.show === "detail" &&
+            waitingDraft(drafts, fresh))
+        )
+          return open(active, document.activeElement === field);
         preparing = !!page.preparing;
         void suggest();
         break;
@@ -866,6 +930,7 @@ export function conversations(
     if (version !== epoch || sent.sending) return;
     const share = toggle.checked;
     sent.sending = true;
+    let outcome: "lost" | "refused" | "accepted" = "lost";
     say();
     controls();
     try {
@@ -878,6 +943,7 @@ export function conversations(
         ...(starting && { share }),
         ...(enableSchema && { enableSchema }),
       });
+      outcome = reply.busy || reply.schemaAccess === false ? "refused" : "accepted";
       if (reply.busy) {
         if (version === epoch && suggested) {
           if (sent.text) return view?.refused("suggestion");
@@ -894,6 +960,7 @@ export function conversations(
         if (version === epoch) say(failed);
         return;
       }
+      delete sent.unconfirmed;
       if (!retry) sentDraft(sent, text);
       delete sent.top;
       if (starting) startConversation(drafts, fresh, conversationId, sent);
@@ -920,9 +987,11 @@ export function conversations(
         focus();
       }
     } catch {
-      if (version === epoch) say("The message couldn’t be sent. Try again.");
+      if (version === epoch) say(uncertain);
     } finally {
       sent.sending = false;
+      if (starting && outcome !== "accepted")
+        keepFirst(drafts, fresh, conversationId, sent, text, outcome === "lost");
       if (enableSchema) {
         const profiles = (await window.__TAURI__.core
           .invoke("shell", { action: "profiles" })
@@ -1014,7 +1083,7 @@ export function conversations(
       chosen = id;
       if (!other) return;
       const written = drafts.get(fresh);
-      if (written) written.agent = id;
+      if (written && !written.sending) written.agent = id;
       open();
     };
   };

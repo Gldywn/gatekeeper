@@ -176,8 +176,8 @@ function mount(version: string, profiles: Profile[]) {
         )
       )
         return;
-      // A deferred Disconnect can finish while someone is typing in a connection form.
-      if (main.querySelector(".sheet-host[open] .profile")) {
+      // A deferred Disconnect can finish while someone is editing a connection or model.
+      if (main.querySelector(".sheet-host[open] :is(.profile, .model)")) {
         refreshEditor?.(next);
         return;
       }
@@ -416,6 +416,7 @@ function mount(version: string, profiles: Profile[]) {
     const back = () => {
       closePage();
       updateSettings?.();
+      void refresh();
     };
     const { connect, agents, decision, permissions, showPermissions } = routes(
       host,

@@ -1,6 +1,14 @@
 import { expect, it } from "vitest";
 import { EXECUTION_UNKNOWN } from "../../ui/src/html";
-import { type Draft, nextAgent, openDraft, sentDraft, startConversation } from "./conversation";
+import {
+  checkFirst,
+  type Draft,
+  keepFirst,
+  nextAgent,
+  openDraft,
+  sentDraft,
+  startConversation,
+} from "./conversation";
 import { sendKey } from "./readiness";
 import { outside, repeatable } from "./thread";
 
@@ -46,6 +54,78 @@ it("keeps New conversation separate while the first answer is pending", async ()
   expect(openDraft(drafts, fresh, "overdue").text).toBe("");
   expect(openDraft(drafts, fresh).text).toBe("Which invoices were paid today?");
   expect(openDraft(drafts, "profile/analytics").text).toBe("");
+});
+
+it.each(["", "Second question"])(
+  "restores a refused first question after a draft containing %j",
+  async (text) => {
+    const drafts = new Map<string, Draft>();
+    const fresh = "profile/billing";
+    const first = openDraft(drafts, fresh);
+    const question = "Which invoices are overdue?";
+    Object.assign(first, { text: question, agent: "claude", share: true, sending: true });
+    let release!: () => void;
+    const response = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const pending = response.then(() => {
+      first.sending = false;
+      keepFirst(drafts, fresh, "first", first, question, false);
+    });
+    const second = openDraft(drafts, fresh);
+    Object.assign(second, { text, agent: "codex-cli", share: false });
+    release();
+    await pending;
+    expect(openDraft(drafts, "profile/analytics").text).toBe("");
+    if (text) {
+      expect(openDraft(drafts, fresh)).toMatchObject({ text, agent: "codex-cli", share: false });
+      sentDraft(second, text);
+      startConversation(drafts, fresh, "paid", second);
+      expect(openDraft(drafts, fresh, "paid").text).toBe("");
+    }
+    const restored = openDraft(drafts, fresh);
+    expect(restored.unconfirmed).toBeUndefined();
+    expect(restored).toMatchObject({
+      text: question,
+      agent: "claude",
+      share: !!text,
+    });
+  },
+);
+
+it.each([true, false])("waits for a fresh list after losing a first reply, stored %s", (stored) => {
+  const drafts = new Map<string, Draft>();
+  const fresh = "profile/billing";
+  const first = { text: "Which invoices are overdue?", share: false };
+  const old = checkFirst(drafts, fresh);
+  keepFirst(drafts, fresh, "first", first, first.text, true);
+  old([]);
+  checkFirst(drafts, "profile/analytics")([]);
+  expect(openDraft(drafts, fresh).text).toBe("");
+  checkFirst(drafts, fresh)(stored ? [{ id: "first" }] : [{ id: "other" }]);
+  const restored = openDraft(drafts, fresh);
+  expect(restored.text).toBe(stored ? "" : first.text);
+  expect(restored.unconfirmed).toBe(stored ? undefined : "first");
+});
+
+it("never clears an edit or another draft on evidence about an earlier send", () => {
+  const drafts = new Map<string, Draft>();
+  const fresh = "profile/billing";
+  const sent = openDraft(drafts, fresh);
+  sent.text = "Original";
+  keepFirst(drafts, fresh, "first", sent, sent.text, true);
+  sent.text = "Edited";
+  sent.sending = true;
+  openDraft(drafts, fresh);
+  sent.sending = false;
+  keepFirst(drafts, fresh, "first", sent, sent.text, true);
+  checkFirst(drafts, fresh)([{ id: "first" }]);
+  expect(openDraft(drafts, fresh).text).toBe("Edited");
+  const typed = { text: "Unrelated" };
+  keepFirst(drafts, fresh, "second", typed, "Suggested question", true);
+  checkFirst(drafts, fresh)([{ id: "second" }]);
+  sent.text = "";
+  expect(openDraft(drafts, fresh).text).toBe("Unrelated");
 });
 
 it("only submits a single Enter outside composition", () => {

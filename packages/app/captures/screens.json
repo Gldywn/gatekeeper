@@ -624,6 +624,7 @@
     "see .query-receipt",
     "see .continue [role=status]:not(:empty) + [data-ask-retry]"
   ],
+  "ask-delivery": ["view=ask&ask=ready&stage=unconfirmed", "see .compose .notice:not([hidden])"],
   "ask-busy-first": [
     "view=ask&ask=ready&stage=status",
     "see .ask-home .continue [role=status]:not(:empty) + [data-gesture=ask-resend]"
