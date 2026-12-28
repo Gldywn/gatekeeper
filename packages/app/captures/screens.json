@@ -1083,6 +1083,18 @@
     "see .tabs .permissions[aria-pressed=true]"
   ],
   "settings-agents": ["open=agents", "see .tabs .agents[aria-pressed=true]"],
+  "settings-ask-agents": [
+    "open=agents&askAgents",
+    "click .roster [data-agent='2']",
+    "click .access .back",
+    "see .roster .bunch + .bunch .connect",
+    "active .roster [data-agent='2']"
+  ],
+  "agent-access-ask": [
+    "open=agents&askAgents",
+    "click .roster [data-agent='2']",
+    "see .access .identity"
+  ],
   "settings-models": [
     "open=settings",
     "click .tabs .models",

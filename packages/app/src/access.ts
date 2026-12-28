@@ -44,14 +44,16 @@ function status(active: number, extra = "") {
 }
 
 export function list(agents: Agent[], canConnect = true) {
-  const rows = agents
-    .map(
-      (agent, index) =>
-        `<button type="button" class="lined" data-agent="${index}" data-harness="${escapeName(agent.client)}">${agentBadge(agent.client)}<b>${escapeName(agent.name)}</b>${chevronRight}</button>`,
-    )
-    .join("");
+  let ask = "";
+  let rows = "";
+  for (const [index, agent] of agents.entries()) {
+    const row = `<button type="button" class="lined" data-agent="${index}" data-harness="${escapeName(agent.client)}">${agentBadge(agent.client)}<b>${escapeName(agent.name)}</b>${chevronRight}</button>`;
+    if (agent.ask) ask += row;
+    else rows += row;
+  }
   return `<section class="sheet flow roster" aria-labelledby="heading">${heading("Settings")}
   <div class="flowbody">${tabs("agents")}
+  ${ask ? `<div class="bunch">${ask}</div>` : ""}
   <div class="bunch">${rows}<button type="button" class="lined add-row connect" ${canConnect ? "" : "disabled"}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Connect an agent</button></div></div></section>`;
 }
 
@@ -147,10 +149,10 @@ export function accesses(
       find(".models").onclick = () => exit(models);
       find(".permissions").onclick = () => exit(permissions);
       find(".connect").onclick = () => exit(() => connect(find(".flowbody").scrollTop));
-      main.querySelectorAll<HTMLButtonElement>("[data-agent]").forEach((button, i) => {
+      main.querySelectorAll<HTMLButtonElement>("[data-agent]").forEach((button) => {
         button.onclick = () => {
           top = find(".flowbody").scrollTop;
-          selected = roster.agents[i].id;
+          selected = roster.agents[Number(button.dataset.agent)].id;
           paint(selected ? ".back" : ".close");
         };
       });

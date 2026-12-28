@@ -403,6 +403,13 @@ export function session(i: number) {
 }
 
 export function agents(list: Profile[]): Agent[] {
+  if (params.has("askAgents"))
+    return [
+      { id: "ask-codex", name: "Codex in Ask", client: "codex-cli", ask: true },
+      { id: "codex", name: clients["codex-cli"], client: "codex-cli", ask: false },
+      { id: "ask-claude", name: "Claude in Ask", client: "claude", ask: true },
+      { id: "claude", name: clients["claude-code"], client: "claude-code", ask: false },
+    ].map((agent) => ({ ...agent, sessions: [], allowed: [] }));
   return Array.from({ length: scenario.agents }, (_, i) => {
     const start = i * Math.max(1, scenario.sessions);
     const s = session(start);

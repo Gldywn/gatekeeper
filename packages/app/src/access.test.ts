@@ -153,6 +153,22 @@ it("keeps separate session names and idle times for one grant", () => {
   expect(rows[1]).toMatch(/&lt;task&gt;<\/span>.* #2<\/span>.*Idle for 7 min/);
 });
 
+it("groups Ask first and keeps each row tied to its original registration", () => {
+  const ask = { ...agent, id: "ask", ask: true, name: "Codex in Ask" };
+  const groups = (agents: Agent[]) =>
+    list(agents)
+      .split('<div class="bunch">')
+      .slice(1)
+      .map((group) => group.match(/data-agent="\d+"|Connect an agent/g));
+  expect(groups([agent, ask])).toEqual([
+    ['data-agent="1"'],
+    ['data-agent="0"', "Connect an agent"],
+  ]);
+  expect(groups([ask])).toEqual([['data-agent="0"'], ["Connect an agent"]]);
+  expect(groups([agent])).toEqual([['data-agent="0"', "Connect an agent"]]);
+  expect(groups([])).toEqual([["Connect an agent"]]);
+});
+
 it("keeps a single access selectable and shows stale grants nowhere", () => {
   expect(list([agent]).match(/data-agent=/g)).toHaveLength(1);
   expect(
