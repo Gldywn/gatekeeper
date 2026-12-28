@@ -1,9 +1,10 @@
 import { visibleControls } from "../../sql/src/sanitize";
 import { escapeName } from "../../ui/src/html";
 import { agentBadge, botIcon, chevronRight } from "../../ui/src/icons";
-import { mention } from "../../ui/src/render/connection";
+import { mention, tagHtml } from "../../ui/src/render/connection";
 import { sessionNameHtml } from "../../ui/src/render/inbox";
 import type { SessionMeta } from "../../ui/src/types";
+import { askAgents } from "./agents";
 import { addBack, type Back, heading } from "./appearance";
 import { opening, type Route } from "./controls";
 import { tabs } from "./models";
@@ -43,11 +44,16 @@ function status(active: number, extra = "") {
   return `<span class="activity ${extra}${idle ? " rest" : ""}" role="img" aria-label="${label}" title="${label}">${signal}${idle ? `<span>${idle} min</span>` : ""}</span>`;
 }
 
+function registrationName({ ask, client, name }: Agent) {
+  if (!ask || !Object.hasOwn(askAgents, client)) return escapeName(name);
+  return `${escapeName(askAgents[client])} ${tagHtml({ name: "in Ask", color: "Honey" })}`;
+}
+
 export function list(agents: Agent[], canConnect = true) {
   let ask = "";
   let rows = "";
   for (const [index, agent] of agents.entries()) {
-    const row = `<button type="button" class="lined" data-agent="${index}" data-harness="${escapeName(agent.client)}">${agentBadge(agent.client)}<b>${escapeName(agent.name)}</b>${chevronRight}</button>`;
+    const row = `<button type="button" class="lined" data-agent="${index}" data-harness="${escapeName(agent.client)}">${agentBadge(agent.client)}<b>${registrationName(agent)}</b>${chevronRight}</button>`;
     if (agent.ask) ask += row;
     else rows += row;
   }
@@ -84,7 +90,7 @@ export function detail(agent: Agent, profiles: Profile[], numbers = new Map<stri
     })
     .join("");
   return `<section class="sheet flow access" aria-labelledby="heading">${heading("Agent access", { back: "Agents" })}
- <div class="flowbody"><div class="identity">${agentBadge(agent.client)}<b>${escapeName(agent.name)}${version ? ` <span class="client-version">${escapeName(version)}</span>` : ""}
+ <div class="flowbody"><div class="identity">${agentBadge(agent.client)}<b>${registrationName(agent)}${version ? ` <span class="client-version">${escapeName(version)}</span>` : ""}
  <small>${recent === null ? "" : recent ? `${recent} min ago` : "Just now"}</small></b><button type="button" class="plain danger revoke">Revoke access…</button></div>
  <b>Allowed connections</b>${rows ? `<div class="bunch">${rows}</div>` : ""}<b>Sessions</b>${sessions ? `<div class="bunch">${sessions}</div>` : "<p>No active sessions</p>"}</div></section>`;
 }

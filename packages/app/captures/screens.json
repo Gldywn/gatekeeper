@@ -1101,7 +1101,8 @@
   "agent-access-ask": [
     "open=agents&askAgents",
     "click .roster [data-agent='2']",
-    "see .access .identity"
+    "see .access .identity .ct-tag + .client-version",
+    "see .access .grantrow [data-withdraw]"
   ],
   "settings-models": [
     "open=settings",

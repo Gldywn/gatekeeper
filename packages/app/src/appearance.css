@@ -284,6 +284,10 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
 .roster .harness-badge svg {
   fill: currentColor;
 }
+.roster .lined .ct-tag,
+.access .identity .ct-tag {
+  margin-inline: var(--s1);
+}
 .servicebox .bunch .lined:first-child {
   padding-block: var(--card-inset);
 }

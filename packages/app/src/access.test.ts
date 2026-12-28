@@ -169,6 +169,18 @@ it("groups Ask first and keeps each row tied to its original registration", () =
   expect(groups([])).toEqual([["Connect an agent"]]);
 });
 
+it("badges only known Ask registrations in the list and access identity", () => {
+  const ask = { ...agent, ask: true, name: "Codex CLI in Ask" };
+  const unknown = { ...ask, client: "constructor", name: "<other>" };
+  for (const render of [(a: Agent) => list([a]), (a: Agent) => detail(a, [])]) {
+    const html = render(ask);
+    expect(html.match(/class="ct-tag"/g)).toHaveLength(1);
+    expect(html).toMatch(/Codex CLI <bdi [^>]+>in Ask<\/bdi>/);
+    expect(render(agent)).not.toContain("ct-tag");
+    expect(render(unknown)).toContain("&lt;other&gt;");
+  }
+});
+
 it("keeps a single access selectable and shows stale grants nowhere", () => {
   expect(list([agent]).match(/data-agent=/g)).toHaveLength(1);
   expect(

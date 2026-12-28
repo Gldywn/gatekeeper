@@ -189,8 +189,9 @@ statistics. The dashboard corner stays empty until Later leaves an update
 pending. Only then show the green arrow, which opens General.
 
 In Settings > Agents, show Codex CLI in Ask and Claude Code in Ask above
-the connected agents in a separate group. Keep the
-host's order within each group. End the second group with Connect an agent,
+the connected agents in a separate group. In this list and the Agent access
+identity, put “in Ask” in a small honey badge beside the full product name.
+Keep the host's order within each group. End the second group with Connect an agent,
 even when it is the only row. Omit the first group when Ask has no registrations.
 
 - In the connection's Agents row and the Sessions list in Agent access,

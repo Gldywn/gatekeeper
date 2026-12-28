@@ -405,13 +405,35 @@ export function session(i: number) {
 export const askName = (client: string) => `${askAgents[client]} in Ask`;
 
 export function agents(list: Profile[]): Agent[] {
-  if (params.has("askAgents"))
+  if (params.has("askAgents")) {
+    const claude: Agent = {
+      id: "ask-claude",
+      name: askName("claude"),
+      client: "claude",
+      ask: true,
+      sessions: [],
+      allowed: [],
+    };
+    if (list.length) {
+      const [{ profileId, destinationRevision }] = list;
+      const generation = "grant-ask-claude";
+      claude.allowed.push({ profileId, destinationRevision, generation });
+      claude.sessions.push({
+        sessionId: "chat-9",
+        label: "Shipping backlog",
+        version: "0.1.0",
+        active: NOW,
+        seen: NOW,
+        targets: [generation],
+      });
+    }
     return [
       { id: "ask-codex", name: askName("codex-cli"), client: "codex-cli", ask: true },
       { id: "codex", name: clients["codex-cli"], client: "codex-cli", ask: false },
-      { id: "ask-claude", name: askName("claude"), client: "claude", ask: true },
+      claude,
       { id: "claude", name: clients["claude-code"], client: "claude-code", ask: false },
-    ].map((agent) => ({ ...agent, sessions: [], allowed: [] }));
+    ].map((agent) => ({ sessions: [], allowed: [], ...agent }));
+  }
   return Array.from({ length: scenario.agents }, (_, i) => {
     const start = i * Math.max(1, scenario.sessions);
     const s = session(start);
