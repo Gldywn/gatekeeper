@@ -118,6 +118,7 @@ export const scenario = {
   commands: Math.max(0, Math.min(20, num("commands", 0))),
   changes: params.get("changes"),
   sharing: num("sharing", 1),
+  settings: params.get("settings"),
   service: params.get("service") ?? "running",
   update: params.get("update") ?? "current",
   judging: num("judging", 0),

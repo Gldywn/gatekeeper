@@ -131,7 +131,7 @@ export async function setup(
         </div></section>`;
       return () => {
         main.innerHTML = html;
-        if (done) setupStep(main, 3, done);
+        if (done) setupStep(main, 4, done);
         main.querySelector<HTMLButtonElement>(".close")!.onclick = close;
         if (back) main.querySelector<HTMLButtonElement>(".back")!.onclick = back;
         for (const tab of main.querySelectorAll<HTMLButtonElement>("[data-client]")) {

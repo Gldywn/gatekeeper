@@ -815,7 +815,12 @@ impl Profiles {
                     .find(|p| p.id == id)
                     .ok_or(())?
                     .settings;
-                if settings.setup_step.is_some()
+                if prior.setup_step == Some(1) && settings.setup_step == Some(1) {
+                    // Enabling access elsewhere also answers the pending question.
+                    if settings.schema_access {
+                        settings.setup_step = Some(2);
+                    }
+                } else if settings.setup_step.is_some()
                     && (prior.setup_step.is_none() || !matches!(settings.setup_step, Some(2 | 3)))
                 {
                     return Err(());
@@ -1037,8 +1042,7 @@ impl Profiles {
         // Settings::default also decodes old connections, which keep Never.
         let fresh = Settings {
             auto_stop_minutes: 5,
-            // Closing the permissions screen counts as completing it.
-            setup_step: self.directory.profiles.is_empty().then_some(2),
+            setup_step: self.directory.profiles.is_empty().then_some(1),
             ..Settings::default()
         };
         if let Some(pref) = next.preferences.iter_mut().find(|p| p.id == id) {

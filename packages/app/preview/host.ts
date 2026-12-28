@@ -43,6 +43,7 @@ const savedMarks = new Map(
 let offered: { id: string; signer: Signer } | undefined;
 const names = new Map<string, string>();
 let proven: { id: string; signer: Signer } | undefined;
+const installation = crypto.randomUUID().replaceAll("-", "");
 let directory: Profile[] = profiles();
 let tags = tagBank();
 const roster = agents(directory);
@@ -62,7 +63,7 @@ const automatic = new Set(scenario.auto && directory[0] ? [directory[0].profileI
 const opening = scenario.health === "opening";
 const rejected = scenario.health === "rejected";
 const failedAttempt = crypto.randomUUID();
-const modes = directory.map(({ profileId, destinationRevision, readOnly }, i) => ({
+const connectionMode = ({ profileId, destinationRevision, readOnly }: Profile, i: number) => ({
   profileId,
   destinationRevision,
   mode: i || readOnly || scenario.lock || rejected || opening ? "read" : scenario.mode,
@@ -77,7 +78,8 @@ const modes = directory.map(({ profileId, destinationRevision, readOnly }, i) =>
   age: rejected ? undefined : scenario.health === "due" ? 15 : 4,
   databaseReadOnly: rejected ? undefined : scenario.lock === "database",
   retry: scenario.health === "lost" ? 3 : undefined,
-}));
+});
+const modes = directory.map(connectionMode);
 const models = catalog();
 const kev = models.available.find((m) => m.location === "local")!;
 if (scenario.judging) {
@@ -511,18 +513,25 @@ function shell(body: Body): unknown {
       return settle(body) ?? true;
     case "settings": {
       const profile = directory.find((p) => p.editId === body.editId);
-      if (!profile) throw Error("stale edit");
+      const settings = body.settings as Profile["settings"];
+      if (
+        !profile ||
+        scenario.settings === "error" ||
+        (scenario.settings === "disable-error" && !settings.schemaAccess)
+      )
+        throw Error("stale edit");
+      const mode = modes.find((m) => m.profileId === profile.profileId);
+      if (settings.setupStep === 1 && settings.schemaAccess) settings.setupStep = 2;
+      if (mode && settings.schemaAccess) mode.offer = 0;
       directory = directory.map((p) =>
-        p === profile
-          ? { ...p, settings: body.settings as Profile["settings"], editId: `${p.editId}+` }
-          : p,
+        p === profile ? { ...p, settings, editId: crypto.randomUUID() } : p,
       );
       return { profiles: directory, profileId: profile.profileId };
     }
     case "setup":
       return {
         relay: "/Applications/Gatekeeper.app/Contents/MacOS/gatekeeper-relay",
-        reference: `ref-${String(body.client)}`,
+        reference: `${body.client}-${installation}-${crypto.randomUUID().replaceAll("-", "")}`,
       };
     case "models":
       return structuredClone({ ...models, automatic: [...automatic] });
@@ -755,7 +764,7 @@ function shell(body: Body): unknown {
           schemaAccess: false,
           recentlyResolved: 20,
           autoStopMinutes: 5,
-          ...(!directory.length && { setupStep: 2 as const }),
+          ...(!directory.length && { setupStep: 1 as const }),
           ...(same && current.settings),
         },
         hasPassword: !!body.password || !!current?.hasPassword,
@@ -765,6 +774,7 @@ function shell(body: Body): unknown {
       directory = current
         ? directory.map((p) => (p === current ? profile : p))
         : [...directory, profile];
+      if (!current) modes.push({ ...connectionMode(profile, directory.length), connected: false });
       return { profiles: directory, profileId };
     }
     case "layout":

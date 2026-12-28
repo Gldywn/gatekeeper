@@ -65,17 +65,18 @@ export function heading(
     <button type="button" class="plain close" data-close aria-label="${close}">${xIcon}</button></div>`;
 }
 
-export function setupStep(main: HTMLElement, number: 1 | 2 | 3, next: () => void) {
+export function setupStep(main: HTMLElement, number: 1 | 2 | 3 | 4 | null, next: () => void) {
   const page = main.querySelector<HTMLElement>(".flow")!;
   page.classList.add("welcome");
-  page
-    .querySelector(".close")!
-    .insertAdjacentHTML("beforebegin", `<span id="step" class="position">${number} of 3</span>`);
+  if (number)
+    page
+      .querySelector(".close")!
+      .insertAdjacentHTML("beforebegin", `<span id="step" class="position">${number} of 4</span>`);
   page.insertAdjacentHTML(
     "beforeend",
-    `<footer><button type="button" class="btn keep">${number === 3 ? "Done" : "Continue"}</button></footer>`,
+    `<footer><button type="button" class="btn keep">${number === 4 ? "Done" : "Continue"}</button></footer>`,
   );
-  main.setAttribute("aria-labelledby", "step heading");
+  main.setAttribute("aria-labelledby", number ? "step heading" : "heading");
   const button = page.querySelector<HTMLButtonElement>("footer .keep")!;
   button.onclick = next;
   return button;
