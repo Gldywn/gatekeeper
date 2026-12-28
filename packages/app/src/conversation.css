@@ -719,10 +719,6 @@
     display: none;
   }
 }
-.ask-field:has(textarea:focus-visible) {
-  outline: 2px solid var(--honey);
-  outline-offset: 2px;
-}
 .live-bar {
   height: 44px;
   display: flex;
@@ -928,7 +924,6 @@
   flex: none;
 }
 .share-control .switch:focus-visible {
-  outline: 2px solid var(--honey);
   outline-offset: 3px;
 }
 .share-control:has(.switch:not(:checked)) {

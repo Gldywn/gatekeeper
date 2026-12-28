@@ -464,6 +464,7 @@ function focusRings(): Broken[] {
   const root = [...document.querySelectorAll("dialog[open]")].at(-1) ?? document.body;
   const focused = root.querySelector(".focus-visible");
   if (focused) keyboardFocus(focused, false);
+  document.body.removeAttribute("data-pointer");
   const honey = measured(
     document.body,
     { "outline-color": "var(--honey)" },
@@ -471,6 +472,7 @@ function focusRings(): Broken[] {
   );
   const targets =
     "button, input, select, textarea, a[href], summary, [tabindex], [contenteditable]";
+  const rings = new Map<Element, Element>();
   for (const node of root.querySelectorAll<HTMLElement>(targets)) {
     if (!seen(node) || node.matches(":disabled") || node.closest("[inert]")) continue;
     if (node.tabIndex < 0 && !node.matches("button, input, select, textarea, a[href]")) continue;
@@ -478,7 +480,7 @@ function focusRings(): Broken[] {
     // The edit pencil fades in as the rail opens.
     for (const animation of node.getAnimations())
       if (animation instanceof CSSTransition) animation.finish();
-    let rings = 0;
+    let count = 0;
     for (let n: Element | null = node; n && n !== root; n = n.parentElement) {
       const style = getComputedStyle(n);
       if (
@@ -487,11 +489,13 @@ function focusRings(): Broken[] {
         style.outlineColor === honey &&
         style.clipPath === "none" &&
         style.opacity !== "0"
-      )
-        rings++;
+      ) {
+        count++;
+        rings.set(node, n);
+      }
     }
-    if (rings !== 1)
-      issues.push({ what: name(node), by: 1, detail: `${rings} visible honey focus rings` });
+    if (count !== 1)
+      issues.push({ what: name(node), by: 1, detail: `${count} visible honey focus rings` });
     if (node.matches(".bunch > button.lined")) {
       const row = getComputedStyle(node);
       const card = getComputedStyle(node.parentElement!);
@@ -501,26 +505,56 @@ function focusRings(): Broken[] {
       )
         issues.push({ what: name(node), by: 1, detail: "focus ring misses the card corners" });
     }
-    if (node.matches("dialog button")) {
-      document.body.toggleAttribute("data-pointer", true);
-      if (getComputedStyle(node).outlineStyle !== "none")
-        issues.push({ what: name(node), by: 1, detail: "keyboard ring after pointer open" });
-      document.body.removeAttribute("data-pointer");
-    }
     keyboardFocus(node, false);
   }
+  // Changing an inherited style for every row would restyle the whole list for each one.
+  document.body.toggleAttribute("data-pointer", true);
+  for (const [node, ring] of rings) {
+    const shadow = ring === node ? undefined : getComputedStyle(ring).boxShadow;
+    keyboardFocus(node, true);
+    const style = getComputedStyle(ring);
+    if (style.outlineStyle !== "none" || (shadow !== undefined && style.boxShadow !== shadow))
+      issues.push({ what: name(node), by: 1, detail: "keyboard ring after pointer focus" });
+    keyboardFocus(node, false);
+  }
+  document.body.removeAttribute("data-pointer");
   if (focused) keyboardFocus(focused, true);
 
   // Run last because a pointer outside a menu dismisses it.
-  document.dispatchEvent(new PointerEvent("pointerdown"));
-  if (!document.body.hasAttribute("data-pointer"))
-    issues.push({ what: "body", by: 1, detail: "pointerdown did not set pointer mode" });
+  const pointer = () => document.dispatchEvent(new PointerEvent("pointerdown"));
+  const expectPointer = (expected: boolean, detail: string) => {
+    if (document.body.hasAttribute("data-pointer") !== expected)
+      issues.push({ what: "body", by: 1, detail });
+  };
+  pointer();
+  expectPointer(true, "pointerdown did not set pointer mode");
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Meta", metaKey: true }));
-  if (!document.body.hasAttribute("data-pointer"))
-    issues.push({ what: "body", by: 1, detail: "modifier alone showed keyboard focus" });
+  expectPointer(true, "modifier alone showed keyboard focus");
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "c", metaKey: true }));
+  expectPointer(true, "copy showed keyboard focus");
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", altKey: true }));
+  document.dispatchEvent(new FocusEvent("focusin"));
+  expectPointer(false, "modified navigation did not show keyboard focus");
+  const field = root.querySelector("textarea:read-write, input[type=search]:read-write");
+  if (field) {
+    pointer();
+    for (const key of ["a", "ArrowLeft"]) {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key }));
+      expectPointer(true, `${key} while editing showed keyboard focus`);
+    }
+    field.dispatchEvent(new FocusEvent("focusin"));
+    expectPointer(true, "refocusing the same field showed keyboard focus");
+    document.body.dispatchEvent(new FocusEvent("focusin"));
+    expectPointer(false, "keyboard focus stayed hidden after editing");
+    pointer();
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+    pointer();
+    document.body.dispatchEvent(new FocusEvent("focusin"));
+    expectPointer(true, "a click after editing showed keyboard focus");
+  }
+  pointer();
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
-  if (document.body.hasAttribute("data-pointer"))
-    issues.push({ what: "body", by: 1, detail: "Tab did not restore keyboard mode" });
+  expectPointer(false, "Tab did not restore keyboard mode");
   return issues;
 }
 

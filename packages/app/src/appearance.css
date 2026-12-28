@@ -916,7 +916,7 @@ dialog.confirm-change form[method] button.danger {
   position: relative;
 }
 .ix-row.done:focus-visible .act-flags {
-  outline: 1px solid var(--sub);
+  outline: 1px var(--focus-style, solid) var(--sub);
   outline-offset: 2px;
   border-radius: 3px;
 }
