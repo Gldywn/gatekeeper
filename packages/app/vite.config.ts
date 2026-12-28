@@ -11,21 +11,35 @@ export default defineConfig({
         handler(_, bundle) {
           // The fixture and timing pages bundle their own host.
           if (!bundle["index.html"]) return;
-          const sizes = { main: 0, results: 0, conversation: 0, styles: 0 };
+          const sizes = { main: 0, results: 0, conversation: 0, schema: 0, styles: 0 };
           for (const file of Object.values(bundle)) {
             // The licenses load only when a person opens them.
             if (file.name === "THIRD-PARTY-NOTICES") continue;
             if (file.type === "chunk") {
               const code = file.code.replace(/data:application\/wasm;base64,[\w+/=]+/, "");
-              sizes[file.name === "results" || file.name === "conversation" ? file.name : "main"] +=
-                Buffer.byteLength(code);
+              sizes[
+                file.name === "results" || file.name === "conversation" || file.name === "schema"
+                  ? file.name
+                  : "main"
+              ] += Buffer.byteLength(code);
             } else if (file.fileName.endsWith(".css")) {
-              sizes[file.fileName.startsWith("assets/conversation-") ? "conversation" : "styles"] +=
-                Buffer.byteLength(file.source);
+              sizes[
+                file.fileName.startsWith("assets/conversation-")
+                  ? "conversation"
+                  : file.fileName.startsWith("assets/schema-")
+                    ? "schema"
+                    : "styles"
+              ] += Buffer.byteLength(file.source);
             }
           }
-          const limits = { main: 410_000, results: 480_000, conversation: 51_000, styles: 245_000 };
-          for (const key of ["main", "results", "conversation", "styles"] as const) {
+          const limits = {
+            main: 410_000,
+            results: 480_000,
+            conversation: 51_000,
+            schema: 25_000,
+            styles: 245_000,
+          };
+          for (const key of ["main", "results", "conversation", "schema", "styles"] as const) {
             if (sizes[key] > limits[key])
               this.error(`${key} is ${sizes[key]} bytes. The limit is ${limits[key]} bytes.`);
           }

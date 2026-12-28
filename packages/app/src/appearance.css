@@ -1647,18 +1647,21 @@ code.name strong {
 .mac .context:has(.edit) {
   color: var(--danger);
 }
-.mac .pane {
-  --pane-bg: #1a1b20;
+.mac .pane:where(:not(.inbox *)) {
   box-shadow: var(--polish);
   border-color: #ffffff14;
+}
+.mac .pane {
+  --pane-bg: #1a1b20;
 }
 .mac .pane-detail {
   --pane-bg: #1d1e23;
   background: linear-gradient(135deg, #202127, #191a1f);
 }
-.mac .pane-tab {
-  font-size: 13.5px;
-  font-weight: 560;
+@container gk-inbox (width > 640px) {
+  .pane-detail {
+    border-left: 1px solid var(--hair);
+  }
 }
 .mac .pane-tab[aria-selected="true"]::after {
   box-shadow: 0 -1px 9px #f7bd4f47;

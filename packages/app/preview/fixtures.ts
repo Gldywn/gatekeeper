@@ -3,6 +3,7 @@ import type { Proposal } from "../../service/src/marks";
 import type { FeedbackDraft } from "../../shared/src/feedback";
 import type { Agent } from "../src/access";
 import { askAgents, clients } from "../src/agents";
+import type { Table } from "../src/diagram";
 import type { Entry } from "../src/history";
 import type { ImportList } from "../src/imports";
 import type { Catalog, Model } from "../src/models";
@@ -23,6 +24,146 @@ const params = new URLSearchParams(
 );
 const invoices = params.get("story") === "invoices";
 const flags = params.get("story") === "flags";
+
+export function schemaCatalog(): Table[] {
+  const shape = params.get("catalog");
+  if (shape === "empty") return [];
+  if (shape === "unavailable") throw Error("Catalog unavailable");
+  const table = (
+    schema: string,
+    table: string,
+    cols: [string, string][],
+    refs: number[] = [],
+  ): Table => ({
+    schema,
+    table,
+    columns: [["id", "uuid"], ...cols],
+    primaryKey: [0],
+    partial: false,
+    foreignKeys: refs.map((target, i) => ({ target, pairs: [[i + 1, 0]] })),
+  });
+  const tables = [
+    table(
+      "billing",
+      "payments",
+      [
+        ["order_id", "uuid"],
+        ["amount", "numeric"],
+        ["paid_on", "date"],
+      ],
+      [4],
+    ),
+    table(
+      "billing",
+      "refunds",
+      [
+        ["payment_id", "uuid"],
+        ["amount", "numeric"],
+        ["reason", "text"],
+      ],
+      [0],
+    ),
+    table(
+      "shop",
+      "addresses",
+      [
+        ["customer_id", "uuid"],
+        ["city", "text"],
+        ["postcode", "text"],
+      ],
+      [3],
+    ),
+    table("shop", "customers", [
+      ["email", "text"],
+      ["country", "text"],
+      ["joined_on", "date"],
+    ]),
+    table(
+      "shop",
+      "orders",
+      [
+        ["customer_id", "uuid"],
+        ["ship_to_id", "uuid"],
+        ["placed_on", "date"],
+        ["total", "numeric"],
+      ],
+      [3, 2],
+    ),
+  ];
+  if (shape === "composite") {
+    const rows = ["accounts", "subscriptions", "invoices", "refunds"].map(
+      (name, i): Table => ({
+        schema: "monthly_billing",
+        table: name,
+        columns: [
+          ["tenant_id", "uuid"],
+          ["account_id", "uuid"],
+          ["created_on", "date"],
+        ],
+        primaryKey: [0, 1],
+        partial: false,
+        foreignKeys:
+          i === 0
+            ? []
+            : [
+                {
+                  target: i === 1 ? 0 : 1,
+                  pairs: [
+                    [0, 0],
+                    [1, 1],
+                  ],
+                },
+              ],
+      }),
+    );
+    rows[3].table = "refunded_business_subscriptions";
+    rows[3].columns[1][0] = "customer_account_reference";
+    return rows;
+  }
+  if (shape === "parallel") {
+    tables[4].columns.push(["bill_to_id", "uuid"]);
+    tables[4].foreignKeys.push({ target: 2, pairs: [[5, 0]] });
+  }
+  if (shape === "chain")
+    return Array.from({ length: 48 }, (_, i) =>
+      table(
+        i === 47 ? "archive" : "shop",
+        i === 1 || i === 47 ? "orders" : `batch_${i}`,
+        [["parent_id", "uuid"]],
+        i ? [i - 1] : [],
+      ),
+    );
+  if (shape === "partial") {
+    tables[1].columns.splice(1, 1);
+    tables[1].foreignKeys = [];
+    tables[0].partial = tables[1].partial = true;
+  }
+  if (shape === "cycle") {
+    tables[3].columns.push(["last_order", "uuid"]);
+    tables[3].foreignKeys.push({ target: 4, pairs: [[4, 0]] });
+    tables.push(table("warehouse", "orders", [["note", "text"]]));
+  }
+  if (shape === "crowded" || shape === "paged") {
+    for (let i = 0; i < (shape === "paged" ? 280 : 80); i++)
+      tables.push(
+        table(
+          "warehouse",
+          `batch_${100 + i}`,
+          [
+            ["order_id", "uuid"],
+            ["amount", "numeric"],
+          ],
+          [4],
+        ),
+      );
+  }
+  if (shape === "paged") {
+    tables[4].columns.push(["batch_id", "uuid"]);
+    tables[4].foreignKeys.push({ target: tables.length - 1, pairs: [[5, 0]] });
+  }
+  if (shape === "names") tables.push(table('test.".schema', "<orders>", [['item&"part', "text"]]));
+  return tables;
+}
 const company = {
   schema: "public",
   table: "customers",

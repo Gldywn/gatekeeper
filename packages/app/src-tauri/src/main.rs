@@ -137,6 +137,7 @@ fn decides(body: &Value) -> bool {
                 | "setUsage"
                 | "setAlertSound"
                 | "setFirstTab"
+                | "setTabOrder"
                 | "usageCommand"
                 | "serviceAction"
                 | "quit"
@@ -555,6 +556,7 @@ fn a_hidden_or_unfocused_window_decides_nothing() {
         "saveTag",
         "deleteTag",
         "permissions",
+        "setTabOrder",
         "serviceAction",
         "installUpdate",
         "remove",

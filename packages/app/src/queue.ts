@@ -6,7 +6,6 @@ import {
   downloadIcon,
   harnessIcon,
   historyIcon,
-  messageIcon,
   slidersIcon,
   terminalIcon,
   xIcon,
@@ -16,6 +15,7 @@ import { emptyListHtml, paneEmptyHtml } from "../../ui/src/render/inbox";
 import { askAgents } from "./agents";
 import { relief, updateAvailable } from "./appearance";
 import { helpAuto } from "./modes";
+import { navigation } from "./navigation";
 import { identity } from "./rail";
 
 export const askMark = (agent: string) => agentBadge(agent, askAgents[agent], true);
@@ -117,16 +117,15 @@ export function queue(profile?: { name: string; database: string }) {
       </div>
       <section class="agents-strip"><span class="strip-label">Agents</span><div class="agents-empty"><span class="ae-marks" aria-hidden="true">${marks}</span><span class="ae-title">No agent connected</span></div></section>
     </div>
-    <div class="inbox" id="inbox" data-show="list"><div class="inbox-panes">
+    <div class="inbox" id="inbox" data-show="list">
+      ${navigation(!!profile, tray)}
+      <div id="listSchema" role="tabpanel" aria-labelledby="tabSchema" hidden></div>
+      <div class="inbox-panes">
       <section class="pane pane-list">
-        <div class="pane-head"><div class="pane-tabs" role="tablist">
-          <button type="button" class="pane-tab" role="tab" aria-selected="true" aria-controls="listQueue">${tray}Queue<span class="n" id="queueCount"></span></button>
-          <button type="button" class="pane-tab" role="tab" aria-selected="false" aria-controls="listAsk" tabindex="-1" ${profile ? "" : "disabled"}>${messageIcon}Ask</button>
-          <button type="button" class="pane-tab" role="tab" aria-selected="false" aria-controls="listAudit" tabindex="-1" ${profile ? "" : "disabled"}>${historyIcon}Audit Trail</button>
-        </div><button type="button" class="detail-close" data-export-open aria-haspopup="dialog" aria-label="Export the Audit Trail" title="Export the Audit Trail" hidden>${downloadIcon}</button></div>
-        <div class="pane-body" id="listQueue" role="tabpanel" tabindex="-1">${emptyListHtml("queue", vignette)}</div>
-        <div class="pane-body" id="listAsk" role="tabpanel" tabindex="-1" hidden></div>
-        <div class="pane-body" id="listAudit" role="tabpanel" tabindex="-1" hidden></div>
+        <div class="list-action" hidden>Audit Trail<button type="button" class="plain" data-export-open aria-haspopup="dialog" aria-label="Export the Audit Trail" title="Export the Audit Trail" hidden>${downloadIcon}Export</button></div>
+        <div class="pane-body" id="listQueue" role="tabpanel" aria-labelledby="tabQueue" tabindex="-1">${emptyListHtml("queue", vignette)}</div>
+        <div class="pane-body" id="listAsk" role="tabpanel" aria-labelledby="tabAsk" tabindex="-1" hidden></div>
+        <div class="pane-body" id="listAudit" role="tabpanel" aria-labelledby="tabAudit" tabindex="-1" hidden></div>
       </section>
       ${profile ? instructions() : ""}
     </div></div>

@@ -232,7 +232,10 @@ See [PostgreSQL reads](docs/APP-READS.md) for the limits of these checks.
 
 The private service database stores permission settings and pending proposals,
 including the agent's reason. The app reads table and column names for the
-person even with Schema access off. It sends neither that catalog nor the
+person even with Schema access off. The local Schema tab also reads types,
+primary keys and foreign keys. A key appears only if every column at both
+ends is readable. This tab never changes a grant or calls an agent. The
+window receives the catalog directly from the native host. It sends neither that catalog nor the
 settings to agents through the proposal tool. Only the focused local view
 can accept a batch. Withdrawing the grant removes its pending proposals.
 

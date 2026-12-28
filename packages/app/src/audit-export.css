@@ -1,8 +1,22 @@
-.pane-head [data-export-open] {
-  margin-left: auto;
-  align-self: center;
+.list-action:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--hair);
+  padding: 7px 12px 7px 16px;
+  flex: none;
+  font-weight: 580;
+  font-size: 14px;
 }
-.pane-head [data-export-open][hidden],
+.list-action button {
+  color: var(--honey);
+  font-size: 13px;
+  gap: 6px;
+}
+.list-action button svg {
+  width: 15px;
+  height: 15px;
+}
 .audit-export:not([open]) {
   display: none;
 }

@@ -15,6 +15,7 @@ import {
   approvalMoved,
   autoChecks,
   changeRequests,
+  correctionDrafts,
   holdApproval,
   judging,
   localReviews,
@@ -39,6 +40,44 @@ const row = (id: string, changes: Partial<Review> = {}): Review => ({
   createdAt: 1,
   expiresAt: Date.now() + 60_000,
   ...changes,
+});
+
+it("keeps only the correction and selection when a mode change replaces approval", () => {
+  const notes = correctionDrafts();
+  const request = row("a");
+  const changed = { ...request, reference: "new" };
+  const text = {
+    value: "Please check the total",
+    selectionStart: 2,
+    selectionEnd: 6,
+    selectionDirection: "backward" as const,
+  };
+  const input = { ...text, focus: vi.fn() };
+  notes.save(request, [changed], input);
+  notes.prune([row("b"), changed]);
+  expect(notes.has(changed)).toBe(true);
+  for (const other of [
+    { profileId: "other" },
+    { destinationRevision: "later" },
+    { id: "b" },
+    { sessionId: "next" },
+    { createdAt: 2 },
+    { sql: "SELECT 2" },
+  ])
+    expect(notes.take({ ...request, ...other })).toBeUndefined();
+  expect(notes.take(changed)).toEqual(text);
+  expect(notes.take(changed)).toBeUndefined();
+  for (const next of [
+    [],
+    [row("a", { expiresAt: 1 })],
+    [row("a", { startedAt: 1 })],
+    [row("a", { destinationRevision: "later" })],
+  ]) {
+    notes.save(request, [request], input);
+    notes.prune(next);
+    notes.save(request, next, input);
+    expect(notes.has(request)).toBe(false);
+  }
 });
 
 it("lets the press finish before late inspection replaces a waiting card", () => {

@@ -705,6 +705,16 @@ async function proveRead(mode: unknown) {
       throw Error();
     retry.value = reason;
     retry.setSelectionRange(2, 5);
+    await click("#tabSchema");
+    await click("#tabQueue");
+    const reopened = await draft();
+    if (
+      document.activeElement?.id !== "tabQueue" ||
+      reopened.value !== reason ||
+      reopened.selectionStart !== 2 ||
+      reopened.selectionEnd !== 5
+    )
+      throw Error();
     for (const checked of [true, false]) {
       await focus();
       const gear = await click(".bar .gear");
@@ -783,6 +793,30 @@ async function proveRead(mode: unknown) {
       check = "change";
       await choose("read");
       await wait('.bar [data-chosen="read"]');
+      // Exercise the fixed catalog query through the same window and disposable connection.
+      await click("#tabSchema");
+      await click('.map-column[title="public.proof_items.id · integer"]');
+      await click("#mapDetails");
+      await checkText(".map-info code", "integer");
+      const [{ profileId, editId, destinationRevision }] = (await invoke(
+        "profiles",
+      )) as import("./profile").Profile[];
+      const current = { kind: "schema", profileId, editId, destinationRevision, attempt: null };
+      for (const invalid of [
+        { attempt: crypto.randomUUID() },
+        { editId: crypto.randomUUID() },
+        { destinationRevision: crypto.randomUUID() },
+        { extra: true },
+      ]) {
+        const refused = await window.__TAURI__.core
+          .invoke("shell", { action: "permissions", input: { ...current, ...invalid } })
+          .then(
+            () => false,
+            () => true,
+          );
+        if (!refused) throw Error();
+      }
+      await click("#tabQueue");
       const [update] = await submit("update");
       await open(update);
       await wait(".approve.write:disabled");

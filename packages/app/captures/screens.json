@@ -1,4 +1,198 @@
 {
+  "schema-map": ["view=schema", "see .map-table.hot"],
+  "schema-details-hover": [
+    "view=schema",
+    "click .map-line [role=status]",
+    "see #mapDetails[aria-expanded=false]",
+    "hover #mapDetails"
+  ],
+  "schema-details-hover-open": [
+    "view=schema",
+    "pointer-click #mapDetails svg",
+    "see #mapDetails[aria-expanded=true]",
+    "hover #mapDetails"
+  ],
+  "schema-details-focus": [
+    "view=schema",
+    "click #mapDetails",
+    "see #mapDetails[aria-expanded=true]",
+    "focus #mapDetails"
+  ],
+  "schema-details-escape": [
+    "view=schema&play=details",
+    "see #mapDetails[aria-expanded=false]",
+    "active #mapDetails",
+    "focus #mapDetails"
+  ],
+  "schema-details-step": [
+    "view=schema&play=details",
+    "click #mapDetails",
+    "click .map-info .step:last-child",
+    "see #mapDetails[aria-expanded=false]",
+    "active .map-title[data-table='1']"
+  ],
+  "schema-chain-folded": [
+    "view=schema&catalog=chain",
+    "click #tracePath",
+    "click .schema-tree [data-table='47']",
+    "see #mapDetails[aria-expanded=false]"
+  ],
+  "schema-chain": [
+    "view=schema&catalog=chain",
+    "click #tracePath",
+    "click .schema-tree [data-table='47']",
+    "see #mapDetails[aria-expanded=false]",
+    "click #mapDetails",
+    "see .map-info .step",
+    "scroll .map-info .step:last-child",
+    "see .map-info .step[data-table='47']",
+    "scroll .map-info .step[data-table='47']"
+  ],
+  "schema-parallel": [
+    "view=schema&catalog=parallel",
+    "click #mapDetails",
+    "see .map-info:has(button[data-table='2']):not(:has(button[data-table='2'] ~ button[data-table='2']))"
+  ],
+  "schema-parallel-reference": [
+    "view=schema&catalog=parallel",
+    "click #mapDetails",
+    "click .map-info button[data-table='2']",
+    "see #mapDetails[aria-expanded=false]",
+    "click #mapDetails",
+    "see .map-info:has(button[data-table='4']):not(:has(button[data-table='4'] ~ button[data-table='4']))"
+  ],
+  "schema-connection": [
+    "view=schema&play=connection&health=off&queue=0",
+    "see .map-view[data-reconnected]"
+  ],
+  "schema-distant": ["view=schema&play=distant&catalog=paged", "see [data-expand][data-retained]"],
+  "queue-reminder": ["view=notification&queue=2&story=count&play=reminder", "see [data-reminded]"],
+  "queue-reactivate": [
+    "view=notification&queue=2&story=count&play=reactivate",
+    "see [data-reopened]"
+  ],
+  "queue-mode": [
+    "view=notification&queue=2&changes=1&mode=write&play=mode",
+    "see [data-mode-changed]"
+  ],
+  "queue-hidden-mode": [
+    "view=notification&queue=2&changes=1&mode=write&play=hidden-mode",
+    "see [data-mode-changed]"
+  ],
+  "queue-notification": [
+    "view=notification&queue=2&story=count",
+    "see [data-deny-input][data-restored]"
+  ],
+  "schema-map-details": [
+    "view=schema",
+    "see .map-table.hot",
+    "click #mapDetails",
+    "see .map-info:not([hidden])"
+  ],
+  "schema-column": [
+    "view=schema",
+    "click .map-table.hot [data-col='1']",
+    "see #mapDetails[aria-expanded=false]"
+  ],
+  "schema-column-details": [
+    "view=schema",
+    "click .map-table.hot [data-col='1']",
+    "see #mapDetails[aria-expanded=false]",
+    "click #mapDetails",
+    "see .map-info:not([hidden])"
+  ],
+  "schema-reference": [
+    "view=schema",
+    "click .map-table.hot [data-col='1']",
+    "click #mapDetails",
+    "click .map-info [data-col='0']",
+    "see #mapDetails[aria-expanded=false]"
+  ],
+  "schema-reference-details": [
+    "view=schema",
+    "click .map-table.hot [data-col='1']",
+    "click #mapDetails",
+    "click .map-info [data-col='0']",
+    "see #mapDetails[aria-expanded=false]",
+    "click #mapDetails",
+    "see .map-info:not([hidden])"
+  ],
+  "schema-composite": [
+    "view=schema&catalog=composite",
+    "click .map-table.hot [data-col='1']",
+    "see #mapDetails[aria-expanded=false]"
+  ],
+  "schema-composite-details": [
+    "view=schema&catalog=composite",
+    "click .map-table.hot [data-col='1']",
+    "see #mapDetails[aria-expanded=false]",
+    "click #mapDetails",
+    "see .map-info:not([hidden])"
+  ],
+  "schema-long": [
+    "view=schema&catalog=composite",
+    "click .map-table.hot [data-col='1']",
+    "see #mapDetails[aria-expanded=false]",
+    "click #mapDetails",
+    "see .map-info:not([hidden])",
+    "click .map-info [data-table=\"3\"]",
+    "see #mapDetails[aria-expanded=false]"
+  ],
+  "schema-long-details": [
+    "view=schema&catalog=composite",
+    "click .map-table.hot [data-col='1']",
+    "see #mapDetails[aria-expanded=false]",
+    "click #mapDetails",
+    "see .map-info:not([hidden])",
+    "click .map-info [data-table=\"3\"]",
+    "see #mapDetails[aria-expanded=false]",
+    "click #mapDetails",
+    "see .map-info:not([hidden])"
+  ],
+  "schema-many": [
+    "view=schema&catalog=crowded",
+    "click .map-table.hot [data-col='0']",
+    "see #mapDetails[aria-expanded=false]"
+  ],
+  "schema-many-details": [
+    "view=schema&catalog=crowded",
+    "click .map-table.hot [data-col='0']",
+    "see #mapDetails[aria-expanded=false]",
+    "click #mapDetails",
+    "see .map-info:not([hidden])"
+  ],
+  "schema-partial-table": [
+    "view=schema&catalog=partial",
+    "click .map-table [data-table='0']:not([data-col])",
+    "see #mapDetails[aria-expanded=false]"
+  ],
+  "schema-partial-table-details": [
+    "view=schema&catalog=partial",
+    "click .map-table [data-table='0']:not([data-col])",
+    "see #mapDetails[aria-expanded=false]",
+    "click #mapDetails",
+    "see .map-info:not([hidden])"
+  ],
+  "schema-path": [
+    "view=schema",
+    "click #tracePath",
+    "click .schema-tree [data-table='1']",
+    "see #mapDetails[aria-expanded=false]"
+  ],
+  "schema-path-details": [
+    "view=schema",
+    "click #tracePath",
+    "click .schema-tree [data-table='1']",
+    "see #mapDetails[aria-expanded=false]",
+    "click #mapDetails",
+    "see .map-info button"
+  ],
+  "schema-names": ["view=schema&catalog=names", "see .map-table.hot"],
+  "schema-empty": ["view=schema&catalog=empty", "see #listSchema .pane-empty"],
+  "schema-unavailable": ["view=schema&catalog=unavailable", "see #listSchema .plain"],
+  "schema-partial": ["view=schema&catalog=partial", "see .diagram .missing"],
+  "schema-cycle": ["view=schema&catalog=cycle", "see .map-table.hot"],
+  "schema-crowded": ["view=schema&catalog=crowded", "see .map-table.hot"],
   "pair-hp": ["bank=pairs", "see .bar [data-label=HP]"],
   "pair-hp-locked": [
     "bank=pairs&lock=profile",
@@ -98,7 +292,7 @@
     "see .questions [role=status]",
     "active .ask-field textarea"
   ],
-  "ask-ready": ["view=ask&ask=ready", "see .questions .suggest:nth-child(3)"],
+  "ask-ready": ["view=ask&ask=ready", "see .questions .suggest:nth-child(3)", "active #tabAsk"],
   "ask-generating": [
     "view=ask&ask=generating",
     "see .questions [role=status]",
@@ -254,6 +448,10 @@
   "ask-running": ["view=ask&ask=running", "see .review-slot [data-stop]"],
   "ask-long": ["view=ask&ask=long", "see .review-slot [data-approve]"],
   "ask-double": ["view=ask&ask=double", "see .turn:nth-child(2) .review-slot [data-approve]"],
+  "ask-corrections": [
+    "view=ask&ask=double&play=corrections",
+    "see #detailBody[data-placed] [data-deny-input]"
+  ],
   "ask-settle": [
     "view=ask&ask=double&stage=settle",
     "see #detailBody[data-settled] [data-approve]:enabled"
@@ -1228,6 +1426,7 @@
     "click .flyout-wrap:has([data-flyout-fmt=csv]) .flyout",
     "see [data-flyout-fmt=csv]"
   ],
+  "queue-count": ["queue=12", "see #queueCount"],
   "queue-focus": ["", "focus [aria-controls=listQueue]", "see .pane-tab.focus-visible"],
   "audit-focus": ["view=audit", "focus [aria-controls=listAudit]", "see .pane-tab.focus-visible"],
   "audit-pointer": [
@@ -1263,8 +1462,8 @@
   ],
   "rail-escape": [
     "view=order&stage=escape",
-    "active .pane-tab[aria-selected=true], .pane-back",
-    "focus .pane-tab[aria-selected=true], .pane-back",
+    "active [data-rail-return]",
+    "focus [data-rail-return]",
     "see .inbox[data-show=detail] .pane-detail"
   ],
   "rail-open-modes": ["profiles=3&mode=write&auto=1", "hover aside"],

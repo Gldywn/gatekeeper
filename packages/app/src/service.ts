@@ -3,10 +3,10 @@ import { alertTriangleIcon, checkIcon, shieldCheckIcon } from "../../ui/src/icon
 import { switchInput } from "../../ui/src/render/controls";
 import { addBack, type Back, failure, heading, refreshIcon, spinner } from "./appearance";
 import { tabs } from "./models";
+import { setFirstTab } from "./navigation";
 import { confirmChange, type Message, runningHeading } from "./profile";
 import { tray } from "./queue";
 import { delay, follow } from "./readiness";
-import { setFirstTab } from "./review";
 import type { Tag } from "./tags";
 import { usageCard, usageSettings } from "./usage";
 
@@ -16,6 +16,7 @@ type Service = {
   usage?: boolean;
   sound?: { enabled: boolean; blocked: boolean };
   askFirst?: boolean;
+  tabOrder?: string[];
 };
 export const canManageAgents = (state: Service["state"]) =>
   state === "running" || state === "permission" || state === "login";

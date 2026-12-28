@@ -93,6 +93,72 @@ describe.runIf(!!disposable)("disposable PostgreSQL", () => {
     expect(nativeStructure(config, "health")).toEqual({ readOnly: false });
   });
 
+  it("only exposes readable catalog endpoints, with complete keys in constraint order", async () => {
+    const second = `${schema}_other`;
+    const user = `${schema}_reader`;
+    await observer.query(`
+      CREATE ROLE ${user} LOGIN;
+      CREATE SCHEMA ${second};
+      CREATE TABLE ${second}.items (tenant_id int, id int, PRIMARY KEY (tenant_id,id));
+      CREATE TABLE ${second}.hidden (secret int PRIMARY KEY);
+      CREATE TABLE ${second}.masked (visible int, restricted int, PRIMARY KEY (visible, restricted));
+      CREATE TABLE ${schema}.orders (
+        id int, dropped int, tenant_id int, hidden_id int, extra int,
+        labels text[], details ${second}.hidden[],
+        PRIMARY KEY (tenant_id,id),
+        FOREIGN KEY (id,tenant_id) REFERENCES ${second}.items(id,tenant_id),
+        FOREIGN KEY (hidden_id) REFERENCES ${second}.hidden(secret),
+        FOREIGN KEY (id,tenant_id) REFERENCES ${second}.masked(visible,restricted),
+        FOREIGN KEY (id,extra) REFERENCES ${second}.items(id,tenant_id)
+      );
+      ALTER TABLE ${schema}.orders DROP COLUMN dropped;
+      CREATE TABLE ${second}.private_source (ref int REFERENCES ${table}(id));
+      GRANT USAGE ON SCHEMA ${schema}, ${second} TO ${user};
+      GRANT SELECT ON ${table}, ${second}.items TO ${user};
+      GRANT SELECT (visible) ON ${second}.masked TO ${user};
+      GRANT SELECT (id,tenant_id,hidden_id,labels,details) ON ${schema}.orders TO ${user};
+    `);
+    const rows = nativeStructure({ ...config, user }, { catalog: { schema: true } }) as {
+      schema: string;
+      table: string;
+      columns: [string, string | null][];
+      partial: boolean;
+      primaryKey: number[];
+      foreignKeys: unknown[];
+    }[];
+    const index = (s: string, t: string) => rows.findIndex((r) => r.schema === s && r.table === t);
+    expect(index(second, "hidden")).toBe(-1);
+    expect(index(second, "private_source")).toBe(-1);
+    expect(rows[index(second, "masked")]).toMatchObject({
+      partial: true,
+      primaryKey: [],
+      columns: [["visible", "integer"]],
+    });
+    expect(rows[index(schema, "items")]).toMatchObject({ partial: true, primaryKey: [0] });
+    const target = index(second, "items");
+    expect(rows[target]).toMatchObject({ partial: true, primaryKey: [0, 1] });
+    expect(rows[index(schema, "orders")]).toMatchObject({
+      partial: true,
+      primaryKey: [1, 0],
+      columns: [
+        ["id", "integer"],
+        ["tenant_id", "integer"],
+        ["hidden_id", "integer"],
+        ["labels", "text[]"],
+        ["details", null],
+      ],
+      foreignKeys: [
+        {
+          target,
+          pairs: [
+            [0, 1],
+            [1, 0],
+          ],
+        },
+      ],
+    });
+  });
+
   const state = async () =>
     (
       await observer.query(`

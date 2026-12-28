@@ -2236,6 +2236,21 @@ fn service_lifecycle() {
     shutdown(host);
     let mut host = start(&root);
     assert_eq!(host.status()["askFirst"], false);
+    assert!(host.status()["tabOrder"].is_null());
+    for bad in [
+        json!(false),
+        json!(["Ask", "Ask", "Queue"]),
+        json!(["Queue", "Ask", "Audit"]),
+    ] {
+        assert!(
+            host.handle(&json!({"action":"setTabOrder","order":bad}))
+                .is_err()
+        );
+    }
+    let order = json!(["Schema", "Queue", "Ask"]);
+    host.handle(&json!({"action":"setTabOrder","order":order}))
+        .unwrap();
+    assert_eq!(host.status()["askFirst"], false);
     host.handle(&json!({"action":"setFirstTab","ask":true}))
         .unwrap();
     assert!(host.service.is_none() && host.listener.is_none());
@@ -2244,6 +2259,7 @@ fn service_lifecycle() {
     host.reopen.as_ref().unwrap().socket.accept().unwrap();
     assert_eq!(host.status()["state"], "stopped");
     assert_eq!(host.status()["askFirst"], true);
+    assert_eq!(host.status()["tabOrder"], order);
     let edit = serde_json::from_value(body["editId"].clone()).unwrap();
     let session = Uuid::new_v4();
     assert_eq!(

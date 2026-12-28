@@ -15,6 +15,9 @@ New connections start in `verify-full` by default. The certificate checks below 
 | A long connection name does not fit in **Ask** or a confirmation | The end of the name is cut off. |
 | You narrow the window until the connection name no longer fits in the header | With no tag and **Read-only connection** off, the status menu may omit the full name until the status changes. |
 | A connection pooler refuses the startup options the app sends | The connection fails. [Use a direct connection](APP-READS.md#what-enforces-it). |
+| You disconnect a direct connection while **Schema** is open | The map clears. Reconnect or reopen the tab to reload the map. |
+| The service restarts while **Schema** is open without an active connection | The previous map can stay on screen. Reopen the tab to refresh it. |
+| Your server lacks the `jit` setting or `pg_constraint.conparentid` | **Schema** cannot load the catalog. |
 | A connection pooler drops those options, as Supabase's shared pooler does | After a lost connection, a transaction can [stay open on the server](EXECUTOR.md#stop-and-timeouts). Auto-stop still works. |
 | A pooler signs in under another user, as Supabase's shared pooler does for `postgres.abcdefgh` | Keep the full login in **User**. Choose **Test connection**, check the name beside **Connected** (for example, `postgres`) and choose **Save**. Repeat after changing the password, destination or setup commands. If **Save** fails and the name disappears, test again before retrying. |
 | PostgreSQL reports different session and current users at login, or a pooler alternates between users | Gatekeeper refuses each change unless both names match the one saved for changes. Use a connection with one consistent user. |
@@ -88,8 +91,12 @@ New connections start in `verify-full` by default. The certificate checks below 
 
 | Case | What happens today |
 | --- | --- |
-| Your login can read more than 64,000 tables and views | **Permissions** shows Unavailable instead of the list. |
+| Your login can read more than 64,000 tables and views | **Permissions** and **Schema** cannot show the list. |
+| The extra type and key information takes the catalog past 16 MiB or the query past five seconds | **Schema** cannot load even if **Permissions** can show the list. |
 | Your login can read more than 5,000 tables and views, or their structure including enum labels and `CHECK` constraints exceeds 8 MiB | With **Schema access** on, `get_schema` returns an incomplete list and says so. Ask reads names separately and can suggest a question about a readable table outside that list. |
+| A partition inherits a foreign key | Schema shows the relationship only on the parent table. If the parent is hidden, the partition does not show the link or mark it as missing. |
+| The shortest path between two tables crosses many others | **Trace path** draws the entire path and can be slow. |
+| You want to zoom the map with a trackpad | Native pinch to zoom is unverified. Use the zoom buttons, press `+` or `-` with the map focused, or scroll while holding Control or Command. |
 | An enum is wrapped more than once, as in an array of domains over an enum | `get_schema` returns the column type without its labels. |
 | A `CHECK` lists values in another form, such as `status IS NULL OR status IN ('new', 'paid')`, or a column has two lists | `get_schema` returns the column type without the values. |
 | A `CHECK` list is on a partition or a table that inherits from another, on the elements of an array, on a domain under another domain or on the table behind a view | `get_schema` returns the column type without the values. |
@@ -112,6 +119,7 @@ New connections start in `verify-full` by default. The certificate checks below 
 | Auto mode hands a read back to you, or the next read appears late, just as you click | **Approve** can be active at once, so that click approves the read. Changes are not affected. |
 | You change the decision model while the local one is still loading, with a request open | The app uses slightly more processor time until that request is settled. |
 | A check redraws a request while you type in **Request changes** after a click | The focus ring can reappear. Your text and selection stay in place. |
+| You click a notification for another connection while a **Request changes** draft is on a different tab | The connection stays the same. You can switch connections yourself. The draft stays in this window while the same request is pending. |
 | You click, use a shortcut such as Copy, then a list refreshes or a request closes on its own | The focus ring can reappear. |
 | After a click, an assistive tool moves focus without a key press or the app moves focus while you compose text with an input method | The focus ring can stay hidden until you navigate with the keyboard. |
 | In a narrow window, you scroll down a pending request, move focus to the sidebar and press Escape | The request can scroll back to the top to show **Back to the list**. |
@@ -132,7 +140,7 @@ New connections start in `verify-full` by default. The certificate checks below 
 | Another of your Claude sessions writes to the one of Ask | The reply ends. Ask again. |
 | Claude reads six or more very large shared results at once | It can keep them in files of its own, in its folder on this Mac, as in your terminal. |
 | You choose another agent while a new question is written but not sent | The question stays written, for the agent you chose. It does not leave before you click **Send**. |
-| A saved Before connecting command is needed to read the catalog | Ask cannot suggest first questions until the connection is open. It never starts that command for suggestions. |
+| A saved **Before connecting** command is needed to read the catalog | Open the connection before using **Schema** or suggestions in **Ask**. Neither starts the command. |
 | Your table and column names take more than 40,000 characters in the prompt | Only whole tables that fit are considered. If the names exceed 900 KiB on the private channel, Ask skips suggestions. |
 | Table names repeat in different schemas, or a name looks like an instruction | The agent can misinterpret a name or suggest a question the data cannot answer. Read it before sending. |
 | New readable tables or partitions appear regularly | Each change of names can use quota on the next visit to Ask. |

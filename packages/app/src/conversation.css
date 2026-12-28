@@ -636,9 +636,6 @@
   box-shadow: none;
 }
 @container gk-inbox (max-width: 640px) {
-  .pane-head .pane-tabs {
-    gap: 15px;
-  }
   .ask-home {
     justify-content: flex-start;
     padding: 20px 0;
@@ -687,9 +684,7 @@
   .foot {
     padding-top: 6px;
   }
-  .pane-head .pane-tab {
-    font-size: 13px;
-  }
+
   .grid-slot > .res .gk-grid.tabulator {
     max-height: 150px;
   }

@@ -64,9 +64,11 @@ pub(crate) struct Registry {
     offline_grants: Option<BTreeSet<Uuid>>,
     #[serde(default)]
     login_requested: bool,
-    // The window opens on Ask, and its tab comes first.
+    // Reordering a tab must never opt someone into opening Ask.
     #[serde(default)]
     pub(crate) ask_first: bool,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    tab_order: Value,
     seed: [u8; 32],
     public: Option<[u8; 32]>,
     // Seals the text of the conversations of Ask. It opens no result.
@@ -92,6 +94,7 @@ impl Default for Registry {
             offline_grants: None,
             login_requested: false,
             ask_first: false,
+            tab_order: Value::Null,
             seed,
             public: None,
             ask_key: None,
@@ -102,6 +105,15 @@ impl Default for Registry {
             extra: BTreeMap::new(),
         }
     }
+}
+
+fn tab_order(value: &Value) -> Option<&Value> {
+    let order = value.as_array()?;
+    (order.len() == 3
+        && ["Queue", "Ask", "Schema"]
+            .iter()
+            .all(|name| order.iter().any(|v| v == name)))
+    .then_some(value)
 }
 
 struct Pending {
@@ -888,6 +900,16 @@ impl Host {
             registry.ask_first = ask;
             self.profiles.save_registry(registry)?;
             return Ok(Response::Done(json!(ask)));
+        }
+        if body["action"] == "setTabOrder" {
+            let order = tab_order(&body["order"]).ok_or(())?;
+            if body != &json!({"action":"setTabOrder","order":order}) {
+                return Err(());
+            }
+            let mut registry = self.profiles.registry().clone();
+            registry.tab_order = order.clone();
+            self.profiles.save_registry(registry)?;
+            return Ok(Response::Done(json!(true)));
         }
         if body["action"] == "autoMode" {
             return self.change_mode(body);
