@@ -311,10 +311,11 @@ impl Host {
         if name.is_empty() {
             return Err(());
         }
+        // CoreSVG misreads compact arc flags. Export the same marks from preview/marks.html.
         let icon: &[u8] = match access.client.as_str() {
-            "codex-cli" => include_bytes!("../../target/native/codex.svg"),
-            "claude-code" => include_bytes!("../../target/native/claude-code.svg"),
-            "opencode" => include_bytes!("../../target/native/opencode.svg"),
+            "codex-cli" => include_bytes!("../../marks/codex.png"),
+            "claude-code" => include_bytes!("../../marks/claude-code.png"),
+            "opencode" => include_bytes!("../../marks/opencode.png"),
             _ => &[],
         };
         let color = self.profiles.color(grant.profile_id).rgb();

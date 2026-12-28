@@ -3,14 +3,12 @@ import { createHash } from "node:crypto";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire, isBuiltin } from "node:module";
 import { dirname, relative, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { build } from "vite";
 
 const node = readFileSync("service-node-version", "utf8").trim();
 if (process.versions.node !== node || process.arch !== "arm64")
   throw Error(`Node ${node} arm64 required`);
 const sql = createRequire(resolve("../../sql/package.json"));
-const ui = createRequire(resolve("../../ui/package.json"));
 const service = resolve("../../service");
 const require = createRequire(resolve(service, "package.json"));
 const version = process.env.CARGO_PKG_VERSION;
@@ -145,13 +143,6 @@ export const adapter = [process.execPath, ROLE];`;
 }
 await bundle(false);
 if (debug) await bundle(true);
-for (const name of ["codex", "claude-code", "opencode"]) {
-  const module = await import(pathToFileURL(ui.resolve(`@thesvg/icons/${name}`)).href);
-  writeFileSync(
-    `target/native/${name}.svg`,
-    module.svg.replace(/ style="[^"]*"/g, "").replace("<svg ", '<svg width="64" height="64" '),
-  );
-}
 // The folder tests install from, laid out like the one kev:proof prepares.
 if (debug) {
   const cwd = resolve(out, "kev-build");
