@@ -436,6 +436,11 @@ function windows() {
     }
   }
 
+  for (const card of visible(".results-overlay[open] > .results-card")) {
+    const bottom = document.querySelector("body > header")!.getBoundingClientRect().bottom;
+    const by = bottom - card.getBoundingClientRect().top;
+    if (by > 0) issues.push({ what: name(card), by, detail: `${by} px into the title bar` });
+  }
   for (const close of visible(".pane-close, .results-card > .panel-head > .detail-close")) {
     const line = close.parentElement!;
     const content =

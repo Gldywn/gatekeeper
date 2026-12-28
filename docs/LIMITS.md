@@ -114,6 +114,8 @@ New connections start in `verify-full` by default. The certificate checks below 
 | You click, use a shortcut such as Copy, then a list refreshes or a request closes on its own | The focus ring can reappear. |
 | After a click, an assistive tool moves focus without a key press or the app moves focus while you compose text with an input method | The focus ring can stay hidden until you navigate with the keyboard. |
 | In a narrow window, you scroll down a pending request, move focus to the sidebar and press Escape | The request can scroll back to the top to show **Back to the list**. |
+| You double-click a cell in enlarged results while another app is active | The first click can bring Gatekeeper forward and the row may stay closed. Click the cell again. |
+| The pointer moves while you click selected text in enlarged results | The text can stay selected and the row may stay closed. Use **Open row**. |
 
 ## Asking an agent
 

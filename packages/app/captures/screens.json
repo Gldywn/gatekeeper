@@ -230,6 +230,17 @@
     "see .turn:last-child [data-flyout-fmt=csv]"
   ],
   "ask-row": ["view=ask&ask=summary", "click .open-row", "see .row-reader"],
+  "ask-cell-detail": [
+    "view=ask&ask=wide&columns=40&rows=120",
+    "scroll .partial > .res .tabulator-row:nth-child(2) [tabulator-field=c12]",
+    "pointer-click .partial > .res .tabulator-row:nth-child(2) [tabulator-field=c12]",
+    "see .partial > .res",
+    "dblclick .partial > .res .tabulator-row:nth-child(2) [tabulator-field=c12]",
+    "see .results-overlay[open] .tabulator-row:nth-child(2).reading",
+    "in-view .row-values #row-c12",
+    "in-view .row-values #row-c12 + dd",
+    "active .row-values"
+  ],
   "ask-chat": [
     "view=ask&ask=chat",
     "see .grid-slot .tabulator",
@@ -2328,6 +2339,15 @@
     "see dialog.results-overlay[open]"
   ],
   "result-row": ["view=recent", "see .open-row", "click .open-row", "see .row-reader"],
+  "result-cell": [
+    "view=recent",
+    "click .res-zoom",
+    "pointer-click .results-card .tabulator-row:nth-child(3) [tabulator-field=c0]",
+    "see .results-card .tabulator-row:nth-child(3).reading",
+    "pointer-click .results-card .tabulator-row:nth-child(2) [tabulator-field=c1]",
+    "see .results-card .tabulator-row:nth-child(2).reading",
+    "active .row-values"
+  ],
   "reject": [
     "view=pending",
     "see [data-approve]",

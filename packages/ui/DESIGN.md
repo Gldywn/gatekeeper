@@ -59,7 +59,8 @@ The dashboard gets one veil, even with two windows open. Apply `--veil` to the
 title bar, connection list and request area separately. A filter on their parent
 would move fixed controls in the narrow demo. Apply `--veil-focus` only to `.gk`, which holds requests
 and their detail. Keep the connections and title bar sharp. The expanded result
-viewer keeps its own dimensions over the same veil. A window on top of a sheet
+viewer keeps its gutters below the native controls. Reserve the full
+`--titlebar-height` above it. A window on top of a sheet
 applies `--veil-covered` to the entire covered sheet, including Close.
 The front window stays sharp. Hanging panels add no veil.
 During first setup, dim Database type only when Request another database
@@ -437,8 +438,11 @@ reconstruct flags from SQL or current settings.
 
 Keep Copy, Export, Enlarge, position and paging with the retained rows.
 Use `--result-action-size` for the height of all three buttons.
-Enlarge moves the same grid so its page and sort survive. Use uppercase mono
-headings with room for sorting. Size columns to their names up to the limit
+Enlarge moves the same grid so its page and sort survive. Double-click a data
+cell in the preview or click once in the enlarged grid to read that row with
+the field in view. Keep drag selection and the Open row button available.
+Use uppercase mono headings with room for sorting.
+Size columns to their names up to the limit
 in [grid.ts](src/render/grid.ts), then scroll horizontally. In the narrow row
 reader, stack names above values. In Ask, show three rows and every column,
 and keep the last one cut when others follow. Keep a real null distinct from the string

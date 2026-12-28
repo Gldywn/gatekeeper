@@ -82,7 +82,10 @@ declare module "tabulator-tables" {
       callback: () => void,
     ): void;
     on(event: "dataSorted", callback: (sorters: unknown, rows: RowComponent[]) => void): void;
-    on(event: "cellDblClick", callback: (event: MouseEvent, cell: CellComponent) => void): void;
+    on(
+      event: "cellClick" | "cellDblClick",
+      callback: (event: MouseEvent, cell: CellComponent) => void,
+    ): void;
   }
 
   export class TabulatorFull extends Tabulator {}
