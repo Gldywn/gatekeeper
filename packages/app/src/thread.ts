@@ -4,10 +4,11 @@ import { outcome, outcomeMessage, resultGrid } from "../../ui/src/render/detail"
 import { auditItem, resultCount } from "../../ui/src/render/inbox";
 import { requestTitle, sqlBlockHtml } from "../../ui/src/render/queue";
 import type { HistItem } from "../../ui/src/types";
+import { askAgents } from "./agents";
 import { refreshIcon, setText } from "./appearance";
 import type { Entry } from "./history";
 import type { Profile } from "./profile";
-import { askAgents, askMark, sharing, sharingLabel } from "./queue";
+import { askMark, sharing, sharingLabel } from "./queue";
 import type { positional, Result } from "./result-row";
 import type { Review } from "./review";
 

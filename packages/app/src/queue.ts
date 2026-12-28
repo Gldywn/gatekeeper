@@ -13,12 +13,11 @@ import {
 } from "../../ui/src/icons";
 import { autoIcon } from "../../ui/src/render/auto";
 import { emptyListHtml, paneEmptyHtml } from "../../ui/src/render/inbox";
+import { askAgents } from "./agents";
 import { relief, updateAvailable } from "./appearance";
 import { helpAuto } from "./modes";
 import { identity } from "./rail";
 
-/** The agents of Ask by their harness, in the order of the menu. */
-export const askAgents: Record<string, string> = { "codex-cli": "Codex", claude: "Claude" };
 export const askMark = (agent: string) => agentBadge(agent, askAgents[agent], true);
 export const sharingLabel = (shared: boolean, agent: string) =>
   `${shared ? "Shared" : "Not shared"} with ${askAgents[agent]} ${askMark(agent)}`;

@@ -273,16 +273,27 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   color: #ff938c;
   padding-left: 0;
 }
-.roster [data-harness^="claude"] .harness-badge {
+.access .identity .harness-badge {
+  background: linear-gradient(140deg, #324963, #232f43);
+  color: #aacff9;
+}
+.access .lined .harness-badge {
+  color: #a0cdfc;
+}
+:is(.roster, .access) [data-harness^="claude"] .harness-badge {
   color: #ffb08d;
   background: linear-gradient(140deg, #5a3931, #3b2b29);
 }
-.roster [data-harness="codex-cli"] .harness-badge {
+:is(.roster, .access) [data-harness="codex-cli"] .harness-badge {
   color: #a0cdfc;
   background: linear-gradient(140deg, #324963, #232f43);
 }
 .roster .harness-badge svg {
   fill: currentColor;
+}
+.roster .lined .ct-tag,
+.access .identity .ct-tag {
+  margin-inline: var(--s1);
 }
 .servicebox .bunch .lined:first-child {
   padding-block: var(--card-inset);
@@ -2074,10 +2085,6 @@ code.name strong {
   padding: var(--s3) var(--card-inset);
   gap: var(--s3);
 }
-.access .identity .harness-badge {
-  background: linear-gradient(140deg, #324963, #232f43);
-  color: #aacff9;
-}
 .access .identity svg,
 .setup .tabs .harness-badge svg {
   fill: currentColor;
@@ -2095,7 +2102,6 @@ code.name strong {
 .access .lined .harness-badge {
   width: 15px;
   height: 15px;
-  color: #a0cdfc;
   background: none;
   box-shadow: none;
 }

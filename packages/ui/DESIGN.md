@@ -188,6 +188,13 @@ to the ordinary treatment. Keep the version in Settings, General, under Usage
 statistics. The dashboard corner stays empty until Later leaves an update
 pending. Only then show the green arrow, which opens General.
 
+In Settings > Agents, show Codex CLI in Ask and Claude Code in Ask above
+the connected agents in a separate group. In this list and the Agent access
+identity, put “in Ask” in a small honey badge beside the full product name.
+In Agent access, show the version only for agents outside Ask.
+Keep the host's order within each group. End the second group with Connect an agent,
+even when it is the only row. Omit the first group when Ask has no registrations.
+
 - In the connection's Agents row and the Sessions list in Agent access,
   show each session with its own status. Keep the row scrollable.
 - In every session view, put the agent mark before the session label,
@@ -267,8 +274,10 @@ Point to pending requests outside the visible pane. Follow a reply only while th
 person is at the end. Keep their place and draft when they switch conversations.
 Name the agent of the conversation wherever it matters: the field, the sharing switch, a result and a
 failure. It never changes in a conversation, so the menu in the field opens a new one, and it exists
-only when two agents are found. In Ask, Claude has its own name and mark. Claude Code keeps its own in
-Queue, Audit Trail and Agents, for the one of the terminal. Never name two agents side by side.
+only when two agents are found. Use Codex CLI and Claude Code throughout Ask.
+Append “in Ask” when identifying a registration. Use the same mark for both
+registrations of each product, including the Claude Code pixel mascot.
+Never name two agents side by side.
 
 In Ask, set the conversation on a darker background. Put the person's questions on the
 right in honey. Leave agent replies on the background with the agent's mark and space

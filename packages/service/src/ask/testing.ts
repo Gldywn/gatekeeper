@@ -25,8 +25,8 @@ export const billing = {
   schemaAccess: true,
 };
 export const target = { profileId: "a", destinationRevision: "1" };
-export const agent = { harness: "codex-cli", project: "Codex in Ask" };
-export const claude = { harness: "claude", project: "Claude in Ask" };
+export const agent = { harness: "codex-cli", project: "Codex CLI in Ask" };
+export const claude = { harness: "claude", project: "Claude Code in Ask" };
 export const marker = "only-in-the-private-row";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {

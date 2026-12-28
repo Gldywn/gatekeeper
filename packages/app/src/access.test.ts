@@ -167,6 +167,43 @@ it("keeps separate session names and idle times for one grant", () => {
   expect(rows[1]).toMatch(/&lt;task&gt;<\/span>.* #2<\/span>.*Idle for 7 min/);
 });
 
+it("groups Ask first and keeps each row tied to its original registration", () => {
+  const ask = { ...agent, id: "ask", ask: true, name: "Codex CLI in Ask" };
+  const groups = (agents: Agent[]) =>
+    list(agents)
+      .split('<div class="bunch">')
+      .slice(1)
+      .map((group) => group.match(/data-agent="\d+"|Connect an agent/g));
+  expect(groups([agent, ask])).toEqual([
+    ['data-agent="1"'],
+    ['data-agent="0"', "Connect an agent"],
+  ]);
+  expect(groups([ask])).toEqual([['data-agent="0"'], ["Connect an agent"]]);
+  expect(groups([agent])).toEqual([['data-agent="0"', "Connect an agent"]]);
+  expect(groups([])).toEqual([["Connect an agent"]]);
+});
+
+it("badges only known Ask registrations in the list and access identity", () => {
+  const ask = { ...agent, ask: true, name: "Codex CLI in Ask" };
+  const unknown = { ...ask, client: "constructor", name: "<other>" };
+  for (const render of [(a: Agent) => list([a]), (a: Agent) => detail(a, [])]) {
+    const html = render(ask);
+    expect(html.match(/class="ct-tag"/g)).toHaveLength(1);
+    expect(html).toMatch(/Codex CLI <bdi [^>]+>in Ask<\/bdi>/);
+    expect(render(agent)).not.toContain("ct-tag");
+    expect(render(unknown)).toContain("&lt;other&gt;");
+  }
+});
+
+it("shows the session version only for external registrations", () => {
+  const sessions = [{ sessionId: "s1", label: null, active: 1, seen: 1, version: "1.2.3" }];
+  const ask = { ...agent, sessions, ask: true, name: "Codex CLI in Ask" };
+  expect(detail(ask, [])).not.toContain("client-version");
+  expect(detail({ ...agent, sessions, ask: false }, [])).toContain(
+    '<span class="client-version">1.2.3</span>',
+  );
+});
+
 it("keeps a single access selectable and shows stale grants nowhere", () => {
   expect(list([agent]).match(/data-agent=/g)).toHaveLength(1);
   expect(
@@ -185,7 +222,7 @@ it("escapes untrusted session text and preserves unknown clients and idle labels
   const html = detail(
     {
       ...agent,
-      client: "report-bot",
+      client: 'report-"bot"',
       sessions: [
         { sessionId: "s1", label: "<b>Work", active: now, seen: now, version: "<script>" },
         { sessionId: "s2", label: "Other", active: now - 480000, seen: now, version: null },
@@ -195,6 +232,7 @@ it("escapes untrusted session text and preserves unknown clients and idle labels
   );
   expect(html).toContain("Active");
   expect(html).toContain("Idle for 8 min");
+  expect(html).toContain('data-harness="report-&quot;bot&quot;"');
   expect(html).not.toMatch(/<script>|<b>Work/);
   expect(html).toContain("polygon");
 });
