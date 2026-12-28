@@ -1116,8 +1116,8 @@ export async function prove() {
   });
   await snapshot("captureOpen");
   if (!(await escaped)) return fail("escape");
-  const queue = document.querySelector<HTMLElement>("#listQueue")!;
-  if (document.activeElement !== queue || getComputedStyle(queue).outlineStyle !== "none")
+  const tab = get('.pane-tab[aria-selected="true"]');
+  if (document.activeElement !== tab || getComputedStyle(tab).outlineStyle !== "solid")
     return fail("focus");
   await click(".setup-link", ".setup");
   await snapshot("capture07");

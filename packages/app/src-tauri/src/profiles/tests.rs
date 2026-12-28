@@ -104,6 +104,63 @@ fn no_test(_: Connection) -> Result<(), Cause> {
 }
 
 #[test]
+fn rail_order_changes_only_positions_and_survives_reopen_and_edits() {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let installation = Uuid::new_v4();
+    let mut store = Profiles::open(&dir, installation).unwrap();
+    let mut request = draft();
+    for name in ["Billing", "Production", "Dev"] {
+        request["fields"]["name"] = json!(name);
+        store.handle(&request, no_test).unwrap();
+    }
+    let targets = store.targets();
+    let mut rows = store.directory.summaries().unwrap();
+    let ids = rows.iter().map(|p| &p["profileId"]).collect::<Vec<_>>();
+    let order = |ids: Value| json!({"action":"orderConnections","profileIds":ids});
+    let original = store.vault.read().unwrap();
+    for invalid in [
+        json!([ids[0], ids[1]]),
+        json!([ids[0], ids[1], ids[1]]),
+        json!([ids[0], ids[1], Uuid::new_v4()]),
+        json!([ids[0], ids[1], ids[2], ids[0]]),
+    ] {
+        assert!(store.handle(&order(invalid), no_test).is_err());
+        assert!(store.vault.read().unwrap() == original);
+    }
+    let change = order(json!([ids[2], ids[0], ids[1]]));
+    assert!(store.handle(&change, no_test).unwrap().is_null());
+    let mut store = Profiles::open(&dir, installation).unwrap();
+    assert_eq!(store.targets(), targets);
+    for (row, position) in rows.iter_mut().zip([1, 2, 0]) {
+        row["railPosition"] = json!(position);
+    }
+    assert_eq!(store.directory.summaries().unwrap(), rows);
+
+    request["editId"] = rows[2]["editId"].clone();
+    request["password"] = Value::Null;
+    request["fields"]["name"] = json!("Sandbox");
+    store.handle(&request, no_test).unwrap();
+    store
+        .handle(
+            &json!({"action":"remove","editId":rows[0]["editId"]}),
+            no_test,
+        )
+        .unwrap();
+    store.handle(&draft(), no_test).unwrap();
+    assert!(store.handle(&change, no_test).is_err());
+    let rows = Profiles::open(&dir, installation)
+        .unwrap()
+        .directory
+        .summaries()
+        .unwrap();
+    assert_eq!(rows[0]["railPosition"], 2);
+    assert_eq!(rows[1]["name"], "Sandbox");
+    assert_eq!(rows[1]["railPosition"], 0);
+    assert!(rows[2].get("railPosition").is_none());
+}
+
+#[test]
 fn an_untagged_directory_reopens_without_rewriting_old_profiles() {
     let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
     std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();

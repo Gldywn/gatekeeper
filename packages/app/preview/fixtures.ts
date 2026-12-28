@@ -347,7 +347,12 @@ export function profiles(): Profile[] {
                       : "Billing",
               database: i >= 2 ? "atlas" : "billing",
             }))
-          : CONNECTIONS.slice(0, scenario.profiles);
+          : scenario.view === "order"
+            ? ["Billing", "Production", "Dev"].map((name) => ({
+                name,
+                database: name.toLowerCase(),
+              }))
+            : CONNECTIONS.slice(0, scenario.profiles);
   return connections.map((c, i) => ({
     tag: i < 2 ? tags[i] : i === 2 && scenario.bank === "shared" ? tags[0] : undefined,
     name:

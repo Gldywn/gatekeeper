@@ -86,6 +86,9 @@ impl Serialize for Profile {
 #[derive(Clone, Deserialize, Serialize)]
 struct Preference {
     id: Uuid,
+    // The directory order still determines startup, initials and agent targets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rail_position: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tag_id: Option<Uuid>,
     #[serde(default = "protected")]
@@ -298,6 +301,9 @@ struct Draft {
 )]
 enum Command {
     Profiles {},
+    OrderConnections {
+        profile_ids: Vec<Uuid>,
+    },
     Tags {},
     SaveTag {
         id: Option<Uuid>,
@@ -464,6 +470,9 @@ impl Directory {
                 }
                 let mut view = serde_json::to_value(&c.fields).map_err(|_| ())?;
                 view["profileId"] = json!(pref.id);
+                if let Some(position) = pref.rail_position {
+                    view["railPosition"] = json!(position);
+                }
                 view["destinationRevision"] = json!(item.destination_revision);
                 view["editId"] = json!(item.edit_id);
                 view["readOnly"] = json!(pref.read_only);
@@ -771,6 +780,19 @@ impl Profiles {
         let command = Command::parse(body)?;
         match command {
             Command::Profiles {} => Ok(json!(self.directory.summaries()?)),
+            Command::OrderConnections { profile_ids } => {
+                if profile_ids.len() != self.directory.preferences.len() {
+                    return Err(());
+                }
+                let positions: BTreeMap<_, _> = profile_ids.into_iter().zip(0..).collect();
+                let mut next = self.directory.clone();
+                for pref in &mut next.preferences {
+                    pref.rail_position = Some(*positions.get(&pref.id).ok_or(())?);
+                }
+                // A reply with profiles would publish a connection edit and invalidate prompts.
+                self.persist(next)?;
+                Ok(Value::Null)
+            }
             Command::Tags {} => Ok(json!(self.directory.tags)),
             Command::SaveTag { id, name, color } => {
                 let mut next = self.directory.clone();
@@ -1054,6 +1076,7 @@ impl Profiles {
         } else {
             next.preferences.push(Preference {
                 id,
+                rail_position: None,
                 tag_id,
                 read_only,
                 settings: fresh,
