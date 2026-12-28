@@ -64,6 +64,7 @@ const feedbackGlyph =
 
 export const sidebar = `<aside aria-labelledby="connections"><strong id="connections">Connections</strong>
     <div class="cells"></div>
+    <span class="sr-only" role="status"></span>
     <div class="add"><button type="button" class="plain">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>Add connection</span>
     </button></div>

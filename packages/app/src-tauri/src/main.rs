@@ -129,6 +129,7 @@ fn decides(body: &Value) -> bool {
                 | "openIssue"
                 | "openModelKeys"
                 | "settings"
+                | "orderConnections"
                 | "saveTag"
                 | "deleteTag"
                 | "save"
@@ -550,6 +551,7 @@ fn a_hidden_or_unfocused_window_decides_nothing() {
         "testModel",
         "saveModel",
         "settings",
+        "orderConnections",
         "saveTag",
         "deleteTag",
         "permissions",

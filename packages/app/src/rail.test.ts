@@ -1,5 +1,35 @@
 import { expect, it } from "vitest";
-import { cells, labeled } from "./rail";
+import { cells, labeled, moved } from "./rail";
+
+it("inserts on either edge without activating a neighbour or changing colliding marks", () => {
+  const ids = ["first", "second", "third"];
+  expect(moved(ids, "third", 1)).toEqual(["first", "third", "second"]);
+  expect(moved(ids, "first", 3)).toEqual(["second", "third", "first"]);
+  expect(moved(ids, "second", 0)).toEqual(["second", "first", "third"]);
+  for (const gap of [-1, 1, 2, 4]) expect(moved(ids, "second", gap)).toBeUndefined();
+  expect(moved(ids, "missing", 0)).toBeUndefined();
+  const rows = [
+    { profileId: "first", name: "Atlas", railPosition: 7, pending: 2 },
+    { profileId: "second", name: "ATLAS", railPosition: 0 },
+    { profileId: "third", name: "New" },
+  ];
+  const html = cells(rows, "first");
+  expect(Array.from(html.matchAll(/data-profile="(.*?)"/g), (match) => match[1])).toEqual([
+    "second",
+    "first",
+    "third",
+  ]);
+  expect(Array.from(html.matchAll(/<gk-initials>(.*?)</g), (match) => match[1])).toEqual([
+    "A1",
+    "A",
+    "N",
+  ]);
+  expect(html).toMatch(
+    /data-profile="first">\s*<button [^>]+aria-current="true".*?class="count">2/s,
+  );
+  expect(rows.map((p) => p.profileId)).toEqual(ids);
+  expect(cells(rows.slice(0, 1))).not.toContain("aria-keyshortcuts");
+});
 
 it("distinguishes similar connection names and escapes both the name and the mark", () => {
   const html = cells(

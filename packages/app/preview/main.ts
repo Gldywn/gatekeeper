@@ -361,7 +361,36 @@ if (view) {
       mode.value = tls;
       mode.dispatchEvent(new Event("input", { bubbles: true }));
     }
-    if (view === "ask") {
+    if (view === "order") {
+      if (!scenario.stage) return;
+      const escaping = scenario.stage === "escape";
+      if (escaping) await click(".ix-row.pend");
+      const source = await find(".cell:nth-child(3) .select");
+      if (escaping || scenario.stage === "keyboard") {
+        source.focus();
+        source.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            bubbles: true,
+            key: escaping ? "Escape" : "ArrowUp",
+            shiftKey: !escaping,
+          }),
+        );
+        return;
+      }
+      const { left, top, height } = source.getBoundingClientRect();
+      const pointer = (type: string, y: number) =>
+        source.dispatchEvent(
+          new PointerEvent(type, {
+            bubbles: true,
+            isPrimary: true,
+            clientX: left + 30,
+            clientY: y,
+          }),
+        );
+      pointer("pointerdown", top + height / 2);
+      pointer("pointermove", top - height * 0.75);
+      if (scenario.stage === "drop") pointer("pointerup", top - height * 0.75);
+    } else if (view === "ask") {
       document.hasFocus = () => true;
       if (scenario.away === "recipient") return (await import("./absence")).recipient();
       if (scenario.first !== "ask") await click('[aria-controls="listAsk"]');

@@ -48,6 +48,7 @@ export type Profile = Fields & {
   tag?: Tag | null;
   settings: Settings;
   profileId: string;
+  railPosition?: number;
   destinationRevision: string;
   editId: string;
   readOnly: boolean;

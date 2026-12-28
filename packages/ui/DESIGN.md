@@ -224,6 +224,11 @@ even when it is the only row. Omit the first group when Ask has no registrations
   room and show only active modes. Keep the check on the hexagon between probes.
   Use amber for early failures and red for repeated failure. Show retries,
   connecting and disconnected states distinctly. The name opens status and actions.
+- Drag a connection by its row or mark. Leave the pencil for Edit connection.
+  After 6 px, raise the row and show a rounded 3 px honey line at the insertion
+  edge. Escape or dropping outside the list cancels. Shift with Up or Down
+  moves the focused connection one place. Keep focus on the same connection
+  through updates. Moving a row changes only the sidebar order.
 - Offer import below Database type only for an available source. Keep imported
   read-only protection. Focus the first detail to fix, otherwise the
   password. After Save, mark the row Added and focus the next one.

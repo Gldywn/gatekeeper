@@ -39,7 +39,7 @@ import { observePages, signal, trackVisibility } from "./motion";
 import { permissionSettings } from "./permissions";
 import { confirmChange, type Directory, editProfile, type Profile } from "./profile";
 import { queue, sidebar } from "./queue";
-import { cells, labeled } from "./rail";
+import { cells, labeled, rail } from "./rail";
 import { follow, guardPresses, guardScreenClicks, latest, revealTogether } from "./readiness";
 import { inbox, localReviews, type Snapshot, setFirstTab } from "./review";
 import { canManageAgents, service, serviceStatus } from "./service";
@@ -118,6 +118,7 @@ function mount(version: string, profiles: Profile[]) {
   const { numbers, refresh: numberSessions } = sessionNumbers();
   let roster: Roster & Snapshot = { agents: [], lost: [], ready: [], reviews: [] };
   let active: ReturnType<typeof inbox> | undefined;
+  let drawRail: (() => void) | undefined;
   let updateSettings: ReturnType<typeof preferences> | undefined;
   function load(panel: HTMLElement, profile?: Profile) {
     drafts.bind(panel);
@@ -156,32 +157,24 @@ function mount(version: string, profiles: Profile[]) {
     roster = state;
     updateSettings?.(state);
     renderPresence();
-    const list = main.querySelector<HTMLElement>(".cells");
-    if (list) {
-      const links = cells(
-        profiles.map((p) => {
-          const current = state.modes?.find((m) => m.profileId === p.profileId);
-          return {
-            ...p,
-            connected: state.ready.includes(p.profileId) && !current?.rejected,
-            mode: current?.mode,
-            auto: state.automatic?.includes(p.profileId),
-            pending: localReviews(state.reviews, p).filter((r) => !r.startedAt).length,
-          };
-        }),
-        selected,
-      );
-      if (list.dataset.links !== links) {
-        const index = Array.from(list.querySelectorAll("button")).indexOf(
-          document.activeElement as HTMLButtonElement,
-        );
-        list.dataset.links = links;
-        list.innerHTML = links;
-        list.querySelectorAll("button")[index]?.focus({ preventScroll: true });
-      }
-      await active?.update(state, numbers);
-    }
+    drawRail?.();
+    await active?.update(state, numbers);
   });
+  function links() {
+    return cells(
+      profiles.map((p) => {
+        const current = roster.modes?.find((m) => m.profileId === p.profileId);
+        return {
+          ...p,
+          connected: roster.ready.includes(p.profileId) && !current?.rejected,
+          mode: current?.mode,
+          auto: roster.automatic?.includes(p.profileId),
+          pending: localReviews(roster.reviews, p).filter((r) => !r.startedAt).length,
+        };
+      }),
+      selected,
+    );
+  }
   main.addEventListener("tagschanged", () => {
     const current = profiles.find((p) => p.profileId === selected);
     // Keep the open grid and folds. Decisions for a previous destination have no mention.
@@ -202,7 +195,10 @@ function mount(version: string, profiles: Profile[]) {
     const panel = main.querySelector<HTMLElement>(".gk")!;
     const current = profiles.find((p) => p.profileId === selected) ?? profiles[0];
     selected = current?.profileId;
-    list.innerHTML = cells(profiles, selected);
+    drawRail = rail(list, profiles, links, () =>
+      confirmChange("Changes couldn’t be saved. Try again.", "", "OK", ""),
+    );
+    drawRail();
     panel.innerHTML = queue(current);
     load(panel, current);
     list.onclick = (event) => {
@@ -422,6 +418,7 @@ function mount(version: string, profiles: Profile[]) {
     if (!profiles.length) {
       active?.destroy();
       active = undefined;
+      drawRail = undefined;
       title.querySelector(".title-actions")?.remove();
     }
     const main = page();
@@ -515,9 +512,11 @@ function mount(version: string, profiles: Profile[]) {
     )
       return;
     if (main.querySelector(".sheet")) dismiss(main);
-    else if (main.querySelector("aside:focus-within"))
-      main.querySelector<HTMLElement>("#listQueue")?.focus();
-    else active?.escape();
+    else if (main.querySelector("aside")?.contains(document.activeElement)) {
+      const back = main.querySelector<HTMLElement>(".pane-back");
+      if (back?.offsetWidth) back.focus();
+      else main.querySelector<HTMLElement>('.pane-tab[aria-selected="true"]')?.focus();
+    } else active?.escape();
   });
 }
 

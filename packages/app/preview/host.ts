@@ -332,6 +332,17 @@ function shell(body: Body): unknown {
     }
     case "profiles":
       return directory;
+    case "orderConnections": {
+      const ids = body.profileIds as string[];
+      if (scenario.settings === "error" || ids.length !== directory.length)
+        throw Error("Cannot save order");
+      directory = directory.map((p) => {
+        const railPosition = ids.indexOf(p.profileId);
+        if (railPosition < 0) throw Error("Unknown profile");
+        return { ...p, railPosition };
+      });
+      return null;
+    }
     case "importOffer":
       return !!scenario.imports;
     case "importList":
@@ -758,6 +769,7 @@ function shell(body: Body): unknown {
         name: savedName(fields.name),
         tag: tags.find((t) => t.id === body.tagId),
         profileId,
+        railPosition: current?.railPosition,
         editId: profileId,
         destinationRevision: same ? current.destinationRevision : crypto.randomUUID(),
         settings: {

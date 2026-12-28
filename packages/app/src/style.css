@@ -249,10 +249,35 @@ aside:is(:hover, :focus-within) {
 .cells {
   overflow-y: auto;
   overflow-x: hidden;
+  user-select: none;
+  -webkit-user-select: none;
 }
 .cell {
   position: relative;
   margin-inline: 8px;
+}
+.cells:has(.moving),
+.cells:has(.moving) * {
+  cursor: grabbing;
+}
+.cell.moving {
+  z-index: 1;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--elev-pop);
+}
+.cell[data-insert]::after {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  inset: 0 0 auto;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--honey);
+  pointer-events: none;
+}
+.cell[data-insert="after"]::after {
+  inset-block: auto 0;
 }
 .cell .select {
   width: 100%;
@@ -426,10 +451,6 @@ main[data-update] .ver-dock {
 }
 main .gk span.pane-tab {
   pointer-events: none;
-}
-/* Escape moves focus off the drawer to this non-interactive pane. */
-#listQueue:focus {
-  outline: none;
 }
 dialog.results-overlay {
   background: transparent;

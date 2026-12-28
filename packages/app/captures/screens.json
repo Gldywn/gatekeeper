@@ -1187,6 +1187,32 @@
     "see .tabs button.focus-visible"
   ],
   "rail-open": ["profiles=3", "hover aside"],
+  "rail-compact": ["view=order", "see .cell:nth-child(3) .select"],
+  "rail-order": ["view=order", "hover aside"],
+  "rail-drag": [
+    "view=order&stage=drag",
+    "hover aside",
+    "see .cell.moving[data-profile=profile-3]",
+    "see .cell[data-profile=profile-2][data-insert=before]"
+  ],
+  "rail-dropped": [
+    "view=order&stage=drop",
+    "hover aside",
+    "see .cell:nth-child(2)[data-profile=profile-3]",
+    "see .cell[data-profile=profile-1] [aria-current]"
+  ],
+  "rail-moved-focus": [
+    "view=order&stage=keyboard&arrive=450",
+    "active .cell:nth-child(2)[data-profile=profile-3] .select",
+    "see .cell[data-profile=profile-1] [aria-current] .count",
+    "focus .cell:nth-child(2)[data-profile=profile-3] .select"
+  ],
+  "rail-escape": [
+    "view=order&stage=escape",
+    "active .pane-tab[aria-selected=true], .pane-back",
+    "focus .pane-tab[aria-selected=true], .pane-back",
+    "see .inbox[data-show=detail] .pane-detail"
+  ],
   "rail-open-modes": ["profiles=3&mode=write&auto=1", "hover aside"],
   "rail-pencil-hover": ["profiles=3", "hover .cell:nth-child(1) .plain"],
   "mode-menu": ["view=menu", "see .bar [data-mode-trigger][aria-expanded=true]"],
