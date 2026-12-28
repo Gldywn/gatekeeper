@@ -252,6 +252,8 @@ even when it is the only row. Omit the first group when Ask has no registrations
 - Show a rejected connection field’s error directly below its row. Focus the
   field and link the message with `aria-describedby`. Keep both in view.
   Never repeat a password, certificate or connection URL in an error.
+- A click anywhere inside a Before connecting field, including the icon and
+  padding, edits that command. Keep the text and caret in the native editor.
 - When a certificate has an unknown signer, put the check under CA certificate and
   keep Choose… right above it. Focus Certificate details, then Check and trust.
   Say what is sent before the click. Never put a check mark beside a name the

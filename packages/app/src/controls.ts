@@ -254,7 +254,7 @@ export function commandRows({ choices, menu }: Rows) {
   return choices
     .map(
       (keep, i) => `<div class="command">
-    <span>${i + 1}</span><div class="terminal">${terminalIcon}<div data-control="line" data-index="${i}"></div></div>
+    <span>${i + 1}</span><div class="terminal" data-control="terminal" data-index="${i}">${terminalIcon}<div data-control="line" data-index="${i}"></div></div>
     <button type="button" class="choice" data-control="choice" data-index="${i}" aria-label="Command behavior">${keep ? "Keep running" : "Wait until it finishes"}${chevronDown}</button>
     <button type="button" class="plain more" data-control="menu" data-index="${i}" aria-label="Command actions" aria-expanded="${menu === i}">${moreIcon}</button>
     ${menu === i ? `<div class="command-menu">${i ? button("up", i, "Move up", "↑") : ""}${i + 1 < choices.length ? button("down", i, "Move down", "↓") : ""}${button("remove", i, "Remove", "−")}</div>` : ""}

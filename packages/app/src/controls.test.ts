@@ -73,7 +73,12 @@ it("releases the native form when a draft cannot be read and allows another pres
 
 it("keeps all command bodies native and the move controls bounded", () => {
   const html = commandRows({ choices: [false, true, false], menu: 1, valid: true, editId: null });
-  expect(html.match(/data-control="line"/g)).toHaveLength(3);
+  expect(html.match(/data-control="(terminal|line)" data-index="\d+"/g)).toEqual(
+    [0, 1, 2].flatMap((i) => [
+      `data-control="terminal" data-index="${i}"`,
+      `data-control="line" data-index="${i}"`,
+    ]),
+  );
   expect(html.match(/Wait until it finishes/g)).toHaveLength(2);
   expect(html).toContain("Keep running");
   expect(html).toContain("Move up");

@@ -62,6 +62,7 @@ pub fn layout(window: &WebviewWindow, body: &Value) -> Result<Value, ()> {
             || !matches!(
                 area.kind.as_str(),
                 "line"
+                    | "terminal"
                     | "add"
                     | "choice"
                     | "menu"

@@ -1585,6 +1585,7 @@
     "see .test[data-control=test]:enabled"
   ],
   "add-commands": ["profiles=0&view=test&commands=1", "see .test[data-control=test]:enabled"],
+  "add-command-pair": ["profiles=0&view=test&commands=2", "see .command:nth-child(2) .terminal"],
   "name-one": ["profiles=0&view=test&trust=name", "see .trust.offer", "active .more-facts"],
   "name-file": ["profiles=0&view=test&trust=name-file", "see .ca code", "see .trust.offer"],
   "name-pair": ["profiles=0&view=test&trust=name-pair", "see .trust.offer", "active .more-facts"],
