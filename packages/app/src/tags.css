@@ -258,9 +258,6 @@
   border-radius: 8px;
   padding: 0 10px;
 }
-.ct-search:focus-within {
-  box-shadow: inset 0 0 0 1px #f6c56fbd;
-}
 .mac .ct-search input {
   width: 100%;
   min-width: 0;
@@ -309,9 +306,8 @@
 .mac .ct-picker button:not(.ct-submit, .ct-pick):hover {
   background: #ffffff17;
 }
-.mac:not([data-pointer]) .ct-picker button:focus-visible,
+.mac .ct-picker button:focus-visible,
 .mac .ct-search:has(input:focus-visible) {
-  outline: 2px solid var(--honey);
   outline-offset: -2px;
 }
 .ct-options:not([hidden]) + .ct-config {

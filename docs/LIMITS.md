@@ -42,6 +42,7 @@ New connections start in `verify-full` by default. The certificate checks below 
 | Your login shell is neither zsh nor bash | A connection with **Before connecting** commands does not open. |
 | A connection test fails after its **Before connecting** commands, you open their output, then scroll it partly out of view | The text closes and leaves an empty frame. Choose **Show output** again. |
 | You paste several **Before connecting** commands above a list that already fills the form | The form shows the end of the list. Scroll back to the pasted commands. |
+| You switch between a **Before connecting** command and the rest of the form using both mouse and keyboard | The focus ring can stay visible or hidden until the next click or key press in the form. |
 | You copy a part of a **Before connecting** command that cuts a mark such as `[U+0009]` in two | The clipboard is empty. Select the whole mark. |
 | The database stops answering while nobody looks at Gatekeeper | For the first few seconds after you come back, the countdown beside the connection is too long. |
 | You restore Keychain without the matching Gatekeeper history | A saved Ask agent can no longer get access. Choose **Revoke access…** for that agent before asking again. |
@@ -107,6 +108,9 @@ New connections start in `verify-full` by default. The certificate checks below 
 | Another window covers Gatekeeper completely while you turn on Write or Destructive | The dialog can close. Open it again. |
 | Auto mode hands a read back to you, or the next read appears late, just as you click | **Approve** can be active at once, so that click approves the read. Changes are not affected. |
 | You change the decision model while the local one is still loading, with a request open | The app uses slightly more processor time until that request is settled. |
+| A check redraws a request while you type in **Request changes** after a click | The focus ring can reappear. Your text and selection stay in place. |
+| You click, use a shortcut such as Copy, then a list refreshes or a request closes on its own | The focus ring can reappear. |
+| After a click, an assistive tool moves focus without a key press or the app moves focus while you compose text with an input method | The focus ring can stay hidden until you navigate with the keyboard. |
 
 ## Asking an agent
 

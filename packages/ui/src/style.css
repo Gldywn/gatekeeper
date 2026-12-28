@@ -67,8 +67,10 @@ body:has(.gk) > .tabulator-tooltip {
 .gk-grid .tabulator-tableholder:focus-visible,
 .deny-field:has(> input:focus-visible),
 .mac :is(.filter, .paste, .issue-types label):has(> input:focus-visible),
+.mac :where(.ct-search, .presets label):has(> input:focus-visible),
+.mac .ask-field:has(> textarea:focus-visible),
 .mac .destination-line:has(> .choose-connection:focus-visible) {
-  outline: 2px solid var(--amber);
+  outline: 2px var(--focus-style, solid) var(--amber);
   outline-offset: 2px;
 }
 html,

@@ -68,16 +68,45 @@ function mount(version: string, profiles: Profile[]) {
   guardScreenClicks(main);
   trackVisibility();
   // WebKit can match :focus-visible on the first button after a pointer opens a dialog (247416).
+  let keyTarget: WeakRef<EventTarget> | undefined;
+  const keyboardFocus = () => {
+    keyTarget = undefined;
+    document.body.removeAttribute("data-pointer");
+  };
   document.addEventListener(
     "pointerdown",
-    () => document.body.toggleAttribute("data-pointer", true),
+    () => {
+      keyTarget = undefined;
+      document.body.toggleAttribute("data-pointer", true);
+    },
     true,
   );
   document.addEventListener(
     "keydown",
     (event) => {
-      if (!event.metaKey && !event.ctrlKey && !event.altKey && event.key !== "Shift")
-        document.body.removeAttribute("data-pointer");
+      if (
+        !document.body.hasAttribute("data-pointer") ||
+        event.isComposing ||
+        event.getModifierState(event.key)
+      )
+        return;
+      const { target } = event;
+      // Editing or copying can keep focus, even if the field is mounted again.
+      if (
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        (target instanceof HTMLElement && target.matches(":read-write"))
+      ) {
+        if (target) keyTarget ??= new WeakRef(target);
+      } else keyboardFocus();
+    },
+    true,
+  );
+  document.addEventListener(
+    "focusin",
+    (event) => {
+      if (keyTarget && keyTarget.deref() !== event.target) keyboardFocus();
     },
     true,
   );

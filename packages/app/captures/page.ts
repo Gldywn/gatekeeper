@@ -53,7 +53,7 @@ async function show(steps: string[]) {
   enableSimulation();
   for (const step of steps) {
     const [, action, selector] =
-      /^(click|press|scroll|hover|focus|active|see) (.+)$/.exec(step) ?? [];
+      /^(click|press|scroll|hover|focus|pointer-focus|active|see) (.+)$/.exec(step) ?? [];
     if (!action) throw Error(`Unknown step ${step}`);
     const node = await find(
       selector,
@@ -61,7 +61,8 @@ async function show(steps: string[]) {
       action === "press",
     );
     if (action === "click" || action === "press") node.click();
-    if (action === "focus") keyboardFocus(node, true);
+    if (action === "pointer-focus") node.dispatchEvent(new PointerEvent("pointerdown"));
+    if (action === "focus" || action === "pointer-focus") keyboardFocus(node, true);
     if (action === "active" && document.activeElement !== node)
       throw Error(`Focus did not return to ${selector}`);
     if (action === "scroll") node.scrollIntoView({ block: "start" });

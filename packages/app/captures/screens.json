@@ -581,6 +581,11 @@
     "click #detail .res-zoom",
     "see .results-overlay[open] .tabulator-header"
   ],
+  "ask-pointer": [
+    "view=ask&ask=chat",
+    "pointer-focus .ask-field textarea",
+    "active .ask-field textarea"
+  ],
   "ask-focus": [
     "view=ask&ask=chat",
     "see .messages .user",
@@ -675,6 +680,20 @@
     "see .continue [role=status]:not(:empty) + [data-ask-retry]"
   ],
   "tags-first": ["bank=first", "click .cell .plain", "click .ct-trigger", "see .ct-pick"],
+  "tags-focus": [
+    "bank=first",
+    "click .cell .plain",
+    "click .ct-trigger",
+    "see .ct-pick",
+    "focus .ct-search input"
+  ],
+  "tags-pointer": [
+    "bank=first",
+    "click .cell .plain",
+    "click .ct-trigger",
+    "see .ct-pick",
+    "pointer-focus .ct-search input"
+  ],
   "tags-one": ["bank=one", "click .cell .plain", "click .ct-trigger", "see .ct-pencil"],
   "tags-twenty": [
     "bank=twenty",
@@ -1157,6 +1176,11 @@
   ],
   "queue-focus": ["", "focus [aria-controls=listQueue]", "see .pane-tab.focus-visible"],
   "audit-focus": ["view=audit", "focus [aria-controls=listAudit]", "see .pane-tab.focus-visible"],
+  "audit-pointer": [
+    "view=audit",
+    "pointer-focus [aria-controls=listAudit]",
+    "see .pane-tab.focus-visible"
+  ],
   "settings-focus": [
     "open=settings",
     "focus .tabs .permissions:enabled",

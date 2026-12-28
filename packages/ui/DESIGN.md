@@ -469,8 +469,11 @@ saved preference while the switch is disabled.
 - Use real buttons, labels and native selects. Keep the shared chevron and
   room for its full width. Keyboard focus draws one 2 px honey ring on the
   control or its visible wrapper. Follow the corners of the group on its
-  first and last rows. Keep close buttons round. Opening a dialog
-  with the pointer should leave its buttons unmarked until keyboard use.
+  first and last rows. Keep close buttons round. Use the shared ring and
+  adjust only its offset and corners. A pointer press hides the ring,
+  including when opening or closing a dialog. Typing and moving the caret
+  keep it hidden until the keyboard moves focus. Pointer motion alone
+  leaves keyboard focus visible. Keep focus visible in forced colors.
   Arrow keys move among modes. Enter or Space chooses. Provide focus
   access to information available on hover.
 - Keep focus inside the front modal. Escape or a press and release outside
