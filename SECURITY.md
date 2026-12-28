@@ -36,7 +36,9 @@ database name on every connection. Only the native host lists databases.
 Agents learn the current name only after the person grants access to it.
 
 Each database on a saved connection has its own destination revision, grants,
-Schema access, permissions, conversations and history. Switching preserves
+Schema access, permissions, conversations and history. Agent access lists
+and can revoke grants on inactive databases. Only the active database can
+use its grant to release a request. Switching preserves
 the default database and starts in Read with Auto mode off. A switch cannot
 interrupt a dispatched query. Once the service accepts the switch it refuses
 unsent requests on the previous database. External sessions must check the

@@ -95,10 +95,11 @@ impl Host {
                         .offline_grants
                         .as_ref()
                         .ok_or(())?
-                        .contains(&self.profiles.revision(id).ok_or(())?);
+                        .iter()
+                        .any(|rev| self.profiles.database(id, *rev).is_some());
                 (affected, false)
             } else {
-                let grants = self.grants()?;
+                let grants = self.retained_grants()?;
                 let affected = |field: &str| {
                     grants
                         .iter()

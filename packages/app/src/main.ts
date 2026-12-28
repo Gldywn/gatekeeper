@@ -175,10 +175,19 @@ function mount(version: string, profiles: Profile[]) {
         )
       )
         return;
+      // A deferred Disconnect can finish while someone is typing in a connection form.
+      if (main.querySelector(".sheet-host[open] .profile")) {
+        for (const row of next) {
+          const previous = profiles.find((p) => p.profileId === row.profileId);
+          if (previous && previous.defaultDatabase === row.defaultDatabase)
+            previous.editId = row.editId;
+        }
+        return;
+      }
       roster = state;
       for (const row of next) {
-        const previous = profiles.find((p) => p.profileId === row.profileId);
-        if (previous && row.profileId !== selected) Object.assign(previous, row);
+        const index = profiles.findIndex((p) => p.profileId === row.profileId);
+        if (index >= 0 && profiles[index].activation !== row.activation) profiles[index] = row;
       }
       if (changed.some((m) => m.profileId === selected)) {
         const tab = main.querySelector<HTMLElement>('.pane-tab[aria-selected="true"]');
@@ -434,7 +443,11 @@ function mount(version: string, profiles: Profile[]) {
     editProfile(page(), profile, close, profiles, undefined, undefined, retest);
   }
   function finishEdit(saved?: Directory, editing = false) {
-    if (!saved) return closePage();
+    if (!saved) {
+      closePage();
+      void refresh();
+      return;
+    }
     const before = profiles;
     profiles = labeled(saved.profiles);
     selected = saved.profileId ?? selected;

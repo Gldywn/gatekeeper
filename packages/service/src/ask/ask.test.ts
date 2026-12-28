@@ -399,6 +399,7 @@ describe("the life of a reply", () => {
     const { db } = createContext({ path: join(dir, "app.sqlite") });
     db.exec(`DROP TABLE last_activation;
       DROP TABLE schema_hints;
+      INSERT INTO schema_hint_closed VALUES ('b');
       ALTER TABLE ask_questions RENAME TO new_questions;
       CREATE TABLE ask_questions (
         profile_id TEXT PRIMARY KEY, destination_revision TEXT NOT NULL,
@@ -412,7 +413,15 @@ describe("the life of a reply", () => {
       PRAGMA user_version = 8`);
     db.close();
     const { conversationId, registrationId, grant } = chat;
-    const next = await boot(dir, { [registrationId]: agent });
+    const closed = { ...billing, profileId: "b", name: "Books", schemaAccess: false };
+    const next = await boot(dir, { [registrationId]: agent }, [billing, closed]);
+    expect(
+      next.ctx.db
+        .prepare("SELECT destination_revision FROM schema_hints WHERE profile_id='b'")
+        .pluck()
+        .all(),
+    ).toEqual(["1"]);
+    expect(next.ctx.db.prepare("SELECT * FROM schema_hint_closed").all()).toEqual([]);
     expect(await next.ask({ action: "open", conversationId })).toEqual(before);
     expect(await next.send({ command: "history", ...target })).toEqual(history);
     await discover(next);

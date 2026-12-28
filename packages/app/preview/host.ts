@@ -158,6 +158,24 @@ function activate(profile: Profile, name: string, connected = true) {
     destinationRevision: saved?.destinationRevision ?? crypto.randomUUID(),
     settings: saved?.settings ?? { schemaAccess: false, recentlyResolved: 20, autoStopMinutes: 5 },
   };
+  for (const agent of roster) {
+    const allowed = agent.allowed.find((g) => g.profileId === id);
+    agent.inactive ??= [];
+    const inactive = agent.inactive;
+    if (allowed) inactive.push({ ...allowed, database: profile.database });
+    agent.allowed = agent.allowed.filter((g) => g.profileId !== id);
+    const restored = inactive.find(
+      (g) => g.profileId === id && g.destinationRevision === next.destinationRevision,
+    );
+    if (restored) {
+      agent.allowed.push({
+        profileId: id,
+        generation: restored.generation,
+        destinationRevision: restored.destinationRevision,
+      });
+      agent.inactive = inactive.filter((g) => g !== restored);
+    }
+  }
   directory = directory.map((p) => (p === profile ? next : p));
   pending = pending.filter((r) => r.profileId !== id);
   decided.set(id, saved?.history ?? []);
@@ -312,6 +330,15 @@ function authority(body: Body, current?: Profile) {
 }
 
 function shell(body: Body): unknown {
+  const request = body.action === "ask" ? (body.input as Body) : body;
+  if (
+    request.action === "history" ||
+    request.action === "rows" ||
+    (body.action === "ask" && request.action === "list")
+  ) {
+    const p = directory.find((profile) => profile.profileId === (request.profileId ?? request.id));
+    if (!p || p.activation !== request.activation) throw Error("Database changed");
+  }
   if (
     ["test", "trust", "save"].includes(body.action) &&
     !body.confirmed &&
@@ -414,6 +441,12 @@ function shell(body: Body): unknown {
       return !!scenario.imports;
     case "importList":
       return importList(scenario.imports ?? "empty");
+    case "withdraw":
+      for (const agent of roster) {
+        agent.allowed = agent.allowed.filter((g) => g.generation !== body.id);
+        agent.inactive = agent.inactive?.filter((g) => g.generation !== body.id);
+      }
+      return shell({ action: "accesses" });
     case "revoke":
       roster = roster.filter((agent) => agent.id !== body.id);
       return shell({ action: "accesses" });

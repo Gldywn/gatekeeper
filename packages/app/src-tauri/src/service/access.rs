@@ -571,7 +571,14 @@ impl Host {
     fn snapshot(&mut self) -> Result<Value, ()> {
         let roster = self.service()?.call(json!({"command":"roster"}))?;
         let sessions = roster["sessions"].as_array().ok_or(())?;
-        let grants = self.grants()?;
+        let mut grants = self.retained_grants()?;
+        for grant in &mut grants {
+            let profile = Uuid::deserialize(&grant["profileId"]).map_err(|_| ())?;
+            let revision = Uuid::deserialize(&grant["destinationRevision"]).map_err(|_| ())?;
+            if self.profiles.revision(profile) != Some(revision) {
+                grant["database"] = json!(self.profiles.database(profile, revision).ok_or(())?);
+            }
+        }
         let mut agents = Vec::new();
         for access in self.profiles.registry().registrations.values() {
             let id = json!(access.id);
@@ -579,11 +586,11 @@ impl Host {
                 .iter()
                 .filter(|s| s["registrationId"] == id)
                 .collect();
-            let allowed: Vec<_> = grants
+            let (allowed, inactive): (Vec<_>, Vec<_>) = grants
                 .iter()
                 .filter(|g| g["allowed"] == 1 && g["registrationId"] == id)
-                .collect();
-            agents.push(json!({"id":id,"name":access.name(),"client":access.client,"ask":access.ask,"sessions":active,"allowed":allowed}));
+                .partition(|g| g["database"].is_null());
+            agents.push(json!({"id":id,"name":access.name(),"client":access.client,"ask":access.ask,"sessions":active,"allowed":allowed,"inactive":inactive}));
         }
         agents.sort_by_key(|a| match a["client"].as_str() {
             Some("codex-cli") => 0,
@@ -617,6 +624,7 @@ impl Host {
         let mut reply = json!({"agents":agents,"modes":modes,"drafts":roster["drafts"],"lost":lost,"ready":self.access.ready().collect::<Vec<_>>(),"reviews":reviews,"routes":routes,"automatic":self.armed.keys().collect::<Vec<_>>()});
         // The cards come first in `reviews`, before the requests waiting for a connection.
         let rows = reply["reviews"].as_array_mut().ok_or(())?;
+        grants.retain(|grant| grant["database"].is_null());
         for (row, judging) in rows.iter_mut().zip(self.judging(&grants)) {
             if let Some(source) = judging {
                 row["judging"] = source;
@@ -653,7 +661,7 @@ impl Host {
             let mut registry = self.profiles.registry().clone();
             if action == "withdraw" {
                 if !self
-                    .grants()?
+                    .retained_grants()?
                     .iter()
                     .any(|g| g["generation"] == json!(id) && g["allowed"] == 1)
                 {

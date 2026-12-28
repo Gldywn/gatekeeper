@@ -614,6 +614,17 @@ export function agents(list: Profile[]): Agent[] {
         };
       }),
       allowed,
+      ...(params.has("retained") &&
+        list.length && {
+          inactive: [
+            {
+              profileId: list[0].profileId,
+              destinationRevision: "previous",
+              generation: "other",
+              database: "analytics",
+            },
+          ],
+        }),
     };
   });
 }

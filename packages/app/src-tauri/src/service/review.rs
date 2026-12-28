@@ -554,7 +554,7 @@ impl Reviews {
 
     pub(super) fn retire(&mut self, id: Uuid) {
         self.cards
-            .retain(|_, card| card.profile != id || card.result.is_some());
+            .retain(|_, card| card.profile != id || card.handed_off);
     }
 
     pub fn reset(&mut self) {
@@ -1011,6 +1011,40 @@ impl Host {
         input["requestId"] = card.bound["requestId"].clone();
         input["leaseId"] = card.bound["leaseId"].clone();
         Ok(input)
+    }
+
+    // Direct connections have no route ID. An opening that ends before handoff
+    // must lose its approval even when the next login uses the same profile.
+    pub(super) fn revisit_unsent(&mut self, id: Uuid) -> Result<(), ()> {
+        let unsent: Vec<_> = self
+            .reviews
+            .cards
+            .iter()
+            .filter_map(|(reference, card)| {
+                (card.profile == id && !card.handed_off).then_some(*reference)
+            })
+            .collect();
+        for old in unsent {
+            let mut card = self.reviews.cards.remove(&old).ok_or(())?;
+            if self
+                .reviews
+                .confirmation
+                .is_some_and(|(key, _, _)| key == old)
+            {
+                self.reviews.confirmation = None;
+            }
+            if card.result.is_some() {
+                if self.review_call(card.bound.clone(), "withdraw")? != json!({}) {
+                    continue;
+                }
+                card.return_to_review(&Value::Null)?;
+            }
+            let reference = Uuid::new_v4();
+            card.view["reference"] = json!(reference);
+            self.reviews.cards.insert(reference, card);
+            self.reviews.changed = true;
+        }
+        Ok(())
     }
 
     pub(super) fn dispatch(&mut self, reference: Uuid, bound: &Value) -> Result<(), ()> {

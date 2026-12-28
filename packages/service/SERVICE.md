@@ -99,7 +99,8 @@ the installation, registration, original label, profile ID, destination revision
 and generation for a match. The request keeps the same profile ID and revision,
 and whether a grant released it. Only a released request can be claimed, and
 only for its own destination. A retry in the same session must match the SQL,
-label and stored binding. The same key cannot move to another activation.
+label and stored binding, including the original `database_ref`. The same key
+cannot move to another activation or be reused after a reconnect.
 Only the user can arm a mode. The agent cannot supply an execution class.
 If a reply is lost or `poll_results` reports failure, look up the original
 ticket with `get_query_result` while authorized. On `execution_unknown`,
@@ -240,9 +241,9 @@ those tickets on attach after expiry and reconciliation. Reattaching the
 same stream after sleep preserves the native opening. Metadata calls are
 ephemeral. The native owner shares one opening per profile and revision.
 Wait for readiness before `claim` or `collect`. Send `end` on failure,
-Cancel or Disconnect. This settles live pending or leased tickets and
-unanswered metadata for that revision. Executing attempts keep their own
-settlement path. A fresh authorized submission can open the same revision
+Cancel or Disconnect. This settles live pending and leased tickets, reserved
+attempts that have not been sent and unanswered metadata for that revision.
+A dispatched attempt keeps its own settlement path. A fresh authorized submission can open the same revision
 again. No command, output or driver credential crosses the service channel.
 
 | `input.command` | Other input fields | Reply |
@@ -257,8 +258,8 @@ again. No command, output or driver credential crosses the service channel.
 | `setProfiles` | `profiles` (full replacement) | `{}` |
 | `roster` | None | `sessions` with registration ID, session ID, version, label, active and seen timestamps, plus `drafts` and per-profile `modes` with `generation` and schema suggestion `offer` |
 | `feedback` | `input.action` of `list` (optional `after`), `get`, `save` or `discard` by draft ID | `page` of summaries and `more`, one draft, or `{}` after a change |
-| `grants` | Optional `after` | `grants` with registration, profile, revision, generation and flags, optional `next` |
-| `decide` | `generation`, `decision` (`allow`, `decline` or `withdraw`) | `{}` |
+| `grants` | Optional `after` and `retained` | `grants` with registration, profile, revision, generation and flags, optional `next` |
+| `decide` | `generation`, `decision` (`allow`, `decline`, `withdraw` or `ensureWithdrawn`) | `{}` |
 | `opening` | `profileId`, `destinationRevision`, optional `after` or `end` (`failed` or `cancelled`) | `pending`, `metadata`, optional `next` or `{}` after settlement |
 | `claim` | `profileId`, `destinationRevision`, optional `opened` and `model` | Proposal, `verdict`, the current `mode` and `modeGeneration`, registration, generation, lease, deadline, `permissionPlan`, `revision`, `marks` and optional evaluation plan or `null` |
 | `collect` | Optional `checking` list of up to four profile IDs in readiness checks | Destination, `batch` and `structure` or `{}` |
@@ -383,6 +384,8 @@ an answer. Declining rejects this group. A new proposal may ask again.
 When `allowed` and `pending` are both 1 the native host can open the
 profile on demand, even after relaunch. No foreground selection is required.
 Roster inactivity, disconnect and registration renewal preserve grants.
+Use `retained: true` only for the owner to review or withdraw access, including
+on inactive databases. An inactive grant cannot authorize a request.
 
 Withdrawal, deletion or a changed revision rejects unsent work and prevents
 delivery of metadata for the old grant. `policy_json.targetRejection` keeps the cause of an access
@@ -398,8 +401,9 @@ this queue transaction. Its revocation rules do not apply to `startAppService`.
 
 These commands use the same envelope and owner. Keep a pending revocation
 or withdrawal until acknowledged. A `null` reply never confirms removal.
-After a lapse, reattach and retry the revocation by registration ID or check
-`grants` and retry withdrawal only for the original generation. Access can
+After a lapse, reattach and retry the revocation by registration ID or use
+`ensureWithdrawn` with the original generation. It also succeeds if the grant
+has already been removed, even when another database is active. Access can
 resume between reattachment and the removal transaction. Confirm removal
 before reporting success.
 

@@ -231,7 +231,7 @@ impl Host {
         // snapshot and a successful drain while holding the host lock.
         let offline_grants = if disable && self.service.is_some() {
             Some(
-                self.grants()?
+                self.retained_grants()?
                     .iter()
                     .filter(|row| row["allowed"] == 1)
                     .map(|row| serde_json::from_value(row["destinationRevision"].clone()))

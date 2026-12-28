@@ -39,8 +39,9 @@ export function verifyReference(
     key &&
     db
       .prepare(`SELECT 1 FROM requests r WHERE r.session_id=? AND r.idempotency_key=?
-    AND NOT EXISTS (SELECT 1 FROM current_targets c WHERE c.request_id=r.id AND c.generation=?)`)
-      .get(session, key, bound.generation)
+    AND NOT EXISTS (SELECT 1 FROM current_targets c JOIN preparations a USING(request_id)
+      WHERE c.request_id=r.id AND c.generation=? AND a.reference=?)`)
+      .get(session, key, bound.generation, ref ?? null)
   )
     throw new StoreError("IDEMPOTENCY_MISMATCH", "Target mismatch.");
   db.prepare("DELETE FROM database_notices WHERE session_id=? AND profile_id=?").run(

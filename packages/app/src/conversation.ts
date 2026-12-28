@@ -220,7 +220,7 @@ export function conversations(
   const frame = pane.closest<HTMLElement>("#inbox")!;
   const layout = new ResizeObserver(() => settle());
   const { profileId, destinationRevision } = profile;
-  const fresh = `${profileId}/${destinationRevision}/${profile.activation ?? ""}`;
+  const fresh = `${profileId}/${destinationRevision}`;
   const foot = document.createElement("div");
   foot.className = "foot";
   const bar = document.createElement("div");
@@ -599,7 +599,7 @@ export function conversations(
     older = composing = sharing = sharingOne = false;
     const key = c ? `${fresh}/${c.id}` : fresh;
     const saved = drafts.get(key);
-    draft = saved && (c || !saved.sending) ? saved : { text: "" };
+    draft = saved ?? { text: "" };
     // Only what is written keeps its agent.
     if (!c && !draft.text) draft.agent = nextAgent(states, chosen, items);
     drafts.set(key, draft);
@@ -713,6 +713,7 @@ export function conversations(
       const prior = next.at(-1);
       const page = await ask<Page>("list", {
         profileId,
+        activation: profile.activation,
         ...(prior && { before: { at: prior.at, id: prior.id } }),
       });
       if (version !== epoch) return;
@@ -914,7 +915,10 @@ export function conversations(
           .invoke("shell", { action: "profiles" })
           .catch(() => [])) as Profile[];
         const saved = profiles.find(
-          (p) => p.profileId === profileId && p.destinationRevision === destinationRevision,
+          (p) =>
+            p.profileId === profileId &&
+            p.destinationRevision === destinationRevision &&
+            p.activation === profile.activation,
         );
         if (saved) Object.assign(profile, saved);
       }

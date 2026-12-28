@@ -675,7 +675,15 @@ impl Host {
     }
 
     fn grants(&mut self) -> Result<Vec<Value>, ()> {
-        let mut input = json!({"command":"grants"});
+        self.read_grants(json!({"command":"grants"}))
+    }
+
+    // Only the owner's access list, withdrawal and edit warnings include inactive databases.
+    fn retained_grants(&mut self) -> Result<Vec<Value>, ()> {
+        self.read_grants(json!({"command":"grants","retained":true}))
+    }
+
+    fn read_grants(&mut self, mut input: Value) -> Result<Vec<Value>, ()> {
         let mut grants = Vec::new();
         loop {
             let page = self.service()?.call(input.clone())?;
@@ -948,6 +956,9 @@ impl Host {
             }
         }
         if matches!(body["action"].as_str(), Some("review" | "history" | "rows")) {
+            if body["action"] != "review" {
+                self.check_activation(&body["id"], &body["activation"])?;
+            }
             return self.review_command(body).map(Response::Done);
         }
         if let Some(client) = body["client"].as_str()
@@ -962,6 +973,13 @@ impl Host {
             .profiles
             .prepare(body, |id| self.reviews.running_on(id))?;
         self.publish(body, reply)
+    }
+
+    fn check_activation(&self, id: &Value, activation: &Value) -> Result<(), ()> {
+        let id = Uuid::deserialize(id).map_err(|_| ())?;
+        (self.profiles.activation(id) == Some(Uuid::deserialize(activation).map_err(|_| ())?))
+            .then_some(())
+            .ok_or(())
     }
 
     fn publish(&mut self, body: &Value, reply: Response) -> Result<Response, ()> {

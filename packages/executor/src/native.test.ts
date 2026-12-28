@@ -41,6 +41,16 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
         }
       },
       onSimple(sql, reply, seen) {
+        if (sql.startsWith("SELECT pg_catalog.to_json(datname)")) {
+          return reply.send(
+            backend.rowDescription([["to_json", 114]]),
+            ...["analytics", "bad\nname", "billing"].map((name) =>
+              backend.dataRow([JSON.stringify(name)]),
+            ),
+            backend.commandComplete("SELECT 3"),
+            backend.ready("T"),
+          );
+        }
         if (sql === statementLimit(5000)) {
           if (seen.index === 4) return reply.destroy();
           if (seen.index === 6)
@@ -56,7 +66,7 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
       pem?: string | null,
       password: string = secret,
       serverName = "",
-      structure?: "opening" | "health",
+      structure?: "opening" | "health" | "databases",
       port = server.port,
     ) {
       const cwd = await mkdtemp(join(tmpdir(), "native-probe-"));
@@ -145,6 +155,17 @@ it.runIf(process.env.GATEKEEPER_TEST_NATIVE === "1" && process.platform === "dar
       expect(await check(ca, secret, "my_db.example.com")).toBe(true);
       expect(await check(ca, secret, "other_db.example.com")).toBe("verification");
       expect(server.connections[19].password).toBeUndefined();
+      expect(await check(ca, secret, "my_db.example.com", "databases")).toEqual([
+        "analytics",
+        "billing",
+      ]);
+      expect(server.connections[20].simple).toEqual([
+        "BEGIN TRANSACTION READ ONLY",
+        statementLimit(5000),
+        "SELECT pg_catalog.current_database()",
+        expect.stringContaining("pg_catalog.has_database_privilege(oid, 'CONNECT')"),
+        "ROLLBACK",
+      ]);
     } finally {
       await server.close();
     }

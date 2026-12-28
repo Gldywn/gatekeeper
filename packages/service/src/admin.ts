@@ -100,7 +100,13 @@ const command = z.discriminatedUnion("command", [
   z
     .object({ command: z.literal("switchDatabase"), expected: id, profile: profiles.element })
     .strict(),
-  z.object({ command: z.literal("grants"), after: id.optional() }).strict(),
+  z
+    .object({
+      command: z.literal("grants"),
+      after: id.optional(),
+      retained: z.literal(true).optional(),
+    })
+    .strict(),
   z
     .object({
       command: z.literal("decide"),
@@ -388,7 +394,7 @@ export async function serveAdmin(
           return {};
         });
       case "grants":
-        return host.update(() => listGrants(ctx, input.after));
+        return host.update(() => listGrants(ctx, input.after, input.retained));
       case "decide":
         return host.update(() =>
           input.decision === "ensureWithdrawn"

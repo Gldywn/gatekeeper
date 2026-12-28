@@ -1267,10 +1267,11 @@ export function inbox(
   }
   async function readResult(item: HistItem, entry: Entry) {
     const kept = entry.kept
-      ? ((await invoke("rows", { id: profile.profileId, requestId: item.id }).catch(() => null)) as
-          | Result
-          | { note: string; databaseMessage?: string }
-          | null)
+      ? ((await invoke("rows", {
+          id: profile.profileId,
+          activation: profile.activation,
+          requestId: item.id,
+        }).catch(() => null)) as Result | { note: string; databaseMessage?: string } | null)
       : null;
     if (item.status === "failed" && kept && "note" in kept) item.note = kept.note;
     const data = item.status === "approved" && kept && "rows" in kept ? kept : null;

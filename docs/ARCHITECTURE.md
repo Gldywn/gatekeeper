@@ -90,7 +90,8 @@ while Write, Destructive or Auto mode is on, or while a request waits. After a p
 seconds until it succeeds, and only then can a change run. The PostgreSQL
 adapter checks recovery. The first three failures warn the user. A further
 failure returns the connection to Read and starts retries every three seconds.
-Disconnect also resets the mode. Neither reset clears the Auto mode setting.
+Disconnect also resets the mode. Returning to the default from a temporary
+database clears Auto mode. A health reset on the same route preserves it.
 The service stores dismissal of the Schema access suggestion per profile and database revision.
 Enabling sharing also dismisses it permanently.
 See [PostgreSQL reads](APP-READS.md) for what the database enforces

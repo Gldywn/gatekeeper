@@ -119,8 +119,11 @@ impl Host {
             "shareResult" if clicked => self.share_result(input),
             "share" if clicked || input["share"] == false => self.ask_service(input),
             "list" => {
+                self.check_activation(&input["profileId"], &input["activation"])?;
+                let mut query = input.clone();
+                query.as_object_mut().ok_or(())?.remove("activation");
                 self.agents.look(&self.root);
-                self.ask_service(input)
+                self.ask_service(&query)
             }
             "open" | "requests" | "stop" | "rename" | "delete" => self.ask_service(input),
             _ => Err(()),

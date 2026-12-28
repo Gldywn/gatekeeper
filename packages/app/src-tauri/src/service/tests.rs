@@ -2306,7 +2306,10 @@ fn service_lifecycle() {
         "port":5432,"database":"ledger","user":"analyst","tls":"verify-full"},
         "password":Uuid::new_v4(),"readOnly":true,"confirmed":false});
     let saved = host.handle(&body).unwrap().finish(|_| panic!());
-    body["editId"] = saved["profiles"][0]["editId"].clone();
+    let profile = Uuid::deserialize(&saved["profileId"]).unwrap();
+    let revision = host.profiles.revision(profile).unwrap();
+    host.activate(profile, revision, "analytics".into(), Some(false))
+        .unwrap();
     let access = host.setup("claude-code").unwrap();
     attach_with_grant(
         &mut host,
@@ -2314,6 +2317,24 @@ fn service_lifecycle() {
         true,
         &["SELECT 1"],
     );
+    let alternate = host.profiles.revision(profile).unwrap();
+    host.activate(profile, alternate, "ledger".into(), None)
+        .unwrap();
+    assert!(host.grants().unwrap().is_empty());
+    let edit = host.profiles.edit_id(profile).unwrap();
+    body["editId"] = json!(edit);
+    let editor = Uuid::new_v4();
+    host.editor_steps(Some(editor), Some(edit)).unwrap();
+    let warning = host
+        .local_edit(
+            editor,
+            &body,
+            &json!([{"line":"fixture","keep":false}]),
+            None,
+        )
+        .unwrap()
+        .finish(|_| panic!());
+    assert_eq!(warning["warning"]["access"], true);
     host.exercise_login(-1);
     assert!(host.change_service("disable").is_err());
     assert!(host.service.is_none() && host.profiles.registry().disabled);
@@ -2345,7 +2366,8 @@ fn service_lifecycle() {
     assert_eq!(host.status()["state"], "stopped");
     assert_eq!(host.status()["askFirst"], true);
     assert_eq!(host.status()["tabOrder"], order);
-    let edit = serde_json::from_value(body["editId"].clone()).unwrap();
+    let edit = host.profiles.edit_id(profile).unwrap();
+    body["editId"] = json!(edit);
     let session = Uuid::new_v4();
     assert_eq!(
         host.editor_steps(Some(session), Some(edit)).unwrap(),
@@ -2355,6 +2377,8 @@ fn service_lifecycle() {
     assert!(host.local_edit(Uuid::new_v4(), &body, &rows, None).is_err());
     let mut registry = host.profiles.registry().clone();
     let known = registry.offline_grants.take();
+    assert!(known.as_ref().unwrap().contains(&alternate));
+    assert!(!known.as_ref().unwrap().contains(&revision));
     host.profiles.save_registry(registry.clone()).unwrap();
     assert!(host.local_edit(session, &body, &rows, None).is_err());
     registry.offline_grants = known;
@@ -2724,6 +2748,162 @@ fn with_statements(statements: &[&str]) -> (PathBuf, Host, Uuid) {
         host.update_reviews(true).unwrap();
     }
     (root, host, profile)
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_verified_switch_keeps_access_separate_and_waits_for_dispatch() {
+    let (root, mut host, id) = with_statements(&["SELECT total FROM invoices"]);
+    let reference = host
+        .profiles
+        .registry()
+        .registrations
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    let revision = host.profiles.revision(id).unwrap();
+    let edit = host.profiles.edit_id(id).unwrap();
+    let activation = host.profiles.activation(id).unwrap();
+    let original = host.grants().unwrap()[0]["generation"].clone();
+    let prior = host.reviews.waiting()[0].0;
+    let history = json!({"action":"history","id":id,"activation":activation});
+    assert!(host.handle(&history).is_ok());
+    let locked = Mutex::new(host);
+    let list = json!({"action":"databases","profileId":id,"editId":edit});
+    let action = |name: &str| json!({"action":"switchDatabase","profileId":id,"editId":edit,"database":name});
+    let probe = |body: &Value, healthy: bool| {
+        Host::check_database(&locked, body, |_, conn, kind| {
+            assert!(locked.try_lock().is_ok());
+            assert_eq!(conn.fields.port, 1);
+            assert_eq!(conn.fields.user, "analyst");
+            if kind == "databases" {
+                assert_eq!(conn.fields.database, "ledger");
+                return Ok(json!(["analytics", "ledger"]));
+            }
+            assert_eq!(conn.fields.database, "analytics");
+            assert_eq!(kind, "health");
+            healthy.then(|| json!({"readOnly":false})).ok_or(())
+        })
+    };
+    assert_eq!(
+        probe(&list, true),
+        Ok(json!({"databases":["ledger","analytics"]}))
+    );
+    assert!(probe(&action("unlisted"), true).is_err());
+    assert!(probe(&action("analytics"), false).is_err());
+    {
+        let mut host = locked.lock().unwrap();
+        assert_eq!(host.profiles.activation(id), Some(activation));
+        assert_eq!(host.reviews.waiting()[0].0, prior);
+        assert_eq!(host.grants().unwrap()[0]["generation"], original);
+    }
+    assert_eq!(probe(&action("analytics"), true), Ok(json!({"ok":true})));
+    assert!(probe(&list, true).is_err());
+    let mut host = locked.into_inner().unwrap();
+    let next = host.profiles.revision(id).unwrap();
+    assert_ne!(revision, next);
+    assert!(host.handle(&history).is_err());
+    assert!(
+        host.ask_command(
+            &json!({"action":"list","profileId":id,"activation":activation}),
+            false
+        )
+        .is_err()
+    );
+    assert!(host.reviews.waiting().is_empty());
+    assert!(host.grants().unwrap().is_empty());
+    assert!(!host.armed.contains_key(&id));
+    attach_with_grant(&mut host, &reference, true, &["SELECT total FROM invoices"]);
+    host.update_reviews(true).unwrap();
+    let active = host.grants().unwrap()[0]["generation"].clone();
+    let card = host.reviews.waiting()[0].0;
+    let state = host
+        .handle(&json!({"action":"accesses","hidden":true}))
+        .unwrap()
+        .finish(|_| panic!());
+    assert_eq!(state["modes"][0]["mode"], "read");
+    let agent = &state["agents"][0];
+    assert_eq!(agent["allowed"].as_array().unwrap().len(), 1);
+    assert_eq!(agent["allowed"][0]["generation"], active);
+    assert_eq!(agent["inactive"][0]["generation"], original);
+    assert_eq!(agent["inactive"][0]["database"], "ledger");
+    let withdraw = json!({"action":"withdraw","id":original});
+    let after = host.handle(&withdraw).unwrap().finish(|_| panic!());
+    assert_eq!(after["agents"][0]["inactive"], json!([]));
+    assert_eq!(after["agents"][0]["allowed"], agent["allowed"]);
+    assert_eq!(host.reviews.waiting()[0].0, card);
+    assert!(host.handle(&withdraw).is_err());
+
+    host.review_command(&json!({"action":"review","decision":"approve","reference":card}))
+        .unwrap();
+    let bound = host.reviews.waiting()[0].1.clone();
+    host.dispatch(card, &bound).unwrap();
+    let done = host.reviews.mock_result(card);
+    assert_eq!(
+        host.activate(id, next, "ledger".into(), Some(false)),
+        Ok(json!({"busy":true}))
+    );
+    host.handle(&json!({"action":"disconnect","profileId":id,"destinationRevision":next}))
+        .unwrap();
+    assert_eq!(host.profiles.revision(id), Some(next));
+    done.send(json!({"ok":true,"fields":[],"rows":[],"truncated":false}))
+        .unwrap();
+    host.update_reviews(true).unwrap();
+    host.refresh().unwrap();
+    assert_eq!(host.profiles.revision(id), Some(revision));
+    assert!(host.handle(&history).is_err());
+    assert!(host.grants().unwrap().is_empty());
+    assert_eq!(host.retained_grants().unwrap()[0]["generation"], active);
+    attach_with_grant(&mut host, &reference, true, &["SELECT total FROM invoices"]);
+    assert_ne!(host.grants().unwrap()[0]["generation"], original);
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn reopening_the_same_destination_requires_a_new_approval() {
+    let (root, mut host, id) = with_statements(&["SELECT 1", "SELEKT 1"]);
+    let revision = host.profiles.revision(id).unwrap();
+    let cards = host.reviews.waiting();
+    let read = cards.iter().find(|c| c.1["sql"] == "SELECT 1").unwrap().0;
+    let other = cards.iter().find(|c| c.0 != read).unwrap().0;
+    let token = host
+        .review_command(&json!({"action":"review","reference":other,"decision":"confirm"}))
+        .unwrap();
+    host.review_command(&json!({"action":"review","reference":read,"decision":"approve"}))
+        .unwrap();
+    let bound = host
+        .reviews
+        .waiting()
+        .into_iter()
+        .find(|c| c.0 == read)
+        .unwrap()
+        .1;
+    host.ended_connection(id, revision).unwrap();
+    assert!(host.dispatch(read, &bound).is_err());
+    assert!(
+        host.review_command(
+            &json!({"action":"review","reference":other,"decision":"run","token":token})
+        )
+        .is_err()
+    );
+    let again = host.reviews.waiting();
+    assert_eq!(again.len(), 2);
+    assert!(
+        again
+            .iter()
+            .all(|(r, _, running)| *r != read && *r != other && !running)
+    );
+    let fresh = again.iter().find(|c| c.1["sql"] == "SELECT 1").unwrap().0;
+    host.review_command(&json!({"action":"review","reference":fresh,"decision":"approve"}))
+        .unwrap();
+    host.handle(&json!({"action":"disconnect","profileId":id,"destinationRevision":revision}))
+        .unwrap();
+    assert!(host.reviews.waiting().is_empty());
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
 }
 
 fn disable_auto_stop(host: &mut Host) {

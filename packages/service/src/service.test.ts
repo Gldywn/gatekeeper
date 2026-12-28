@@ -402,9 +402,9 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await change(other, source)).toBeNull();
     expect((await call(a, read, { request_id: requestId })).state).toBe("pending");
     const act = (action: object) => app.send({ command: "review", action });
-    const reserve = async () => {
+    const approval = async () => {
       const { requestId, leaseId, generation, registrationId } = await app.claim(billing);
-      const { bound } = await act({
+      return {
         kind: "approve",
         source: "human",
         sql,
@@ -413,9 +413,9 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         leaseId,
         generation,
         registrationId,
-      });
-      return bound;
+      };
     };
+    const reserve = async () => (await act(await approval())).bound;
     const running = await reserve();
     const dispatch = (bound: object) => act({ ...bound, kind: "dispatch" });
     expect(await dispatch(running)).toMatchObject({ attemptId: running.attemptId });
@@ -484,11 +484,27 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       expect.anything(),
     ]);
     expect((await notified(a, read, { request_id: running.requestId })).state).toBe("settled");
-    await call(a, propose, { ...query(back), idempotency_key: "fresh" });
+    const again = (ref: string) => ({ ...query(ref), idempotency_key: "fresh" });
+    const before = await call(a, propose, again(back));
+    expect(await call(a, propose, again(back))).toMatchObject({ requestId: before.requestId });
+    const unsent = await reserve();
+    await call(a, propose, { ...query(back), idempotency_key: "stale-confirmation" });
+    const confirming = await approval();
+    expect(await app.send({ command: "opening", ...scopeOf(billing), end: "cancelled" })).toEqual(
+      {},
+    );
     expect(await app.send({ command: "renewPreparation", ...scopeOf(billing) })).toEqual({});
+    expect(await dispatch(unsent)).toBeNull();
+    expect(await act(confirming)).toBeNull();
+    for (const request of [unsent, confirming])
+      expect(get(app.ctx, request.requestId)?.state).toBe("cancelled");
     await blocked(a, back);
     const renewed = await prepare(a, "billing", false);
     expect(renewed).not.toBe(back);
+    await refuse(a, again(renewed));
+    expect(
+      await call(a, propose, { ...query(renewed), idempotency_key: "new-route" }),
+    ).toMatchObject({ state: "pending" });
     const active = (await app.grants()).find(
       (g) =>
         g.allowed &&
@@ -3531,8 +3547,9 @@ describe.skipIf(process.platform === "win32")("queue and delivery after preparat
         status: "failed",
         error: "The connection check failed or approval authority changed before execution.",
       };
-      expect(await act({ ...unsent.bound, kind: "resolve", outcome: refused })).toEqual({});
-      expect(get(ctx, unsent.bound.requestId)?.state).toBe("failed");
+      expect(await act({ ...unsent.bound, kind: "resolve", outcome: refused })).toBeNull();
+      expect(await act({ ...unsent.bound, kind: "withdraw" })).toBeNull();
+      expect(get(ctx, unsent.bound.requestId)?.state).toBe(end);
       // A sent attempt still settles for history after the end.
       const sent = await reserve();
       expect(await act({ ...sent.bound, kind: "dispatch" })).toBeTruthy();
@@ -3792,7 +3809,8 @@ describe.skipIf(process.platform === "win32")("queue and delivery after preparat
   });
 
   it("exports the active revision, only released decisions on selected days", async () => {
-    const app = await start(root(), [billing, warehouse]);
+    const first = { ...billing, activation: randomUUID(), revisions: ["1", "2"] };
+    const app = await start(root(), [first, warehouse]);
     const audit = (input: object, profile = billing) =>
       app.send({ command: "audit", ...scopeOf(profile), input });
     const insert = app.ctx.db.prepare(`INSERT INTO requests
@@ -3879,6 +3897,30 @@ describe.skipIf(process.platform === "win32")("queue and delivery after preparat
     await audit({ ...file, format: "json" });
     expect(await audit({ kind: "stop", token })).toEqual({});
     expect(await audit({ kind: "next", token })).toBeNull();
+    const open = await audit({ ...file, format: "json" });
+    expect(open.data).toContain("old");
+    const away = { ...first, destinationRevision: "2", activation: randomUUID() };
+    expect(
+      await app.send({ command: "switchDatabase", expected: first.activation, profile: away }),
+    ).toEqual({});
+    expect(await audit({ kind: "days" }, away)).toEqual([]);
+    const back = { ...first, activation: randomUUID() };
+    expect(
+      await app.send({ command: "switchDatabase", expected: away.activation, profile: back }),
+    ).toEqual({});
+    expect(await audit({ kind: "next", token })).toBeNull();
+    const fresh = randomUUID();
+    let part = await audit({ ...file, token: fresh, format: "json" });
+    let text = "";
+    while (!part.done) {
+      text += part.data;
+      part = await audit({ kind: "next", token: fresh });
+    }
+    expect(JSON.parse(text).map((row: { request_id: string }) => row.request_id)).toEqual([
+      "old",
+      "new",
+      "tie",
+    ]);
     await audit({ ...file, format: "json" });
     await app.send({ command: "setProfiles", profiles: [warehouse] });
     expect(await audit({ kind: "next", token })).toBeNull();

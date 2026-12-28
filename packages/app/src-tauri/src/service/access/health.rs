@@ -222,6 +222,17 @@ impl Host {
         self.check_connections(Instant::now()).unwrap();
     }
 
+    pub(in crate::service) fn ended_connection(
+        &mut self,
+        id: Uuid,
+        revision: Uuid,
+    ) -> Result<(), ()> {
+        self.renew_preparation(id, revision)?;
+        self.revisit_unsent(id)?;
+        self.set_mode(id, revision, "read", None)?;
+        Ok(())
+    }
+
     pub(super) fn check_connections(&mut self, now: Instant) -> Result<(), ()> {
         let connected: BTreeSet<_> = self.access.connected().collect();
         let ended: Vec<_> = self
@@ -234,8 +245,7 @@ impl Host {
         for id in ended {
             let watch = self.access.watches.remove(&id).unwrap();
             if self.profiles.revision(id) == Some(watch.revision) {
-                self.renew_preparation(id, watch.revision)?;
-                self.set_mode(id, watch.revision, "read", None)?;
+                self.ended_connection(id, watch.revision)?;
             }
         }
         let mut active = self
@@ -250,8 +260,7 @@ impl Host {
             let edit = self.profiles.edit_id(id).ok_or(())?;
             if self.access.catalog_rejected((id, edit), revision) {
                 if self.access.watches.remove(&id).is_some() {
-                    self.renew_preparation(id, revision)?;
-                    self.set_mode(id, revision, "read", None)?;
+                    self.ended_connection(id, revision)?;
                 }
                 continue;
             }
@@ -277,8 +286,7 @@ impl Host {
                 if watch.cause == Some(Cause::Login) {
                     self.access.reject_catalog((id, edit), revision);
                     self.access.watches.remove(&id);
-                    self.renew_preparation(id, revision)?;
-                    self.set_mode(id, revision, "read", None)?;
+                    self.ended_connection(id, revision)?;
                 } else {
                     let lost = watch.lost();
                     let reset = watch.result(now, value.ok().and_then(|v| v["readOnly"].as_bool()));
@@ -321,6 +329,14 @@ impl Host {
     }
 
     pub fn databases(host: &Mutex<Self>, body: &Value) -> Result<Value, ()> {
+        Self::check_database(host, body, Probes::probe)
+    }
+
+    pub(in crate::service) fn check_database(
+        host: &Mutex<Self>,
+        body: &Value,
+        mut probe: impl FnMut(&Probes, crate::connection::Connection, Value) -> Result<Value, ()>,
+    ) -> Result<Value, ()> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase", deny_unknown_fields)]
         struct Request {
@@ -363,7 +379,7 @@ impl Host {
         let probes = state.probes.clone();
         let default = state.profiles.default_database(id).ok_or(())?.to_owned();
         drop(state);
-        let list = probes.probe(conn.clone(), json!("databases"))?;
+        let list = probe(&probes, conn.clone(), json!("databases"))?;
         let mut names = serde_json::from_value::<Vec<String>>(list).map_err(|_| ())?;
         names.retain(|name| name != &default);
         names.insert(0, default);
@@ -380,7 +396,7 @@ impl Host {
                 return Err(());
             }
             Some(
-                probes.probe(conn, json!("health"))?["readOnly"]
+                probe(&probes, conn, json!("health"))?["readOnly"]
                     .as_bool()
                     .ok_or(())?,
             )

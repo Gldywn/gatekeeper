@@ -1323,6 +1323,19 @@ class Run {
       return true;
     }
     same("model", "connection lost", reply, {});
+    for (const q of this.reqs) {
+      if (
+        q.dest === d &&
+        q.revision === dest.revision &&
+        q.state === "executing" &&
+        !q.attempt?.dispatched &&
+        this.liveAllowed(q)
+      ) {
+        q.access = null;
+        q.armed = null;
+        waiting.push(q);
+      }
+    }
     for (const q of waiting)
       this.finish(
         q,

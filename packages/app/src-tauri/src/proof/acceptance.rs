@@ -43,7 +43,7 @@ pub(super) fn reused(host: &Mutex<Host>, port: u16) -> Result<bool, ()> {
     }
     let prior = request(
         host,
-        json!({"action":"history","id":profiles[0]["profileId"]}),
+        json!({"action":"history","id":profiles[0]["profileId"],"activation":profiles[0]["activation"]}),
     )?;
     let approved = prior["page"]
         .as_array()
@@ -53,7 +53,7 @@ pub(super) fn reused(host: &Mutex<Host>, port: u16) -> Result<bool, ()> {
         .ok_or(())?;
     let rows = request(
         host,
-        json!({"action":"rows","id":profiles[0]["profileId"],"requestId":approved["id"]}),
+        json!({"action":"rows","id":profiles[0]["profileId"],"activation":profiles[0]["activation"],"requestId":approved["id"]}),
     )?;
     check(rows["rows"][0][0] == "billing-only")?;
     println!("verified sealed Billing history after full app relaunch");
@@ -164,7 +164,7 @@ pub(super) fn exercise(window: &WebviewWindow, stage: &str) -> Result<String, ()
             check(decision["concerns"] == json!(["identity"]))?;
             let page = request(
                 &host,
-                json!({"action":"history","id":state["automatic"][0]}),
+                json!({"action":"history","id":state["automatic"][0],"activation":state["modes"].as_array().ok_or(())?.iter().find(|m| m["profileId"] == state["automatic"][0]).ok_or(())?["activation"]}),
             )?;
             check(page["page"][0]["approval"]["source"] == "automatic")?;
             println!("verified automatic approval, its result and a held read");

@@ -688,6 +688,16 @@ impl Profiles {
         self.directory.profiles.get(&id).map(|p| p.activation)
     }
 
+    pub(crate) fn database(&self, id: Uuid, revision: Uuid) -> Option<&str> {
+        let p = self.directory.profiles.get(&id)?;
+        if p.destination_revision == revision {
+            return Some(&p.connection.fields.database);
+        }
+        p.databases
+            .iter()
+            .find_map(|(name, db)| (db.revision == revision).then_some(name.as_str()))
+    }
+
     pub(crate) fn default_database(&self, id: Uuid) -> Option<&str> {
         Some(&self.directory.profiles.get(&id)?.connection.fields.database)
     }

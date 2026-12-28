@@ -74,7 +74,7 @@ export function createTemporaryTables({ db }: StoreContext) {
   );
   -- Relay sessions cannot outlive this child. A restored request still needs its
   -- exact revision and grant, but has no live session that can replay its key.
-  CREATE TEMP TABLE preparations (request_id TEXT PRIMARY KEY, activation TEXT NOT NULL);
+  CREATE TEMP TABLE preparations (request_id TEXT PRIMARY KEY, activation TEXT, reference TEXT);
   CREATE TEMP TRIGGER forget_preparation AFTER DELETE ON requests BEGIN
     DELETE FROM preparations WHERE request_id=OLD.id;
   END;
@@ -212,6 +212,9 @@ function insertProfile({ db }: StoreContext, installationId: string, p: Profile)
     );
 }
 
+const reserved =
+  "json_extract(policy_json,'$.reservation') IS NOT NULL AND json_extract(policy_json,'$.handedOff') IS NULL";
+
 export function switchDatabase(
   ctx: StoreContext,
   installationId: string,
@@ -228,7 +231,7 @@ export function switchDatabase(
     return null;
   const open = db
     .prepare(`SELECT id,state,lease_id,
-    json_extract(policy_json,'$.reservation') IS NOT NULL AND json_extract(policy_json,'$.handedOff') IS NULL AS reserved
+    ${reserved} AS reserved
     FROM requests WHERE profile_id=? AND state IN ('pending','leased','executing')`)
     .all(id) as { id: string; state: string; lease_id: string; reserved: number }[];
   if (open.some((row) => row.state === "executing" && !row.reserved)) return { busy: true };
@@ -339,7 +342,7 @@ function discardEmptyPrompts(ctx: StoreContext) {
     .run(now);
 }
 
-export function listGrants(ctx: StoreContext, after = "") {
+export function listGrants(ctx: StoreContext, after = "", retained = false) {
   discardEmptyPrompts(ctx);
   if (!after)
     ctx.db.exec(
@@ -358,8 +361,14 @@ export function listGrants(ctx: StoreContext, after = "") {
       AND m.allowed AND m.answer IS NULL AND (m.filter IS NULL OR m.schema_access)) AS metadataUntil,
     (SELECT expires FROM metadata_timeouts WHERE generation=current_grants.generation) AS metadataExpired
     FROM current_grants
-    WHERE generation > ? ORDER BY generation LIMIT ?`)
-    .all(after, limit + 1) as { generation: string }[];
+    WHERE generation > @after
+    UNION ALL
+    SELECT registration_id, profile_id, destination_revision, generation, allowed, 0, 0, NULL, NULL
+    FROM grants JOIN contexts USING(installation_id,profile_id,destination_revision)
+    WHERE @retained AND allowed AND generation > @after
+      AND generation NOT IN (SELECT generation FROM current_grants)
+    ORDER BY generation LIMIT @limit`)
+    .all({ after, retained: Number(retained), limit: limit + 1 }) as { generation: string }[];
   return {
     grants: grants.slice(0, limit),
     next: grants.length > limit ? grants[limit - 1].generation : undefined,
@@ -443,6 +452,19 @@ export function opening(
   end?: "failed" | "cancelled",
 ) {
   const now = ctx.now();
+  if (end) {
+    // A disconnected route cannot carry an old reservation into a later opening.
+    const rows = ctx.db
+      .prepare(`SELECT r.id,r.lease_id FROM requests r JOIN current_targets t ON t.request_id=r.id
+      WHERE t.profile_id=? AND t.destination_revision=? AND r.state='executing' AND ${reserved}`)
+      .all(target.profileId, target.destinationRevision) as { id: string; lease_id: string }[];
+    for (const row of rows) withdrawExecution(ctx, row.id, row.lease_id);
+    finishUnsent(
+      ctx,
+      rows.map(({ id }) => ({ id, state: "leased" })),
+      end,
+    );
+  }
   const pending = ctx.db
     .prepare(`SELECT r.id,r.state,r.intent,r.created_at AS createdAt,r.expires_at AS expiresAt,
     t.registration_id AS registrationId, r.session_id AS sessionId,s.session_label AS sessionLabel
@@ -848,9 +870,9 @@ export function submitTargeted(
       );
     if (typeof input.target === "string" && match)
       ctx.db
-        .prepare(`INSERT INTO preparations SELECT ?,activation FROM profiles
-      WHERE profile_id=? AND activation IS NOT NULL`)
-        .run(request.id, destination.profileId);
+        .prepare(`INSERT INTO preparations SELECT ?,activation,? FROM profiles
+      WHERE profile_id=?`)
+        .run(request.id, input.databaseRef ?? null, destination.profileId);
     if (!stamped.changes || !bound.changes || !ready()) throw new Error();
     // Only a read can run automatically, so only a read defers attention for Auto mode.
     if (match && verdict === "read")

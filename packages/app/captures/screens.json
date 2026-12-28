@@ -1481,6 +1481,11 @@
   ],
   "auto-help": ["view=help", "see .bar .help-auto[aria-expanded=true]"],
   "status-menu": ["view=status", "see .db-line[aria-current]"],
+  "database-access": [
+    "open=agents&profiles=1&agents=1&sessions=1&retained&queue=0&history=0",
+    "click .roster [data-agent]",
+    "see .access [data-withdraw='1']"
+  ],
   "database-menu": [
     "view=status&bank=shared&queue=0&history=0&agents=1&sessions=0",
     "see .db-line[aria-current]"
