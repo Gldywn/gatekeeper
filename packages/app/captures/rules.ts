@@ -598,6 +598,29 @@ const rules: Record<string, () => Broken[] | Promise<Broken[]>> = {
       return by > 1 ? [{ what: name(legend), by, detail: "legend scrolls out of sight" }] : [];
     }),
   editorButtons,
+  conversationInsets: () =>
+    visible(".new-q, .messages .sql-toggle").flatMap((button) => {
+      const bar = button.parentElement!;
+      const box = button.getBoundingClientRect();
+      const bounds = bar.getBoundingClientRect();
+      const gap = box.top - bounds.top + bar.scrollTop;
+      return gap < 3 ? [{ what: name(button), by: 3 - gap, detail: "touches the divider" }] : [];
+    }),
+  resultMenu: () =>
+    visible(".grid-slot > .res .flyout-menu").flatMap((menu) => {
+      const pane = menu.closest(".pane-body")!.getBoundingClientRect();
+      const box = menu.getBoundingClientRect();
+      const by = Math.max(pane.left - box.left, box.right - pane.right);
+      return by > 1 ? [{ what: name(menu), by, detail: "result menu clipped" }] : [];
+    }),
+  previewRows: () =>
+    visible(".partial > .res .tabulator-tableholder").flatMap((holder) => {
+      const row = holder.querySelectorAll(".tabulator-row")[2];
+      if (!row) return [];
+      const bottom = holder.getBoundingClientRect().top + holder.clientHeight;
+      const by = row.getBoundingClientRect().bottom - bottom;
+      return by > 1 ? [{ what: name(row), by, detail: "last preview row clipped" }] : [];
+    }),
   resultGrid: () =>
     visible(".gk-grid.tabulator").flatMap((grid) => {
       const box = grid.getBoundingClientRect();

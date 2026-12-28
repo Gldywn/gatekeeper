@@ -1656,7 +1656,8 @@ code.name strong {
   padding-top: 15px;
   padding-bottom: 8px;
 }
-.mac .ix-row {
+.mac .ix-row,
+.mac .new-q {
   margin-inline: 7px;
   width: calc(100% - 14px);
   border-radius: 10px;
@@ -1817,8 +1818,7 @@ code.name strong {
   font-size: 19px;
   letter-spacing: -0.035em;
 }
-.mac .act-day-tile,
-.mac .em-tile {
+.mac .act-day-tile {
   color: var(--honey);
   background: linear-gradient(145deg, #544435, #32291f);
   box-shadow: var(--polish);
@@ -1828,23 +1828,10 @@ code.name strong {
 .mac .act-group-head {
   background: #ffffff04;
 }
-.mac .em-steps-title,
-.mac .em-center b,
-.mac .pe-title {
-  font: 600 19px / 1.3 var(--font-ui);
-  letter-spacing: -0.035em;
-}
-.mac .em-steps ol {
-  background: var(--group);
-  border-radius: 13px;
-  gap: 0;
-  box-shadow: var(--polish);
-}
-.mac .em-steps li {
-  padding: 14px;
-}
-.mac .em-steps li + li {
-  border-top: 1px solid var(--hair);
+.mac .em-center b {
+  color: #e2e3e9;
+  font: 580 17px / 1.35 var(--font-ui);
+  letter-spacing: -0.025em;
 }
 .mac .about {
   width: min(330px, 100% - 40px);
@@ -1901,7 +1888,8 @@ code.name strong {
   .mac #queue .dbar .actions button {
     padding-inline: 9px;
   }
-  .mac .ix-row {
+  .mac .ix-row,
+  .mac .new-q {
     padding-inline: 7px;
   }
   .mac .res-bar {
@@ -2215,12 +2203,6 @@ code.name strong {
 .mac :where(.ix-row:not([aria-current="true"])) .ix-side {
   color: #9699a6;
 }
-.mac .no-decisions {
-  grid-template-columns: 1fr;
-}
-.mac .no-decisions .pane-detail {
-  display: none;
-}
 .mac .pane-detail > .pane-back {
   align-self: flex-start;
   margin: 11px 8px 0;
@@ -2300,20 +2282,81 @@ code.name strong {
   width: 24px;
   height: 24px;
 }
-.mac .em-hive-wrap,
-.mac .pane-empty,
-.mac .em-waiting {
-  gap: 6px;
+.mac .pane-detail:has(.pane-empty-host:not([hidden], .with-prompt), .ask-home) {
+  position: relative;
+  background:
+    radial-gradient(ellipse at 50% 38%, #ffd17d09, transparent 67%),
+    linear-gradient(140deg, #212023, #19191b);
 }
-.mac .em-center b,
-.mac .pe-title,
-.mac .em-waiting > span:nth-child(2) {
-  color: #e2e3e9;
-  font: 580 17px / 1.35 var(--font-ui);
+.pane-cells {
+  display: none;
+}
+.pane-detail:has(.pane-empty-host:not([hidden], .with-prompt), .ask-home) .pane-cells {
+  display: block;
+  position: absolute;
+  pointer-events: none;
+  right: 0;
+  bottom: 0;
+  width: clamp(150px, 23cqw, 310px);
+  color: var(--honey);
+  fill-opacity: 0.024;
+  stroke-opacity: 0.095;
+  mask-image: radial-gradient(ellipse at 91% 88%, #000, transparent 72%);
+}
+.pane-empty .vignette,
+.ask-home .vignette {
+  width: clamp(180px, 21cqw, 250px);
+  height: auto;
+  aspect-ratio: 9 / 4;
+}
+.pane-empty .vignette svg:last-child,
+.ask-home .vignette svg:last-child {
+  width: clamp(24px, 2.8cqw, 32px);
+  height: auto;
+}
+.mac .pane-empty {
+  gap: var(--s2);
+  text-wrap: balance;
+}
+.mac .pe-title {
+  color: var(--ink);
+  font: 580 clamp(18px, 2cqw, 23px) / 1.35 var(--font-ui);
   letter-spacing: -0.025em;
 }
-.mac .em-waiting {
-  margin-bottom: 6px;
+.mac .pe-sub {
+  max-width: 40ch;
+  line-height: 1.5;
+}
+.pane-list .em-hive-wrap {
+  color: var(--sub);
+  font: 490 13px / 1.4 var(--font-ui);
+}
+.pane-list .vignette {
+  width: 108px;
+  height: 48px;
+  margin-bottom: var(--s1);
+}
+.pane-list .vignette svg:last-child {
+  width: 15px;
+  height: 15px;
+}
+.pane-list .em-hive-wrap.compact {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.pane-list .compact .vignette {
+  width: 36px;
+  height: 36px;
+  margin: 0;
+}
+#listAsk:not([hidden]):has(> .em-hive-wrap) {
+  display: flex;
+  flex-direction: column;
+}
+#listAsk .em-hive-wrap {
+  flex: 1;
+  min-height: 0;
 }
 .mac .em-center {
   gap: 6px;

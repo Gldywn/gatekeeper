@@ -610,6 +610,8 @@ function shell(body: Body): unknown {
       if (body.id === cancelled) throw Error("cancelled");
       offer = scenario.update === "available";
       return scenario.update;
+    case "export":
+      return (body.format === "csv" || body.format === "json") && typeof body.data === "string";
     case "copy":
       if (scenario.feedback === "copy-error") throw Error("copy failed");
       return true;

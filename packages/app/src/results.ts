@@ -55,7 +55,7 @@ export function showGrid(
   const grid = mountResultGrid(
     find("[data-result-grid]"),
     table,
-    pane.classList.contains("partial") ? 133 : Math.max(150, pane.clientHeight - 225),
+    Math.max(150, pane.clientHeight - 225),
     { pager: find("[data-grid-pager]"), count: find("[data-grid-count]") },
     labels,
     {
@@ -96,8 +96,17 @@ export function showGrid(
     for (const button of wrapper.querySelectorAll<HTMLButtonElement>(".open-row"))
       button.tabIndex = active?.getElement().contains(button) ? 0 : -1;
   }
+  // A horizontal scrollbar takes space from the last preview row on some displays.
+  const scrollbar = pane.classList.contains("partial")
+    ? new ResizeObserver(([{ target }]) => {
+        if (wrapper.parentElement !== pane) return;
+        const holder = target as HTMLElement;
+        pane.style.setProperty("--scrollbar", `${holder.offsetHeight - holder.clientHeight}px`);
+      })
+    : undefined;
   // A column that ends right at the edge would hide that others follow.
   grid.on("tableBuilt", () => {
+    scrollbar?.observe(find(".tabulator-tableholder"));
     const { clientWidth, scrollWidth } = find(".tabulator-tableholder");
     if (!pane.classList.contains("grid-slot") || scrollWidth <= clientWidth + 1) return;
     const columns = grid.getColumns().filter((column) => column.getField());
@@ -322,6 +331,7 @@ export function showGrid(
     document.removeEventListener("keydown", escapeRow);
     if (overlay.open) overlay.close();
     overlay.remove();
+    scrollbar?.disconnect();
     grid.destroy();
   };
 }
