@@ -74,7 +74,9 @@ export function showGrid(
         button.title = "Open row";
         button.innerHTML = arrowUpRight + chevronRight;
         label(button, row);
-        button.onclick = () => openRow(row);
+        button.onclick = (e) => {
+          if (selected !== row || e.detail < 2) openRow(row);
+        };
         button.onkeydown = (e) => {
           if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
           e.preventDefault();
@@ -134,16 +136,25 @@ export function showGrid(
       });
   });
   const inCell = (e: Event) => e.target instanceof Element && e.target.closest(".tabulator-cell");
-  // The second press would select a word. The first still starts a selection by dragging.
+  // The reader can appear under the second press. Allow drag selection on the first.
+  let press: { x: number; y: number } | undefined;
   wrapper.addEventListener("mousedown", (e) => {
-    if (e.detail > 1 && inCell(e)) e.preventDefault();
+    if (e.detail < 2) press = inCell(e) ? { x: e.clientX, y: e.clientY } : undefined;
+    else if (press || inCell(e)) e.preventDefault();
   });
   // Tabulator selects the cell itself, after its own callback. Its parent hears the event last.
   wrapper.addEventListener("dblclick", (e) => {
     if (inCell(e)) getSelection()?.removeAllRanges();
   });
+  grid.on("cellClick", (e, cell) => {
+    if (!overlay.open || !cell.getField() || trigger || e.detail > 1) return;
+    // A stationary click on selected text can clear the old selection after the click event.
+    const moved = e.detail === 1 && press && (e.clientX !== press.x || e.clientY !== press.y);
+    if ((moved || e.shiftKey) && getSelection()?.isCollapsed === false) return;
+    openRow(cell.getRow(), cell.getField());
+  });
   grid.on("cellDblClick", (_, cell) => {
-    if (cell.getField()) openRow(cell.getRow(), cell.getField());
+    if (!overlay.open && cell.getField()) openRow(cell.getRow(), cell.getField());
   });
   grid.on("columnMoved", () => {
     if (selected) render(selected);

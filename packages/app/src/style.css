@@ -1,7 +1,8 @@
 body {
+  --titlebar-height: 46px;
   height: 100vh;
   display: grid;
-  grid-template-rows: 46px minmax(0, 1fr);
+  grid-template-rows: var(--titlebar-height) minmax(0, 1fr);
   background:
     radial-gradient(
       110% 100% at 9% -20%,
@@ -461,6 +462,9 @@ dialog.results-overlay {
   max-width: none;
   height: 100%;
   max-height: none;
+}
+dialog.results-overlay > .results-card {
+  margin-top: var(--titlebar-height);
 }
 .inbox-panes:has(.pane-list:only-child) {
   grid-template-columns: minmax(0, 1fr);
