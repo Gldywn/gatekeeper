@@ -122,6 +122,7 @@ function mount(version: string, profiles: Profile[]) {
   let active: ReturnType<typeof inbox> | undefined;
   let drawRail: (() => void) | undefined;
   let updateSettings: ReturnType<typeof preferences> | undefined;
+  let refreshEditor: ReturnType<typeof editProfile> | undefined;
   function load(panel: HTMLElement, profile?: Profile) {
     drafts.bind(panel);
     panel.querySelector<HTMLButtonElement>(".ver-dock")!.onclick = () => showSettings();
@@ -177,11 +178,7 @@ function mount(version: string, profiles: Profile[]) {
         return;
       // A deferred Disconnect can finish while someone is typing in a connection form.
       if (main.querySelector(".sheet-host[open] .profile")) {
-        for (const row of next) {
-          const previous = profiles.find((p) => p.profileId === row.profileId);
-          if (previous && previous.defaultDatabase === row.defaultDatabase)
-            previous.editId = row.editId;
-        }
+        refreshEditor?.(next);
         return;
       }
       roster = state;
@@ -440,9 +437,10 @@ function mount(version: string, profiles: Profile[]) {
   }
   function edit(profile?: Profile, retest = false) {
     const close = (saved?: Directory) => finishEdit(saved, !!profile);
-    editProfile(page(), profile, close, profiles, undefined, undefined, retest);
+    refreshEditor = editProfile(page(), profile, close, profiles, undefined, undefined, retest);
   }
   function finishEdit(saved?: Directory, editing = false) {
+    refreshEditor = undefined;
     if (!saved) {
       closePage();
       void refresh();

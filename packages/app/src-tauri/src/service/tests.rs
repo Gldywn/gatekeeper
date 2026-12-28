@@ -2896,7 +2896,37 @@ fn reopening_the_same_destination_requires_a_new_approval() {
             .iter()
             .all(|(r, _, running)| *r != read && *r != other && !running)
     );
-    let fresh = again.iter().find(|c| c.1["sql"] == "SELECT 1").unwrap().0;
+    let unknown = again.iter().find(|c| c.1["sql"] == "SELEKT 1").unwrap().0;
+    let token = host
+        .review_command(&json!({"action":"review","reference":unknown,"decision":"confirm"}))
+        .unwrap();
+    host.review_command(
+        &json!({"action":"review","reference":unknown,"decision":"run","token":token}),
+    )
+    .unwrap();
+    host.ended_connection(id, revision).unwrap();
+    let returned = host.reviews.waiting();
+    let decline = returned
+        .iter()
+        .find(|c| c.1["sql"] == "SELEKT 1")
+        .unwrap()
+        .0;
+    assert_ne!(decline, unknown);
+    host.review_command(
+        &json!({"action":"review","reference":decline,"decision":"reject","reason":"Check the spelling."}),
+    )
+    .unwrap();
+    let history = host
+        .review_command(&json!({"action":"history","id":id}))
+        .unwrap();
+    assert_eq!(history["page"][0]["sql"], "SELEKT 1");
+    assert_eq!(history["page"][0]["state"], "rejected");
+    assert_eq!(history["page"][0]["reason"], "Check the spelling.");
+    let fresh = returned
+        .iter()
+        .find(|c| c.1["sql"] == "SELECT 1")
+        .unwrap()
+        .0;
     host.review_command(&json!({"action":"review","reference":fresh,"decision":"approve"}))
         .unwrap();
     host.handle(&json!({"action":"disconnect","profileId":id,"destinationRevision":revision}))

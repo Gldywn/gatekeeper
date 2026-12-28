@@ -177,6 +177,7 @@ function activate(profile: Profile, name: string, connected = true) {
     }
   }
   directory = directory.map((p) => (p === profile ? next : p));
+  for (const row of pending) if (row.profileId === id) chat.settle(row.id, false);
   pending = pending.filter((r) => r.profileId !== id);
   decided.set(id, saved?.history ?? []);
   automatic.delete(id);
@@ -193,7 +194,7 @@ function activate(profile: Profile, name: string, connected = true) {
 const stopNotes = new Map<string, string>();
 const listeners = new Map<string, Handler[]>();
 export const chat = conversations(
-  directory,
+  () => directory,
   () => pending,
   decided,
   later,

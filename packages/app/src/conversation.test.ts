@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { EXECUTION_UNKNOWN } from "../../ui/src/html";
-import { type Draft, nextAgent, sentDraft } from "./conversation";
+import { type Draft, nextAgent, openDraft, sentDraft, startConversation } from "./conversation";
 import { sendKey } from "./readiness";
 import { outside, repeatable } from "./thread";
 
@@ -20,6 +20,32 @@ it("restores a draft after editing an earlier question, without losing new input
   expect(draft).toEqual({ text: "Edited", original: "Which orders?" });
   sentDraft(draft, "Edited");
   expect(draft).toEqual({ text: "Which orders?" });
+});
+
+it("keeps New conversation separate while the first answer is pending", async () => {
+  const drafts = new Map<string, Draft>();
+  const fresh = "profile/billing";
+  const first = openDraft(drafts, fresh);
+  const question = "Which invoices are overdue?";
+  first.text = question;
+  first.sending = true;
+  let release!: (id: string) => void;
+  const response = new Promise<string>((resolve) => {
+    release = resolve;
+  });
+  const pending = response.then((id) => {
+    sentDraft(first, question);
+    startConversation(drafts, fresh, id, first);
+    first.sending = false;
+  });
+  const second = openDraft(drafts, fresh);
+  expect(second.text).toBe("");
+  second.text = "Which invoices were paid today?";
+  release("overdue");
+  await pending;
+  expect(openDraft(drafts, fresh, "overdue").text).toBe("");
+  expect(openDraft(drafts, fresh).text).toBe("Which invoices were paid today?");
+  expect(openDraft(drafts, "profile/analytics").text).toBe("");
 });
 
 it("only submits a single Enter outside composition", () => {

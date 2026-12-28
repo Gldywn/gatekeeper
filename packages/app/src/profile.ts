@@ -257,7 +257,7 @@ export function editProfile(
   retest = false,
   previous?: { tag: Tag | null; readOnly: boolean },
 ) {
-  if (profile?.defaultDatabase) profile = { ...profile, database: profile.defaultDatabase };
+  if (profile) profile = { ...profile, database: profile.defaultDatabase ?? profile.database };
   main.innerHTML = sheet(profile, imported, back?.label);
   const form = main.querySelector<HTMLElement>(".profile")!;
   const find = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
@@ -277,11 +277,11 @@ export function editProfile(
     (saved) => {
       if (saved) {
         const rows = labeled(saved.profiles);
-        for (const row of profiles)
-          Object.assign(
-            row,
-            rows.find((p) => p.profileId === row.profileId),
-          );
+        // A tag reply can include a database change that the underlying panel hasn't seen.
+        for (const row of profiles) {
+          const updated = rows.find((p) => p.profileId === row.profileId);
+          if (updated) Object.assign(row, { tag: updated.tag, label: updated.label });
+        }
         main.dispatchEvent(new Event("tagschanged", { bubbles: true }));
       }
       update(true);
@@ -593,11 +593,18 @@ export function editProfile(
         if ("running" in state) return running;
         return () => {
           if (action === "remove") return close(state);
-          Object.assign(
-            profile,
-            state.profiles.find((row) => row.profileId === profile.profileId),
-          );
-          session.editId = profile.editId;
+          const saved = state.profiles.find((row) => row.profileId === profile.profileId)!;
+          const panel = profiles.find((row) => row.profileId === profile.profileId);
+          const credentials = { editId: saved.editId, hasPassword: saved.hasPassword };
+          // Cancel still leaves the password deleted. Never rebind an old Settings panel.
+          if (
+            panel &&
+            panel.activation === saved.activation &&
+            panel.destinationRevision === saved.destinationRevision
+          )
+            Object.assign(panel, credentials);
+          Object.assign(profile, credentials, { activation: saved.activation });
+          session.editId = saved.editId;
           void startEditor(session);
           trust.withdraw();
           replace();
@@ -820,4 +827,21 @@ export function editProfile(
       ? test
       : field(profile || imported ? "name" : "url")
     ).focus();
+  return (rows: Profile[]) => {
+    if (!profile || !form.isConnected || form.inert) return;
+    const saved = rows.find((p) => p.profileId === profile.profileId);
+    if (
+      !saved ||
+      saved.defaultDatabase !== profile.defaultDatabase ||
+      saved.activation === profile.activation ||
+      saved.editId === session.editId
+    )
+      return;
+    // The form edits the saved default. Keep its fields and native command rows.
+    profile.activation = saved.activation;
+    profile.editId = saved.editId;
+    session.editId = saved.editId;
+    gesture();
+    void startEditor(session);
+  };
 }

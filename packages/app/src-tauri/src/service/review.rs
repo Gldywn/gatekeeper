@@ -328,6 +328,7 @@ impl Card {
         binding.remove("attemptId");
         binding.remove("access");
         binding.remove("verdict");
+        binding.remove("modeGeneration");
         let view = self.view.as_object_mut().ok_or(())?;
         self.handed_off = false;
         view.remove("startedAt");

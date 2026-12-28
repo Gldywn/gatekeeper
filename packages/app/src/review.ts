@@ -421,6 +421,7 @@ export function inbox(
   const find = <T extends HTMLElement = HTMLElement>(s: string) => panel.querySelector<T>(s)!;
   const list = find("#listQueue");
   const audit = find("#listAudit");
+  const { activation } = profile;
   const ask = find("#listAsk");
   const askTab = find<HTMLButtonElement>('[aria-controls="listAsk"]');
   const queueTab = find<HTMLButtonElement>('[aria-controls="listQueue"]');
@@ -1269,7 +1270,7 @@ export function inbox(
     const kept = entry.kept
       ? ((await invoke("rows", {
           id: profile.profileId,
-          activation: profile.activation,
+          activation,
           requestId: item.id,
         }).catch(() => null)) as Result | { note: string; databaseMessage?: string } | null)
       : null;

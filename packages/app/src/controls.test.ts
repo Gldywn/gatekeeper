@@ -46,7 +46,14 @@ it("releases the native form when a draft cannot be read and allows another pres
       .mockRejectedValueOnce(new Error())
       .mockResolvedValue({ fields: {} });
     const finish = vi.fn(() => expect(form.inert).toBe(false));
-    await startEditor({ session: "one", form, read, finish, rows: vi.fn() });
+    const session = { session: "one", form, read, finish, rows: vi.fn(), editId: "before" };
+    await startEditor(session);
+    session.editId = "after";
+    const rebinding = startEditor(session);
+    expect(await desktop.connectionDraft("one", "save")).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+    expect(form.inert).toBe(false);
+    await rebinding;
     expect(await desktop.connectionDraft("one", "save")).toBeNull();
     expect(finish).toHaveBeenCalledWith("save", { invalid: "ca" });
     expect(await desktop.connectionDraft("one", "test")).toBeNull();

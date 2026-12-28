@@ -77,6 +77,25 @@ export type Draft = {
   share?: boolean;
   sending?: boolean;
 };
+export function openDraft(drafts: Map<string, Draft>, fresh: string, id?: string): Draft {
+  const key = id ? `${fresh}/${id}` : fresh;
+  const saved = drafts.get(key);
+  // A first question in flight belongs to the conversation it will create.
+  const draft = saved && (id || !saved.sending) ? saved : { text: "" };
+  drafts.set(key, draft);
+  return draft;
+}
+
+export function startConversation(
+  drafts: Map<string, Draft>,
+  fresh: string,
+  id: string,
+  sent: Draft,
+) {
+  if (drafts.get(fresh) === sent) drafts.delete(fresh);
+  drafts.set(`${fresh}/${id}`, sent);
+}
+
 export function sentDraft(sent: Draft, text: string) {
   if (sent.text !== text) return;
   sent.text = sent.original ?? "";
@@ -219,7 +238,7 @@ export function conversations(
 ) {
   const frame = pane.closest<HTMLElement>("#inbox")!;
   const layout = new ResizeObserver(() => settle());
-  const { profileId, destinationRevision } = profile;
+  const { profileId, destinationRevision, activation } = profile;
   const fresh = `${profileId}/${destinationRevision}`;
   const foot = document.createElement("div");
   foot.className = "foot";
@@ -597,12 +616,9 @@ export function conversations(
     atEnd = true;
     unread = undefined;
     older = composing = sharing = sharingOne = false;
-    const key = c ? `${fresh}/${c.id}` : fresh;
-    const saved = drafts.get(key);
-    draft = saved ?? { text: "" };
+    draft = openDraft(drafts, fresh, c?.id);
     // Only what is written keeps its agent.
     if (!c && !draft.text) draft.agent = nextAgent(states, chosen, items);
-    drafts.set(key, draft);
     view = thread(root, profile, agent(), card, read, () => showQueue(), around, settle);
     frame.dataset.show = "detail";
     root.className = c ? "messages" : "ask-home";
@@ -713,7 +729,7 @@ export function conversations(
       const prior = next.at(-1);
       const page = await ask<Page>("list", {
         profileId,
-        activation: profile.activation,
+        activation,
         ...(prior && { before: { at: prior.at, id: prior.id } }),
       });
       if (version !== epoch) return;
@@ -880,10 +896,7 @@ export function conversations(
       }
       if (!retry) sentDraft(sent, text);
       delete sent.top;
-      if (starting) {
-        if (drafts.get(fresh) === sent) drafts.delete(fresh);
-        drafts.set(`${fresh}/${conversationId}`, sent);
-      }
+      if (starting) startConversation(drafts, fresh, conversationId, sent);
       if (version !== epoch) return;
       if (starting)
         open({
@@ -918,7 +931,7 @@ export function conversations(
           (p) =>
             p.profileId === profileId &&
             p.destinationRevision === destinationRevision &&
-            p.activation === profile.activation,
+            p.activation === activation,
         );
         if (saved) Object.assign(profile, saved);
       }

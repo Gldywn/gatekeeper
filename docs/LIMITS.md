@@ -48,7 +48,7 @@ New connections start in `verify-full` by default. The certificate checks below 
 | **Host** is a loopback IP address and the certificate gives it only as a common name or a DNS name | The app reports a wrong name. Enter the same address in **Server name**. |
 | You already trusted a signer for the local address and the certificate now needs a different name | Enter **Server name** yourself and test again. Trust stays with the old address. |
 | You trust a signer, then change the **Before connecting** commands so that they lead to another server with the same address and name | The signer stays, like a CA file. The other server must hold a certificate from that signer for the same name. |
-| You go back to an older version, use it, then update again | A signer you trusted shows as a chosen file. |
+| You go back to an older version, use it, then update again | A signer you trusted shows as a chosen file. If you save connections in a version without database switching, you lose access to the history and Ask conversations of temporary databases. Their permissions and agent access are reset. The default database is unaffected. |
 | Your login shell is neither zsh nor bash | A connection with **Before connecting** commands does not open. |
 | A connection test fails after its **Before connecting** commands, you open their output, then scroll it partly out of view | The text closes and leaves an empty frame. Choose **Show output** again. |
 | You paste several **Before connecting** commands above a list that already fills the form | The form shows the end of the list. Scroll back to the pasted commands. |

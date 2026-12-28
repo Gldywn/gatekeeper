@@ -2,6 +2,42 @@ import { expect, it, vi } from "vitest";
 import type { Profile } from "../src/profile";
 import type { Snapshot } from "../src/review";
 
+it("keeps the original Ask previews and details on their own database", async () => {
+  vi.resetModules();
+  vi.stubGlobal("document", {
+    body: { dataset: { fixtures: "ask=ready&profiles=1&queue=0&history=0" } },
+  });
+  vi.stubGlobal("window", {});
+  try {
+    await import("./host");
+    const shell = (action: string, args = {}) =>
+      window.__TAURI__.core.invoke("shell", { action, ...args });
+    const profile = async () => ((await shell("profiles")) as Profile[])[0];
+    const list = ({ profileId, activation }: Profile) =>
+      shell("ask", { input: { action: "list", profileId, activation } }) as Promise<{
+        conversations: { id: string }[];
+      }>;
+    const first = await profile();
+    const before = await list(first);
+    expect(before.conversations).toHaveLength(2);
+    const open = () =>
+      shell("ask", { input: { action: "open", conversationId: before.conversations[0].id } });
+    const content = await open();
+    const change = ({ editId, profileId }: Profile, database: string) =>
+      shell("switchDatabase", { editId, profileId, database });
+    expect(await change(first, "analytics")).toEqual({ ok: true });
+    const next = await profile();
+    expect((await list(next)).conversations).toEqual([]);
+    await expect(open()).rejects.toThrow("Unknown conversation");
+    expect(await change(next, first.database)).toEqual({ ok: true });
+    await expect(list(first)).rejects.toThrow("Database changed");
+    expect(await list(await profile())).toEqual(before);
+    expect(await open()).toEqual(content);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each([0, 6])("keeps both receipts after %i minutes per approval", async (minutes) => {
   vi.resetModules();
   vi.stubGlobal("document", { body: { dataset: { fixtures: "story=invoices&profiles=1" } } });
