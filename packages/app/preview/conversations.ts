@@ -469,6 +469,20 @@ export function conversations(
           question(c, "What should we ship first?", null);
         } else if (scene === "summary" || scene === "proposal") {
           query(c, "warehouse", scene === "proposal" ? "review" : "done");
+        } else if (scene === "format") {
+          query(c, "count");
+          c.messages.at(-1)!.parts = [
+            { text: "**Three orders** have waited over 24 hours. I measured from `paid_at`." },
+          ];
+        } else if (scene === "literal") {
+          question(c, "Can I use **late** in a note?").parts = [
+            { text: "Yes. The stars in `**late**` are part of the note." },
+          ];
+          question(c, "What about links and tags?").parts = [
+            {
+              text: "These stay as text.\n[Orders](https://example.com)\n<b>Late</b>\n**Unfinished",
+            },
+          ];
         } else if (scene === "receipts") {
           query(c, "count");
           const next: Message = { id: ++serial, author: "agent", parts: [], end: "done" };

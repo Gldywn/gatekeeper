@@ -221,5 +221,20 @@ describe.each([agent, claude])(
       const french = await chat.say("say Oui.\n>> Combien de commandes\u202f?");
       expect(french).toMatchObject({ next: "Combien de commandes ?" });
     });
+
+    it("keeps the original reply and separates only a plain next question", async () => {
+      const chat = await talk(await boot(folder()), "good", true, undefined, who);
+      const answer = "**Three orders** have no `shipped_at`.\nThe note says `**late**`.";
+      const next = "Which orders are missing?";
+      const question = `say ${answer}\n>> ${next}`;
+      await chat.say(question);
+      expect((await chat.open()).messages).toMatchObject([
+        { author: "person", parts: [{ text: question }] },
+        { author: "agent", parts: [{ text: answer }], next },
+      ]);
+      const reply = await chat.say(`say ${answer}\n>> Which **orders** are missing?`);
+      expect(reply).not.toHaveProperty("next");
+      expect(words(reply)).toBe(answer);
+    });
   },
 );

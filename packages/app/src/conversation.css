@@ -252,6 +252,14 @@
   margin-left: 29px;
   white-space: pre-wrap;
 }
+.answer > :where(p) > strong {
+  font-weight: 650;
+  color: var(--ink);
+}
+.answer > :where(p) > code {
+  font-family: var(--font-mono);
+  font-size: 0.95em;
+}
 .answer + .answer:has(> p:not(:empty), > [data-request]) {
   margin-top: var(--s4);
 }
@@ -758,25 +766,12 @@
 .live-bar:has([data-newtext]:not([hidden])) .working {
   display: none;
 }
-.reading-mark {
+.answer > p[data-reading-start]::before {
+  content: "";
   position: absolute;
-  left: -7px;
-  margin-top: 0.55em;
-  width: 5px;
-  height: 5px;
-  background: var(--honey);
-  border-radius: 50%;
-}
-.reading-mark[data-start] {
-  top: -9px;
-  left: -29px;
-  right: 0;
-  width: auto;
-  margin-top: 0;
-  background:
-    radial-gradient(circle at 2.5px, var(--honey) 2px, transparent 2.5px),
-    linear-gradient(90deg, #ffca7170, transparent) center / 100% 1px no-repeat;
-  border-radius: 0;
+  inset: -7px 0 auto -29px;
+  height: 1px;
+  background: linear-gradient(90deg, #ffca7170, transparent);
 }
 .live-bar:has([data-newtext]:not([hidden])) {
   position: relative;

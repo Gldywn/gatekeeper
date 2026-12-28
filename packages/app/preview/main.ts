@@ -4,6 +4,21 @@ import "../src/main";
 import clouds from "../../service/src/cloud-models.json";
 import { scenario } from "./fixtures";
 
+function visibleWord(pane: HTMLElement, paragraph: Element, word: string) {
+  const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const at = node.textContent!.indexOf(word);
+    if (at < 0) continue;
+    const range = document.createRange();
+    range.setStart(node, at);
+    range.setEnd(node, at + word.length);
+    const line = range.getBoundingClientRect();
+    const box = pane.getBoundingClientRect();
+    return line.top >= box.top && line.bottom <= box.bottom;
+  }
+  return false;
+}
+
 // Plays one rule of who moves a conversation, and fails with what the person would have seen.
 async function play(name: string) {
   const $ = <T extends HTMLElement = HTMLElement>(selector: string) =>
@@ -276,18 +291,20 @@ async function play(name: string) {
       agent(start);
       await until(() => host().nextElementSibling?.textContent === start, "No short reply");
       const jump = () => $("[data-newtext]:not([hidden])");
-      expect(!jump() && !$(".reading-mark"), "Marked a reply in view");
+      expect(!jump() && !$("[data-reading-start]"), "Marked a reply in view");
       const held = top(host());
       agent(Array.from({ length: 18 }, (_, i) => `\nOrder ${1842 + i} is waiting.`).join(""));
       await until(jump, "No jump for the long reply");
-      const mark = $(".turn:last-child .reading-mark");
-      expect(mark?.previousSibling?.textContent?.trim() === start, "Missed the first new order");
+      const paragraph = host().nextElementSibling!;
+      expect(!paragraph.children.length, "Split a continuing reply");
       expect(Math.abs(top(host()) - held) <= 1, "The reply moved the result");
       jump()!.click();
       await sleep(100);
       agent("\nI can list the others.");
       await sleep(1100);
-      expect(mark?.isConnected && !jump(), "The jump lost the mark or stopped following");
+      expect(visibleWord(pane, paragraph, "Order 1842"), "Missed the first new order");
+      const away = bottom() - pane.scrollTop > 1;
+      expect(!!jump() === away, "Lost the new text or stopped following");
     }
   } else if (name === "fold") {
     const button = $(".turn:nth-child(3) .sql-toggle")!;
@@ -383,46 +400,76 @@ if (view) {
         if (scenario.ask === "updates") {
           const pane = await find<HTMLElement>("#detailBody");
           await find(".turn:nth-child(2) .grid-slot .tabulator");
-          const inline = scenario.stage === "inline";
-          const streaming = inline || scenario.stage === "append";
+          const stage = scenario.stage;
+          const formatted = stage === "format";
+          const closing = stage === "closing";
+          const long = stage === "long";
+          const inline = formatted || stage === "inline";
+          const streaming = inline || closing || long || stage === "append";
+          const write = (value: string) => later(() => chat.write(value), 0, "ask");
+          const last = ".turn:last-child .answer p";
           if (streaming) {
-            const start = inline ? "North has" : "North has two orders.\nWest has one.";
-            later(() => chat.write(start), 0, "ask");
-            await find(".turn:last-child .answer p:not(:empty)");
-            if (pane.querySelector(".reading-mark")) throw Error("Marked a reply in view");
+            const start = formatted
+              ? "`North` has **t"
+              : closing
+                ? "**North"
+                : inline
+                  ? "North has"
+                  : "North has two orders.\nWest has one.";
+            write(start);
+            await find(`${last}:not(:empty)`);
+            if (pane.querySelector("[data-reading-start]")) throw Error("Marked a reply in view");
           }
           await new Promise((resolve) => setTimeout(resolve, 300));
           pane.scrollTop -= 90;
           await new Promise((resolve) => pane.addEventListener("scroll", resolve, { once: true }));
           const before = pane.scrollTop;
-          const more = inline ? " two orders." : "\n\nStart with order 1842.";
-          later(() => (streaming ? chat.write(more) : chat.answer()), 0, "ask");
-          await find("[data-newtext]:not([hidden])");
+          const button = "[data-newtext]:not([hidden])";
+          if (closing) {
+            write("*");
+            await find(button);
+            write("*");
+            await find(`${last} strong`);
+            if (document.querySelector(button)) throw Error("Marked a vanished delimiter");
+          }
+          if (long) {
+            write(`\n\nStart with **order 1842**.\n${"The next order can wait.\n".repeat(55)}`);
+          } else if (streaming) {
+            write(formatted ? "wo" : inline ? " two orders." : "\n\nStart with order 1842.");
+          } else later(() => chat.answer(), 0, "ask");
+          await find(button);
+          const p = await find(last);
+          if (formatted) {
+            const name = p.querySelector("code")!;
+            const selection = getSelection()!;
+            const prefix = p.lastChild as Text;
+            selection.setBaseAndExtent(prefix, prefix.length, prefix, prefix.length - 3);
+            write("** orders.");
+            await find(`${last} strong`);
+            if (
+              !name.isConnected ||
+              p.textContent !== "North has two orders." ||
+              selection.toString() !== "two"
+            )
+              throw Error("Formatting changed the selection or reading position");
+            selection.removeAllRanges();
+          }
           if (Math.abs(before - pane.scrollTop) > 1) throw Error("New text moved the reader");
-          if (scenario.stage === "jump" || streaming) {
+          if (stage === "jump" || streaming) {
             await click("[data-newtext]");
             await new Promise((resolve) => setTimeout(resolve, 1100));
-            const mark = await find(".reading-mark");
-            if (streaming) {
-              const next = document.createRange();
-              const text = mark.nextSibling as Text;
-              next.selectNodeContents(text);
-              next.setStart(text, text.data.search(/\S/));
-              const line = next.getClientRects()[0]!;
-              const y = mark.getBoundingClientRect().top;
-              const badge = await find(".turn:last-child .speaker");
-              if (mark.getBoundingClientRect().left < badge.getBoundingClientRect().right)
-                throw Error("Mark overlaps the agent");
-              if (y < line.top || y > line.bottom) {
-                document.title = `Mark at ${y}, new line from ${line.top} to ${line.bottom}`;
-                throw Error(document.title);
-              }
-            }
-            if (
-              mark.getBoundingClientRect().top < pane.getBoundingClientRect().top ||
-              pane.scrollHeight - pane.clientHeight - pane.scrollTop > 1
-            )
-              throw Error("The new reply is out of view");
+            if (streaming && p.matches("[data-reading-start]"))
+              throw Error("Separated a continuing paragraph");
+            if (!visibleWord(pane, p, inline ? "two" : "1842"))
+              throw Error("Missed the first new word");
+            const room = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+            if (long) {
+              if (room < pane.clientHeight) throw Error("Skipped to the last screen");
+              const held = pane.scrollTop;
+              write("One more order.");
+              await find(button);
+              if (Math.abs(held - pane.scrollTop) > 1) throw Error("Lost the first new word");
+            } else if (room > 1) throw Error("The new reply is out of view");
           }
           pane.dataset.reading = "";
         }
