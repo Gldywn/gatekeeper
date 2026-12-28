@@ -194,9 +194,11 @@ For other new connections, ask the same question without a step number.
 Use the same tables and agent instructions as Settings. Only Save and continue
 is gold when a draft is open. Done finishes setup with or without an agent.
 
-Before an agent connects, Connect an agent is the primary title bar action.
-Use its honey fill only for that invitation. Agents returns
-to the ordinary treatment. Keep the version in Settings, General, under Usage
+Until an agent outside Ask registers, show the honey Connect an agent button
+beside the Settings gear. Once registered, show only the gear with the Settings
+label, even without an active session. Restore the invitation when the last
+registration outside Ask is removed. Manage agents in Settings > Agents.
+Keep the version in Settings, General, under Usage
 statistics. The dashboard corner stays empty until Later leaves an update
 pending. Only then show the green arrow, which opens General.
 

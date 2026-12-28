@@ -1,6 +1,6 @@
 import { visibleControls } from "../../sql/src/sanitize";
 import { escapeName } from "../../ui/src/html";
-import { agentBadge, botIcon, chevronRight } from "../../ui/src/icons";
+import { agentBadge, chevronRight } from "../../ui/src/icons";
 import { mention, tagHtml } from "../../ui/src/render/connection";
 import { sessionNameHtml } from "../../ui/src/render/inbox";
 import type { SessionMeta } from "../../ui/src/types";
@@ -317,10 +317,10 @@ export function presence(
   if (!strip || !link) return;
   const active = roster.agents.flatMap((agent) => sessionEntries(agent, profile, numbers));
   const connected = hasAgent(roster);
-  const label = connected ? "Agents" : "Connect an agent";
-  link.classList.toggle("invite", !connected);
-  link.disabled = !profile && !roster.agents.length;
-  if (link.textContent !== label) link.innerHTML = botIcon + label;
+  if (connected && document.activeElement === link)
+    document.querySelector<HTMLElement>(".app-settings")?.focus({ preventScroll: true });
+  link.hidden = connected;
+  link.disabled = connected || !profile;
   if (active.length) {
     const empty = strip.querySelector<HTMLElement>(".agents-empty");
     if (empty) empty.hidden = true;

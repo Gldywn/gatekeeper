@@ -821,7 +821,43 @@
     "see .app-settings",
     "active .app-settings"
   ],
-  "settings-icon-hover": ["", "hover .app-settings"],
+  "settings-icon-hover": ["agents=0&queue=0&history=0", "hover .app-settings"],
+  "settings-label-hover": ["", "hover .app-settings"],
+  "settings-menu-return": [
+    "open=settings",
+    "click .servicebox .close",
+    "see .app-settings span",
+    "active .app-settings"
+  ],
+  "setup-return": [
+    "agents=0&queue=0&history=0",
+    "click .setup-link",
+    "see .setup",
+    "click .setup .close",
+    "see .setup-link:enabled",
+    "active .setup-link"
+  ],
+  "first-registration": [
+    "stage=register&agents=1&sessions=0&queue=0&history=0",
+    "click .setup-link:enabled",
+    "see .setup",
+    "see .setup-link[hidden]:disabled + .app-settings span",
+    "click .setup .close",
+    "see .app-settings",
+    "active .app-settings"
+  ],
+  "last-registration-removed": [
+    "agents=1&sessions=0&queue=0&history=0",
+    "click .app-settings",
+    "click .servicebox .tabs .agents",
+    "click .roster [data-agent]",
+    "click .access .revoke",
+    "click .confirm-change [value=yes]",
+    "see .roster:not(:has([data-agent])) .connect",
+    "click .roster .close",
+    "see .setup-link:enabled",
+    "active .app-settings"
+  ],
   "connection-icon-hover": ["", "hover .bar .gear"],
   "tables-rules": [
     "view=settings&tables=300",
@@ -1021,8 +1057,15 @@
   ],
   "import-form": ["view=import", "click .imports .bunch button", "see .sheet.profile"],
   "main": [""],
-  "main-empty": ["agents=0&queue=0&history=0"],
-  "queue-registered": ["agents=1&sessions=0&queue=0&history=0", "see #listQueue .em-hive-wrap"],
+  "main-empty": [
+    "agents=0&queue=0&history=0",
+    "see .setup-link:enabled + .app-settings[aria-label=Settings]"
+  ],
+  "queue-registered": [
+    "agents=1&sessions=0&queue=0&history=0",
+    "see #listQueue .em-hive-wrap",
+    "see .setup-link[hidden]:disabled + .app-settings[aria-label=Settings] span"
+  ],
   "queue-idle": ["queue=0&history=0", "see #listQueue .em-hive-wrap"],
   "queue-recent": ["queue=0&history=5", "see #listQueue .done"],
   "queue-run": ["queue=1&running=8&history=0", "see #listQueue .ix-row"],

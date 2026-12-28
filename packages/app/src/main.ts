@@ -22,10 +22,10 @@ import { registerEngines } from "../../sql/src/engine";
 import { pgEngine } from "../../sql/src/pg/engine";
 import { loadPgParser } from "../../sql/src/pg/parse";
 import { wasmBytes } from "../../sql/src/pg/wasm";
-import { gearIcon } from "../../ui/src/icons";
+import { botIcon, gearIcon } from "../../ui/src/icons";
 import { connectionName } from "../../ui/src/render/connection";
 import { about } from "./about";
-import { accesses, hasAgent, presence, type Roster, sessionNumbers } from "./access";
+import { accesses, presence, type Roster, sessionNumbers } from "./access";
 import type { Back } from "./appearance";
 import { firstConnection } from "./ask";
 import { connection } from "./connection";
@@ -224,7 +224,10 @@ function mount(version: string, profiles: Profile[]) {
     };
     title.insertAdjacentHTML(
       "beforeend",
-      `<div class="title-actions"><button class="plain setup-link" type="button" disabled></button><button type="button" class="plain app-settings" aria-label="Settings" title="Settings">${gearIcon}</button></div>`,
+      `<div class="title-actions">
+        <button class="plain setup-link" type="button" disabled>${botIcon}Connect an agent</button>
+        <button type="button" class="plain app-settings" aria-label="Settings" title="Settings">${gearIcon}<span>Settings</span></button>
+      </div>`,
     );
     const settings = title.querySelector<HTMLButtonElement>(".app-settings")!;
     settings.onclick = () => {
@@ -235,12 +238,18 @@ function mount(version: string, profiles: Profile[]) {
     opener.onclick = async () => {
       if (!(await allowSetup())) return;
       const { state } = await serviceStatus();
-      if (!opener.isConnected || menuBlocked() || main.querySelector(".sheet-host[open]")) return;
+      if (
+        !opener.isConnected ||
+        opener.disabled ||
+        menuBlocked() ||
+        main.querySelector(".sheet-host[open]")
+      )
+        return;
+      opener.focus({ preventScroll: true });
+      if (!canManageAgents(state)) return showSettings();
       const profile = profiles.find((p) => p.profileId === selected);
-      const connected = hasAgent(roster);
-      if (!connected && profile?.settings.setupStep && canManageAgents(state))
-        return startWelcome(profile, profile.settings.setupStep);
-      showSettings(!canManageAgents(state) ? "settings" : connected ? "agents" : "connect");
+      if (profile?.settings.setupStep) return startWelcome(profile, profile.settings.setupStep);
+      showSettings("connect");
     };
     renderPresence();
     const add = main.querySelector<HTMLButtonElement>(".add button")!;
@@ -288,7 +297,7 @@ function mount(version: string, profiles: Profile[]) {
     dialog?.close();
     dialog?.remove();
     if (document.activeElement === document.body)
-      title.querySelector<HTMLElement>(".setup-link")?.focus();
+      title.querySelector<HTMLElement>(".setup-link:enabled, .app-settings")?.focus();
   }
   function routes(
     main: HTMLElement,

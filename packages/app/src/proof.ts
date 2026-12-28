@@ -1143,7 +1143,8 @@ export async function prove() {
   await snapshot("capture38");
   await sample("claude-code");
   await sample("opencode");
-  await click(".setup-link", "[data-agent]");
+  await click(".app-settings", ".servicebox");
+  await click(".servicebox .tabs .agents", "[data-agent]");
   await snapshot("capture43");
   await click('[data-agent="0"]', ".access");
   if (document.querySelectorAll(".grantrow").length !== 2) return fail("snapshot");

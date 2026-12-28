@@ -1,13 +1,15 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   type Agent,
   activeSessions,
   detail,
   hasAgent,
   list,
+  presence,
   sessionEntries,
   sessionNumbers,
 } from "./access";
+import type { Profile } from "./profile";
 import { serviceSheet } from "./service";
 
 it("keeps login approval, stopped, startup failure and SQLite contention distinct", () => {
@@ -79,6 +81,39 @@ it("recognizes a registered agent before its first session, excluding Ask", () =
   expect(hasAgent({ agents: [agent] })).toBe(true);
   expect(hasAgent({ agents: [{ ...agent, ask: true }] })).toBe(false);
   expect(hasAgent({ agents: [] })).toBe(false);
+});
+
+it("hands focus to Settings only when the focused invitation disappears", () => {
+  const link = { hidden: false, disabled: true };
+  const settings = { focus: vi.fn() };
+  const strip = { querySelector: () => null };
+  const main = {
+    querySelector: (selector: string) => (selector === ".agents-strip" ? strip : null),
+  } as unknown as HTMLElement;
+  const page = {
+    activeElement: link as typeof link | null,
+    querySelector: (selector: string) =>
+      ({ ".setup-link": link, ".app-settings": settings })[selector],
+  };
+  vi.stubGlobal("document", page);
+  const update = (agents: Agent[]) =>
+    presence(main, { agents, lost: [] }, new Map(), {} as Profile, vi.fn());
+  try {
+    const ask = { ...agent, id: "ask", ask: true };
+    update([ask]);
+    expect(link).toEqual({ hidden: false, disabled: false });
+    expect(settings.focus).not.toHaveBeenCalled();
+    update([ask, agent]);
+    expect(link).toEqual({ hidden: true, disabled: true });
+    expect(settings.focus).toHaveBeenCalledOnce();
+    page.activeElement = null;
+    update([]);
+    expect(link).toEqual({ hidden: false, disabled: false });
+    update([agent]);
+    expect(settings.focus).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("counts a session only against the grant it used", () => {

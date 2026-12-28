@@ -9,6 +9,7 @@ New connections start in `verify-full` by default. The certificate checks below 
 
 | Case | What happens today |
 | --- | --- |
+| You have a registered agent and the Gatekeeper service is stopped or unavailable | The title bar shows **Connect an agent**. It opens **Settings > General** so you can restart the service. |
 | Several connections have similar names and the distinguishing mark has three wide letters | The letters can be hard to read in a sentence. The full name appears beside the mark. |
 | Two long names start alike and their tags do not distinguish them | The shortened names in **Connections** can look identical. Check the full name in **Edit connection**. |
 | A long connection name does not fit in **Ask** or a confirmation | The end of the name is cut off. |
