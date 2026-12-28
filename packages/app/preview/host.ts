@@ -46,7 +46,7 @@ let proven: { id: string; signer: Signer } | undefined;
 const installation = crypto.randomUUID().replaceAll("-", "");
 let directory: Profile[] = profiles();
 let tags = tagBank();
-const roster = agents(directory);
+let roster = scenario.stage === "register" ? [] : agents(directory);
 let pending = reviews(directory);
 if (scenario.arrive) {
   // The host takes them four at a time and tells the window after each turn.
@@ -347,6 +347,9 @@ function shell(body: Body): unknown {
       return !!scenario.imports;
     case "importList":
       return importList(scenario.imports ?? "empty");
+    case "revoke":
+      roster = roster.filter((agent) => agent.id !== body.id);
+      return shell({ action: "accesses" });
     case "accesses": {
       for (const row of pending) {
         if (row.startedAt && row.limitMs && Date.now() - row.startedAt >= row.limitMs)
@@ -540,6 +543,8 @@ function shell(body: Body): unknown {
       return { profiles: directory, profileId: profile.profileId };
     }
     case "setup":
+      if (scenario.stage === "register" && !roster.length)
+        later(() => (roster = agents(directory)), scenario.wait);
       return {
         relay: "/Applications/Gatekeeper.app/Contents/MacOS/gatekeeper-relay",
         reference: `${body.client}-${installation}-${crypto.randomUUID().replaceAll("-", "")}`,

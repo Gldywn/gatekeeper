@@ -167,6 +167,9 @@ main {
   color: var(--text);
   font-weight: 500;
 }
+.title-actions [hidden] {
+  display: none;
+}
 main {
   position: relative;
 }

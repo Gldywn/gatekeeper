@@ -358,6 +358,24 @@ function windows() {
     expect(e, "width", box.width, token("--close-size"));
     expect(e, "height", box.height, token("--close-size"));
   }
+  for (const actions of visible(".title-actions")) {
+    const title = document.querySelector("header strong")!.getBoundingClientRect();
+    const gap = actions.getBoundingClientRect().left - title.right;
+    if (gap < token("--s2"))
+      issues.push({
+        what: name(actions),
+        by: token("--s2") - gap,
+        detail: "too close to the title",
+      });
+    const invite = actions.querySelector<HTMLButtonElement>(".setup-link")!;
+    const label = actions.querySelector(".app-settings span")!;
+    if (seen(invite) === invite.hidden || seen(label) !== invite.hidden)
+      issues.push({
+        what: name(actions),
+        by: 1,
+        detail: "show either Connect an agent or the Settings label",
+      });
+  }
   let parent = document
     .querySelector("body:has(> .issue-draft[open]) main > .engine-list")
     ?.getBoundingClientRect();

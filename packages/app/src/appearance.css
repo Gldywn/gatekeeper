@@ -350,17 +350,20 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
   background: #ffffff08;
   border: 1px solid #ffffff0e;
   border-radius: 8px;
-  padding: 5px 10px;
+  padding: 6px 10px;
   color: #d9d9df;
 }
-.mac header .app-settings {
-  padding: 6px;
+.mac header .setup-link:not([hidden]) + .app-settings {
+  padding-inline: 6px;
+  & > :where(span) {
+    display: none;
+  }
 }
 .mac header .app-settings:enabled:hover {
   background: var(--hi);
   color: var(--ink);
 }
-.mac header .setup-link.invite:enabled {
+.mac header .setup-link:enabled {
   background: linear-gradient(#ffdb92, #efb75c);
   border-color: #ffda92;
   color: #281b0a;
@@ -373,14 +376,14 @@ dialog.confirm-change form[method] button[value]:not(.danger) {
     0 0 0 2px #ffcf77b3,
     0 0 16px #f7b34870;
 }
-.mac header .setup-link.invite:enabled:hover {
+.mac header .setup-link:enabled:hover {
   background: linear-gradient(#ffe4ac, #ffc76f);
 }
-.mac header .setup-link.invite:focus-visible {
+.mac header .setup-link:focus-visible {
   outline-offset: 3px;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .mac header .setup-link.invite:enabled:not(:focus-visible)::before {
+  .mac header .setup-link:enabled:not(:focus-visible)::before {
     content: "";
     position: absolute;
     inset: -1px;
