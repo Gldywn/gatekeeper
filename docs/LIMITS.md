@@ -42,6 +42,8 @@ New connections start in `verify-full` by default. The certificate checks below 
 | Your login shell is neither zsh nor bash | A connection with **Before connecting** commands does not open. |
 | A connection test fails after its **Before connecting** commands, you open their output, then scroll it partly out of view | The text closes and leaves an empty frame. Choose **Show output** again. |
 | You paste several **Before connecting** commands above a list that already fills the form | The form shows the end of the list. Scroll back to the pasted commands. |
+| You type immediately after adding a **Before connecting** command or pasting several | Your text can go into the command you were editing. Wait for the cursor to move to the new field. |
+| You start selecting a **Before connecting** command on its icon or in the margin | This only moves the cursor. Start the selection on the text. |
 | You switch between a **Before connecting** command and the rest of the form using both mouse and keyboard | The focus ring can stay visible or hidden until the next click or key press in the form. |
 | You copy a part of a **Before connecting** command that cuts a mark such as `[U+0009]` in two | The clipboard is empty. Select the whole mark. |
 | The database stops answering while nobody looks at Gatekeeper | For the first few seconds after you come back, the countdown beside the connection is too long. |
