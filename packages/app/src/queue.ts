@@ -2,7 +2,6 @@ import {
   agentBadge,
   arrowUpCircleIcon,
   botIcon,
-  checkIcon,
   chevronLeft,
   downloadIcon,
   harnessIcon,
@@ -13,8 +12,7 @@ import {
   xIcon,
 } from "../../ui/src/icons";
 import { autoIcon } from "../../ui/src/render/auto";
-import { mention } from "../../ui/src/render/connection";
-import { emptyListHtml, stepsHtml } from "../../ui/src/render/inbox";
+import { emptyListHtml, paneEmptyHtml } from "../../ui/src/render/inbox";
 import { askAgents } from "./agents";
 import { relief, updateAvailable } from "./appearance";
 import { helpAuto } from "./modes";
@@ -28,17 +26,19 @@ export const sharing = (shared: boolean, agent: string) =>
 
 export const tray =
   '<svg viewBox="0 0.9 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 13 6 5H18L21 13V19H3ZM3 13H9L10 15H14L15 13H21"/></svg>';
-export function vignette(icon: string) {
-  const echoes = [
-    [-74, 0],
-    [-42, -19],
-    [-42, 19],
-    [42, -19],
-    [42, 19],
-    [74, 0],
-  ];
+export function vignette(icon: string, compact = false) {
+  const echoes = compact
+    ? []
+    : [
+        [-74, 0],
+        [-42, -19],
+        [-42, 19],
+        [42, -19],
+        [42, 19],
+        [74, 0],
+      ];
   return (
-    '<span class="vignette" aria-hidden="true"><svg viewBox="-90 -40 180 80">' +
+    `<span class="vignette" aria-hidden="true"><svg viewBox="${compact ? "-40 -40 80 80" : "-90 -40 180 80"}">` +
     echoes
       .map(
         ([x, y]) =>
@@ -69,23 +69,37 @@ export const sidebar = `<aside aria-labelledby="connections"><strong id="connect
     </button></div>
   </aside>`;
 
-export function reviewSteps(profile: { name: string }) {
-  return stepsHtml("Nothing to review yet", [
-    [botIcon, "An agent proposes SQL", "through the Gatekeeper MCP server it is configured with."],
-    [checkIcon, "You review it here", "then approve it, ask for changes, or decline it."],
-    [
-      terminalIcon,
-      "It runs once approved",
-      `on${mention(profile, " ")}and the result goes back to the agent.`,
-    ],
-  ]);
+export function emptyQueue(
+  rows: { waiting?: boolean; startedAt?: number }[],
+  recent: boolean,
+  connected: boolean,
+) {
+  if (rows.some((r) => !r.waiting && !r.startedAt))
+    return paneEmptyHtml(vignette(tray), "Select a proposal to review");
+  if (rows.some((r) => !r.waiting)) return paneEmptyHtml(vignette(tray), "Select a running query");
+  if (recent) return paneEmptyHtml(vignette(historyIcon), "Select a recent decision");
+  if (rows.length) return paneEmptyHtml(vignette(terminalIcon), "Connecting…");
+  return connected
+    ? paneEmptyHtml(vignette(terminalIcon), "Waiting for a query proposal")
+    : paneEmptyHtml(
+        vignette(botIcon),
+        "Connect an agent",
+        "Click “Connect an agent” at the top right to set up your first agent.",
+      );
 }
 
-function instructions(profile: { name: string }) {
-  return `<section class="pane pane-detail" aria-label="Selected"><div class="pane-body" id="detailBody">
+function instructions() {
+  return `<section class="pane pane-detail" aria-label="Selected">
+    <svg class="pane-cells" viewBox="0 0 170 128" aria-hidden="true">
+      <use href="#cell" x="155" y="13"/><use href="#cell" x="140" y="40"/><use href="#cell" x="171" y="40"/>
+      <use href="#cell" x="93" y="67"/><use href="#cell" x="124" y="67"/><use href="#cell" x="155" y="67"/>
+      <use href="#cell" x="47" y="94"/><use href="#cell" x="78" y="94"/><use href="#cell" x="109" y="94"/><use href="#cell" x="140" y="94"/><use href="#cell" x="171" y="94"/>
+      <use href="#cell" x="31" y="121"/><use href="#cell" x="62" y="121"/><use href="#cell" x="93" y="121"/><use href="#cell" x="124" y="121"/><use href="#cell" x="155" y="121"/>
+    </svg>
+    <div class="pane-body" id="detailBody">
     <button class="detail-close pane-close" type="button" aria-label="Close details" title="Close details" hidden>${xIcon}</button>
     <button class="pane-back" type="button">${chevronLeft}Back to the list</button>
-    <div class="pane-empty-host">${reviewSteps(profile)}</div><div class="queue" id="queue"></div><div class="detail-host" id="detail" hidden></div></div></section>`;
+    <div class="pane-empty-host"></div><div class="queue" id="queue"></div><div class="detail-host" id="detail" hidden></div></div></section>`;
 }
 
 export function queue(profile?: { name: string; database: string }) {
@@ -113,7 +127,7 @@ export function queue(profile?: { name: string; database: string }) {
         <div class="pane-body" id="listAsk" role="tabpanel" tabindex="-1" hidden></div>
         <div class="pane-body" id="listAudit" role="tabpanel" tabindex="-1" hidden></div>
       </section>
-      ${profile ? instructions(profile) : ""}
+      ${profile ? instructions() : ""}
     </div></div>
     <footer class="status-bar">
       <button type="button" class="ver-dock" aria-haspopup="dialog" aria-label="${updateAvailable} Settings" title="${updateAvailable}">${arrowUpCircleIcon}</button>

@@ -25,7 +25,7 @@ import { wasmBytes } from "../../sql/src/pg/wasm";
 import { gearIcon } from "../../ui/src/icons";
 import { connectionName } from "../../ui/src/render/connection";
 import { about } from "./about";
-import { accesses, presence, type Roster, sessionNumbers } from "./access";
+import { accesses, hasAgent, presence, type Roster, sessionNumbers } from "./access";
 import type { Back } from "./appearance";
 import { firstConnection } from "./ask";
 import { connection } from "./connection";
@@ -212,7 +212,7 @@ function mount(version: string, profiles: Profile[]) {
       const { state } = await serviceStatus();
       if (!opener.isConnected || menuBlocked() || main.querySelector(".sheet-host[open]")) return;
       const profile = profiles.find((p) => p.profileId === selected);
-      const connected = roster.agents.some((a) => !a.ask);
+      const connected = hasAgent(roster);
       if (!connected && profile?.settings.setupStep && canManageAgents(state))
         return startWelcome(profile, profile.settings.setupStep);
       showSettings(!canManageAgents(state) ? "settings" : connected ? "agents" : "connect");

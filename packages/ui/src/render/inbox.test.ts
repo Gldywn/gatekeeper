@@ -337,35 +337,19 @@ describe("recentRowHtml", () => {
 });
 
 describe("empty states", () => {
-  const shop = { name: "shop<db>" };
-  const draw = (icon: string) => `<i>${icon.length > 0}</i>`;
-  const ctx = { auditEmpty: false, connection: shop, illustration: "<i></i>" };
+  const draw = (_icon: string, compact: boolean) => (compact ? "<i/>" : "<svg/>");
 
-  it("puts one composition in an empty list, naming the connection as the header does", () => {
-    const queue = emptyListHtml("queue", draw);
-    expect(queue).toContain("<b>Queue is empty</b>");
-    expect(queue).not.toContain("ix-group");
-    // Over Recently resolved, Pending approval keeps its head over the smaller composition.
-    expect(emptyListHtml("pending", draw)).toContain('<div class="em-hive-wrap compact">');
-    expect(emptyListHtml("pending", draw)).toContain("<b>Queue is empty</b>");
-    expect(emptyListHtml("audit", draw, shop)).toContain(
-      'Every decision on <span class="mention-unit">',
-    );
-    expect(emptyListHtml("audit", draw, shop)).toContain(
-      "shop&lt;db&gt;</span></span> is kept here.",
-    );
+  it("uses a smaller mark only while recent decisions remain visible", () => {
+    expect(emptyListHtml("pending", draw)).toContain("<i/><span>Nothing pending</span>");
+    expect(emptyListHtml("queue", draw)).toContain("<svg/><span>Queue is empty</span>");
+    expect(emptyListHtml("audit", draw)).toContain("No decisions yet");
+    expect(emptyListHtml("ask", draw)).toContain("No conversations yet");
   });
 
-  it("counts what waits for the person", () => {
-    expect(paneEmptyHtml(1, "queue", ctx)).toContain("1 proposal waits for you");
-    expect(paneEmptyHtml(2, "queue", ctx)).toContain("2 proposals wait for you");
-  });
-
-  it("says what the Audit Trail keeps only while it holds nothing", () => {
-    expect(paneEmptyHtml(0, "audit", { ...ctx, auditEmpty: true })).toContain(
-      "What the Audit Trail keeps for",
-    );
-    expect(paneEmptyHtml(0, "audit", ctx)).toContain("Select an entry");
+  it("escapes both lines and leaves no gap for an absent subtitle", () => {
+    expect(paneEmptyHtml("<i/>", "A & B", "<message>")).toContain("A &amp; B");
+    expect(paneEmptyHtml("<i/>", "A & B", "<message>")).toContain("&lt;message&gt;");
+    expect(paneEmptyHtml("<i/>", "Select an entry")).not.toContain("pe-sub");
   });
 });
 

@@ -1,7 +1,7 @@
 import { EXECUTION_UNKNOWN, escapeHtml, formatCount } from "../../ui/src/html";
 import { arrowUpRight, chevronDown, chevronRight, pencilIcon } from "../../ui/src/icons";
-import { outcome, resultGrid } from "../../ui/src/render/detail";
-import { auditItem, rowFact } from "../../ui/src/render/inbox";
+import { outcome, outcomeMessage, resultGrid } from "../../ui/src/render/detail";
+import { auditItem, resultCount } from "../../ui/src/render/inbox";
 import { requestTitle, sqlBlockHtml } from "../../ui/src/render/queue";
 import type { HistItem } from "../../ui/src/types";
 import { askAgents } from "./agents";
@@ -86,38 +86,29 @@ export type ReadResult = (
   shareable: boolean;
 }>;
 
-function fold(bar: HTMLElement, content: HTMLElement, around: Fold, name: string, label: string) {
-  const button = document.createElement("button");
-  button.className = `plain block-toggle ${name}-toggle`;
-  button.setAttribute("aria-controls", content.id);
-  button.setAttribute("aria-expanded", String(!content.hidden));
-  button.innerHTML = `${chevronDown}${escapeHtml(label)}`;
-  bar.prepend(button);
-  button.onclick = () =>
-    around(button, content, () => {
-      content.hidden = !content.hidden;
-      button.setAttribute("aria-expanded", String(!content.hidden));
-    });
-  return button;
-}
-
-function section(
-  content: HTMLElement,
-  around: Fold,
-  name: "message" | "sql",
-  prepare?: () => void,
-) {
+function sqlSection(content: HTMLElement, around: Fold, prepare?: () => void) {
   const bar = document.createElement("div");
   bar.className = "block-bar";
   content.before(bar);
-  const button = fold(bar, content, around, name, name === "sql" ? "SQL" : "Message");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "plain sql-toggle";
+  button.setAttribute("aria-controls", content.id);
+  button.setAttribute("aria-expanded", String(!content.hidden));
+  button.innerHTML = `${chevronDown}SQL`;
+  bar.append(button);
   const tools = () => {
     prepare?.();
     const copy = content.querySelector(".copy-sql");
     if (copy) bar.append(copy);
   };
   if (prepare) button.addEventListener("click", tools, { once: true, capture: true });
-  else if (name === "sql") tools();
+  else tools();
+  button.onclick = () =>
+    around(button, content, () => {
+      content.hidden = !content.hidden;
+      button.setAttribute("aria-expanded", String(!content.hidden));
+    });
 }
 
 function receipt(
@@ -132,39 +123,26 @@ function receipt(
   const done = item.status === "approved";
   const failed = item.status === "failed";
   const rows = item.result?.rows.length;
-  const amount = done ? rowFact(item) : label;
-  const fact =
-    rows && item.result?.affectedRows == null
-      ? ""
-      : `<strong class="${done ? "row-total" : item.note === EXECUTION_UNKNOWN ? "err" : ""}">${amount}</strong>`;
+  const fact = done && (!rows || item.result?.affectedRows != null) ? resultCount(item) : "";
   const offer = entry.shared === false && shareable && !entry.previousDestination;
   const status = offer
     ? `<button type="button" class="plain sharing" aria-haspopup="dialog">${sharingLabel(false, entry.harness!)}${chevronDown}</button>`
     : sharing(entry.shared !== false, entry.harness!);
   const id = `proof-${escapeHtml(item.id)}`;
   host.className = `query-receipt ${cls}`;
-  host.innerHTML = `<div class="line"><div class="result-title">${icon}<bdi>${requestTitle(item, "postgresql")}</bdi>${fact}</div>
-    <time>${dayTime(item.resolvedAt)}</time>${done || (failed && item.note !== EXECUTION_UNKNOWN) ? status : ""}</div>
+  host.innerHTML = `<div class="line"><div class="result-title"><bdi>${requestTitle(item, "postgresql")}</bdi>
+    <time>${dayTime(item.resolvedAt)}</time></div>
+    <strong>${icon}${label}</strong>${attr ? `<span>${escapeHtml(attr)}</span>` : ""}
+    ${fact ? `<span class="row-total">${escapeHtml(fact)}</span>` : ""}
+    ${done || (failed && item.note !== EXECUTION_UNKNOWN) ? status : ""}</div>
+    ${line ? `<p class="notice">${escapeHtml(line)}</p>` : ""}${outcomeMessage(message)}
     <div class="proof" id="${id}" hidden><div class="query-source">${escapeHtml(item.id)}
-    ${entry.previousDestination ? "" : `<span>${escapeHtml(profile.database)}</span>`}<span>${escapeHtml(attr || label)}</span></div></div>`;
+    ${entry.previousDestination ? "" : `<span>${escapeHtml(profile.database)}</span>`}</div></div>`;
   const proof = host.querySelector<HTMLElement>(".proof")!;
-  section(proof, around, "sql", () =>
+  sqlSection(proof, around, () =>
     proof.insertAdjacentHTML("afterbegin", sqlBlockHtml(item.sql, false, "postgresql")),
   );
   const head = host.querySelector(".line")!;
-  if (line) head.insertAdjacentHTML("beforeend", `<p>${escapeHtml(line)}</p>`);
-  if (
-    message &&
-    (failed || item.reason || (item.declinedBy !== "human" && item.status === "rejected"))
-  ) {
-    const body = document.createElement("div");
-    body.className = `dt-msg ${message.tone ?? ""}`;
-    body.id = `message-${item.id}`;
-    body.textContent = message.text;
-    head.after(body);
-    section(body, around, "message");
-  }
-  if (!done && !failed) head.insertAdjacentHTML("beforeend", "<p>No query ran.</p>");
   if (item.result?.truncated || entry.truncated)
     head.insertAdjacentHTML(
       "afterend",
@@ -374,10 +352,11 @@ export function thread(
     pane.innerHTML = resultGrid();
     host.querySelector(".line")!.after(pane);
     const bar = pane.querySelector<HTMLElement>(".res-bar")!;
-    const body = pane.querySelector<HTMLElement>("[data-result-grid]")!;
-    body.id = `rows-${entry.id}`;
     const count = data.rowCount ?? n;
-    fold(bar, body, around, "row", `${formatCount(count)} ${count === 1 ? "row" : "rows"}`);
+    bar.insertAdjacentHTML(
+      "afterbegin",
+      `<span class="row-total">${formatCount(count)} ${count === 1 ? "row" : "rows"}</span>`,
+    );
     if (n > 3) {
       pane.classList.add("partial");
       bar.insertAdjacentHTML(
@@ -413,7 +392,7 @@ export function thread(
           slot.host.querySelector("section")!,
           (sql) => {
             sql.id = `statement-${id}`;
-            section(sql, around, "sql");
+            sqlSection(sql, around);
           },
         );
       }

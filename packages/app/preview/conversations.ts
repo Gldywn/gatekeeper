@@ -401,7 +401,7 @@ export function conversations(
       return;
     }
     const declined = phase === "declined";
-    const expired = phase === "expired";
+    const expired = phase === "expired" || phase === "cancelled";
     const reason = declined && scenario.stage === "reason" ? "Exclude refunded orders." : null;
     const data = "data" in sample && !declined && !expired ? sample.data : null;
     const error =
@@ -414,12 +414,15 @@ export function conversations(
       decidedAt: chat.at,
       sql: sample.sql,
       intent: row.intent ?? null,
-      state: expired ? "expired" : declined ? "rejected" : error ? "failed" : "approved",
+      state: expired ? phase : declined ? "rejected" : error ? "failed" : "approved",
       error,
       reason,
       reasonTyped: !!reason,
       verdict: row.verdict,
-      approval: declined || expired ? undefined : { source: "human" },
+      approval:
+        declined || expired
+          ? undefined
+          : { source: scenario.stage === "automatic" ? "automatic" : "human" },
       declinedBy: declined ? "human" : undefined,
       kept: !!data || key === "failed",
       sentCount: count,
@@ -440,7 +443,7 @@ export function conversations(
     if (scene === "failed" || scene === "error") query(tracking, "failed", "error");
     else {
       query(tracking, "empty", "done", 81);
-      if (scene !== "ready" && scene !== "auto") {
+      if (scene !== "ready" && scene !== "auto" && scene !== "zero") {
         const c = create(
           scene === "refunds" ? "Orders and refunds" : "Shipping backlog",
           undefined,
@@ -473,8 +476,8 @@ export function conversations(
           query(c, "warehouse", "done", 0, next);
         } else if (scene === "connection") {
           query(c, "connection", "error");
-        } else if (scene === "expired") {
-          query(c, "warehouse", "expired");
+        } else if (scene === "expired" || scene === "cancelled") {
+          query(c, "warehouse", scene);
         } else if (scene === "reveal") {
           query(c, "late", "review");
           later(() => {
@@ -542,7 +545,7 @@ export function conversations(
               }, 950);
             }
           }
-        } else if (scene === "five" || scene === "fold") {
+        } else if (scene === "five") {
           for (const key of ["count", "late", "warehouse", "net", "netLate"] as const)
             query(c, key);
         } else if (scene === "manyMessages" || scene === "stream" || scene === "resume") {

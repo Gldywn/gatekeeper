@@ -100,6 +100,34 @@
     "see .review-slot .block-bar:has(.sql-toggle[aria-expanded=true]) + .sql"
   ],
   "ask-list": ["view=ask&ask=list", "see .pane-tab[aria-selected=true]"],
+  "ask-list-empty": ["view=ask&ask=new", "see #listAsk .new-q"],
+  "ask-new-hover": ["view=ask&ask=list", "hover .new-q"],
+  "ask-new-focus": ["view=ask&ask=list", "focus .new-q", "see .new-q.focus-visible"],
+  "ask-zero": ["view=ask&ask=zero", "see .query-receipt.ok"],
+  "ask-automatic": ["view=ask&ask=summary&stage=automatic&auto=1", "see .grid-slot .tabulator"],
+  "ask-cancelled": ["view=ask&ask=cancelled", "see .query-receipt.mut"],
+  "ask-sql-focus": ["view=ask&ask=summary", "focus .sql-toggle", "see .sql-toggle.focus-visible"],
+  "ask-export": [
+    "view=ask&ask=summary",
+    "click .res-tools .flyout-wrap:nth-child(2) .flyout",
+    "see [data-flyout-fmt=csv]"
+  ],
+  "ask-copy": [
+    "view=ask&ask=summary",
+    "click .res-tools .flyout-wrap:first-child .flyout",
+    "see [data-flyout-fmt=md]"
+  ],
+  "ask-partial-copy": [
+    "view=ask&ask=large",
+    "click .turn:last-child .res-tools .flyout-wrap:first-child .flyout",
+    "see .turn:last-child [data-flyout-fmt=md]"
+  ],
+  "ask-partial-export": [
+    "view=ask&ask=large",
+    "click .turn:last-child .res-tools .flyout-wrap:nth-child(2) .flyout",
+    "see .turn:last-child [data-flyout-fmt=csv]"
+  ],
+  "ask-row": ["view=ask&ask=summary", "click .open-row", "see .row-reader"],
   "ask-chat": [
     "view=ask&ask=chat",
     "see .grid-slot .tabulator",
@@ -136,48 +164,32 @@
   "ask-result-sql": [
     "view=ask&ask=summary&bank=demo&agents=1",
     "click .query-receipt .sql-toggle",
-    "see .res-bar:has(.row-toggle[aria-expanded=true]) + .gk-grid",
-    "see .block-bar:has(.sql-toggle[aria-expanded=true]) + .proof > .sql:first-child"
-  ],
-  "ask-result-folded": [
-    "view=ask&ask=summary&bank=demo&agents=1",
-    "click .query-receipt .row-toggle",
-    "click .query-receipt .sql-toggle",
-    "see .row-toggle[aria-expanded=false]",
+    "see .res-bar:has(span.row-total) + .gk-grid",
     "see .block-bar:has(.sql-toggle[aria-expanded=true]) + .proof > .sql:first-child"
   ],
   "ask-result-closed": [
     "view=ask&ask=summary&bank=demo&agents=1",
-    "click .query-receipt .row-toggle",
-    "see .row-toggle[aria-expanded=false]",
+    "see .res-bar:has(span.row-total) + .gk-grid",
     "see .sql-toggle[aria-expanded=false]"
   ],
   "ask-result-reopen": [
     "view=ask&ask=summary&bank=demo&agents=1",
-    "click .query-receipt .row-toggle",
-    "click .query-receipt .row-toggle",
     "click .query-receipt [data-result-zoom]",
     "see .results-overlay[open] .tabulator-row",
     "click .results-overlay [data-results-close]",
     "see .grid-slot > .res .tabulator-row",
     "active .grid-slot [data-result-zoom]"
   ],
-  "ask-message-folded": [
-    "view=ask&ask=error&stage=longError",
-    "click .message-toggle",
-    "see .message-toggle[aria-expanded=false]"
-  ],
   "ask-error-sql": [
     "view=ask&ask=error",
     "click .sql-toggle",
-    "see .message-toggle[aria-expanded=true]",
+    "see .line + .dt-msg.err",
     "see .block-bar:has(.sql-toggle[aria-expanded=true]) + .proof > .sql:first-child"
   ],
-  "ask-message-hover": ["view=ask&ask=error&stage=longError", "hover .message-toggle"],
   "ask-copy-hover": ["view=ask&ask=proposal&bank=demo&agents=1", "hover .block-bar .copy-sql"],
   "ask-result-hover": [
     "view=ask&ask=summary&bank=demo&agents=1",
-    "hover .query-receipt .row-toggle"
+    "hover .query-receipt .row-total"
   ],
   "ask-marker-hover": [
     "view=ask&ask=updates&bank=demo&agents=1",
@@ -203,7 +215,11 @@
   ],
   "ask-unfold": ["view=ask&ask=place&play=fold", "see #detailBody[data-placed]"],
   "ask-back": ["view=ask&ask=place&play=back", "see #detailBody[data-placed]"],
-  "ask-unconfirmed": ["view=ask&ask=unconfirmed", "see .line strong.err", "see .dt-msg"],
+  "ask-unconfirmed": [
+    "view=ask&ask=unconfirmed",
+    "see .query-receipt.fail .line strong",
+    "see .dt-msg"
+  ],
   "ask-reveal": [
     "view=ask&ask=reveal",
     "see .query-receipt",
@@ -469,7 +485,6 @@
     "focus .ask-field textarea",
     "active .ask-field textarea"
   ],
-  "ask-fold": ["view=ask&ask=fold", "see .turn .row-toggle[aria-expanded=false]"],
   "ask-audit": ["view=audit&ask=refunds", "click .done", "see #detail .tabulator"],
   "ask-arrival": ["view=ask&ask=arrival&queue=3&arrive=650", "see .messages .user"],
   "ask-menu": ["view=ask&ask=list", "click .row-menu", "see .conversation-menu [data-delete]"],
@@ -875,6 +890,12 @@
   "import-form": ["view=import", "click .imports .bunch button", "see .sheet.profile"],
   "main": [""],
   "main-empty": ["agents=0&queue=0&history=0"],
+  "queue-registered": ["agents=1&sessions=0&queue=0&history=0", "see #listQueue .em-hive-wrap"],
+  "queue-idle": ["queue=0&history=0", "see #listQueue .em-hive-wrap"],
+  "queue-recent": ["queue=0&history=5", "see #listQueue .done"],
+  "queue-run": ["queue=1&running=8&history=0", "see #listQueue .ix-row"],
+  "queue-refusal": ["view=recent&ask=declined&stage=reason", "see #detail .dt-msg"],
+  "audit-failure": ["view=audit&ask=error", "click .done", "see #detail .dt-msg.err"],
   "main-modes": ["mode=write&auto=1&profiles=3"],
   "main-review": ["view=pending", "see [data-approve]"],
   "review-identity": [

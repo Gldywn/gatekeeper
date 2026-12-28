@@ -12,7 +12,7 @@ import {
   terminalIcon,
 } from "../../ui/src/icons";
 import { switchInput } from "../../ui/src/render/controls";
-import { groupHeadHtml } from "../../ui/src/render/inbox";
+import { emptyListHtml, groupHeadHtml } from "../../ui/src/render/inbox";
 import { absence, needsPerson } from "./absence";
 import { askAgents } from "./agents";
 import { setText } from "./appearance";
@@ -385,8 +385,11 @@ export function conversations(
       placed(scrolled);
     }
     if (!decided || waiting.some(inView)) return;
-    if (result === decided) reveal(decided);
-    if (follow) {
+    if (result === decided) {
+      reveal(decided);
+      // The result can now fit at the end even if the request filled the pane.
+      atEnd = endInView();
+    } else if (follow) {
       const to = Math.min(limit(), pane.scrollTop + edge(decided) - 8);
       if (to > pane.scrollTop) move(to);
     }
@@ -413,8 +416,7 @@ export function conversations(
     }
     move(pane.scrollTop + edge(button) - top, { own: true });
     const bar = request?.querySelector<HTMLElement>(".dbar")?.offsetHeight ?? 0;
-    const block = content.closest(".grid-slot") ?? content;
-    const over = edge(block, "bottom") + bar + 8 - pane.clientHeight;
+    const over = edge(content, "bottom") + bar + 8 - pane.clientHeight;
     const to = !opening
       ? back
       : over > 0
@@ -523,8 +525,8 @@ export function conversations(
     indicator();
   }
   function listRows(hasMore: boolean) {
-    const html = `<button type="button" class="plain new-q" data-new>${pencilIcon}New conversation</button>${groupHeadHtml("Conversations", 0)}
-      ${items.map((c) => row(c, c.id === active?.id)).join("") || '<p class="source-note">No conversations yet</p>'}
+    const html = `<button type="button" class="plain new-q" data-new>${pencilIcon}New conversation</button>
+      ${items.length ? groupHeadHtml("Conversations", 0) + items.map((c) => row(c, c.id === active?.id)).join("") : emptyListHtml("ask", vignette)}
       ${hasMore ? '<button class="plain" data-older>Show more</button>' : ""}`;
     if (previous === html) return;
     previous = html;

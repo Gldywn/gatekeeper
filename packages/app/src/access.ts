@@ -5,7 +5,7 @@ import { mention, tagHtml } from "../../ui/src/render/connection";
 import { sessionNameHtml } from "../../ui/src/render/inbox";
 import type { SessionMeta } from "../../ui/src/types";
 import { askAgents } from "./agents";
-import { addBack, type Back, heading } from "./appearance";
+import { addBack, type Back, heading, setText } from "./appearance";
 import { opening, type Route } from "./controls";
 import { tabs } from "./models";
 import { signal as light } from "./motion";
@@ -35,6 +35,8 @@ export type Roster = {
   agents: Agent[];
   lost: { id: string; seconds: number | null }[];
 };
+export const hasAgent = (roster: Pick<Roster, "agents">) => roster.agents.some((a) => !a.ask);
+
 const minutes = (time: number) => Math.max(0, Math.floor((Date.now() - time) / 60000));
 const signal =
   '<svg class="signal" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path fill="var(--face-right,#4bbc8c)" d="M8.6 1.6q1.4-.8 2.8 0l5.2 3Q18 5.4 18 7v6q0 1.6-1.4 2.4l-5.2 3q-1.4.8-2.8 0l-5.2-3Q2 14.6 2 13V7q0-1.6 1.4-2.4Z"/><path fill="var(--face-left,#79deaa)" d="M2.4 5.6 10 10v8.8q-.7 0-1.4-.4l-5.2-3Q2 14.6 2 13V7q0-.8.4-1.4"/><path fill="var(--face-top,#aeefcc)" d="M2.4 5.6q.3-.6 1-1l5.2-3q1.4-.8 2.8 0l5.2 3q.7.4 1 1L10 10Z"/><path class="facet" fill="var(--reflex,#e1fff1)" d="M10 1.2 13.7 7.8 10 10 6.3 7.8Z"/><path class="glow" fill="var(--glimmer,#b3ffdb)" d="m10 10 3.7-2.2L10 18.8Z"/></svg>';
@@ -314,7 +316,7 @@ export function presence(
   const strip = main.querySelector<HTMLElement>(".agents-strip");
   if (!strip || !link) return;
   const active = roster.agents.flatMap((agent) => sessionEntries(agent, profile, numbers));
-  const connected = roster.agents.some((a) => !a.ask);
+  const connected = hasAgent(roster);
   const label = connected ? "Agents" : "Connect an agent";
   link.classList.toggle("invite", !connected);
   link.disabled = !profile && !roster.agents.length;
@@ -340,6 +342,10 @@ export function presence(
   } else {
     strip.querySelector(".agent-group")?.remove();
     strip.querySelector(".agents-empty")?.removeAttribute("hidden");
+    setText(
+      strip.querySelector(".ae-title"),
+      connected ? "No sessions on this connection" : "No agent connected",
+    );
   }
   const route = roster.routes?.find(
     (r) => r.id === profile?.profileId && r.revision === profile.destinationRevision,

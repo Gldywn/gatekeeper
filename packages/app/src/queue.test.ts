@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { queue, sharingLabel } from "./queue";
+import { emptyQueue, queue, sharingLabel } from "./queue";
 
 it("names the product when sharing a result in Ask", () => {
   expect(sharingLabel(true, "codex-cli")).toContain("Shared with Codex CLI ");
@@ -26,6 +26,19 @@ it("names only the selected profile without claiming a live service", () => {
   const html = queue({ name: "Billing <EU>", database: "a&b" });
   expect(html).toContain("Billing &lt;EU&gt;");
   expect(html).toContain("a&amp;b");
-  expect(html).toContain("It runs once approved");
+  expect(html).not.toContain("Connect an agent");
   expect(html).not.toMatch(/Beekeeper|agent-link|<EU>/);
+});
+
+it("points to a selectable proposal before running or resolved queries", () => {
+  const waiting = { waiting: true };
+  const running = { startedAt: 123 };
+  expect(emptyQueue([waiting, running, {}], true, true)).toContain("Select a proposal");
+  expect(emptyQueue([waiting, running], true, true)).toContain("Select a running query");
+  expect(emptyQueue([waiting], true, true)).toContain("Select a recent decision");
+  expect(emptyQueue([waiting], false, true)).toContain("Connecting");
+  expect(emptyQueue([], false, true)).toContain("Waiting for a query proposal");
+  const first = emptyQueue([], false, false);
+  expect(first).toContain(">Connect an agent<");
+  expect(first).toContain("Click “Connect an agent” at the top right to set up your first agent.");
 });

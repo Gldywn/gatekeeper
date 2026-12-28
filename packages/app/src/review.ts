@@ -2,7 +2,7 @@ import type { AccessMode } from "@gatekeeper/shared";
 import type { RiskClass } from "../../sql/src/risk";
 import { visibleControls } from "../../sql/src/sanitize";
 import { clock, relAge } from "../../ui/src/html";
-import { checkIcon, historyIcon, terminalIcon, xCircleIcon } from "../../ui/src/icons";
+import { checkIcon, historyIcon, xCircleIcon } from "../../ui/src/icons";
 import { overflowCue, SCROLL_NOTE } from "../../ui/src/overflow-cue";
 import { decisionTime, detailHtml } from "../../ui/src/render/detail";
 import {
@@ -23,6 +23,7 @@ import {
   verdictGate,
 } from "../../ui/src/render/queue";
 import type { Card, HistItem } from "../../ui/src/types";
+import { hasAgent, type Roster } from "./access";
 import { setText } from "./appearance";
 import { assessment, type TableFacts } from "./assessment";
 import { openExport } from "./audit-export";
@@ -42,7 +43,7 @@ import { type ConnectionMode, confirmRun, protection as connectionProtection } f
 import { canHighlight, signal, signalChoice, signalQueue, traceCheck } from "./motion";
 import { flyout, type PermissionFinding, permissionFinding } from "./permissions";
 import type { Profile } from "./profile";
-import { reviewSteps, sharing, tray, vignette } from "./queue";
+import { emptyQueue, sharing, vignette } from "./queue";
 import { delay, sendKey } from "./readiness";
 import { positional, type Result } from "./result-row";
 import { invitation } from "./usage";
@@ -395,6 +396,7 @@ export function inbox(
   const detail = find("#detail");
   const empty = find(".pane-empty-host");
   let placeholder = empty.innerHTML;
+  let registered = false;
   const back = find("button.pane-back");
   const close = find("button.pane-close");
   let selected = "",
@@ -661,7 +663,6 @@ export function inbox(
         button?.querySelector(".ix-mark")?.insertAdjacentHTML("beforeend", checkingRead);
     }
     if (!ask.hidden) {
-      find(".inbox-panes").classList.remove("no-decisions");
       chat?.paint(rows);
       return;
     }
@@ -671,28 +672,22 @@ export function inbox(
     const item = entry && auditItem(entry, entry.previousDestination ? null : profile);
     const next = row ? `review-${row.id}` : (item?.id ?? "");
     empty.hidden = !!next;
-    const noDecisions = !audit.hidden && trail.empty();
-    find(".inbox-panes").classList.toggle("no-decisions", noDecisions);
     if (!next && !prompt) {
-      const agents = panel.querySelectorAll(".agent-chip").length;
-      const waiting =
-        !audit.hidden || pending
-          ? paneEmptyHtml(pending, audit.hidden ? "queue" : "audit", {
-              connection: profile,
-              auditEmpty: noDecisions,
-              illustration: vignette(audit.hidden ? tray : historyIcon),
-            })
-          : agents
-            ? `<div class="waiting em-waiting">${vignette(terminalIcon)}<span>Waiting for a query proposal</span></div>`
-            : reviewSteps(profile);
+      const waiting = audit.hidden
+        ? emptyQueue(rows, !!history.length, registered || !!panel.querySelector(".agent-chip"))
+        : trail.unavailable()
+          ? ""
+          : trail.empty()
+            ? paneEmptyHtml(
+                vignette(historyIcon),
+                "Review past queries",
+                "Each entry shows the request, the decision and the outcome.",
+              )
+            : paneEmptyHtml(vignette(historyIcon), "Select an entry");
       if (placeholder !== waiting) {
         placeholder = waiting;
         empty.innerHTML = waiting;
       }
-      empty.classList.toggle(
-        "awaiting",
-        audit.hidden && !!rows.length && rows.every((r) => r.waiting),
-      );
     }
     if (prompt) place();
     if (next !== shown) {
@@ -1269,7 +1264,8 @@ export function inbox(
       paint();
       refresh();
     },
-    async update(snapshot: Snapshot, currentNumbers: Map<string, number>) {
+    async update(snapshot: Snapshot & Roster, currentNumbers: Map<string, number>) {
+      registered = hasAgent(snapshot);
       numbers = currentNumbers;
       const recent = await trail.refresh(numbers);
       if (!live || !panel.isConnected) return;

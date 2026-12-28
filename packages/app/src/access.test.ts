@@ -1,5 +1,13 @@
 import { expect, it } from "vitest";
-import { type Agent, activeSessions, detail, list, sessionEntries, sessionNumbers } from "./access";
+import {
+  type Agent,
+  activeSessions,
+  detail,
+  hasAgent,
+  list,
+  sessionEntries,
+  sessionNumbers,
+} from "./access";
 import { serviceSheet } from "./service";
 
 it("keeps login approval, stopped, startup failure and SQLite contention distinct", () => {
@@ -67,6 +75,12 @@ const agent: Agent = {
   sessions: [],
   allowed: [],
 };
+it("recognizes a registered agent before its first session, excluding Ask", () => {
+  expect(hasAgent({ agents: [agent] })).toBe(true);
+  expect(hasAgent({ agents: [{ ...agent, ask: true }] })).toBe(false);
+  expect(hasAgent({ agents: [] })).toBe(false);
+});
+
 it("counts a session only against the grant it used", () => {
   const profile = { profileId: "p", destinationRevision: "active" };
   const session = { sessionId: "s1", label: null, active: 1, seen: 1, version: null };
