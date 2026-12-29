@@ -156,6 +156,7 @@ New connections start in `verify-full` by default. The certificate checks below 
 | You restore the history without the matching Keychain | Earlier questions and replies no longer open. Their requests stay in the Audit Trail. |
 | You remove a connection | Its conversations are no longer reachable. Their text stays sealed on this Mac. |
 | You hide or cover Gatekeeper just as a minute without mouse or keyboard ends in Ask | A waiting request may open in Queue only when you come back. |
+| Ask cannot confirm delivery of your first question and you try again or edit it | A refused retry can clear the warning. It can also return on text you have not sent. Check your conversations before sending again. |
 | You leave a very long conversation while reading its earlier messages | You can come back at another place. Choose **Show earlier messages** again. Requests waiting there stay in Queue. |
 | You fold SQL before seeing the end of the statement | **Approve** stays disabled. Open **SQL** to see how far to scroll. |
 | A check redraws the request while the **SQL** control has keyboard focus | The statement stays open or folded, but the control loses focus. |

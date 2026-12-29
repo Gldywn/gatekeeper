@@ -76,6 +76,7 @@ export type Draft = {
   agent?: string;
   share?: boolean;
   sending?: boolean;
+  tried?: string;
   unconfirmed?: string;
   awaitingList?: boolean;
 };
@@ -96,7 +97,8 @@ export function keepFirst(
   lost: boolean,
 ) {
   // A list can confirm the first use of an ID, never a later edit or an unsent field.
-  const first = sent.unconfirmed !== id;
+  const first = sent.tried !== id;
+  if (lost) sent.tried = id;
   sent.unconfirmed = lost && (!sent.text || sent.text === text) ? id : undefined;
   if (drafts.get(fresh) === sent) return;
   sent.text ||= text;

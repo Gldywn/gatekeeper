@@ -108,19 +108,23 @@ it.each([true, false])("waits for a fresh list after losing a first reply, store
   expect(restored.unconfirmed).toBe(stored ? undefined : "first");
 });
 
-it("never clears an edit or another draft on evidence about an earlier send", () => {
+it.each(["edit", "suggestion", "refused retry"])("keeps an uncertain draft after %s", (prior) => {
   const drafts = new Map<string, Draft>();
   const fresh = "profile/billing";
   const sent = openDraft(drafts, fresh);
-  sent.text = "Original";
-  keepFirst(drafts, fresh, "first", sent, sent.text, true);
+  sent.text = prior === "suggestion" ? "Edited" : "Original";
+  keepFirst(drafts, fresh, "first", sent, "Original", true);
   sent.text = "Edited";
+  if (prior === "refused retry") {
+    keepFirst(drafts, fresh, "first", sent, sent.text, false);
+    expect(sent.unconfirmed).toBeUndefined();
+  }
   sent.sending = true;
   openDraft(drafts, fresh);
   sent.sending = false;
   keepFirst(drafts, fresh, "first", sent, sent.text, true);
   checkFirst(drafts, fresh)([{ id: "first" }]);
-  expect(openDraft(drafts, fresh).text).toBe("Edited");
+  expect(openDraft(drafts, fresh)).toMatchObject({ text: "Edited", unconfirmed: "first" });
   const typed = { text: "Unrelated" };
   keepFirst(drafts, fresh, "second", typed, "Suggested question", true);
   checkFirst(drafts, fresh)([{ id: "second" }]);
