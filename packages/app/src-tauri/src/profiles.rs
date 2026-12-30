@@ -128,7 +128,7 @@ impl Serialize for Profile {
 #[derive(Clone, Deserialize, Serialize)]
 struct Preference {
     id: Uuid,
-    // The directory order still determines startup, initials and agent targets.
+    // Directory order determines the startup fallback, initials and agent targets.
     #[serde(skip_serializing_if = "Option::is_none")]
     rail_position: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]

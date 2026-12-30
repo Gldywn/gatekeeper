@@ -69,6 +69,8 @@ pub(crate) struct Registry {
     pub(crate) ask_first: bool,
     #[serde(default, skip_serializing_if = "Value::is_null")]
     tab_order: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    last_connection: Value,
     seed: [u8; 32],
     public: Option<[u8; 32]>,
     // Seals the text of the conversations of Ask. It opens no result.
@@ -95,6 +97,7 @@ impl Default for Registry {
             login_requested: false,
             ask_first: false,
             tab_order: Value::Null,
+            last_connection: Value::Null,
             seed,
             public: None,
             ask_key: None,
@@ -906,6 +909,17 @@ impl Host {
             registry.ask_first = ask;
             self.profiles.save_registry(registry)?;
             return Ok(Response::Done(json!(ask)));
+        }
+        if body["action"] == "setLastConnection" {
+            let id = Uuid::deserialize(&body["profileId"]).map_err(|_| ())?;
+            if body != &json!({"action":"setLastConnection","profileId":id}) {
+                return Err(());
+            }
+            self.profiles.revision(id).ok_or(())?;
+            let mut registry = self.profiles.registry().clone();
+            registry.last_connection = json!(id);
+            self.profiles.save_registry(registry)?;
+            return Ok(Response::Done(Value::Null));
         }
         if body["action"] == "setTabOrder" {
             let order = tab_order(&body["order"]).ok_or(())?;

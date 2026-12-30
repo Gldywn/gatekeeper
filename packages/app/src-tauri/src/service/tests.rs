@@ -1062,6 +1062,63 @@ fn two_connections(entry: &str, reads: [usize; 2]) -> (PathBuf, Host, [Uuid; 2])
     (root, host, ids)
 }
 
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn the_sidebar_remembers_only_a_saved_connection_across_launches() {
+    let (root, mut host, [first, second]) = two_connections("gatekeeper-service", [0, 0]);
+    let request = |host: &mut Host, body| host.handle(&body).unwrap().finish(|_| panic!());
+    let selected =
+        |host: &mut Host| request(host, json!({"action":"service"}))["lastConnection"].clone();
+    let select = |id| json!({"action":"setLastConnection","profileId":id});
+    host.service.as_mut().unwrap().calls.clear();
+    assert!(selected(&mut host).is_null());
+    assert!(request(&mut host, select(first)).is_null());
+    let targets = host.profiles.targets();
+    assert!(request(&mut host, select(second)).is_null());
+    assert!(host.handle(&select(Uuid::new_v4())).is_err());
+    let mut extra = select(first);
+    extra["name"] = json!("Billing");
+    assert!(host.handle(&extra).is_err());
+    assert_eq!(selected(&mut host), json!(second));
+    assert_eq!(host.profiles.targets(), targets);
+    assert!(host.service.as_ref().unwrap().calls.is_empty());
+    request(
+        &mut host,
+        json!({"action":"orderConnections","profileIds":[second,first]}),
+    );
+    let edit = host.profiles.edit_id(second).unwrap();
+    let revision = host.profiles.revision(second).unwrap();
+    let mut fields = host.profiles.current(second, revision).unwrap().fields;
+    fields.name = "Warehouse".into();
+    request(
+        &mut host,
+        json!({"action":"save","editId":edit,"fields":fields,"readOnly":false,"confirmed":false}),
+    );
+    shutdown(host);
+
+    let mut host = start(&root);
+    let rows = request(&mut host, json!({"action":"profiles"}));
+    assert_eq!(rows[0]["profileId"], json!(first));
+    assert_eq!(rows[1]["name"], "Warehouse");
+    assert_eq!(rows[1]["railPosition"], 0);
+    assert_eq!(selected(&mut host), rows[1]["profileId"]);
+    assert!(host.access.ready().next().is_none());
+    request(
+        &mut host,
+        json!({"action":"remove","editId":rows[1]["editId"]}),
+    );
+    assert!(selected(&mut host).is_null());
+    let mut registry = host.profiles.registry().clone();
+    registry.last_connection = json!({"invalid":first});
+    host.profiles.save_registry(registry).unwrap();
+    shutdown(host);
+    let mut host = start(&root);
+    assert!(selected(&mut host).is_null());
+    assert_eq!(host.profiles.targets()[0]["profileId"], json!(first));
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
 // The statements each connection has in the window, oldest first.
 fn shown(host: &Host, ids: [Uuid; 2]) -> [Vec<String>; 2] {
     ids.map(|id| {

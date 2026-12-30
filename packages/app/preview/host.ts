@@ -216,6 +216,7 @@ export function later(change: () => void, wait?: number, event = "changed") {
 const PAGE = 20;
 let sound = scenario.sound !== "off";
 let askFirst = scenario.first === "ask";
+let lastConnection = directory[scenario.lastConnection - 1]?.profileId ?? null;
 let tabOrder: unknown;
 let usage: boolean | undefined = scenario.usage === "on" ? true : undefined;
 
@@ -536,8 +537,13 @@ function shell(body: Body): unknown {
         usage: !!usage,
         sound: { enabled: sound, blocked: scenario.soundBlocked },
         askFirst,
+        lastConnection,
         tabOrder,
       };
+    case "setLastConnection":
+      if (!directory.some((p) => p.profileId === body.profileId)) throw Error("Unknown profile");
+      lastConnection = String(body.profileId);
+      return null;
     case "setTabOrder":
       if (scenario.first === "error") throw Error();
       tabOrder = body.order;

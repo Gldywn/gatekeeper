@@ -16,6 +16,7 @@ type Service = {
   usage?: boolean;
   sound?: { enabled: boolean; blocked: boolean };
   askFirst?: boolean;
+  lastConnection?: string | null;
   tabOrder?: string[];
 };
 export const canManageAgents = (state: Service["state"]) =>

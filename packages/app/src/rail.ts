@@ -8,6 +8,7 @@ import {
   connectionTitle,
   description,
 } from "../../ui/src/render/connection";
+import { latest } from "./readiness";
 
 export type Connection = {
   profileId: string;
@@ -110,6 +111,24 @@ export function cells(rows: Connection[], selected?: string) {
     </div>`;
     })
     .join("");
+}
+
+export function currentConnection<T extends Connection>(profiles: T[], selected?: string | null) {
+  return profiles.find((p) => p.profileId === selected) ?? profiles[0];
+}
+
+export function rememberConnection(current?: string) {
+  const save = latest(async () => {
+    await window.__TAURI__.core.invoke("shell", {
+      action: "setLastConnection",
+      profileId: current,
+    });
+  });
+  return (profileId: string) => {
+    if (profileId === current) return;
+    current = profileId;
+    void save();
+  };
 }
 
 export function moved(ids: string[], id: string, gap: number) {

@@ -41,7 +41,7 @@ import { setFirstTab } from "./navigation";
 import { permissionSettings } from "./permissions";
 import { confirmChange, type Directory, editProfile, type Profile } from "./profile";
 import { queue, sidebar } from "./queue";
-import { cells, labeled, rail } from "./rail";
+import { cells, currentConnection, labeled, rail, rememberConnection } from "./rail";
 import { follow, guardPresses, guardScreenClicks, latest, revealTogether } from "./readiness";
 import { correctionDrafts, inbox, localReviews, type Snapshot } from "./review";
 import { canManageAgents, service, serviceStatus } from "./service";
@@ -63,7 +63,7 @@ declare global {
   }
 }
 
-function mount(version: string, profiles: Profile[]) {
+function mount(version: string, profiles: Profile[], lastConnection?: string | null) {
   document.body.replaceChildren(document.querySelector("template")!.content);
   const main = document.querySelector("main")!;
   guardPresses(window);
@@ -117,7 +117,8 @@ function mount(version: string, profiles: Profile[]) {
   const conversations = new Map<string, Draft>();
   const notes = correctionDrafts();
   const title = document.querySelector("header")!;
-  let selected = profiles[0]?.profileId;
+  let selected = currentConnection(profiles, lastConnection)?.profileId;
+  const remember = rememberConnection(selected);
   const { numbers, refresh: numberSessions } = sessionNumbers();
   let roster: Roster & Snapshot = { agents: [], lost: [], ready: [], reviews: [] };
   let active: ReturnType<typeof inbox> | undefined;
@@ -148,6 +149,7 @@ function mount(version: string, profiles: Profile[]) {
         () => void refresh(),
       );
     void refresh();
+    if (profile) remember(profile.profileId);
   }
   function renderPresence() {
     const p = profiles.find((p) => p.profileId === selected);
@@ -253,7 +255,7 @@ function mount(version: string, profiles: Profile[]) {
     main.innerHTML = `${sidebar}<div class="gk"></div>`;
     const list = main.querySelector<HTMLElement>(".cells")!;
     const panel = main.querySelector<HTMLElement>(".gk")!;
-    const current = profiles.find((p) => p.profileId === selected) ?? profiles[0];
+    const current = currentConnection(profiles, selected);
     selected = current?.profileId;
     drawRail = rail(list, profiles, links, () =>
       confirmChange("Changes couldn’t be saved. Try again.", "", "OK", ""),
@@ -650,7 +652,7 @@ async function start() {
     ]);
     if (typeof version !== "string") throw Error("missing build version");
     setFirstTab(!!status?.askFirst, status?.tabOrder);
-    return () => mount(version, labeled(profiles));
+    return () => mount(version, labeled(profiles), status?.lastConnection);
   });
   if (import.meta.env.MODE === "proof") await (await import("./proof")).prove();
 }
