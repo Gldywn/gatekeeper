@@ -36,9 +36,17 @@ async function tabs(saved?: string[]) {
         const left = buttons.findIndex((b) => b.id === `tab${name}`) * 100;
         return { left, right: left + 100, width: 100 };
       },
-      setPointerCapture: vi.fn(),
-      hasPointerCapture: () => true,
-      releasePointerCapture: vi.fn(),
+      captured: false,
+      setPointerCapture() {
+        this.captured = true;
+      },
+      hasPointerCapture() {
+        return this.captured;
+      },
+      releasePointerCapture() {
+        this.captured = false;
+        this.dispatchEvent(new Event("lostpointercapture"));
+      },
     }),
   );
   type Button = (typeof buttons)[number];
@@ -85,7 +93,7 @@ async function tabs(saved?: string[]) {
     bar.onpointerdown!(down as unknown as PointerEvent);
     const click = () => bar.onclick!({ target, detail: 1 } as unknown as PointerEvent);
     const send = (type: string, dx = 0, held = 1) =>
-      target.dispatchEvent(
+      (type === "pointercancel" || type === "lostpointercapture" ? target : app).dispatchEvent(
         Object.assign(new Event(type), {
           pointerId: 3,
           buttons: held,
@@ -179,23 +187,26 @@ it("treats a small movement as a click and never activates after a drag or cance
 });
 
 it("never moves a tab with no button held, nor on the release that follows", async () => {
-  const { order, press, pointer, moving, invoke, select, buttons } = await tabs();
+  const { order, press, moving, invoke, select, buttons } = await tabs();
   const before = order();
-  for (const held of [0, 1]) {
-    const { send } = press(0);
-    send("pointermove", 200, held);
-    expect(moving()).toBe(!!held);
-    // The release was lost. The pointer moves on with nothing pressed.
-    send("pointermove", 210, 0);
-    expect(moving()).toBe(false);
-    // A press outside the page can come back held, without its own pointerdown.
-    send("pointermove", 200, 1);
-    expect(moving()).toBe(false);
-    pointer(1, 0);
-    expect(select).toHaveBeenLastCalledWith(buttons[1], true);
-  }
-  expect(select).toHaveBeenCalledTimes(2);
-  expect(order()).toEqual(before);
+  for (const held of [0, 1])
+    for (const hidden of [false, true]) {
+      const { send, click } = press(0);
+      send("pointermove", 200, held);
+      expect(moving()).toBe(!!held);
+      // The release was lost. The pointer moves on with nothing pressed.
+      send("pointermove", 210, 0);
+      expect(moving()).toBe(false);
+      expect(buttons[0].hasPointerCapture()).toBe(false);
+      select.mockClear();
+      // After a lost release, WebKit reports the next press as a held move.
+      if (hidden) send("pointermove", 100, 1);
+      const next = hidden ? click : press(1).click;
+      send("pointerup", 100, 0);
+      next();
+      expect(select).toHaveBeenCalledExactlyOnceWith(buttons[hidden ? 0 : 1], true);
+      expect(order()).toEqual(before);
+    }
   expect(invoke).not.toHaveBeenCalled();
 });
 

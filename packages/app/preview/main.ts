@@ -437,10 +437,14 @@ if (view) {
           }),
         );
       pointer("pointerdown", top + height / 2);
-      pointer("pointermove", top - height * 0.75, scenario.stage === "lost" ? 0 : 1);
-      if (scenario.stage === "lost")
-        document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-      if (scenario.stage !== "drag") pointer("pointerup", top - height * 0.75, 0);
+      const above = top - height * 0.75;
+      pointer("pointermove", above);
+      if (scenario.stage === "lost") {
+        pointer("pointermove", above, 0);
+        // After a lost release, WebKit reports the next press as a held move.
+        pointer("pointermove", above);
+      }
+      if (scenario.stage !== "drag") pointer("pointerup", above, 0);
     } else if (view === "ask") {
       document.hasFocus = () => true;
       if (scenario.away === "recipient") return (await import("./absence")).recipient();

@@ -234,6 +234,7 @@ export function rail(
         });
     }
     function clear() {
+      if (list.hasPointerCapture(down.pointerId)) list.releasePointerCapture(down.pointerId);
       cancelAnimationFrame(frame);
       list.querySelector(".moving")?.classList.remove("moving");
       list.querySelector("[data-insert]")?.removeAttribute("data-insert");
@@ -241,7 +242,6 @@ export function rail(
     }
     function cancel() {
       controller.abort();
-      if (list.hasPointerCapture(down.pointerId)) list.releasePointerCapture(down.pointerId);
       clear();
       dragged = true;
     }
@@ -251,6 +251,12 @@ export function rail(
       "pointermove",
       (event) => {
         if (event.pointerId !== down.pointerId) return;
+        if (released && event.buttons) {
+          // After a lost release, WebKit reports the next press as a held move. Keep its click.
+          cancel();
+          dragged = false;
+          return;
+        }
         // With no button held, the release is lost, or only late. A late one can still drop.
         released ||= !event.buttons;
         if (released) return clear();
@@ -278,7 +284,13 @@ export function rail(
       options,
     );
     list.addEventListener("scroll", () => cue?.(), options);
-    list.addEventListener("lostpointercapture", cancel, options);
+    list.addEventListener(
+      "lostpointercapture",
+      () => {
+        if (!released) cancel();
+      },
+      options,
+    );
     window.addEventListener("pointercancel", cancel, options);
     window.addEventListener("blur", cancel, options);
     window.addEventListener(

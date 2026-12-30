@@ -146,6 +146,7 @@ export function bindTabs(
       button!.classList.add("moving");
     }
     function clear() {
+      if (button!.hasPointerCapture(id)) button!.releasePointerCapture(id);
       for (const b of order) b.style.removeProperty("transform");
       bar.style.removeProperty("--slot");
       bar.classList.remove("outside");
@@ -155,7 +156,6 @@ export function bindTabs(
       controller.abort();
       cancel = undefined;
       if (!commit) suppressClick = true;
-      if (button!.hasPointerCapture(id)) button!.releasePointerCapture(id);
       clear();
       if (commit && to !== from) move(button!, to);
     }
@@ -163,17 +163,24 @@ export function bindTabs(
     button.setPointerCapture(id);
     // A second press proves that this one's release was lost.
     window.addEventListener("pointerdown", cancel, { signal, capture: true });
-    // With no button held, the release is lost, or only late. A late one can still drop.
-    button.addEventListener(
+    window.addEventListener(
       "pointermove",
       (e) => {
+        if (e.pointerId !== id) return;
+        if (released && e.buttons) {
+          // After a lost release, WebKit reports the next press as a held move. Keep its click.
+          finish();
+          suppressClick = false;
+          return;
+        }
+        // With no button held, the release is lost, or only late. A late one can still drop.
         released ||= !e.buttons;
         if (released) clear();
         else track(e);
       },
       { signal },
     );
-    button.addEventListener(
+    window.addEventListener(
       "pointerup",
       (e) => {
         if (e.pointerId === id) {
@@ -184,7 +191,13 @@ export function bindTabs(
       { signal },
     );
     for (const event of ["pointercancel", "lostpointercapture"])
-      button.addEventListener(event, cancel, { signal });
+      button.addEventListener(
+        event,
+        () => {
+          if (!released) finish();
+        },
+        { signal },
+      );
     window.addEventListener("blur", cancel, { signal });
     window.addEventListener("resize", cancel, { signal });
     window.addEventListener(

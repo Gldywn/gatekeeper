@@ -198,26 +198,21 @@ function sidebar() {
 
 it("never moves a connection with no button held, nor on the release that follows", () => {
   const { send, click, dragging, invoke } = sidebar();
-  for (const [held, outside] of [
-    [0, false],
-    [0, true],
-    [1, false],
-    [1, true],
-  ] as const) {
-    send("pointerdown", 185, 1);
-    send("pointermove", 20, held);
-    expect(dragging()).toBe(!!held);
-    // The release was lost. The pointer moves on with nothing pressed.
-    send("pointermove", 30, 0);
-    expect(dragging()).toBe(false);
-    // A press outside the page can come back held, without its own pointerdown.
-    send("pointermove", 100, 1);
-    expect(dragging()).toBe(false);
-    send("pointerdown", 35, 1, outside);
-    send("pointerup", 35, 0);
-    expect(dragging()).toBe(false);
-    if (!outside) expect(click()).toBe(true);
-  }
+  for (const held of [0, 1])
+    for (const press of ["inside", "outside", "hidden"]) {
+      send("pointerdown", 185, 1);
+      send("pointermove", 20, held);
+      expect(dragging()).toBe(!!held);
+      // The release was lost. The pointer moves on with nothing pressed.
+      send("pointermove", 30, 0);
+      expect(dragging()).toBe(false);
+      // After a lost release, WebKit reports the next press as a held move.
+      if (press === "hidden") send("pointermove", 35, 1);
+      else send("pointerdown", 35, 1, press === "outside");
+      send("pointerup", 35, 0);
+      expect(dragging()).toBe(false);
+      if (press !== "outside") expect(click()).toBe(true);
+    }
   expect(invoke).not.toHaveBeenCalled();
 });
 
