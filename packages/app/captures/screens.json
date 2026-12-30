@@ -59,6 +59,18 @@
     "click section section .bunch .lined",
     "see .catalog-action.empty .connect"
   ],
+  "tables-lost": [
+    "open=settings&health=lost&cause=unreachable",
+    "click .tabs .permissions",
+    "click section section .bunch .lined",
+    "see .catalog-action.empty .plain.connect"
+  ],
+  "tables-saved-lost": [
+    "open=settings&health=lost&cause=unreachable&stage=saved",
+    "click .tabs .permissions",
+    "click section section .bunch .lined",
+    "see .saved .catalog-action .plain.connect"
+  ],
   "draft-offline": [
     "open=settings&stage=draft-offline",
     "click .tabs .permissions",

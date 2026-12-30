@@ -1361,7 +1361,8 @@ button.db-line code {
   display: none;
 }
 
-.mac .btn.connect {
+.mac .btn.connect,
+.catalog-action button.plain {
   flex: none;
   white-space: nowrap;
   margin: 0;

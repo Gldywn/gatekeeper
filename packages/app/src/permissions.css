@@ -514,7 +514,7 @@
 }
 
 .catalog .connection-note,
-.catalog-action {
+.saved .catalog-action {
   color: var(--sub);
   font: 485 13px / 1.45 var(--font-ui);
   text-align: left;
