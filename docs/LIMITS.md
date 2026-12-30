@@ -18,6 +18,8 @@ New connections start in `verify-full` by default. The certificate checks below 
 | Two database names have the same shortened ASCII form | Audit Trail can suggest the same file name for both exports. Choose distinct names when saving. The file contents do not identify the database. |
 | You open Settings while the active database is changing | The page can close when the change finishes. Unsaved permission choices are lost. Connection and decision model forms stay open. |
 | A temporary database disappears or you lose permission to connect to it | If the menu only offers **Edit connection**, reopen the app to return to the default database. |
+| A setup command stops while a temporary database is open | **Connect** opens the default database. Return to the temporary database to find its Ask draft. Unsaved permission choices do not carry over. |
+| A **Before connecting** command fails while a settings sheet is open | Close the sheet to see why the command failed in the main window. |
 | The service stops during a database switch | A restart closes the route. The next connection can require the usual **Before connecting** steps again. |
 | PostgreSQL reports a different database name in `current_database()` | Gatekeeper refuses the connection. This also applies to existing connections without a tunnel. |
 | You switch to another database and a pooler changes your login or a default role changes your identity | Gatekeeper refuses writes unless both `session_user` and `current_user` match **User**. The identity tested for the default database applies only there. |

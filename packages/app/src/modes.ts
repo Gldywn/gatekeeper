@@ -405,7 +405,8 @@ export function connectionAction(profile: Profile, label: HTMLElement, message: 
       access.needs === "edit" ? "login" : (access.cause ?? "unknown"),
       profile,
     );
-    button.innerHTML = `${pencilIcon}Edit connection`;
+    button.className = "plain connect";
+    button.textContent = "Edit connection";
     button.onclick = () =>
       button.dispatchEvent(new CustomEvent("editconnection", { bubbles: true, detail: profile }));
   } else if (access?.needs === "opening" || !access) {
@@ -541,7 +542,7 @@ function connectionStatus(
       recovering = lost || (recovering && state === "start");
     }
     const attempt = mode?.opening ?? "";
-    const scope = JSON.stringify(p.window);
+    const scope = JSON.stringify(p.window ?? null);
     const paused = live && mode?.window?.needs === "connect";
     if (
       pop.dataset.mark !== state ||

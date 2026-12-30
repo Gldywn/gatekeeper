@@ -504,6 +504,10 @@ impl Host {
         }
         let action = body["action"].as_str();
         let conn = self.profiles.current(id, revision).ok_or(())?;
+        if action == Some("disconnect") {
+            // Returning to the default database can restart the service.
+            self.access.pause_window(id);
+        }
         if action == Some("connect") {
             let window = self.window_access(id)?;
             if body["window"] != window || window["needs"] == "edit" {
@@ -529,7 +533,6 @@ impl Host {
                 } else if reply["ok"] != true {
                     return Err(());
                 } else if action == Some("disconnect") {
-                    self.access.pause_window(id);
                     return Ok(Value::Null);
                 } else {
                     self.profiles.revision(id).ok_or(())?
@@ -585,7 +588,6 @@ impl Host {
                 if self.profiles.setup(id).is_some() {
                     return Err(());
                 }
-                self.access.pause_window(id);
                 self.access.manual.remove(&(id, revision));
                 self.access.watches.remove(&id);
                 self.access.openings.remove(&(id, edit));

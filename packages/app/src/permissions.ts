@@ -341,6 +341,7 @@ export function permissionSettings(
   function sheet(style: string, title: string, content: string, back?: Action) {
     sync = undefined;
     main.innerHTML = `<section class="sheet flow catalog ${style}" aria-labelledby="heading">${title}<div class="flowbody">${content}</div></section>`;
+    find(".catalog").addEventListener("accesses", () => sync?.());
     find(".close").onclick = close;
     if (back) find(".back").onclick = back;
     if (next) setupStep(main, 2, next);
@@ -949,9 +950,6 @@ export function permissionSettings(
   }
   if (direct && current && returnTo) open(current, returnTo.go, returnTo.label);
   else overview();
-  return () => {
-    if (main.isConnected) sync?.();
-  };
 }
 
 function editor(target: Target, read: ReturnType<typeof permissions>) {

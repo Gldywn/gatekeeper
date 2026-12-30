@@ -122,7 +122,8 @@ function mount(version: string, profiles: Profile[]) {
   let roster: Roster & Snapshot = { agents: [], lost: [], ready: [], reviews: [] };
   let active: ReturnType<typeof inbox> | undefined;
   let drawRail: (() => void) | undefined;
-  let updatePermissions: (() => void) | undefined;
+  const updatePermissions = () =>
+    main.querySelector(".catalog")?.dispatchEvent(new Event("accesses"));
   let updateSettings: ReturnType<typeof preferences> | undefined;
   let refreshEditor: ReturnType<typeof editProfile> | undefined;
   function load(panel: HTMLElement, profile?: Profile) {
@@ -210,7 +211,7 @@ function mount(version: string, profiles: Profile[]) {
       }
     }
     for (const profile of profiles) updateWindowAccess(profile, state.modes);
-    updatePermissions?.();
+    updatePermissions();
     drafts.count(state.drafts ?? 0);
     numberSessions(state.agents, state.reviews);
     roster = state;
@@ -400,7 +401,7 @@ function mount(version: string, profiles: Profile[]) {
     const decision = () => void models(main, settings, agents, back, permissions, returnTo);
     const permissions = () => showPermissions(false);
     const showPermissions = (direct: boolean, origin = returnTo, next?: () => void) =>
-      (updatePermissions = permissionSettings(
+      permissionSettings(
         main,
         profiles,
         settings,
@@ -412,7 +413,7 @@ function mount(version: string, profiles: Profile[]) {
         origin,
         direct,
         next,
-      ));
+      );
     return { connect, agents, settings, decision, permissions, askConnect, showPermissions };
   }
   function showSettings(tab = "settings", restore?: () => void) {
@@ -463,6 +464,7 @@ function mount(version: string, profiles: Profile[]) {
         if (previous && (!saved || updated)) {
           if (updated) Object.assign(profile, updated, { window: undefined });
           host.replaceChildren(previous);
+          updatePermissions();
           host.querySelector<HTMLElement>(".connect")?.focus();
           void refresh();
           return;

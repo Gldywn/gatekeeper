@@ -137,6 +137,10 @@ export function openDraft(drafts: Map<string, Draft>, fresh: string, id?: string
   }
   // A first question in flight belongs to the conversation it will create.
   const draft = saved && (id || !saved.sending) ? saved : { text: "" };
+  if (!id && !draft.text.trim()) {
+    delete draft.thread;
+    delete draft.prompt;
+  }
   drafts.set(key, draft);
   return draft;
 }

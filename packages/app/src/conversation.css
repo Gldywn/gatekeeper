@@ -1080,6 +1080,7 @@
 }
 .mac .ask-prompt .plain {
   height: 30px;
+  white-space: nowrap;
   padding: 0 11px;
   font: 530 13px / 1 var(--font-ui);
   border-radius: 8px;
@@ -1087,6 +1088,9 @@
 .mac .ask-prompt .plain:hover {
   background: #ffffff19;
   color: var(--ink);
+}
+.mac .ask-prompt .plain.connect {
+  color: var(--honey);
 }
 .mac .ask-home .questions[hidden] {
   display: none;

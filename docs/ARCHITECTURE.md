@@ -111,7 +111,8 @@ a reply carrying the previous identifier even after reconnection.
 
 A first visit can read a direct database. A saved setup needs an open route.
 Disconnect pauses window reads across views and service restarts until the
-person chooses Connect. An authorized agent can still open the database.
+person chooses Connect or quits Gatekeeper. On the next launch, a first
+visit can read a direct database again. An authorized agent can still open the database.
 In that case Connect resumes window reads on the existing connection.
 A correction in Queue still depends on the live request and its lease.
 Saved rules and pending proposals remain available locally. The window

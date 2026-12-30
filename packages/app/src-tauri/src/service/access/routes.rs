@@ -166,7 +166,10 @@ fn routes_require_admission_and_close_before_reaping() {
     assert!(access.catalog_rejected(edit, key.1));
     assert_eq!(status(&access), json!({"rejected":true,"cause":"login"}));
     assert!(!access.catalog_rejected((profile, Uuid::new_v4()), key.1));
-    assert_eq!(access.probe_delay(edit, Instant::now()), Some(0));
+    assert_eq!(
+        access.next_probe(edit, Instant::now()),
+        Some(ProbeKind::First)
+    );
     assert_eq!(access.route_id(key.0, Uuid::new_v4()), None);
     let route = access.routes.get_mut(&key).unwrap();
     route.close();
@@ -429,6 +432,10 @@ impl Host {
         let route = access.routes.get(&key);
         let attempt = access.route_id(id, revision);
         let intent = access.window.get(&id);
+        let retry = access
+            .openings
+            .get(&(id, edit))
+            .and_then(Opening::retry_cause);
         let needs = if access.catalog_rejected((id, edit), revision)
             || route.is_some_and(|r| {
                 matches!(
@@ -440,8 +447,7 @@ impl Host {
         } else if access.closing().any(|blocked| blocked == id) {
             Some("closing")
         } else if access.watches.get(&id).is_some_and(health::Watch::lost)
-            || (access.pending.contains(&(id, edit))
-                && matches!(access.openings.get(&(id, edit)), Some(Opening::Lost(..))))
+            || (access.pending.contains(&(id, edit)) && retry.is_some())
         {
             Some("retry")
         } else if route.is_some_and(Route::moving)
@@ -462,10 +468,8 @@ impl Host {
         let mut window = json!({"editId":edit,"activation":self.profiles.activation(id),
             "attempt":attempt,"intent":intent.map(|(token, _)|token),"needs":needs});
         if needs == Some("retry") {
-            window["cause"] = match access.openings.get(&(id, edit)) {
-                Some(Opening::Lost(_, cause)) => json!(cause),
-                _ => json!(access.watches.get(&id).and_then(|watch| watch.cause)),
-            };
+            window["cause"] =
+                json!(retry.or_else(|| access.watches.get(&id).and_then(|watch| watch.cause)));
         }
         Ok(window)
     }
