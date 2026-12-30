@@ -5,7 +5,7 @@ import { mention, tagHtml } from "../../ui/src/render/connection";
 import { sessionNameHtml } from "../../ui/src/render/inbox";
 import type { SessionMeta } from "../../ui/src/types";
 import { askAgents } from "./agents";
-import { addBack, type Back, heading, setText } from "./appearance";
+import { addBack, type Back, heading } from "./appearance";
 import { opening, type Route } from "./controls";
 import { tabs } from "./models";
 import { signal as light } from "./motion";
@@ -362,10 +362,6 @@ export function presence(
   } else {
     strip.querySelector(".agent-group")?.remove();
     strip.querySelector(".agents-empty")?.removeAttribute("hidden");
-    setText(
-      strip.querySelector(".ae-title"),
-      connected ? "No sessions on this connection" : "No agent connected",
-    );
   }
   const route = roster.routes?.find(
     (r) => r.id === profile?.profileId && r.revision === profile.destinationRevision,

@@ -2445,13 +2445,10 @@ code.name {
 .ix-group .n:empty {
   display: none;
 }
-.ix-row,
-.em-hive-wrap.compact {
+.ix-row {
   --ix-mark: 16px;
   grid-template-columns: var(--ix-mark) minmax(0, 1fr) auto;
   column-gap: 9px;
-}
-.ix-row {
   display: grid;
   align-items: start;
   padding: 10px 16px;
@@ -3311,11 +3308,11 @@ code.name {
 }
 /* Under Pending approval, with decisions below it: the same cells, smaller, not the whole pane. */
 .em-hive-wrap.compact {
+  display: flex;
   min-height: 0;
   align-items: center;
-  justify-items: start;
-  text-align: left;
-  padding: var(--s2) var(--s3);
+  gap: var(--s2);
+  padding: var(--s2) 0;
 }
 #listAudit .act-body:has(> .em-hive-wrap) {
   display: grid;

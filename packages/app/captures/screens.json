@@ -1246,7 +1246,20 @@
     "click [data-permissions]",
     "see .flow.tables .tools"
   ],
-  "tables-empty": ["view=settings&tables=0", "click [data-permissions]", "see .flow.tables .tools"],
+  "tables-empty": [
+    "view=settings&tables=0",
+    "click [data-permissions]",
+    "see .table-list h2 span svg"
+  ],
+  "tables-no-match": ["view=settings&tables=300&stage=table-search", "see .table-list h2 span svg"],
+  "tables-no-rules": [
+    "view=settings&tables=4&stage=memory",
+    "click [data-permissions]",
+    "see .table-list .memory-link",
+    "click .table-list input",
+    "see .table-list h2 span svg",
+    "see .table-list .memory-link"
+  ],
   "table-long": [
     "view=settings&longNames",
     "click [data-permissions]",
@@ -1267,6 +1280,7 @@
   ],
   "queue-idle": ["queue=0&history=0", "see #listQueue .em-hive-wrap"],
   "queue-recent": ["queue=0&history=5", "see #listQueue .done"],
+  "queue-recent-selected": ["view=recent&queue=0&history=5", "see #detail .res-zoom"],
   "queue-run": ["queue=1&running=8&history=0", "see #listQueue .ix-row"],
   "queue-refusal": ["view=recent&ask=declined&stage=reason", "see #detail .dt-msg"],
   "audit-failure": ["view=audit&ask=error", "click .done", "see #detail .dt-msg.err"],

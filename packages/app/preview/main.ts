@@ -958,8 +958,15 @@ if (view) {
       await click(view === "disable" ? ".servicebox .danger" : ".servicebox .control");
       if (view !== "retry") await click("dialog [value=yes]");
     } else if (view.startsWith("recent")) await click(".ix-row.done, .ix-row:not(.pend)");
-    else if (view === "settings") await click(".bar .gear");
-    else if (view === "first") {
+    else if (view === "settings") {
+      await click(".bar .gear");
+      if (scenario.stage === "table-search") {
+        await click("[data-permissions]");
+        const input = await find<HTMLInputElement>(".tables .tools input");
+        input.value = "shipments";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    } else if (view === "first") {
       await click(".app-settings");
       const select = await find<HTMLSelectElement>(".first-tab select");
       select.value = "Ask";

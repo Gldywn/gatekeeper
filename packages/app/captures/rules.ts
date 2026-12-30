@@ -424,12 +424,13 @@ function windows() {
       if (by > 0.01)
         issues.push({ what: name(art), by, detail: `fractional inset ${round(inset)}` });
     }
-    if (!art.closest(".compact")) continue;
-    const row = art.closest(".pane-body")!.querySelector(".ix-row")!;
-    const mark = row.querySelector(".ix-mark")!.getBoundingClientRect();
-    const title = row.querySelector(".ix-title")!.getBoundingClientRect();
-    expect(art, "status column", box.left + box.width / 2, mark.left + mark.width / 2);
-    expect(art, "title column", art.nextElementSibling!.getBoundingClientRect().left, title.left);
+    const compact = art.closest(".compact");
+    if (!compact) continue;
+    const row = compact.closest(".pane-body")!.querySelector(".ix-row")!;
+    const cell = art.querySelector("use:last-child")!.getBoundingClientRect();
+    expect(art, "card edge", cell.left, row.getBoundingClientRect().left);
+    expect(art, "clock size", icon.width, 14);
+    expect(compact, "row height", compact.getBoundingClientRect().height, 36 + 2 * token("--s2"));
   }
   for (const lock of visible(".mention > .ct-mini-lock")) {
     const box = lock.getBoundingClientRect();

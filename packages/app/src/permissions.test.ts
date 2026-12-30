@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { type Proposal, permissions } from "../../service/src/marks";
 import { currentReceipts, undoValue } from "./corrections";
-import { tabs } from "./models";
+import { tableGrid, tabs } from "./models";
 import {
   batch,
   byTable,
@@ -9,8 +9,16 @@ import {
   countTables,
   permissionFinding,
   ruleSummary,
+  tableHeading,
 } from "./permissions";
 import type { Profile } from "./profile";
+
+it("distinguishes an empty catalog from filters with no matches in the table heading", () => {
+  expect(tableHeading(0, false)).toBe(`${tableGrid}No tables found`);
+  expect(tableHeading(0, true)).toBe(`${tableGrid}No matches`);
+  expect(tableHeading(1, true)).toBe("1 table");
+  expect(tableHeading(3, false)).toBe("3 tables");
+});
 
 it("shares active counts across visits and skips queued work after leaving", async () => {
   const invoke = vi.fn().mockResolvedValue(3);

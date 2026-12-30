@@ -53,6 +53,10 @@ const stack = (name: string, description: string) =>
   `<span class="stack"><b>${name}</b><small>${description}</small></span>`;
 const mark = (icon: string) => `<span class="toolmark">${icon}</span>`;
 const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
+export function tableHeading(rows: number, filtered: boolean) {
+  if (rows) return count(rows, "table");
+  return tableGrid + (filtered ? "No matches" : "No tables found");
+}
 const code = (name: string) => `<code>${escapeName(name)}</code>`;
 export const quote = (name: string) =>
   /^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`;
@@ -597,7 +601,10 @@ export function permissionSettings(
                   `${t.schema}.${t.table}`.toLowerCase().includes(needle) ||
                   t.columns.some((s) => s.toLowerCase().includes(needle))),
             );
-            heading.firstElementChild!.textContent = count(rows.length, "table");
+            heading.firstElementChild!.innerHTML = tableHeading(
+              rows.length,
+              !!query || !!schema || toggle.checked,
+            );
             heading.querySelector(".memory-link")?.remove();
             if (!query && !schema && catalog!.hasMemory) {
               heading.insertAdjacentHTML(

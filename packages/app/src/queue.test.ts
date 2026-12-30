@@ -1,5 +1,12 @@
 import { expect, it } from "vitest";
-import { emptyQueue, queue, sharingLabel } from "./queue";
+import { emptyQueue, queue, sharingLabel, vignette } from "./queue";
+
+it("keeps all five echoes to the right of the pending clock", () => {
+  const pending = vignette("<svg/>", true);
+  expect(pending.match(/ x="[1-9]\d*"/g)).toHaveLength(5);
+  expect(pending).not.toContain(' x="-');
+  expect(vignette("<svg/>")).toContain(' x="-');
+});
 
 it("names the product when sharing a result in Ask", () => {
   expect(sharingLabel(true, "codex-cli")).toContain("Shared with Codex CLI ");

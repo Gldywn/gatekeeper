@@ -28,27 +28,29 @@ export const tray =
   '<svg viewBox="0 0.9 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 13 6 5H18L21 13V19H3ZM3 13H9L10 15H14L15 13H21"/></svg>';
 export function vignette(icon: string, compact = false) {
   const echoes = compact
-    ? []
+    ? [
+        [42, -19, 0.98],
+        [42, 19, 0.98],
+        [74, 0, 0.62],
+        [106, -19, 0.27],
+        [106, 19, 0.27],
+      ]
     : [
-        [-74, 0],
-        [-42, -19],
-        [-42, 19],
-        [42, -19],
-        [42, 19],
-        [74, 0],
+        [-74, 0, 0.35],
+        [-42, -19, 0.85],
+        [-42, 19, 0.85],
+        [42, -19, 0.85],
+        [42, 19, 0.85],
+        [74, 0, 0.35],
       ];
+  const tint = compact
+    ? 'color="#ffd17d" fill-opacity=".06" stroke-opacity=".22"'
+    : 'color="#c6c6d6" fill-opacity=".034" stroke-opacity=".14"';
   return (
     `<span class="vignette" aria-hidden="true"><svg viewBox="${compact ? "-40 -40 80 80" : "-90 -40 180 80"}">` +
     echoes
       .map(
-        ([x, y]) =>
-          '<use href="#cell" x="' +
-          x +
-          '" y="' +
-          y +
-          '" color="#c6c6d6" fill-opacity=".034" stroke-opacity=".14" opacity="' +
-          (Math.abs(x) > 50 ? 0.35 : 0.85) +
-          '"/>',
+        ([x, y, opacity]) => `<use href="#cell" x="${x}" y="${y}" ${tint} opacity="${opacity}"/>`,
       )
       .join("") +
     '<use href="#cell" transform="scale(1.75)" color="#ffca70" fill-opacity=".1" stroke-opacity=".48"/></svg>' +
