@@ -190,8 +190,8 @@ function sidebar() {
   const profiles = nodes.map((n) => ({ profileId: n.dataset.profile, name: n.dataset.profile }));
   const element = list as unknown as HTMLElement;
   rail(element, profiles, () => "", vi.fn());
-  const send = (type: string, y: number, buttons: number, outside = false) => {
-    const event = { pointerId: 1, isPrimary: true, button: 0, buttons, clientX: 50, clientY: y };
+  const send = (type: string, y: number, buttons: number, outside = false, button = 0) => {
+    const event = { pointerId: 1, isPrimary: true, button, buttons, clientX: 50, clientY: y };
     page.dispatchEvent(Object.assign(new Event(type), event));
     if (type === "pointerdown" && !outside)
       element.onpointerdown!({ ...event, target: nodes[Math.floor(y / 74)] } as never);
@@ -278,4 +278,24 @@ it("moves only the connection pressed last when an earlier release was lost", ()
     action: "orderConnections",
     profileIds: ["second", "first", "third"],
   });
+});
+
+it("ends a stuck drag when the next press comes on the spot, and ignores a right click", () => {
+  const { send, press, click, dragging, invoke } = sidebar();
+  press(185);
+  send("pointermove", 20, 1);
+  // The release was lost, and WebKit reports the next press as a held move and its mousedown.
+  send("pointermove", 20, 1);
+  send("mousedown", 20, 1);
+  expect(dragging()).toBe(false);
+  send("pointerup", 20, 0);
+  expect(click()).toBe(true);
+  expect(invoke).not.toHaveBeenCalled();
+  press(185);
+  send("pointermove", 20, 1);
+  send("mousedown", 20, 3, false, 2);
+  expect(dragging()).toBe(true);
+  send("pointerup", 20, 0);
+  expect(click()).toBe(false);
+  expect(invoke).toHaveBeenCalledOnce();
 });

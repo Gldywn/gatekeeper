@@ -102,6 +102,7 @@ export function bindTabs(
   };
   bar.onpointerdown = (down) => {
     if (!down.isPrimary || down.button !== 0) return;
+    cancel?.();
     const button = (down.target as Element).closest("button");
     if (!button) return;
     const order = buttons();
@@ -112,6 +113,7 @@ export function bindTabs(
     const controller = new AbortController();
     const { signal } = controller;
     let to = from;
+    let pressed = false;
     let released = false;
     function track(e: PointerEvent) {
       if (
@@ -164,12 +166,13 @@ export function bindTabs(
     }
     cancel = () => finish();
     button.setPointerCapture(id);
-    // A second press proves that this one's release was lost.
-    window.addEventListener("pointerdown", cancel, { signal, capture: true });
     window.addEventListener(
       "mousedown",
-      () => {
-        if (released) finish();
+      (e) => {
+        if (e.button !== 0) return;
+        // The first belongs to this press. After a lost release, WebKit may send no pointerdown.
+        if (pressed) finish();
+        pressed = true;
       },
       { signal, capture: true },
     );

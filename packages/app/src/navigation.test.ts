@@ -89,9 +89,9 @@ async function tabs(saved?: string[]) {
       clientX: i * 100 + 50,
       clientY: 20,
     };
-    const mouse = () => {
-      app.dispatchEvent(new Event("mousedown"));
-      bar.onmousedown!({ button: 0, preventDefault: vi.fn() } as unknown as MouseEvent);
+    const mouse = (button = 0) => {
+      app.dispatchEvent(Object.assign(new Event("mousedown"), { button }));
+      bar.onmousedown!({ button, preventDefault: vi.fn() } as unknown as MouseEvent);
     };
     // After a lost release, WebKit reports the next press as a move and its mousedown.
     if (!hidden) {
@@ -259,4 +259,39 @@ it("moves only the tab pressed last when an earlier release was lost", async () 
   send("pointermove", 100);
   send("pointerup", 100, 0);
   expect(order()).toEqual([first, third, second, "Audit"]);
+});
+
+it("ends a stuck move when the next press comes at once, and ignores a right click", async () => {
+  const { order, press, moving, select, buttons } = await tabs();
+  const [first, second, third] = order();
+  for (const dx of [0, 100]) {
+    const { send } = press(0);
+    send("pointermove", dx);
+    select.mockClear();
+    // The release was lost, and WebKit reports the next press as a held move and its mousedown.
+    const next = press(1, true);
+    next.send("pointermove");
+    next.mouse();
+    expect(moving()).toBe(false);
+    next.send("pointerup", 0, 0);
+    next.click();
+    expect(select).toHaveBeenCalledExactlyOnceWith(buttons[1], true);
+    expect(order()).toEqual([first, second, third, "Audit"]);
+  }
+  const { send, mouse } = press(1);
+  send("pointermove", 100);
+  mouse(2);
+  expect(moving()).toBe(true);
+  send("pointerup", 100, 0);
+  expect(order()).toEqual([first, third, second, "Audit"]);
+});
+
+it("moves a tab pressed again after its release was lost", async () => {
+  const { order, press } = await tabs();
+  const [first, second, third] = order();
+  press(0);
+  const { send } = press(0);
+  send("pointermove", 200);
+  send("pointerup", 200, 0);
+  expect(order()).toEqual([second, third, first, "Audit"]);
 });

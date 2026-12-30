@@ -209,6 +209,7 @@ export function rail(
     const controller = new AbortController();
     const options = { signal: controller.signal };
     let pointer = down;
+    let pressed = false;
     let released = false;
     let frame = 0;
     function gap({ left, right, top, bottom } = list.getBoundingClientRect()) {
@@ -252,12 +253,13 @@ export function rail(
       clear();
       dragged = true;
     }
-    // A second press proves that this one's release was lost.
-    window.addEventListener("pointerdown", cancel, { ...options, capture: true });
     window.addEventListener(
       "mousedown",
-      () => {
-        if (released) cancel();
+      (event) => {
+        if (event.button !== 0) return;
+        // The first belongs to this press. After a lost release, WebKit may send no pointerdown.
+        if (pressed) cancel();
+        pressed = true;
       },
       { ...options, capture: true },
     );

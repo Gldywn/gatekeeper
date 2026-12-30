@@ -436,13 +436,15 @@ if (view) {
             clientY: y,
           }),
         );
+      const mousedown = () => source.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
       pointer("pointerdown", top + height / 2);
+      mousedown();
       const above = top - height * 0.75;
       pointer("pointermove", above);
       if (scenario.stage === "lost") {
         pointer("pointermove", above, 0);
         // After a lost release, WebKit reports a fast click as a move and its mousedown.
-        source.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+        mousedown();
       }
       if (scenario.stage !== "drag") pointer("pointerup", above, 0);
     } else if (view === "ask") {
