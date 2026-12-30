@@ -20,6 +20,7 @@ const identity = "SELECT session_user, current_user";
 const setup = (timeout = 1000) => [
   "BEGIN TRANSACTION READ WRITE",
   ...(timeout ? [statementLimit(timeout)] : []),
+  "SELECT pg_catalog.current_database()",
   guard,
   identity,
 ];

@@ -239,6 +239,39 @@ it("shows the session version only for external registrations", () => {
   );
 });
 
+it("lists retained access by database without adding inactive sessions to the connection", () => {
+  const profile = {
+    profileId: "p",
+    destinationRevision: "1",
+    database: "billing",
+    name: "Books",
+    readOnly: true,
+    host: "billing.db.example.com",
+    port: 5432,
+    tls: "verify-full",
+    user: "analyst",
+    editId: "edit",
+    hasPassword: true,
+    caName: null,
+    settings: { schemaAccess: false, recentlyResolved: 20, autoStopMinutes: 5 },
+  } satisfies Profile;
+  const current = {
+    ...agent,
+    allowed: [{ profileId: "p", destinationRevision: "1", generation: "current" }],
+    inactive: [
+      { profileId: "p", destinationRevision: "2", generation: "saved", database: "analytics" },
+    ],
+    sessions: [
+      { sessionId: "s", label: null, active: 1, seen: 1, version: null, targets: ["saved"] },
+    ],
+  };
+  const page = detail(current, [profile]);
+  expect(page.match(/data-withdraw=/g)).toHaveLength(2);
+  expect(page).toContain("billing");
+  expect(page).toContain("analytics");
+  expect(activeSessions(current, profile)).toEqual([]);
+});
+
 it("keeps a single access selectable and shows stale grants nowhere", () => {
   expect(list([agent]).match(/data-agent=/g)).toHaveLength(1);
   expect(

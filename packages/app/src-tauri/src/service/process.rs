@@ -191,7 +191,7 @@ impl Process {
         root: &Path,
         sockets: &Path,
         owner: Owner,
-        profiles: &Profiles,
+        profiles: &mut Profiles,
         busy: &mut bool,
         kev: Arc<Installation>,
         bell: Arc<Bell>,
@@ -262,6 +262,9 @@ impl Process {
         if ready["parser"] == false {
             eprintln!("SQL grammar unavailable. Every statement needs manual confirmation.");
         }
+        // A broken stream can lose the acknowledgment of a committed switch.
+        // Recover the directory before attach can reconcile against the wrong database.
+        profiles.finish_switch(&ready["lastActivation"]);
         service.attach(profiles)?;
         #[cfg(feature = "proof")]
         println!(

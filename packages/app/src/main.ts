@@ -122,6 +122,7 @@ function mount(version: string, profiles: Profile[]) {
   let active: ReturnType<typeof inbox> | undefined;
   let drawRail: (() => void) | undefined;
   let updateSettings: ReturnType<typeof preferences> | undefined;
+  let refreshEditor: ReturnType<typeof editProfile> | undefined;
   function load(panel: HTMLElement, profile?: Profile) {
     drafts.bind(panel);
     panel.querySelector<HTMLButtonElement>(".ver-dock")!.onclick = () => showSettings();
@@ -156,6 +157,53 @@ function mount(version: string, profiles: Profile[]) {
       // The host works more for a window someone can see.
       ...(document.hidden && { hidden: true }),
     })) as Roster & Snapshot & { drafts?: number };
+    // A reply can be lost after the host commits a switch. Follow the
+    // authoritative directory even when another panel is now open.
+    const changed = state.modes?.filter(
+      (m) =>
+        m.activation &&
+        profiles.some((p) => p.profileId === m.profileId && p.activation !== m.activation),
+    );
+    if (changed?.length) {
+      const before = profiles;
+      const next = labeled(
+        (await window.__TAURI__.core.invoke("shell", { action: "profiles" })) as Profile[],
+      );
+      if (
+        before !== profiles ||
+        changed.some(
+          (m) => !next.some((p) => p.profileId === m.profileId && p.activation === m.activation),
+        )
+      )
+        return;
+      // A deferred Disconnect can finish while someone is editing a connection or model.
+      if (main.querySelector(".sheet-host[open] :is(.profile, .model)")) {
+        refreshEditor?.(next);
+        return;
+      }
+      roster = state;
+      for (const row of next) {
+        const index = profiles.findIndex((p) => p.profileId === row.profileId);
+        if (index >= 0 && profiles[index].activation !== row.activation) profiles[index] = row;
+      }
+      if (changed.some((m) => m.profileId === selected)) {
+        const tab = main.querySelector<HTMLElement>('.pane-tab[aria-selected="true"]');
+        const menu = main.querySelector<HTMLElement>("#details:not([hidden])");
+        const restore =
+          menu?.contains(document.activeElement) || document.activeElement?.matches(".inspect");
+        const tabFocused = document.activeElement === tab;
+        profiles = next;
+        showQueue(false);
+        const destination = tab && main.querySelector<HTMLButtonElement>(`#${tab.id}`);
+        destination?.click();
+        if (tabFocused) destination?.focus();
+        if (restore || menu) {
+          const trigger = main.querySelector<HTMLButtonElement>(".bar .inspect");
+          trigger?.focus();
+          if (menu) trigger?.click();
+        }
+      }
+    }
     drafts.count(state.drafts ?? 0);
     numberSessions(state.agents, state.reviews);
     roster = state;
@@ -368,6 +416,7 @@ function mount(version: string, profiles: Profile[]) {
     const back = () => {
       closePage();
       updateSettings?.();
+      void refresh();
     };
     const { connect, agents, decision, permissions, showPermissions } = routes(
       host,
@@ -389,10 +438,15 @@ function mount(version: string, profiles: Profile[]) {
   }
   function edit(profile?: Profile, retest = false) {
     const close = (saved?: Directory) => finishEdit(saved, !!profile);
-    editProfile(page(), profile, close, profiles, undefined, undefined, retest);
+    refreshEditor = editProfile(page(), profile, close, profiles, undefined, undefined, retest);
   }
   function finishEdit(saved?: Directory, editing = false) {
-    if (!saved) return closePage();
+    refreshEditor = undefined;
+    if (!saved) {
+      closePage();
+      void refresh();
+      return;
+    }
     const before = profiles;
     profiles = labeled(saved.profiles);
     selected = saved.profileId ?? selected;

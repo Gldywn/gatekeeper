@@ -21,6 +21,7 @@ export type Entry = ActivityEntry & {
 type Page = { page: Entry[]; more: boolean; labelRevision?: string };
 
 export function historyList(audit: HTMLElement, profile: Profile, selected: () => string) {
+  const { activation } = profile;
   let entries: Entry[] = [];
   let labelRevision: string | undefined;
   let numbers = new Map<string, number>();
@@ -34,6 +35,7 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
     window.__TAURI__.core.invoke("shell", {
       action: "history",
       id: profile.profileId,
+      activation,
       before,
     }) as Promise<Page>;
   function fold(button: HTMLElement, open: boolean) {
@@ -157,6 +159,7 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
               .invoke("shell", {
                 action: "history",
                 id: profile.profileId,
+                activation,
                 labelsFor: ids.slice(i, i + 256),
               })
               .catch(() => null)) as { sessionId: string; label: string }[] | null;

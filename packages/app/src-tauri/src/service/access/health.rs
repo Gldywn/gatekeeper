@@ -222,6 +222,17 @@ impl Host {
         self.check_connections(Instant::now()).unwrap();
     }
 
+    pub(in crate::service) fn ended_connection(
+        &mut self,
+        id: Uuid,
+        revision: Uuid,
+    ) -> Result<(), ()> {
+        self.renew_preparation(id, revision)?;
+        self.revisit_unsent(id)?;
+        self.set_mode(id, revision, "read", None)?;
+        Ok(())
+    }
+
     pub(super) fn check_connections(&mut self, now: Instant) -> Result<(), ()> {
         let connected: BTreeSet<_> = self.access.connected().collect();
         let ended: Vec<_> = self
@@ -234,7 +245,7 @@ impl Host {
         for id in ended {
             let watch = self.access.watches.remove(&id).unwrap();
             if self.profiles.revision(id) == Some(watch.revision) {
-                self.set_mode(id, watch.revision, "read", None)?;
+                self.ended_connection(id, watch.revision)?;
             }
         }
         let mut active = self
@@ -249,7 +260,7 @@ impl Host {
             let edit = self.profiles.edit_id(id).ok_or(())?;
             if self.access.catalog_rejected((id, edit), revision) {
                 if self.access.watches.remove(&id).is_some() {
-                    self.set_mode(id, revision, "read", None)?;
+                    self.ended_connection(id, revision)?;
                 }
                 continue;
             }
@@ -265,6 +276,7 @@ impl Host {
                 .or_insert_with(|| Watch::new(revision, route));
             if watch.route != route || watch.revision != revision {
                 *watch = Watch::new(revision, route);
+                self.renew_preparation(id, revision)?;
                 self.set_mode(id, revision, "read", None)?;
                 continue;
             }
@@ -274,9 +286,16 @@ impl Host {
                 if watch.cause == Some(Cause::Login) {
                     self.access.reject_catalog((id, edit), revision);
                     self.access.watches.remove(&id);
-                    self.set_mode(id, revision, "read", None)?;
-                } else if watch.result(now, value.ok().and_then(|v| v["readOnly"].as_bool())) {
-                    self.set_mode(id, revision, "read", None)?;
+                    self.ended_connection(id, revision)?;
+                } else {
+                    let lost = watch.lost();
+                    let reset = watch.result(now, value.ok().and_then(|v| v["readOnly"].as_bool()));
+                    if lost != watch.lost() || reset {
+                        self.renew_preparation(id, revision)?;
+                    }
+                    if reset {
+                        self.set_mode(id, revision, "read", None)?;
+                    }
                 }
             } else if watch.probe.is_none() && !(held || watch.armed || watch.lost()) {
                 // Nobody looks at this connection and nothing can run on it alone.
@@ -297,6 +316,7 @@ impl Host {
         let now = Instant::now();
         for value in modes.as_array_mut().ok_or(())? {
             let id: Uuid = serde_json::from_value(value["profileId"].clone()).map_err(|_| ())?;
+            value["activation"] = json!(self.profiles.activation(id));
             self.access.arm(id, &value["mode"]);
             self.reviews
                 .refresh_mode(id, &value["mode"], &value["generation"]);
@@ -308,15 +328,197 @@ impl Host {
         Ok(modes)
     }
 
+    pub fn databases(host: &Mutex<Self>, body: &Value) -> Result<Value, ()> {
+        Self::check_database(host, body, Probes::probe)
+    }
+
+    pub(in crate::service) fn check_database(
+        host: &Mutex<Self>,
+        body: &Value,
+        mut probe: impl FnMut(&Probes, crate::connection::Connection, Value) -> Result<Value, ()>,
+    ) -> Result<Value, ()> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Request {
+            action: String,
+            profile_id: Uuid,
+            edit_id: Uuid,
+            database: Option<String>,
+        }
+        let Request {
+            action,
+            profile_id: id,
+            edit_id: edit,
+            database,
+        } = Request::deserialize(body).map_err(|_| ())?;
+        if !matches!(
+            (action.as_str(), database.is_some()),
+            ("databases", false) | ("switchDatabase", true)
+        ) {
+            return Err(());
+        }
+        let mut state = Self::for_form(host, false)?;
+        let revision = state.profiles.revision(id).ok_or(())?;
+        let route = state.access.route_id(id, revision);
+        let valid = |state: &Self| {
+            state.profiles.edit_id(id) == Some(edit)
+                && state.profiles.revision(id) == Some(revision)
+                && state.access.route_id(id, revision) == route
+                && state.access.ready().any(|ready| ready == id)
+                && !state.access.catalog_rejected((id, edit), revision)
+                && (route.is_some() || state.profiles.setup(id).is_none())
+        };
+        if !valid(&state) {
+            return Err(());
+        }
+        let owner = state.service()?.authority().ok_or(())?.0;
+        let mut conn = state
+            .access
+            .connection(&state.profiles, id, revision)
+            .ok_or(())?;
+        let probes = state.probes.clone();
+        let default = state.profiles.default_database(id).ok_or(())?.to_owned();
+        drop(state);
+        let list = probe(&probes, conn.clone(), json!("databases"))?;
+        let mut names = serde_json::from_value::<Vec<String>>(list).map_err(|_| ())?;
+        names.retain(|name| name != &default);
+        names.insert(0, default);
+        if !names.contains(&conn.fields.database) {
+            names.push(conn.fields.database.clone());
+        }
+        let checked = if let Some(name) = &database {
+            if !names.contains(name) || name == &conn.fields.database {
+                return Err(());
+            }
+            conn.fields.database.clone_from(name);
+            conn.change_user = None;
+            if !conn.fields.valid() {
+                return Err(());
+            }
+            Some(
+                probe(&probes, conn, json!("health"))?["readOnly"]
+                    .as_bool()
+                    .ok_or(())?,
+            )
+        } else {
+            None
+        };
+        let mut state = Self::for_form(host, false)?;
+        if state.service()?.authority().ok_or(())?.0 != owner || !valid(&state) {
+            return Err(());
+        }
+        let (Some(name), Some(protected)) = (database, checked) else {
+            return Ok(json!({"databases":names}));
+        };
+        state.activate(id, revision, name, Some(protected))
+    }
+
+    pub(in crate::service) fn activate(
+        &mut self,
+        id: Uuid,
+        old: Uuid,
+        name: String,
+        checked: Option<bool>,
+    ) -> Result<Value, ()> {
+        if self.reviews.dispatched(id) {
+            return Ok(json!({"busy":true}));
+        }
+        self.reconcile()?;
+        let expected = self.profiles.activation(id).ok_or(())?;
+        let target = self.profiles.stage(id, name)?;
+        let command = json!({"command":"switchDatabase","profile":target,"expected":expected});
+        let reply = self.service()?.call(command);
+        let Ok(reply) = reply else {
+            // The next child reports the committed activation before attaching.
+            self.service.take();
+            self.restart()?;
+            return Ok(json!({"ok":json!(self.profiles.activation(id))==target["activation"]}));
+        };
+        if reply != json!({}) {
+            self.profiles.finish_switch(&Value::Null);
+            return if reply["busy"] == true {
+                Ok(reply)
+            } else {
+                Err(())
+            };
+        }
+        self.profiles.finish_switch(&target["activation"]);
+        let revision = self.profiles.revision(id).ok_or(())?;
+        let edit = self.profiles.edit_id(id).ok_or(())?;
+        self.armed.remove(&id);
+        let stale = self.reviews.clear_stale(&self.profiles);
+        self.clear_evaluations(Some(stale));
+        self.reviews.switched(id);
+        let access = &mut self.access;
+        if let Some(prompt) = &mut access.prompt
+            && prompt.grant.profile_id == id
+        {
+            prompt.stale = true
+        }
+        access.pending.retain(|key| key.0 != id);
+        access.openings.retain(|key, _| key.0 != id);
+        access.collections.retain(|job| job.key.0 != id);
+        access.manual.remove(&(id, old));
+        access.watches.remove(&id);
+        if let Some(protected) = checked {
+            if let Some(mut route) = access.routes.remove(&(id, old)) {
+                route.switched();
+                access.routes.insert((id, revision), route);
+            } else {
+                access.openings.insert((id, edit), Opening::Ready);
+            }
+            let mut watch = Watch::new(revision, access.route_id(id, revision));
+            watch.result(Instant::now(), Some(protected));
+            access.watches.insert(id, watch);
+        } else if let Some(route) = access.routes.get_mut(&(id, old)) {
+            route.close();
+            access.reap(&self.reviews);
+        }
+        self.bell.ring();
+        Ok(json!({"ok":true}))
+    }
+
+    fn renew_preparation(&mut self, id: Uuid, revision: Uuid) -> Result<(), ()> {
+        let reply = self.service()?.call(
+            json!({"command":"renewPreparation","profileId":id,"destinationRevision":revision}),
+        )?;
+        (reply == json!({})).then_some(()).ok_or(())
+    }
+
     pub(super) fn connection_command(&mut self, body: &Value) -> Result<Value, ()> {
         let id: Uuid = serde_json::from_value(body["profileId"].clone()).map_err(|_| ())?;
         let revision = self.profiles.revision(id).ok_or(())?;
-        let edit = self.profiles.edit_id(id).ok_or(())?;
-        let conn = self.profiles.current(id, revision).ok_or(())?;
         if body["destinationRevision"] != json!(revision) {
             return Err(());
         }
-        match body["action"].as_str() {
+        let action = body["action"].as_str();
+        let conn = self.profiles.current(id, revision).ok_or(())?;
+        let revision = if matches!(action, Some("connect" | "disconnect")) {
+            let default = self.profiles.default_database(id).ok_or(())?.to_owned();
+            if default != conn.fields.database {
+                let reply = self.activate(id, revision, default, None)?;
+                if reply["busy"] == true && action == Some("disconnect") {
+                    // End admission now. The running statement still needs the old route.
+                    self.access.returning.insert((id, revision));
+                    revision
+                } else if reply["ok"] != true {
+                    return Err(());
+                } else if action == Some("disconnect") {
+                    return Ok(Value::Null);
+                } else {
+                    self.profiles.revision(id).ok_or(())?
+                }
+            } else {
+                if action == Some("connect") {
+                    self.renew_preparation(id, revision)?;
+                }
+                revision
+            }
+        } else {
+            revision
+        };
+        let edit = self.profiles.edit_id(id).ok_or(())?;
+        match action {
             Some("mode") => {
                 let mode = body["mode"].as_str().ok_or(())?;
                 if mode == "read" {

@@ -43,7 +43,11 @@ export function importRow(row: Candidate, profiles: Profile[], saved?: Profile) 
   const { name, host, port, database } = saved ?? row;
   const address = host && port ? `${host.includes(":") ? `[${host}]` : host}:${port}` : host;
   const match = profiles.some(
-    (p) => p.host === host && p.port === port && p.database === database && p.user === row.user,
+    (p) =>
+      p.host === host &&
+      p.port === port &&
+      (p.defaultDatabase ?? p.database) === database &&
+      p.user === row.user,
   );
   const state = saved ? "Added" : match ? "May already exist" : "Import";
   const title = name || database || host || "Connection name";

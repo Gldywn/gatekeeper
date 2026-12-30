@@ -29,6 +29,12 @@ export type Agent = {
   client: string;
   sessions: Session[];
   allowed: { generation: string; profileId: string; destinationRevision: string }[];
+  inactive?: {
+    generation: string;
+    profileId: string;
+    destinationRevision: string;
+    database: string;
+  }[];
 };
 export type Roster = {
   routes?: Route[];
@@ -71,7 +77,16 @@ function allowed(agent: Agent, profiles: Profile[]) {
       (g) =>
         g.profileId === profile.profileId && g.destinationRevision === profile.destinationRevision,
     );
-    return grant ? [{ ...profile, generation: grant.generation }] : [];
+    const rows = grant ? [{ ...profile, generation: grant.generation }] : [];
+    for (const saved of agent.inactive ?? [])
+      if (saved.profileId === profile.profileId)
+        rows.push({
+          ...profile,
+          generation: saved.generation,
+          destinationRevision: saved.destinationRevision,
+          database: saved.database,
+        });
+    return rows;
   });
 }
 export function detail(agent: Agent, profiles: Profile[], numbers = new Map<string, number>()) {
@@ -129,7 +144,12 @@ export function accesses(
     const content = agent
       ? detail(agent, profiles, numbers)
       : list(roster.agents, !!profiles.length);
-    const identity = JSON.stringify([content, roster.agents.map((a) => a.id), agent?.allowed]);
+    const identity = JSON.stringify([
+      content,
+      roster.agents.map((a) => a.id),
+      agent?.allowed,
+      agent?.inactive,
+    ]);
     if (previous === identity && !focus) return;
     previous = identity;
     const index = Array.from(main.querySelectorAll("button")).indexOf(

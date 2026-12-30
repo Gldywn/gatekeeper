@@ -636,10 +636,20 @@ if (view) {
         }
         if (scenario.ask === "stopped") await click("[data-edit]");
       }
-      if (scenario.stage === "status" || scenario.ask === "busy" || scenario.ask === "arrival") {
+      if (
+        scenario.stage === "status" ||
+        scenario.stage === "unconfirmed" ||
+        scenario.ask === "busy" ||
+        scenario.ask === "arrival"
+      ) {
         const field = await find<HTMLTextAreaElement>(".compose textarea");
         field.value = "What counts as paid?";
         field.dispatchEvent(new Event("input"));
+        if (scenario.stage === "unconfirmed") {
+          const note = await find(".compose .notice");
+          note.textContent = (await import("../src/conversation")).uncertain;
+          note.hidden = false;
+        }
         if (scenario.stage === "status") {
           // A capture can't send. Render the same refusal as a foreground Send.
           const { busy, statusLine } = await import("../src/thread");
@@ -900,16 +910,16 @@ if (view) {
         const map = await find(".map-view");
         await click(".map-table.hot [data-col='1']");
         await click(".bar .inspect");
-        await click("#details[data-mark=off] .link-command");
+        await click("#details[data-mark=off] .probe-foot button");
         await find("#details[data-mark=ok]");
         if (!map.isConnected || !document.querySelector(".map-column[aria-pressed=true]"))
           throw Error("Lost selection on connect");
         await click(".bar .inspect");
-        await click("#details .link-command");
+        await click("#details .probe-foot button");
         await find("#listSchema .pane-empty");
         if (map.isConnected) throw Error("Old map on disconnect");
         await click(".bar .inspect");
-        await click("#details[data-mark=off] .link-command");
+        await click("#details[data-mark=off] .probe-foot button");
         (await find(".map-view")).dataset.reconnected = "";
       }
       if (scenario.play === "distant") {
@@ -952,7 +962,7 @@ if (view) {
         throw Error("A failed save changed the tabs");
       document.querySelector<HTMLElement>(".first-tab")!.dataset.kept = "";
     } else {
-      await click(".ix-row.pend");
+      if (view !== "status" || scenario.queue) await click(".ix-row.pend");
       if (view === "confirm") await click("[data-approve]");
       if (view === "menu") await click(".bar [data-mode-trigger]");
       if (view === "help") await click(".bar .help-auto");

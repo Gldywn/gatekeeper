@@ -528,11 +528,16 @@ export class Ask {
     const path = this.agents?.paths[agent];
     if (!adapter || !path) throw Error();
     await this.leaving.get(id);
+    signal.throwIfAborted();
     const tools = await openTools(this.sessions, registrationId, {
       conversationId: id,
       generation,
     });
     if (!tools) throw Error();
+    if (signal.aborted) {
+      await tools.close();
+      signal.throwIfAborted();
+    }
     live.tools = tools;
     // The session of an earlier process, or of an earlier launch, had the same label.
     const title = this.conversations.get(id)?.title;
@@ -669,7 +674,13 @@ export class Ask {
     });
   };
 
-  private look() {
+  retire(profileId: string) {
+    this.preparing.get(profileId)?.stop.abort();
+    this.preparing.delete(profileId);
+    this.retireStale();
+  }
+
+  private retireStale() {
     for (const job of this.preparing.values()) if (!job.allowed()) job.stop.abort();
     const now = this.ctx.now();
     for (const [id, copy] of this.shared)
@@ -688,7 +699,11 @@ export class Ask {
       if (lost || (!reply && now - live.idle >= ASK_IDLE_MS && !this.conversations.open(id)))
         detached(this.release(live));
     }
-    if (!this.agents) return;
+  }
+
+  private look() {
+    this.retireStale();
+    if (this.closed || !this.ready() || !this.agents) return;
     const due = new Map<string, ReturnType<Conversations["due"]>>();
     for (const row of this.write(() => this.conversations.due())) {
       const rows = due.get(row.conversation);

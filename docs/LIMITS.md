@@ -14,6 +14,13 @@ New connections start in `verify-full` by default. The certificate checks below 
 | Two long names start alike and their tags do not distinguish them | The shortened names in **Connections** can look identical. Check the full name in **Edit connection**. |
 | A long connection name does not fit in **Ask** or a confirmation | The end of the name is cut off. |
 | You narrow the window until the connection name no longer fits in the header | With no tag and **Read-only connection** off, the status menu may omit the full name until the status changes. |
+| You replace the saved destination of a connection or change its **Before connecting** steps | Earlier decisions, saved rows and Ask conversations stay separate, even if you enter the previous settings again. Audit Trail and future exports omit those decisions. Files already saved are unchanged. Message text stays encrypted locally and titles remain readable in the store. You cannot open or delete those conversations individually from the new destination. To keep access to the history, keep the connection and add another one. A temporary database switch restores the history when you return. |
+| Two database names have the same shortened ASCII form | Audit Trail can suggest the same file name for both exports. Choose distinct names when saving. The file contents do not identify the database. |
+| You open Settings while the active database is changing | The page can close when the change finishes. Unsaved permission choices are lost. Connection and decision model forms stay open. |
+| A temporary database disappears or you lose permission to connect to it | If the menu only offers **Edit connection**, reopen the app to return to the default database. |
+| The service stops during a database switch | A restart closes the route. The next connection can require the usual **Before connecting** steps again. |
+| PostgreSQL reports a different database name in `current_database()` | Gatekeeper refuses the connection. This also applies to existing connections without a tunnel. |
+| You switch to another database and a pooler changes your login or a default role changes your identity | Gatekeeper refuses writes unless both `session_user` and `current_user` match **User**. The identity tested for the default database applies only there. |
 | A connection pooler refuses the startup options the app sends | The connection fails. [Use a direct connection](APP-READS.md#what-enforces-it). |
 | You disconnect a direct connection while **Schema** is open | The map clears. Reconnect or reopen the tab to reload the map. |
 | The service restarts while **Schema** is open without an active connection | The previous map can stay on screen. Reopen the tab to refresh it. |
@@ -42,7 +49,7 @@ New connections start in `verify-full` by default. The certificate checks below 
 | **Host** is a loopback IP address and the certificate gives it only as a common name or a DNS name | The app reports a wrong name. Enter the same address in **Server name**. |
 | You already trusted a signer for the local address and the certificate now needs a different name | Enter **Server name** yourself and test again. Trust stays with the old address. |
 | You trust a signer, then change the **Before connecting** commands so that they lead to another server with the same address and name | The signer stays, like a CA file. The other server must hold a certificate from that signer for the same name. |
-| You go back to an older version, use it, then update again | A signer you trusted shows as a chosen file. |
+| You go back to an older version, use it, then update again | A signer you trusted shows as a chosen file. If you save connections in a version without database switching, you lose access to the history and Ask conversations of temporary databases. Their permissions and agent access are reset. The default database is unaffected. |
 | Your login shell is neither zsh nor bash | A connection with **Before connecting** commands does not open. |
 | A connection test fails after its **Before connecting** commands, you open their output, then scroll it partly out of view | The text closes and leaves an empty frame. Choose **Show output** again. |
 | You paste several **Before connecting** commands above a list that already fills the form | The form shows the end of the list. Scroll back to the pasted commands. |
@@ -114,6 +121,7 @@ New connections start in `verify-full` by default. The certificate checks below 
 | An agent has 32 open requests in one session | Gatekeeper refuses the next one until another is settled. |
 | A label with a tag or read-only protection matches another saved name or label | Gatekeeper refuses that target. Change the name or tag of the connection whose label includes the suffix. Give the new labels to your agents. |
 | You reuse a label for a different connection | New requests with that `target` go to the connection that now has the label. Access stays with each connection. |
+| A connection ends or you switch databases after approving a request but before Gatekeeper sends it | If the request is then declined, an Audit Trail export can show both your earlier approval and the final rejection. The statement did not run. |
 | Ask has sharing off and the connection fails between the final check and sending SQL | The agent learns only that the request settled. The Audit Trail can say “query failed” even if the statement never reached PostgreSQL. |
 | Another window covers Gatekeeper completely while you turn on Write or Destructive | The dialog can close. Open it again. |
 | Auto mode hands a read back to you, or the next read appears late, just as you click | **Approve** can be active at once, so that click approves the read. Changes are not affected. |
@@ -148,6 +156,7 @@ New connections start in `verify-full` by default. The certificate checks below 
 | You restore the history without the matching Keychain | Earlier questions and replies no longer open. Their requests stay in the Audit Trail. |
 | You remove a connection | Its conversations are no longer reachable. Their text stays sealed on this Mac. |
 | You hide or cover Gatekeeper just as a minute without mouse or keyboard ends in Ask | A waiting request may open in Queue only when you come back. |
+| Ask cannot confirm delivery of your first question and you try again or edit it | A refused retry can clear the warning. It can also return on text you have not sent. Check your conversations before sending again. |
 | You leave a very long conversation while reading its earlier messages | You can come back at another place. Choose **Show earlier messages** again. Requests waiting there stay in Queue. |
 | You fold SQL before seeing the end of the statement | **Approve** stays disabled. Open **SQL** to see how far to scroll. |
 | A check redraws the request while the **SQL** control has keyboard focus | The statement stays open or folded, but the control loses focus. |

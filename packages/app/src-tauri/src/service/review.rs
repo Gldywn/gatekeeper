@@ -116,6 +116,7 @@ struct Card {
     bound: Value,
     view: Value,
     inspection: Value,
+    handed_off: bool,
     result: Option<Receiver<Value>>,
     stop: Option<Receiver<Value>>,
 }
@@ -327,7 +328,9 @@ impl Card {
         binding.remove("attemptId");
         binding.remove("access");
         binding.remove("verdict");
+        binding.remove("modeGeneration");
         let view = self.view.as_object_mut().ok_or(())?;
+        self.handed_off = false;
         view.remove("startedAt");
         view.remove("limitMs");
         view.remove("stopAtMs");
@@ -373,6 +376,7 @@ impl Reviews {
         reviews.cards.insert(
             Uuid::new_v4(),
             Card {
+                handed_off: true,
                 withheld: None,
                 reserved_revision: None,
                 prior_hits: Vec::new(),
@@ -540,9 +544,18 @@ impl Reviews {
         }
     }
 
+    pub(in crate::service) fn dispatched(&self, id: Uuid) -> bool {
+        self.cards.values().any(|c| c.profile == id && c.handed_off)
+    }
+
+    pub(in crate::service) fn switched(&mut self, id: Uuid) {
+        self.cards.retain(|_, card| card.profile != id);
+        self.changed = true;
+    }
+
     pub(super) fn retire(&mut self, id: Uuid) {
         self.cards
-            .retain(|_, card| card.profile != id || card.result.is_some());
+            .retain(|_, card| card.profile != id || card.handed_off);
     }
 
     pub fn reset(&mut self) {
@@ -1001,6 +1014,40 @@ impl Host {
         Ok(input)
     }
 
+    // Direct connections have no route ID. An opening that ends before handoff
+    // must lose its approval even when the next login uses the same profile.
+    pub(super) fn revisit_unsent(&mut self, id: Uuid) -> Result<(), ()> {
+        let unsent: Vec<_> = self
+            .reviews
+            .cards
+            .iter()
+            .filter_map(|(reference, card)| {
+                (card.profile == id && !card.handed_off).then_some(*reference)
+            })
+            .collect();
+        for old in unsent {
+            let mut card = self.reviews.cards.remove(&old).ok_or(())?;
+            if self
+                .reviews
+                .confirmation
+                .is_some_and(|(key, _, _)| key == old)
+            {
+                self.reviews.confirmation = None;
+            }
+            if card.result.is_some() {
+                if self.review_call(card.bound.clone(), "withdraw")? != json!({}) {
+                    continue;
+                }
+                card.return_to_review(&Value::Null)?;
+            }
+            let reference = Uuid::new_v4();
+            card.view["reference"] = json!(reference);
+            self.reviews.cards.insert(reference, card);
+            self.reviews.changed = true;
+        }
+        Ok(())
+    }
+
     pub(super) fn dispatch(&mut self, reference: Uuid, bound: &Value) -> Result<(), ()> {
         let card = self.reviews.cards.get(&reference).ok_or(())?;
         if card.bound != *bound
@@ -1019,6 +1066,7 @@ impl Host {
             return Err(());
         }
         let card = self.reviews.cards.get_mut(&reference).ok_or(())?;
+        card.handed_off = true;
         if card.withheld.is_some() {
             card.withheld = Some(result["withheld"] != false);
         } else if result.get("withheld").is_some() {
@@ -1640,6 +1688,7 @@ impl Host {
         self.reviews.cards.insert(
             reference,
             Card {
+                handed_off:false,
                 withheld: agent.ask.then_some(true),
                 reserved_revision: None,
                 prior_hits: Vec::new(),

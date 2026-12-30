@@ -624,6 +624,7 @@
     "see .query-receipt",
     "see .continue [role=status]:not(:empty) + [data-ask-retry]"
   ],
+  "ask-delivery": ["view=ask&ask=ready&stage=unconfirmed", "see .compose .notice:not([hidden])"],
   "ask-busy-first": [
     "view=ask&ask=ready&stage=status",
     "see .ask-home .continue [role=status]:not(:empty) + [data-gesture=ask-resend]"
@@ -1480,7 +1481,36 @@
     "see .bar .mode-help.locked:not([hidden]):not(:has(strong)) p i svg"
   ],
   "auto-help": ["view=help", "see .bar .help-auto[aria-expanded=true]"],
-  "status-menu": ["view=status", "see .bar .inspect[aria-expanded=true]"],
+  "status-menu": ["view=status", "see .db-line[aria-current]"],
+  "database-access": [
+    "open=agents&profiles=1&agents=1&sessions=1&retained&queue=0&history=0",
+    "click .roster [data-agent]",
+    "see .access [data-withdraw='1']"
+  ],
+  "database-menu": [
+    "view=status&bank=shared&queue=0&history=0&agents=1&sessions=0",
+    "see .db-line[aria-current]"
+  ],
+  "database-search": [
+    "view=status&bank=shared&databases=7&queue=0&history=0",
+    "see .db-group input"
+  ],
+  "database-long": ["view=status&bank=shared&databases=9&longNames=1", "see .db-line:nth-child(8)"],
+  "database-activated": [
+    "view=status&bank=shared&queue=0&history=0",
+    "click .db-line:nth-child(2)",
+    "see .db-line:nth-child(2)[aria-current]"
+  ],
+  "database-busy": ["view=status&bank=shared&running=1", "see .db-notes [role=status]"],
+  "database-list-error": [
+    "view=status&bank=shared&switchFailure=list",
+    "see .db-group [role=alert]"
+  ],
+  "database-failed": [
+    "view=status&bank=shared&switchFailure=switch",
+    "click .db-line:nth-child(2)",
+    "see .db-group [role=alert]"
+  ],
   "conn-settings": ["", "click .bar .gear", "see .settings-card"],
   "conn-settings-write": ["mode=write", "click .bar .gear", "see .settings-card"],
   "conn-settings-destructive": ["mode=destructive", "click .bar .gear", "see .settings-card"],

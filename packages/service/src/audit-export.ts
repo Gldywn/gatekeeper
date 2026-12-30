@@ -60,14 +60,16 @@ function* chunks(file: Generator<string>) {
 
 export function auditExport(ctx: StoreContext) {
   // One window, one save. A reader cannot continue a replaced file or change its profile.
-  let current: (Destination & { token: string; file: Generator<string> }) | undefined;
+  let current:
+    | (Destination & { activation: string | null; token: string; file: Generator<string> })
+    | undefined;
   return ({ profileId, destinationRevision }: Destination, input: z.infer<typeof auditInput>) => {
     const connection = ctx.db
       .prepare(
-        "SELECT name,tag,read_only AS readOnly FROM profiles WHERE profile_id=? AND destination_revision=?",
+        "SELECT activation,name,tag,read_only AS readOnly FROM profiles WHERE profile_id=? AND destination_revision=?",
       )
       .get(profileId, destinationRevision) as
-      | { name: string; tag: string | null; readOnly: number }
+      | { activation: string | null; name: string; tag: string | null; readOnly: number }
       | undefined;
     if (!connection) return null;
     if (input.kind === "days") {
@@ -75,13 +77,13 @@ export function auditExport(ctx: StoreContext) {
         .prepare(`SELECT max(decided_at) AS ts, count(*) AS queries,
         count(DISTINCT session_id) AS sessions FROM requests WHERE ${ACTIVITY_SCOPE}
         GROUP BY date(decided_at / 1000, 'unixepoch','localtime') ORDER BY ts DESC`)
-        .all({ profileId });
+        .all({ profileId, destinationRevision });
       return Buffer.byteLength(JSON.stringify(days)) <= MAX_INPUT ? days : null;
     }
     if (input.kind === "count") {
       return ctx.db
         .prepare(`SELECT count(*) AS queries, count(DISTINCT session_id) AS sessions ${selection}`)
-        .get({ profileId, ranges: JSON.stringify(input.ranges) });
+        .get({ profileId, destinationRevision, ranges: JSON.stringify(input.ranges) });
     }
     if (input.kind === "file") {
       const refs = ctx.db
@@ -89,19 +91,31 @@ export function auditExport(ctx: StoreContext) {
         session_id AS sessionId, state,
         CASE WHEN state='failed' AND json_valid(result_json) THEN json_extract(result_json,'$.error') END AS error
         ${selection} ORDER BY decided_at DESC, requests.id DESC`)
-        .all({ profileId, ranges: JSON.stringify(input.ranges) }) as ActivityRef[];
+        .all({
+          profileId,
+          destinationRevision,
+          ranges: JSON.stringify(input.ranges),
+        }) as ActivityRef[];
       if (refs.length !== input.queries) return null;
       current = {
         profileId,
         destinationRevision,
+        activation: connection.activation,
         token: input.token,
         file: chunks(
-          activityFile(input.format, refs, connection, exportReader(ctx, profileId), input),
+          activityFile(
+            input.format,
+            refs,
+            connection,
+            exportReader(ctx, { profileId, destinationRevision }),
+            input,
+          ),
         ),
       };
     }
     if (
       !current ||
+      current.activation !== connection.activation ||
       current.token !== input.token ||
       current.profileId !== profileId ||
       current.destinationRevision !== destinationRevision

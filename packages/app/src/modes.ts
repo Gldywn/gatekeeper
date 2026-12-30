@@ -15,6 +15,7 @@ import { connectionName, description } from "../../ui/src/render/connection";
 import { sqlBody, UNREAD_SENTENCE } from "../../ui/src/render/queue";
 import { setText } from "./appearance";
 import { type ConnectionFailure, connectionError } from "./controls";
+import { databases } from "./databases";
 import { signal } from "./motion";
 import { confirmChange, type Profile } from "./profile";
 import { identity } from "./rail";
@@ -22,6 +23,7 @@ import type { Snapshot } from "./review";
 import { concernsCertificate, statusHtml } from "./trust";
 
 export type ConnectionMode = {
+  activation?: string;
   profileId: string;
   destinationRevision: string;
   mode: AccessMode;
@@ -48,7 +50,11 @@ export const helpAuto =
   helpCircleIcon +
   "</button>";
 
-function popup(trigger: HTMLButtonElement, pop: HTMLElement, position: () => void) {
+function popup(
+  trigger: HTMLButtonElement,
+  pop: HTMLElement,
+  position: (keyboard: boolean) => void,
+) {
   trigger.setAttribute("aria-expanded", "false");
   const close = () => {
     pop.hidden = true;
@@ -67,12 +73,23 @@ function popup(trigger: HTMLButtonElement, pop: HTMLElement, position: () => voi
   }
   function key(event: KeyboardEvent) {
     if (event.key !== "Escape") return;
+    if (
+      event.target instanceof HTMLInputElement &&
+      event.target.type === "search" &&
+      event.target.value
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      event.target.value = "";
+      event.target.dispatchEvent(new Event("input"));
+      return;
+    }
     event.stopPropagation();
     event.preventDefault();
     close();
     trigger.focus({ preventScroll: true });
   }
-  trigger.onclick = () => {
+  trigger.onclick = (event) => {
     if (!pop.hidden) return close();
     pop.hidden = false;
     trigger.setAttribute("aria-expanded", "true");
@@ -80,7 +97,7 @@ function popup(trigger: HTMLButtonElement, pop: HTMLElement, position: () => voi
     document.addEventListener("focusin", outside, true);
     document.addEventListener("keydown", key, true);
     window.addEventListener("resize", close);
-    position();
+    position(event.detail === 0);
   };
   return close;
 }
@@ -183,7 +200,7 @@ export function connectionControls(
       refresh();
     }
   };
-  const status = connectionStatus(panel, profile, edit, send);
+  const status = connectionStatus(panel, profile, edit, send, refresh);
   let dialog: HTMLDialogElement | undefined;
   return (state: Snapshot) => {
     const current = state.modes?.find(
@@ -193,6 +210,7 @@ export function connectionControls(
     status(
       current,
       ready,
+      state.reviews.some((row) => row.profileId === profileId && !!row.startedAt),
       state.lost?.find((l) => l.id === profileId),
     );
     const mode = current?.mode ?? "read";
@@ -353,6 +371,7 @@ function connectionStatus(
   p: Profile & { label?: string },
   edit: (retest?: boolean) => void,
   send: (request: object) => Promise<void>,
+  refresh: () => void,
 ) {
   const trigger = panel.querySelector<HTMLButtonElement>(".bar .inspect")!;
   trigger.setAttribute("aria-controls", "details");
@@ -385,10 +404,16 @@ function connectionStatus(
   trigger.after(pop);
   let facts = () => {};
   let tick: ReturnType<typeof setInterval>;
-  const close = popup(trigger, pop, () => {
+  const picker = databases(pop, p, refresh);
+  const close = popup(trigger, pop, (keyboard) => {
     const rect = trigger.getBoundingClientRect();
     pop.style.left = `${rect.left}px`;
-    pop.style.top = `${rect.bottom}px`;
+    const top = trigger.classList.contains("ct-wide")
+      ? trigger.closest(".bar")!.getBoundingClientRect().bottom
+      : rect.bottom;
+    pop.style.top = `${top}px`;
+    pop.style.maxHeight = `${innerHeight - top - 12}px`;
+    void picker.load(keyboard);
     // A countdown somebody reads moves every second, whatever the host has to say.
     clearInterval(tick);
     tick = setInterval(
@@ -396,7 +421,12 @@ function connectionStatus(
       1000,
     );
   });
-  return (mode: ConnectionMode | undefined, ready: boolean, loss?: { seconds: number | null }) => {
+  return (
+    mode: ConnectionMode | undefined,
+    ready: boolean,
+    running: boolean,
+    loss?: { seconds: number | null },
+  ) => {
     // A shared edit can change the tag or initials without replacing the open request.
     if (tag !== p.tag || letters !== p.label) {
       tag = p.tag;
@@ -457,23 +487,16 @@ function connectionStatus(
         ? '<div class="check-line"><span>Last check failed</span><time></time></div>'
         : "";
       const timer = live || lost ? '<div class="upcoming" role="timer"></div>' : "";
-      const clipped = Array.from(trigger.querySelectorAll("b,code")).some(
-        (e) => e.scrollWidth > e.clientWidth,
-      );
-      const name =
-        p.tag || p.readOnly
-          ? `<div class="full-name ct-facts"><strong>${connectionName(p)}</strong><code>${escapeName(p.database)}</code></div>`
-          : clipped
-            ? `<div class="full-name"><strong>${escapeName(p.name)}</strong><code>${escapeName(p.database)}</code></div>`
-            : "";
+      const pencil = lost
+        ? ""
+        : `<button class="link-command edit-name" aria-label="Edit connection" title="Edit connection">${pencilIcon}</button>`;
+      const name = `<div class="full-name ct-facts"><strong>${connectionName(p)}</strong><code>${escapeName(p.database)}</code>${pencil}</div>`;
       const reason = cause ? `<div class="check-line">${escapeName(cause)}</div>` : "";
       const own = lost ? "" : statusHtml(p);
-      const change = own
-        ? `<button class="link-command edit-trust">${pencilIcon}Edit connection</button>`
-        : "";
-      pop.innerHTML = `${name}<div class="reading"><span class="large">${badge(state)}</span><div class="probe-facts">${result}${last}${reason}${timer}${own}</div></div><div class="probe-foot"><button class="link-command">${glyph}${action}</button>${change}</div>`;
-      const command = pop.querySelector("button")!;
-      const editing = pop.querySelector<HTMLButtonElement>(".edit-trust");
+      pop.innerHTML = `${name}<div class="reading"><span class="large">${badge(state)}</span><div class="probe-facts">${result}${last}${reason}${timer}${own}</div></div>${live ? '<div class="db-group"></div>' : ""}<div class="probe-foot"><button class="link-command">${glyph}${action}</button></div>`;
+      if (!pop.hidden) void picker.load(false);
+      const command = pop.querySelector<HTMLButtonElement>(".probe-foot button")!;
+      const editing = pop.querySelector<HTMLButtonElement>(".edit-name");
       if (editing)
         editing.onclick = () => {
           close();
@@ -494,6 +517,7 @@ function connectionStatus(
         else void send(request);
       };
     }
+    picker.busy(running);
     const since = Date.now() - 1000 * (mode?.age ?? 0);
     facts = () => {
       const age = Math.floor((Date.now() - since) / 1000);

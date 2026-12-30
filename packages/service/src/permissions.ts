@@ -111,15 +111,20 @@ function differences(current: Rules, changes: Change[]) {
   return changes.filter((c) => read(c, c.property) !== c.value);
 }
 
+import { verifyReference } from "./preparation.js";
+
 export function proposePermissions(
   ctx: StoreContext,
   registration: string,
   target: string,
   reason: string,
   changes: Change[],
+  session: string,
+  databaseRef: string,
 ) {
   return queueTransaction(ctx, () => {
     const { db } = ctx;
+    verifyReference(ctx, session, registration, target, databaseRef);
     const grant = db
       .prepare(
         "SELECT generation,profile_id AS profileId,destination_revision AS destinationRevision FROM current_grants WHERE allowed AND registration_id=? AND label=? AND label IN (SELECT label FROM targets)",

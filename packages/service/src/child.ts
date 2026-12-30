@@ -36,7 +36,7 @@ async function start() {
   const publicKey = Array.from(
     createPublicKey(key).export({ format: "der", type: "spki" }).subarray(-32),
   );
-  await startAppService({
+  const { lastActivation } = await startAppService({
     stateDir,
     socketDir,
     key,
@@ -50,7 +50,7 @@ async function start() {
   });
   const parser = postgresInput("SELECT 1") === "SELECT $1";
   control.write(
-    `${JSON.stringify({ protocol: 1, pid: process.pid, launch, publicKey, parser })}\n`,
+    `${JSON.stringify({ protocol: 1, pid: process.pid, launch, publicKey, parser, lastActivation })}\n`,
   );
 }
 // One executable, two processes. The one that speaks to Claude gets nothing from the host, and runs

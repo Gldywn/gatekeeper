@@ -22,7 +22,13 @@ separate driver process.
 `packages/app` embeds a static Vite build in one local Tauri window. The title bar
 supports drag and double-click zoom. Navigation away, new windows and downloads
 are disabled. On first launch it shows Add connection. The chooser stays available until a connection is saved. The app capitalizes the first letter of the saved name and of each tag without changing database identifiers. Profiles refer to one optional shared tag by ID. The app saves the tags and their assignments together. A label combines the name, tag and read-only protection. The native shell handles profile changes and connection tests.
-The webview receives profile summaries and opaque edit identifiers. A URL import
+The webview receives profile summaries and opaque edit identifiers.
+The saved database stays the default. The native host checks the active
+account's database list, opens the selection on the same route and verifies
+the exact database before publishing it. A switch reuses the running setup.
+The directory retains each database's revision and settings. Disconnecting
+or reopening the app returns to the default. Automatic retries stay on the
+same database. A new activation invalidates stale views and agent references. A URL import
 returns a temporary handle for the password. Only Save commits the draft.
 Test uses a disposable libpq process. New connections default to `verify-full`.
 On a new connection, **Use require instead** retries a verification error in `require`.
@@ -84,8 +90,9 @@ while Write, Destructive or Auto mode is on, or while a request waits. After a p
 seconds until it succeeds, and only then can a change run. The PostgreSQL
 adapter checks recovery. The first three failures warn the user. A further
 failure returns the connection to Read and starts retries every three seconds.
-Disconnect also resets the mode. Neither reset clears the Auto mode setting.
-The service stores dismissal of the Schema access suggestion by profile ID.
+Disconnect also resets the mode. Returning to the default from a temporary
+database clears Auto mode. A health reset on the same route preserves it.
+The service stores dismissal of the Schema access suggestion per profile and database revision.
 Enabling sharing also dismisses it permanently.
 See [PostgreSQL reads](APP-READS.md) for what the database enforces
 and which effects can survive rollback.
@@ -367,8 +374,10 @@ shorter one while an opening, a prompt or a retry is under way, and the renewal 
 
 ## The loop (non-blocking)
 
-1. The agent calls `submit_query` with the exact connection label as `target`. The service enqueues
-   the proposal and returns its `requestId` immediately; it does not block.
+1. The agent calls `get_connection_info` with the exact connection label as
+   `target`. After checking `databaseName` it prepares a query and calls
+   `submit_query` with the same label and `databaseRef` as `database_ref`.
+   The service enqueues the proposal and returns its `requestId` immediately.
 2. The native host claims the proposal under a lease and shows it in the window.
 3. The person approves or rejects it, or Auto mode approves an eligible read. On approval the
    host runs the statement through its driver.
@@ -426,9 +435,16 @@ comes from the file header, read before SQLite opens the file, so the file stays
 apart from SQLite's own recovery after a crash.
 Each request records its destination (profile ID and revision) in typed columns and
 whether a grant released it. Claims require that exact destination. The person's Audit Trail
-and saved results include released decisions across all revisions of the saved profile.
-The host and service check the current revision before opening either. Removing the profile
-closes access to its history.
+and saved results show released decisions for the exact revision only. A
+return to the same database restores its history. Unknown revisions stay
+separate. Removing the profile closes access to its history.
+
+The host and service serialize a database switch with approval and dispatch.
+A switch waits for sent work to settle. On success the service refuses every
+unsent request on the old database and records the new activation in the same
+transaction. The next child reports that activation before attaching, so a
+lost reply cannot publish the wrong database. Affected relay sessions see a
+notice after their usual tool result until they present a fresh reference.
 
 The Audit Trail export uses the same visibility rule as the list. The service
 counts decisions and distinct sessions over the selected local days. It keeps

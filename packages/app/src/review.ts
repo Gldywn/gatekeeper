@@ -421,6 +421,7 @@ export function inbox(
   const find = <T extends HTMLElement = HTMLElement>(s: string) => panel.querySelector<T>(s)!;
   const list = find("#listQueue");
   const audit = find("#listAudit");
+  const { activation } = profile;
   const ask = find("#listAsk");
   const askTab = find<HTMLButtonElement>('[aria-controls="listAsk"]');
   const queueTab = find<HTMLButtonElement>('[aria-controls="listQueue"]');
@@ -1267,10 +1268,11 @@ export function inbox(
   }
   async function readResult(item: HistItem, entry: Entry) {
     const kept = entry.kept
-      ? ((await invoke("rows", { id: profile.profileId, requestId: item.id }).catch(() => null)) as
-          | Result
-          | { note: string; databaseMessage?: string }
-          | null)
+      ? ((await invoke("rows", {
+          id: profile.profileId,
+          activation,
+          requestId: item.id,
+        }).catch(() => null)) as Result | { note: string; databaseMessage?: string } | null)
       : null;
     if (item.status === "failed" && kept && "note" in kept) item.note = kept.note;
     const data = item.status === "approved" && kept && "rows" in kept ? kept : null;

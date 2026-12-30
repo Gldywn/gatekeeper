@@ -273,6 +273,7 @@ type Chat = {
   replying: boolean;
   current: boolean;
   profileId: string;
+  destinationRevision: string;
 };
 type Input = {
   action: string;
@@ -290,13 +291,16 @@ type Input = {
 };
 
 export function conversations(
-  profiles: Profile[],
+  profiles: () => Profile[],
   pending: () => Review[],
   decided: Map<string, Entry[]>,
   later: (change: () => void, wait: number, event?: string) => void,
   disconnect: () => void,
 ) {
   const chats: Chat[] = [];
+  const profile = (id: string) => profiles().find((p) => p.profileId === id);
+  const visible = (chat: Chat) =>
+    profile(chat.profileId)?.destinationRevision === chat.destinationRevision;
   const requests = new Map<string, { chat: Chat; key: Key; shared?: boolean }>();
   const scene = scenario.ask;
   let busy = scene === "busy" || scenario.stage === "busy";
@@ -304,7 +308,7 @@ export function conversations(
   let serial = 0;
   function create(
     title: string,
-    profileId = profiles[0].profileId,
+    profileId = profiles()[0].profileId,
     id = `chat-${++serial}`,
     share = true,
   ) {
@@ -316,6 +320,7 @@ export function conversations(
           : "codex-cli",
       id,
       profileId,
+      destinationRevision: profile(profileId)!.destinationRevision,
       title,
       share,
       at: NOW,
@@ -344,6 +349,11 @@ export function conversations(
     minutes = 0,
     reply = question(chat, samples[key].question, "done", minutes),
   ) {
+    if (!visible(chat)) {
+      reply.end = "done";
+      chat.replying = false;
+      return;
+    }
     const sample = samples[key];
     const id = `req_${(0xd05e7a1b3c96 + serial * 104729).toString(16)}`;
     const open = phase === "review" || phase === "running";
@@ -356,8 +366,7 @@ export function conversations(
     const row: Review = {
       id,
       profileId: chat.profileId,
-      destinationRevision: profiles.find((p) => p.profileId === chat.profileId)!
-        .destinationRevision,
+      destinationRevision: chat.destinationRevision,
       reference: `ref-${id}`,
       createdAt: chat.at - (phase === "expired" ? 15 * MIN : 3000),
       expiresAt: NOW + 897000,
@@ -660,7 +669,7 @@ export function conversations(
         }));
         return { ...agent, sessions };
       });
-      const [chat] = chats;
+      const chat = chats.find(visible);
       if (chat && shown[0]?.sessions.length && scene !== "old") {
         const client = chat.agent;
         const id = `ask-${client}`;
@@ -721,12 +730,12 @@ export function conversations(
                   claude: scenario.agent ? "found" : "notFound",
                 },
           preparing: preparing.get(profileId),
-          conversations: chats.filter((c) => c.profileId === profileId),
+          conversations: chats.filter((c) => c.profileId === profileId && visible(c)),
           more: false,
         };
       let c = chats.find((c) => c.id === conversationId);
-      if (action === "send" && input.enableSchema)
-        profiles.find((p) => p.profileId === profileId)!.settings.schemaAccess = true;
+      if (c && !visible(c)) throw Error("Unknown conversation");
+      if (action === "send" && input.enableSchema) profile(profileId)!.settings.schemaAccess = true;
       if ((action === "send" || action === "shareResult") && (busy || c?.replying)) {
         busy = false;
         return { busy: true };

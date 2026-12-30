@@ -107,7 +107,8 @@ fn suggestions_use_only_catalog_names_and_create_no_grant() {
     } = chat("good");
     let profile = Uuid::deserialize(&send["profileId"]).unwrap();
     let revision = Uuid::deserialize(&send["destinationRevision"]).unwrap();
-    let list = json!({"action":"list","profileId":profile});
+    let list =
+        json!({"action":"list","profileId":profile,"activation":host.profiles.activation(profile)});
     host.ask_command(&list, false).unwrap();
     turn_until(&mut host, "no agent", |host, _| {
         host.ask_command(&list, false).unwrap()["agents"]["codex-cli"] == "found"
@@ -158,7 +159,9 @@ fn ask_needs_a_click_and_the_schema_then_finds_the_agent_and_replies() {
         mut host,
         send,
     } = chat("good");
-    let list = json!({"action":"list","profileId":send["profileId"]});
+    let profile = Uuid::deserialize(&send["profileId"]).unwrap();
+    let list =
+        json!({"action":"list","profileId":profile,"activation":host.profiles.activation(profile)});
     // The general command path must never bypass the gesture check.
     assert!(host.handle(&json!({"action":"ask","input":list})).is_err());
     assert!(host.ask_command(&send, false).is_err());

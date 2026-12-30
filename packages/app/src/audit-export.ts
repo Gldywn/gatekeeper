@@ -45,25 +45,26 @@ export function rangesFor(days: Day[]) {
 export function exportStem(
   connection: string,
   days: Day[],
-  profile?: Pick<Profile, "tag" | "readOnly">,
+  profile?: Pick<Profile, "tag" | "readOnly" | "database">,
 ) {
-  const slug =
-    connection
+  const slug = (text = "") =>
+    text
       .toLowerCase()
       .replace(/[^a-z0-9_]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 60) || "connection";
-  const tag = profile?.tag?.name
-    .toLowerCase()
-    .replace(/[^a-z0-9_]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+      .replace(/^-+|-+$/g, "");
+  const label = slug(connection).slice(0, 60) || "connection";
+  const database = slug(profile?.database);
+  const tag = slug(profile?.tag?.name);
   const suffix = (tag ? `-${tag}` : "") + (profile?.readOnly ? "-read-only" : "");
   const first = dayKey(days.at(-1)!.ts),
     last = dayKey(days[0].ts);
   const prefix = "gatekeeper-audit-trail-";
   const end = `${suffix}-${first === last ? first : `${first}_${last}`}`;
   // The host accepts a stem of at most 120 ASCII bytes.
-  return prefix + slug.slice(0, 120 - prefix.length - end.length) + end;
+  const room = 120 - prefix.length - end.length;
+  const detail =
+    database && database !== label ? `-${database.slice(0, Math.max(0, room - 12))}` : "";
+  return prefix + label.slice(0, room - detail.length) + detail + end;
 }
 
 const shortDate = (ts: number) =>

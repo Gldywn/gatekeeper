@@ -244,7 +244,13 @@ export async function controls() {
 export async function startEditor(value: Editor) {
   editor = value;
   previous = "";
-  await invoke({ action: "editor", editId: editor.editId, session: editor.session, areas: [] });
+  // A press on the old native controls cannot finish once their edit ID changes.
+  value.busy = true;
+  try {
+    await invoke({ action: "editor", editId: value.editId, session: value.session, areas: [] });
+  } finally {
+    value.busy = false;
+  }
   await layout();
 }
 

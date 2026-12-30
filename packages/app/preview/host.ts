@@ -64,7 +64,11 @@ const automatic = new Set(scenario.auto && directory[0] ? [directory[0].profileI
 const opening = scenario.health === "opening";
 const rejected = scenario.health === "rejected";
 const failedAttempt = crypto.randomUUID();
-const connectionMode = ({ profileId, destinationRevision, readOnly }: Profile, i: number) => ({
+const connectionMode = (
+  { profileId, destinationRevision, readOnly, activation }: Profile,
+  i: number,
+) => ({
+  activation,
   profileId,
   destinationRevision,
   mode: i || readOnly || scenario.lock || rejected || opening ? "read" : scenario.mode,
@@ -133,10 +137,64 @@ let writing: { token: unknown; stop: () => void } | undefined;
 const decided = new Map<string, Entry[]>(
   directory.map((p, i) => [p.profileId, i === 0 ? history(directory) : []]),
 );
+const destinations = new Map<
+  string,
+  Pick<Profile, "destinationRevision" | "settings"> & { history: Entry[] }
+>();
+function activate(profile: Profile, name: string, connected = true) {
+  const id = profile.profileId;
+  const key = (database: string) => JSON.stringify([id, database]);
+  destinations.set(key(profile.database), {
+    destinationRevision: profile.destinationRevision,
+    settings: profile.settings,
+    history: decided.get(id) ?? [],
+  });
+  const saved = destinations.get(key(name));
+  const next = {
+    ...profile,
+    database: name,
+    activation: crypto.randomUUID(),
+    editId: crypto.randomUUID(),
+    destinationRevision: saved?.destinationRevision ?? crypto.randomUUID(),
+    settings: saved?.settings ?? { schemaAccess: false, recentlyResolved: 20, autoStopMinutes: 5 },
+  };
+  for (const agent of roster) {
+    const allowed = agent.allowed.find((g) => g.profileId === id);
+    agent.inactive ??= [];
+    const inactive = agent.inactive;
+    if (allowed) inactive.push({ ...allowed, database: profile.database });
+    agent.allowed = agent.allowed.filter((g) => g.profileId !== id);
+    const restored = inactive.find(
+      (g) => g.profileId === id && g.destinationRevision === next.destinationRevision,
+    );
+    if (restored) {
+      agent.allowed.push({
+        profileId: id,
+        generation: restored.generation,
+        destinationRevision: restored.destinationRevision,
+      });
+      agent.inactive = inactive.filter((g) => g !== restored);
+    }
+  }
+  directory = directory.map((p) => (p === profile ? next : p));
+  for (const row of pending) if (row.profileId === id) chat.settle(row.id, false);
+  pending = pending.filter((r) => r.profileId !== id);
+  decided.set(id, saved?.history ?? []);
+  automatic.delete(id);
+  Object.assign(modes.find((m) => m.profileId === id)!, {
+    connected,
+    activation: next.activation,
+    destinationRevision: next.destinationRevision,
+    mode: "read",
+    generation: crypto.randomUUID(),
+    age: 0,
+    failures: 0,
+  });
+}
 const stopNotes = new Map<string, string>();
 const listeners = new Map<string, Handler[]>();
 export const chat = conversations(
-  directory,
+  () => directory,
   () => pending,
   decided,
   later,
@@ -273,6 +331,15 @@ function authority(body: Body, current?: Profile) {
 }
 
 function shell(body: Body): unknown {
+  const request = body.action === "ask" ? (body.input as Body) : body;
+  if (
+    request.action === "history" ||
+    request.action === "rows" ||
+    (body.action === "ask" && request.action === "list")
+  ) {
+    const p = directory.find((profile) => profile.profileId === (request.profileId ?? request.id));
+    if (!p || p.activation !== request.activation) throw Error("Database changed");
+  }
   if (
     ["test", "trust", "save"].includes(body.action) &&
     !body.confirmed &&
@@ -333,7 +400,33 @@ function shell(body: Body): unknown {
       return { id, tags, profiles: directory, profileId: null };
     }
     case "profiles":
-      return directory;
+      return structuredClone(directory);
+    case "databases":
+    case "switchDatabase": {
+      const current = directory.find(
+        (p) => p.profileId === body.profileId && p.editId === body.editId,
+      );
+      if (!current || scenario.switchFailure === "list") return null;
+      const databases = [
+        current.defaultDatabase ?? current.database,
+        "analytics",
+        "warehouse",
+        "archive",
+        "billing_archive",
+        "reporting",
+        "sales",
+        "finance_europe_monthly_statements_and_open_invoices",
+        "projects",
+        "metrics",
+      ].slice(0, scenario.databases);
+      if (body.action === "databases") return { databases };
+      const database = String(body.database);
+      if (!databases.includes(database) || scenario.switchFailure === "switch") return null;
+      if (pending.some((r) => r.profileId === current.profileId && r.startedAt))
+        return { busy: true };
+      activate(current, database);
+      return { ok: true };
+    }
     case "orderConnections": {
       const ids = body.profileIds as string[];
       if (scenario.settings === "error" || ids.length !== directory.length)
@@ -349,6 +442,12 @@ function shell(body: Body): unknown {
       return !!scenario.imports;
     case "importList":
       return importList(scenario.imports ?? "empty");
+    case "withdraw":
+      for (const agent of roster) {
+        agent.allowed = agent.allowed.filter((g) => g.generation !== body.id);
+        agent.inactive = agent.inactive?.filter((g) => g.generation !== body.id);
+      }
+      return shell({ action: "accesses" });
     case "revoke":
       roster = roster.filter((agent) => agent.id !== body.id);
       return shell({ action: "accesses" });
@@ -518,6 +617,16 @@ function shell(body: Body): unknown {
       if (body.action === "mode") m.mode = body.mode as typeof m.mode;
       else {
         m.connected = body.action === "connect";
+        const profile = directory.find((p) => p.profileId === m.profileId);
+        if (
+          !m.connected &&
+          profile?.defaultDatabase &&
+          profile.defaultDatabase !== profile.database
+        ) {
+          const name = profile.defaultDatabase;
+          if (scenario.wait) later(() => activate(profile, name, false), scenario.wait);
+          else activate(profile, name, false);
+        }
         m.mode = "read";
         m.retry = undefined;
         m.checking = false;
@@ -775,10 +884,15 @@ function shell(body: Body): unknown {
         !body.trusted &&
         !body.forgetCa &&
         (["host", "serverName", "port", "database", "user", "tls"] as const).every(
-          (key) => (current[key] ?? "") === fields[key],
+          (key) =>
+            ((key === "database" ? (current.defaultDatabase ?? current.database) : current[key]) ??
+              "") === fields[key],
         );
       const profile: Profile = {
         ...fields,
+        defaultDatabase: fields.database,
+        database: same ? current.database : fields.database,
+        activation: same ? current.activation : crypto.randomUUID(),
         name: savedName(fields.name),
         tag: tags.find((t) => t.id === body.tagId),
         profileId,
@@ -800,6 +914,11 @@ function shell(body: Body): unknown {
         ? directory.map((p) => (p === current ? profile : p))
         : [...directory, profile];
       if (!current) modes.push({ ...connectionMode(profile, directory.length), connected: false });
+      else if (!same)
+        Object.assign(modes.find((m) => m.profileId === profileId)!, {
+          ...connectionMode(profile, 0),
+          connected: false,
+        });
       return { profiles: directory, profileId };
     }
     case "layout":
@@ -825,6 +944,10 @@ window.__TAURI__ = {
         const { kind } = (body.input ?? {}) as { kind?: string };
         if (scenario.ask === "resume" && body.action === "ask")
           await new Promise((resolve) => setTimeout(resolve, 40));
+        if (body.action === "ask" && (body.input as Body).action === "send") {
+          if (scenario.wait) await new Promise((resolve) => setTimeout(resolve, scenario.wait));
+          if (scenario.stage === "unconfirmed") throw Error("No reply");
+        }
         if (slow.has(body.action) || (body.action === "permissions" && logsIn.has(kind ?? "")))
           await new Promise((resolve) => setTimeout(resolve, scenario.wait));
         return shell(body);

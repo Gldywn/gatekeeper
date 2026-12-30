@@ -100,7 +100,7 @@ export class Conversations {
   get(id: string) {
     return this.ctx.db
       .prepare(`SELECT id,agent,title,profile_id AS profileId,destination_revision AS destinationRevision
-        FROM conversations WHERE id=?`)
+        FROM conversations JOIN profiles USING(profile_id,destination_revision) WHERE id=?`)
       .get(id) as Conversation | undefined;
   }
 
@@ -115,10 +115,9 @@ export class Conversations {
           ];
     return this.ctx.db
       .prepare(`SELECT c.id,c.agent,c.title,c.share_results AS share,c.active_at AS at,
-        EXISTS (SELECT 1 FROM profiles p WHERE p.profile_id=c.profile_id
-          AND p.destination_revision=c.destination_revision) AS current,
-        (${OPEN}c.id) AS waiting FROM conversations c
-        WHERE ${filter} AND c.active_at>0 AND c.profile_id IN (SELECT profile_id FROM profiles)
+        1 AS current,
+        (${OPEN}c.id) AS waiting FROM conversations c JOIN profiles USING(profile_id,destination_revision)
+        WHERE ${filter} AND c.active_at>0
         ORDER BY c.active_at DESC,c.id DESC LIMIT 101`)
       .all(...args) as (Pick<Conversation, "id" | "agent" | "title"> & {
       share: number;

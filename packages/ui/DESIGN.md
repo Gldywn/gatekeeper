@@ -53,6 +53,14 @@ above Review drafts, even with one draft. Include title, kind and agent. Opening
 a draft brings up Issue draft. Close and Escape keep edits. Discard removes them.
 Keep failures beside Continue to GitHub. Copy text never opens a browser.
 
+Keep the health badge, connection name, tag and active database together
+in the header. Open one menu with the pencil beside the name, the last check,
+next check or problem, the database list and Connect or Disconnect. Keep the
+trigger compact. Mark the active database with a check and the saved one
+with Default. Show search from seven choices, counted before filtering.
+Let long names wrap. Show a failed switch beside the choices. In Add
+connection and Edit connection, label the saved field Default database.
+
 ### What stays visible
 
 The dashboard gets one veil, even with two windows open. Apply `--veil` to the

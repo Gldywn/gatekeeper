@@ -18,6 +18,20 @@ impl Profiles {
     }
 }
 
+fn assert_reopened(mut actual: Value, expected: &Value) {
+    if let Some(rows) = actual.as_array() {
+        assert_eq!(rows.len(), expected.as_array().unwrap().len());
+        for (index, row) in rows.iter().enumerate() {
+            assert_reopened(row.clone(), &expected[index]);
+        }
+        return;
+    }
+    assert!(Uuid::deserialize(&actual["activation"]).is_ok());
+    assert_ne!(actual["activation"], expected["activation"]);
+    actual["activation"] = expected["activation"].clone();
+    assert_eq!(&actual, expected);
+}
+
 fn store() -> Profiles {
     let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
     std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
@@ -90,7 +104,7 @@ fn the_first_tab_survives_reopen_and_starts_on_queue_in_an_earlier_save() {
     let profiles = store
         .handle(&json!({"action":"profiles"}), no_test)
         .unwrap();
-    assert_eq!(profiles, saved["profiles"]);
+    assert_reopened(profiles, &saved["profiles"]);
 }
 
 fn draft() -> Value {
@@ -101,6 +115,75 @@ fn draft() -> Value {
 
 fn no_test(_: Connection) -> Result<(), Cause> {
     panic!("unexpected connection")
+}
+
+#[test]
+fn temporary_database_preserves_default_and_only_restores_its_own_settings() {
+    let mut store = store();
+    let mut request = draft();
+    request["fields"]["database"] = json!("billing");
+    let row = store.handle(&request, no_test).unwrap()["profiles"][0].clone();
+    let id = Uuid::deserialize(&row["profileId"]).unwrap();
+    let revision = store.revision(id).unwrap();
+    let first = store.stage(id, "analytics".into()).unwrap();
+    assert_eq!(store.revision(id), Some(revision));
+    assert!(store.finish_switch(&Value::Null).is_none());
+    let next = store.stage(id, "analytics".into()).unwrap();
+    assert_eq!(first["destinationRevision"], next["destinationRevision"]);
+    assert_ne!(first["activation"], next["activation"]);
+    assert_eq!(store.finish_switch(&next["activation"]), Some(id));
+    let alternate = store.revision(id).unwrap();
+    assert_ne!(alternate, revision);
+    assert!(store.current(id, revision).is_none());
+    assert_eq!(
+        store.current(id, alternate).unwrap().fields.database,
+        "analytics"
+    );
+    let active = store.directory.summaries().unwrap().remove(0);
+    assert_ne!(active["editId"], row["editId"]);
+    assert_eq!(active["defaultDatabase"], "billing");
+    let mut settings = active["settings"].clone();
+    settings["schemaAccess"] = json!(true);
+    let edited = store
+        .handle(
+            &json!({"action":"settings","editId":active["editId"],"settings":settings}),
+            no_test,
+        )
+        .unwrap();
+    request["editId"] = edited["profiles"][0]["editId"].clone();
+    request["fields"]["name"] = json!("Finance");
+    let saved = store.handle(&request, no_test).unwrap();
+    assert_eq!(saved["profiles"][0]["database"], "analytics");
+    assert_eq!(store.revision(id), Some(alternate));
+    assert!(store.shares_schema(id));
+    let reopened: Directory =
+        serde_json::from_slice(&store.vault.read().unwrap().unwrap()).unwrap();
+    let saved = reopened.summaries().unwrap().remove(0);
+    assert_eq!(saved["database"], "billing");
+    assert_eq!(saved["settings"]["schemaAccess"], false);
+    let back = store.stage(id, "billing".into()).unwrap();
+    assert_eq!(store.finish_switch(&back["activation"]), Some(id));
+    assert_eq!(store.revision(id), Some(revision));
+    assert!(!store.shares_schema(id));
+    let again = store.stage(id, "analytics".into()).unwrap();
+    assert_eq!(again["schemaAccess"], true);
+    assert_eq!(again["destinationRevision"], next["destinationRevision"]);
+    let edit = store.edit_id(id).unwrap();
+    store
+        .handle(&json!({"action":"forget","editId":edit}), no_test)
+        .unwrap();
+    assert_eq!(store.finish_switch(&again["activation"]), Some(id));
+    assert_eq!(
+        store.directory.summaries().unwrap()[0]["hasPassword"],
+        false
+    );
+    let back = store.stage(id, "billing".into()).unwrap();
+    let edit = store.edit_id(id).unwrap();
+    store
+        .handle(&json!({"action":"remove","editId":edit}), no_test)
+        .unwrap();
+    assert!(store.finish_switch(&back["activation"]).is_none());
+    assert!(!store.has_connections());
 }
 
 #[test]
@@ -131,11 +214,11 @@ fn rail_order_changes_only_positions_and_survives_reopen_and_edits() {
     let change = order(json!([ids[2], ids[0], ids[1]]));
     assert!(store.handle(&change, no_test).unwrap().is_null());
     let mut store = Profiles::open(&dir, installation).unwrap();
-    assert_eq!(store.targets(), targets);
+    assert_reopened(store.targets(), &targets);
     for (row, position) in rows.iter_mut().zip([1, 2, 0]) {
         row["railPosition"] = json!(position);
     }
-    assert_eq!(store.directory.summaries().unwrap(), rows);
+    assert_reopened(json!(store.directory.summaries().unwrap()), &json!(rows));
 
     request["editId"] = rows[2]["editId"].clone();
     request["password"] = Value::Null;
@@ -186,9 +269,9 @@ fn an_untagged_directory_reopens_without_rewriting_old_profiles() {
             .get("color")
             .is_none()
     );
-    assert_eq!(
-        reopened.directory.summaries().unwrap()[0],
-        saved["profiles"][0]
+    assert_reopened(
+        reopened.directory.summaries().unwrap().remove(0),
+        &saved["profiles"][0],
     );
     assert_eq!(reopened.vault.read().unwrap().unwrap(), bytes);
 }
@@ -349,7 +432,24 @@ fn only_the_user_shown_for_this_test_can_be_saved() {
     assert!(!saved.to_string().contains("nova"));
     let id = serde_json::from_value(saved["profileId"].clone()).unwrap();
     let rev = store.revision(id).unwrap();
-    let reopened = Profiles::open(&dir, installation).unwrap();
+    let mut reopened = Profiles::open(&dir, installation).unwrap();
+    assert_eq!(
+        reopened.current(id, rev).unwrap().change_user.as_deref(),
+        Some("nova")
+    );
+    let next = reopened.stage(id, "analytics".into()).unwrap();
+    reopened.finish_switch(&Value::Null);
+    assert_eq!(
+        reopened.current(id, rev).unwrap().change_user.as_deref(),
+        Some("nova")
+    );
+    let active = reopened.stage(id, "analytics".into()).unwrap();
+    assert_eq!(active["destinationRevision"], next["destinationRevision"]);
+    reopened.finish_switch(&active["activation"]);
+    let alternate = reopened.revision(id).unwrap();
+    assert_eq!(reopened.current(id, alternate).unwrap().change_user, None);
+    let back = reopened.stage(id, "ledger".into()).unwrap();
+    reopened.finish_switch(&back["activation"]);
     assert_eq!(
         reopened.current(id, rev).unwrap().change_user.as_deref(),
         Some("nova")
@@ -788,7 +888,7 @@ fn a_saved_connection_keeps_its_mode_and_revision_across_a_restart_and_a_rename(
         let stored = store.vault.read().unwrap();
         let mut reopened = Profiles::open(&dir, installation).unwrap();
         assert!(reopened.vault.read().unwrap() == stored);
-        assert_eq!(reopened.directory.summaries().unwrap()[0], first);
+        assert_reopened(reopened.directory.summaries().unwrap().remove(0), &first);
         save["editId"] = first["editId"].clone();
         save["password"] = Value::Null;
         save["fields"]["name"] = json!("Orders");
@@ -918,7 +1018,10 @@ fn only_the_first_profile_keeps_its_step_across_restarts() {
     let first = store.handle(&request, no_test).unwrap();
     assert_eq!(first["profiles"][0]["settings"]["setupStep"], 1);
     store = reopen();
-    assert_eq!(store.directory.summaries().unwrap()[0], first["profiles"][0]);
+    assert_reopened(
+        store.directory.summaries().unwrap().remove(0),
+        &first["profiles"][0],
+    );
     request["fields"]["name"] = json!("Second");
     let other = store.handle(&request, no_test).unwrap();
     assert!(other["profiles"][1]["settings"].get("setupStep").is_none());
@@ -1040,7 +1143,7 @@ fn rename_replacement_and_stale_edits() {
     );
     let reopened: Directory =
         serde_json::from_slice(&store.vault.read().unwrap().unwrap()).unwrap();
-    assert_eq!(reopened.summaries().unwrap()[0], *edited);
+    assert_reopened(reopened.summaries().unwrap().remove(0), edited);
     let forgotten = store
         .handle(
             &json!({"action":"forget","editId":edited["editId"]}),
