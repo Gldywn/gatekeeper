@@ -1,5 +1,7 @@
-import { expect, it } from "vitest";
-import { cells, labeled, moved } from "./rail";
+import { afterEach, expect, it, vi } from "vitest";
+import { cells, labeled, moved, rail } from "./rail";
+
+afterEach(() => vi.unstubAllGlobals());
 
 it("inserts on either edge without activating a neighbour or changing colliding marks", () => {
   const ids = ["first", "second", "third"];
@@ -128,4 +130,112 @@ it("uses the tag for the letters and color, and a lock for protection only", () 
     profileId: String(i),
   }));
   expect(labeled(same).map((p) => p.label)).toEqual(["A", "A1", "B", "O"]);
+});
+
+function sidebar() {
+  class Cell {
+    marks = new Set<string>();
+    dataset: { profileId?: string; profile: string };
+    offsetHeight = 74;
+    classList = {
+      add: (name: string) => void this.marks.add(name),
+      remove: (name: string) => void this.marks.delete(name),
+    };
+    constructor(profile: string) {
+      this.dataset = { profile };
+    }
+    closest() {
+      return this;
+    }
+    setAttribute(name: string) {
+      this.marks.add(name);
+    }
+    removeAttribute(name: string) {
+      this.marks.delete(name);
+    }
+  }
+  const invoke = vi.fn().mockResolvedValue(undefined);
+  const page = Object.assign(new EventTarget(), { __TAURI__: { core: { invoke } } });
+  vi.stubGlobal("window", page);
+  vi.stubGlobal("document", { activeElement: null });
+  vi.stubGlobal("Element", Cell);
+  vi.stubGlobal("CSS", { escape: String });
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  const nodes = ["first", "second", "third"].map((id) => new Cell(id));
+  const list = Object.assign(new EventTarget(), {
+    children: nodes,
+    firstElementChild: nodes[0],
+    lastElementChild: nodes[2],
+    isConnected: true,
+    scrollTop: 0,
+    clientHeight: 222,
+    scrollHeight: 222,
+    parentElement: { querySelector: () => ({}) },
+    getBoundingClientRect: () => ({ left: 0, right: 100, top: 0, bottom: 222 }),
+    hasPointerCapture: () => false,
+    querySelector: (selector: string) =>
+      nodes.find((n) =>
+        selector === ".moving" || selector === "[data-insert]"
+          ? n.marks.has(selector.replace(/[.[\]]/g, ""))
+          : selector.includes(`"${n.dataset.profile}"`),
+      ) ?? null,
+  }) as unknown as HTMLElement;
+  const profiles = nodes.map((n) => ({ profileId: n.dataset.profile, name: n.dataset.profile }));
+  rail(list, profiles, () => "", vi.fn());
+  const send = (type: string, y: number, buttons: number, outside = false) => {
+    const event = { pointerId: 1, isPrimary: true, button: 0, buttons, clientX: 50, clientY: y };
+    page.dispatchEvent(Object.assign(new Event(type), event));
+    if (type === "pointerdown" && !outside)
+      list.onpointerdown!({ ...event, target: nodes[Math.floor(y / 74)] } as never);
+  };
+  const click = () => {
+    const event = Object.assign(new Event("click", { cancelable: true }), { detail: 1 });
+    return list.dispatchEvent(event);
+  };
+  const dragging = () => nodes.some((n) => n.marks.size > 0);
+  return { send, click, dragging, invoke };
+}
+
+it("never moves a connection with no button held, nor on the release that follows", () => {
+  const { send, click, dragging, invoke } = sidebar();
+  for (const [held, outside] of [
+    [0, false],
+    [0, true],
+    [1, false],
+    [1, true],
+  ] as const) {
+    send("pointerdown", 185, 1);
+    send("pointermove", 20, held);
+    expect(dragging()).toBe(!!held);
+    // The release was lost. The pointer moves on with nothing pressed.
+    send("pointermove", 30, 0);
+    expect(dragging()).toBe(false);
+    // A press outside the page can come back held, without its own pointerdown.
+    send("pointermove", 100, 1);
+    expect(dragging()).toBe(false);
+    send("pointerdown", 35, 1, outside);
+    send("pointerup", 35, 0);
+    expect(dragging()).toBe(false);
+    if (!outside) expect(click()).toBe(true);
+  }
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+it("keeps a real drag and a real click when the last move arrives after the release", () => {
+  const { send, click, dragging, invoke } = sidebar();
+  send("pointerdown", 185, 1);
+  send("pointermove", 100, 0);
+  send("pointerup", 185, 0);
+  expect(click()).toBe(true);
+  expect(invoke).not.toHaveBeenCalled();
+  send("pointerdown", 185, 1);
+  send("pointermove", 100, 1);
+  send("pointermove", 20, 0);
+  send("pointerup", 20, 0);
+  expect(click()).toBe(false);
+  expect(dragging()).toBe(false);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("shell", {
+    action: "orderConnections",
+    profileIds: ["third", "first", "second"],
+  });
 });

@@ -202,6 +202,7 @@ export function rail(
     const controller = new AbortController();
     const options = { signal: controller.signal };
     let pointer = down;
+    let released = false;
     let frame = 0;
     function gap({ left, right, top, bottom } = list.getBoundingClientRect()) {
       const { clientX: x, clientY: y } = pointer;
@@ -232,19 +233,27 @@ export function rail(
           list.scrollTop += step;
         });
     }
-    function cancel() {
-      controller.abort();
+    function clear() {
       cancelAnimationFrame(frame);
-      if (list.hasPointerCapture(down.pointerId)) list.releasePointerCapture(down.pointerId);
       list.querySelector(".moving")?.classList.remove("moving");
       list.querySelector("[data-insert]")?.removeAttribute("data-insert");
       cue = undefined;
+    }
+    function cancel() {
+      controller.abort();
+      if (list.hasPointerCapture(down.pointerId)) list.releasePointerCapture(down.pointerId);
+      clear();
       dragged = true;
     }
+    // A second press proves that this one's release was lost.
+    window.addEventListener("pointerdown", cancel, { ...options, capture: true });
     window.addEventListener(
       "pointermove",
       (event) => {
         if (event.pointerId !== down.pointerId) return;
+        // With no button held, the release is lost, or only late. A late one can still drop.
+        released ||= !event.buttons;
+        if (released) return clear();
         if (!dragged && Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) < 6)
           return;
         // Capture on the list only after mousedown. A badge refresh can replace the button.

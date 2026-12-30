@@ -426,18 +426,21 @@ if (view) {
         return;
       }
       const { left, top, height } = source.getBoundingClientRect();
-      const pointer = (type: string, y: number) =>
+      const pointer = (type: string, y: number, buttons = 1) =>
         source.dispatchEvent(
           new PointerEvent(type, {
             bubbles: true,
             isPrimary: true,
+            buttons,
             clientX: left + 30,
             clientY: y,
           }),
         );
       pointer("pointerdown", top + height / 2);
-      pointer("pointermove", top - height * 0.75);
-      if (scenario.stage === "drop") pointer("pointerup", top - height * 0.75);
+      pointer("pointermove", top - height * 0.75, scenario.stage === "lost" ? 0 : 1);
+      if (scenario.stage === "lost")
+        document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      if (scenario.stage !== "drag") pointer("pointerup", top - height * 0.75, 0);
     } else if (view === "ask") {
       document.hasFocus = () => true;
       if (scenario.away === "recipient") return (await import("./absence")).recipient();

@@ -97,7 +97,7 @@ export function bindTabs(
   // guardPresses must see mousedown. Cancel its focus change, not the pointerdown that generates it.
   bar.onmousedown = (e) => e.preventDefault();
   bar.onpointerdown = (down) => {
-    if (!down.isPrimary || down.button !== 0 || cancel) return;
+    if (!down.isPrimary || down.button !== 0) return;
     suppressClick = false;
     const button = (down.target as Element).closest("button");
     if (!button) return;
@@ -109,6 +109,7 @@ export function bindTabs(
     const controller = new AbortController();
     const { signal } = controller;
     let to = from;
+    let released = false;
     function track(e: PointerEvent) {
       if (
         e.pointerId !== id ||
@@ -144,20 +145,34 @@ export function bindTabs(
       bar.classList.toggle("outside", !valid);
       button!.classList.add("moving");
     }
+    function clear() {
+      for (const b of order) b.style.removeProperty("transform");
+      bar.style.removeProperty("--slot");
+      bar.classList.remove("outside");
+      button!.classList.remove("moving");
+    }
     function finish(commit = false) {
       controller.abort();
       cancel = undefined;
       if (!commit) suppressClick = true;
       if (button!.hasPointerCapture(id)) button!.releasePointerCapture(id);
-      for (const b of order) b.style.removeProperty("transform");
-      bar.style.removeProperty("--slot");
-      bar.classList.remove("outside");
-      button!.classList.remove("moving");
+      clear();
       if (commit && to !== from) move(button!, to);
     }
     cancel = () => finish();
     button.setPointerCapture(id);
-    button.addEventListener("pointermove", track, { signal });
+    // A second press proves that this one's release was lost.
+    window.addEventListener("pointerdown", cancel, { signal, capture: true });
+    // With no button held, the release is lost, or only late. A late one can still drop.
+    button.addEventListener(
+      "pointermove",
+      (e) => {
+        released ||= !e.buttons;
+        if (released) clear();
+        else track(e);
+      },
+      { signal },
+    );
     button.addEventListener(
       "pointerup",
       (e) => {
