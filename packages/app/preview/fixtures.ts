@@ -240,7 +240,8 @@ const payColumns =
   params.has("all") || params.has("previous")
     ? Object.values(singleFindings).map(([column]) => column)
     : ["salary", "company_name"];
-const pay = `SELECT ${payColumns.join(", ")} FROM public.customers WHERE id = 42`;
+const payIds = Array.from({ length: params.has("long") ? 25 : 1 }, (_, i) => `id = ${42 + i}`);
+const pay = `SELECT ${payColumns.join(", ")} FROM public.customers WHERE ${payIds.join("\n  OR ")}`;
 const num = (key: string, fallback: number) => {
   const raw = params.get(key);
   return raw === null || Number.isNaN(Number(raw)) ? fallback : Number(raw);
