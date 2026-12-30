@@ -189,6 +189,9 @@ open that connection's settings.
 In Tables and columns, keep the search, schema selector and legend in view.
 Scroll the alphabetical list. With rules includes column overrides. Show
 rules on their rows and leave the default in the legend.
+When the list is empty, replace the count in place with a small table icon
+and No tables found. Use No matches instead when a search, a schema filter
+or With rules is active.
 
 First setup has four steps in one sheet. Show the position beside Close.
 Start with Schema access, then Permissions (including Edit permissions),
@@ -206,6 +209,8 @@ Until an agent outside Ask registers, show the honey Connect an agent button
 beside the Settings gear. Once registered, show only the gear with the Settings
 label, even without an active session. Restore the invitation when the last
 registration outside Ask is removed. Manage agents in Settings > Agents.
+When the current connection has no sessions to show, the Agents strip reads
+No agent connected, whether or not an agent has registered.
 Keep the version in Settings, General, under Usage
 statistics. The dashboard corner stays empty until Later leaves an update
 pending. Only then show the green arrow, which opens General.
@@ -490,10 +495,12 @@ position. Preserve ambiguous labels and original fields in copy and export.
 
 ## Empty states
 
-Use the existing vignette and one short line in an empty list. Center a 16 px
-icon in both fixed frames so the two layers have whole-pixel insets. Keep
-Nothing pending compact above Recently resolved. Center its vignette in the
-request status column (`--ix-mark`) and start its label on the title column.
+Use the existing vignette and one short line in an empty list. Center the
+16 px icon with whole-pixel insets. Above Recently resolved, keep Nothing
+pending on one line. Center the 14 px clock (`--pending-size`) in its
+36 px frame (`--pending-frame`). Fade five honey cells toward the label.
+Align the left edge of the main hexagon with the left edge of the decision
+card below. Keep `--s2` above and below so the decisions stay in place.
 In the right pane, name the next action or what the app is waiting for.
 Point to a selectable item when the list has one. Keep the warm corner motif
 quieter than the header. Leave the conversation background plain. Inset

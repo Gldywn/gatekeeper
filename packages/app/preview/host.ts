@@ -730,7 +730,7 @@ function shell(body: Body): unknown {
         return {
           revision: null,
           marks: [...savedMarks.values()],
-          hasMemory: false,
+          hasMemory: scenario.stage === "memory",
           tables: TABLES,
         };
       if (input.kind === "count") return TABLES.length;

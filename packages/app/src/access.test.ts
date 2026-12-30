@@ -10,6 +10,7 @@ import {
   sessionNumbers,
 } from "./access";
 import type { Profile } from "./profile";
+import { queue } from "./queue";
 import { serviceSheet } from "./service";
 
 it("keeps login approval, stopped, startup failure and SQLite contention distinct", () => {
@@ -83,10 +84,14 @@ it("recognizes a registered agent before its first session, excluding Ask", () =
   expect(hasAgent({ agents: [] })).toBe(false);
 });
 
-it("hands focus to Settings only when the focused invitation disappears", () => {
+it("keeps the empty strip label when registration replaces the invitation with Settings", () => {
   const link = { hidden: false, disabled: true };
   const settings = { focus: vi.fn() };
-  const strip = { querySelector: () => null };
+  const title = { textContent: queue().match(/class="ae-title">([^<]+)/)?.[1] };
+  const empty = { removeAttribute: vi.fn() };
+  const strip = {
+    querySelector: (selector: string) => ({ ".ae-title": title, ".agents-empty": empty })[selector],
+  };
   const main = {
     querySelector: (selector: string) => (selector === ".agents-strip" ? strip : null),
   } as unknown as HTMLElement;
@@ -102,13 +107,17 @@ it("hands focus to Settings only when the focused invitation disappears", () => 
     const ask = { ...agent, id: "ask", ask: true };
     update([ask]);
     expect(link).toEqual({ hidden: false, disabled: false });
+    expect(title.textContent).toBe("No agent connected");
     expect(settings.focus).not.toHaveBeenCalled();
     update([ask, agent]);
     expect(link).toEqual({ hidden: true, disabled: true });
+    expect(title.textContent).toBe("No agent connected");
+    expect(empty.removeAttribute).toHaveBeenCalledWith("hidden");
     expect(settings.focus).toHaveBeenCalledOnce();
     page.activeElement = null;
     update([]);
     expect(link).toEqual({ hidden: false, disabled: false });
+    expect(title.textContent).toBe("No agent connected");
     update([agent]);
     expect(settings.focus).toHaveBeenCalledOnce();
   } finally {

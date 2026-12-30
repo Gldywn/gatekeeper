@@ -1674,7 +1674,6 @@ code.name strong {
   padding-bottom: 8px;
 }
 .mac .ix-row,
-.mac .em-hive-wrap.compact,
 .mac .new-q {
   margin-inline: 7px;
   width: calc(100% - 14px);
@@ -1907,7 +1906,6 @@ code.name strong {
     padding-inline: 9px;
   }
   .mac .ix-row,
-  .mac .em-hive-wrap.compact,
   .mac .new-q {
     padding-inline: 7px;
   }
@@ -2354,11 +2352,24 @@ code.name strong {
   width: 16px;
   height: 16px;
 }
+.pane-list .em-hive-wrap.compact {
+  --pending-frame: 36px;
+  --pending-size: 14px;
+  color: var(--ink);
+  font: 560 var(--pending-size) / 1.4 var(--font-ui);
+  letter-spacing: -0.015em;
+}
 .pane-list .compact .vignette {
-  justify-self: center;
-  width: 36px;
-  height: 36px;
-  margin: 0;
+  width: var(--pending-frame);
+  height: var(--pending-frame);
+  margin: 0 var(--pending-frame) 0 0;
+}
+.pane-list .compact .vignette svg:first-child {
+  overflow: visible;
+}
+.pane-list .compact .vignette svg:last-child {
+  width: var(--pending-size);
+  height: var(--pending-size);
 }
 #listAsk:not([hidden]):has(> .em-hive-wrap) {
   display: flex;

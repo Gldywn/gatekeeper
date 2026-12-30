@@ -286,6 +286,15 @@
   margin-right: auto;
   font-variant-numeric: tabular-nums;
 }
+.table-list h2 span:has(svg) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.table-list h2 span svg {
+  width: 14px;
+  height: 14px;
+}
 .table-list label:not([hidden]) {
   display: flex;
   align-items: center;
