@@ -256,9 +256,8 @@ export function rail(
     window.addEventListener(
       "mousedown",
       (event) => {
-        if (event.button !== 0) return;
         // The first belongs to this press. After a lost release, WebKit may send no pointerdown.
-        if (pressed) cancel();
+        if (released || (pressed && event.button === 0)) cancel();
         pressed = true;
       },
       { ...options, capture: true },

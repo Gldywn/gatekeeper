@@ -299,3 +299,14 @@ it("ends a stuck drag when the next press comes on the spot, and ignores a right
   expect(click()).toBe(false);
   expect(invoke).toHaveBeenCalledOnce();
 });
+
+it("ends a drag whose release was lost on a press of any button", () => {
+  const { send, press, invoke } = sidebar();
+  press(185);
+  send("pointermove", 20, 1);
+  send("pointermove", 20, 0);
+  send("pointermove", 20, 4);
+  send("mousedown", 20, 4, false, 1);
+  send("pointerup", 20, 0);
+  expect(invoke).not.toHaveBeenCalled();
+});

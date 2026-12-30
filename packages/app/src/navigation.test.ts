@@ -295,3 +295,15 @@ it("moves a tab pressed again after its release was lost", async () => {
   send("pointerup", 200, 0);
   expect(order()).toEqual([second, third, first, "Audit"]);
 });
+
+it("ends a move whose release was lost on a press of any button", async () => {
+  const { order, press } = await tabs();
+  const before = order();
+  const { send, mouse } = press(0);
+  send("pointermove", 200);
+  send("pointermove", 200, 0);
+  send("pointermove", 200, 4);
+  mouse(1);
+  send("pointerup", 200, 0);
+  expect(order()).toEqual(before);
+});

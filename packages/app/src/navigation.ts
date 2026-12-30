@@ -169,9 +169,8 @@ export function bindTabs(
     window.addEventListener(
       "mousedown",
       (e) => {
-        if (e.button !== 0) return;
         // The first belongs to this press. After a lost release, WebKit may send no pointerdown.
-        if (pressed) finish();
+        if (released || (pressed && e.button === 0)) finish();
         pressed = true;
       },
       { signal, capture: true },
