@@ -10,10 +10,12 @@ Already using the Beekeeper Studio plugin? See the [plugin guide](PLUGIN.md) for
 
 [Download Gatekeeper.](https://github.com/Gldywn/gatekeeper/releases/latest) Choose the Mac disk image in GitHub Releases. The app is signed and notarized for Apple Silicon Macs running macOS 13.5 or later.
 
-1. Drag Gatekeeper to Applications and open it. Choose **Add connection** and enter your database connection details.
-2. On your first connection, select **Continue** to keep the default permissions. Choose a time limit and select **Continue** again. If setup is closed, select **Connect an agent** in the title bar or under **Agents**. Choose **Codex CLI**, **Claude Code**, **OpenCode**, or **Other**.
+1. Drag Gatekeeper to Applications and open it. Choose **Add connection** and enter your database connection details. After **Save**, choose **Enable** or **Disable** for **Schema access** and select **Continue**.
+2. On your first connection, select **Continue** to keep the default permissions. Choose a time limit and select **Continue** again. If setup is closed, select **Connect an agent** in the title bar or under **Settings > Agents**. Choose **Codex CLI**, **Claude Code**, **OpenCode**, or **Other**.
 3. Copy the **Ask your agent** prompt into that agent’s chat. Keep it private. If a `gatekeeper` entry already exists, check what it connects to before replacing it. Close the prompt. During first setup, select **Done** to return to the **Queue**.
 4. Restart the agent session. Ask it to run `SELECT 1` through Gatekeeper on the saved connection. Allow the agent on that connection, then approve the query in the **Queue**. The result should be one row containing `1`.
+
+When you import several connections, choose **Schema access** for each one. On your first import, the extra connections come first. The first connection then goes through all four setup steps.
 
 If you close setup before **Done**, **Connect an agent** in the title bar resumes it on that connection until an agent connects.
 
@@ -28,7 +30,11 @@ test result, changes require the name you entered in **User**.
 
 Select a connection name to check its status. Each starts in **Read**. Arm **Write** for an `INSERT` or `UPDATE`, or **Destructive** for other changes, including `DELETE`. The mode stays armed after approval. Each change still needs your approval.
 
-Turn on **Schema access** to let an authorized agent inspect tables, columns, allowed values and keys without proposing SQL. In **Permissions**, mark a table or column as **Personal data** or **Company data**, or turn on **Always ask**. Review suggestions from your agent in **Pending changes**.
+Turn on **Schema access** to let an authorized agent inspect tables, columns, allowed values and keys without proposing SQL. Opening a new conversation in Ask can then send table and column names to the agent shown in the field and its provider to suggest questions, before you send a message. With Ask as the **First tab**, choosing a connection is enough.
+
+Ask uses the last agent you chose in the menu since you opened the app. Otherwise it uses the last agent used on this connection. If neither applies, Ask uses the first installed agent in the menu (Codex when both are installed). A draft keeps its agent.
+
+In **Permissions**, mark a table or column as **Personal data** or **Company data**, or turn on **Always ask**. Review suggestions from your agent in **Pending changes**.
 
 New connections start with a five-minute limit for reads and changes. Set **Auto-stop long queries** to **Never** to leave timing to the database. For one long query, open the arrow beside **Approve** and choose the option ending in **without auto-stop**.
 

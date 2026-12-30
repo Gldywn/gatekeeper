@@ -24,7 +24,13 @@ it("keeps each imported protection in the form without changing manual entry", (
 
 it("checks names separately from destinations against the latest saved profiles", () => {
   const [row] = rows("standard");
-  const saved = { ...profiles()[0], ...row, port: 5432 };
+  const saved = {
+    ...profiles()[0],
+    ...row,
+    port: 5432,
+    defaultDatabase: row.database,
+    database: "other",
+  };
   expect(importRow(row, []).html).toContain(">Import<");
   expect(nameInUse(" atlas ", [])).toBe(false);
   expect(importRow({ ...row, name: "Other" }, [saved]).html).toContain("May already exist");

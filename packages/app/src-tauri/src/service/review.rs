@@ -116,6 +116,7 @@ struct Card {
     bound: Value,
     view: Value,
     inspection: Value,
+    handed_off: bool,
     result: Option<Receiver<Value>>,
     stop: Option<Receiver<Value>>,
 }
@@ -327,7 +328,9 @@ impl Card {
         binding.remove("attemptId");
         binding.remove("access");
         binding.remove("verdict");
+        binding.remove("modeGeneration");
         let view = self.view.as_object_mut().ok_or(())?;
+        self.handed_off = false;
         view.remove("startedAt");
         view.remove("limitMs");
         view.remove("stopAtMs");
@@ -373,6 +376,7 @@ impl Reviews {
         reviews.cards.insert(
             Uuid::new_v4(),
             Card {
+                handed_off: true,
                 withheld: None,
                 reserved_revision: None,
                 prior_hits: Vec::new(),
@@ -540,9 +544,18 @@ impl Reviews {
         }
     }
 
+    pub(in crate::service) fn dispatched(&self, id: Uuid) -> bool {
+        self.cards.values().any(|c| c.profile == id && c.handed_off)
+    }
+
+    pub(in crate::service) fn switched(&mut self, id: Uuid) {
+        self.cards.retain(|_, card| card.profile != id);
+        self.changed = true;
+    }
+
     pub(super) fn retire(&mut self, id: Uuid) {
         self.cards
-            .retain(|_, card| card.profile != id || card.result.is_some());
+            .retain(|_, card| card.profile != id || card.handed_off);
     }
 
     pub fn reset(&mut self) {
@@ -662,9 +675,16 @@ fn outcome_action(
     key: impl FnOnce() -> Option<[u8; 32]>,
 ) -> Result<Value, ()> {
     let primary = value["databaseMessage"].clone();
-    let (mut outcome, private) = resolution(value, stop)?;
-    if withheld == Some(false) && primary.is_string() && outcome["sqlstate"].is_string() {
-        outcome["databaseMessage"] = primary;
+    let (mut outcome, mut private) = resolution(value, stop)?;
+    if primary.is_string() && outcome["sqlstate"].is_string() {
+        if withheld == Some(false) {
+            outcome["databaseMessage"] = primary;
+        } else if withheld == Some(true)
+            && let Some(note) = &mut private
+        {
+            // A note can also contain a detail and a Stop reason. Never split it to share it.
+            note["databaseMessage"] = primary;
+        }
     }
     if (outcome["status"] == "approved" || private.is_some())
         && let Some(key) = key()
@@ -994,6 +1014,40 @@ impl Host {
         Ok(input)
     }
 
+    // Direct connections have no route ID. An opening that ends before handoff
+    // must lose its approval even when the next login uses the same profile.
+    pub(super) fn revisit_unsent(&mut self, id: Uuid) -> Result<(), ()> {
+        let unsent: Vec<_> = self
+            .reviews
+            .cards
+            .iter()
+            .filter_map(|(reference, card)| {
+                (card.profile == id && !card.handed_off).then_some(*reference)
+            })
+            .collect();
+        for old in unsent {
+            let mut card = self.reviews.cards.remove(&old).ok_or(())?;
+            if self
+                .reviews
+                .confirmation
+                .is_some_and(|(key, _, _)| key == old)
+            {
+                self.reviews.confirmation = None;
+            }
+            if card.result.is_some() {
+                if self.review_call(card.bound.clone(), "withdraw")? != json!({}) {
+                    continue;
+                }
+                card.return_to_review(&Value::Null)?;
+            }
+            let reference = Uuid::new_v4();
+            card.view["reference"] = json!(reference);
+            self.reviews.cards.insert(reference, card);
+            self.reviews.changed = true;
+        }
+        Ok(())
+    }
+
     pub(super) fn dispatch(&mut self, reference: Uuid, bound: &Value) -> Result<(), ()> {
         let card = self.reviews.cards.get(&reference).ok_or(())?;
         if card.bound != *bound
@@ -1012,12 +1066,27 @@ impl Host {
             return Err(());
         }
         let card = self.reviews.cards.get_mut(&reference).ok_or(())?;
+        card.handed_off = true;
         if card.withheld.is_some() {
             card.withheld = Some(result["withheld"] != false);
         } else if result.get("withheld").is_some() {
             return Err(());
         }
         Ok(())
+    }
+
+    pub(super) fn open_archive(&mut self, query: Value) -> Result<Value, ()> {
+        let request = query["requestId"].as_str().ok_or(())?.to_owned();
+        let key = self.profiles.archive_key(false).ok_or(())?;
+        let encoded = self.service()?.call(query)?;
+        let bytes = archive(
+            false,
+            &key,
+            &request,
+            encoded.as_str().ok_or(())?.as_bytes(),
+        )
+        .ok_or(())?;
+        serde_json::from_slice(&bytes).map_err(|_| ())
     }
 
     pub(super) fn review_command(&mut self, body: &Value) -> Result<Value, ()> {
@@ -1029,13 +1098,9 @@ impl Host {
                     .as_str()
                     .filter(|s| s.len() <= 200)
                     .ok_or(())?;
-                let key = self.profiles.archive_key(false).ok_or(())?;
-                let encoded = self.service()?.call(json!({
+                return self.open_archive(json!({
                     "command":"archive", "profileId":id, "destinationRevision":revision, "requestId":request
-                }))?;
-                let bytes = archive(false, &key, request, encoded.as_str().ok_or(())?.as_bytes())
-                    .ok_or(())?;
-                return serde_json::from_slice(&bytes).map_err(|_| ());
+                }));
             }
             let mut query =
                 json!({"command":"history","profileId":id,"destinationRevision":revision});
@@ -1623,6 +1688,7 @@ impl Host {
         self.reviews.cards.insert(
             reference,
             Card {
+                handed_off:false,
                 withheld: agent.ask.then_some(true),
                 reserved_revision: None,
                 prior_hits: Vec::new(),

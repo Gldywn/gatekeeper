@@ -25,6 +25,8 @@ it("keeps the rail letters and full accessible names in compact contexts", () =>
   for (const profile of profiles) {
     const html = connectionContext(profile);
     expect(html).toContain(`aria-label="${profile.name}, store"`);
+    expect(html).not.toContain(`title="${profile.name}"`);
+    expect(html).toContain('title="store"');
     expect(html).toContain(`data-label="${profile.label}"`);
     expect(html).toContain('tabindex="0"');
   }

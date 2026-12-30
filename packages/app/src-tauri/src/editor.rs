@@ -62,6 +62,7 @@ pub fn layout(window: &WebviewWindow, body: &Value) -> Result<Value, ()> {
             || !matches!(
                 area.kind.as_str(),
                 "line"
+                    | "terminal"
                     | "add"
                     | "choice"
                     | "menu"
@@ -204,4 +205,13 @@ fn submit(host: &Mutex<Host>, input: &Value) -> Result<Value, ()> {
             consent = Some(reply["warning"].clone());
         }
     }
+}
+
+#[test]
+fn a_layout_names_a_real_attempt_or_none() {
+    let layout = |attempt: Value| {
+        Layout::deserialize(json!({"action":"layout","areas":[],"attempt":attempt})).is_ok()
+    };
+    assert!(layout(Value::Null) && layout(json!(Uuid::new_v4())));
+    assert!(!layout(json!("")));
 }

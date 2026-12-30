@@ -40,6 +40,12 @@ impl Setup {
 #[derive(Clone, Deserialize)]
 struct Profile {
     destination_revision: Uuid,
+    #[serde(default)]
+    databases: BTreeMap<String, Database>,
+    #[serde(skip)]
+    active: Option<String>,
+    #[serde(skip, default = "Uuid::new_v4")]
+    activation: Uuid,
     edit_id: Uuid,
     #[serde(alias = "prepared", deserialize_with = "saved_connection")]
     connection: Connection,
@@ -47,6 +53,37 @@ struct Profile {
     // Says that a person trusted this authority, and what it called itself. An older build ignores
     // it and sees an ordinary certificate file.
     trusted: Option<Signer>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct Database {
+    revision: Uuid,
+    settings: Settings,
+}
+
+impl Profile {
+    fn revision(&self) -> Uuid {
+        self.active
+            .as_ref()
+            .map_or(self.destination_revision, |name| {
+                self.databases[name].revision
+            })
+    }
+
+    fn settings<'a>(&'a self, pref: &'a Preference) -> &'a Settings {
+        self.active
+            .as_ref()
+            .map_or(&pref.settings, |name| &self.databases[name].settings)
+    }
+
+    fn target(&self, pref: &Preference, tag: Option<&Tag>) -> Value {
+        let revisions = std::iter::once(self.destination_revision)
+            .chain(self.databases.values().map(|db| db.revision))
+            .collect::<Vec<_>>();
+        json!({"profileId":pref.id,"destinationRevision":self.revision(),"activation":self.activation,
+            "revisions":revisions,"name":self.connection.fields.name,"tag":tag.map(|t| &t.name),
+            "schemaAccess":self.settings(pref).schema_access,"readOnly":pref.read_only})
+    }
 }
 
 // Earlier builds saved a read role that no longer exists. Drop it here only,
@@ -66,10 +103,15 @@ impl Serialize for Profile {
         // fields. It must not bypass setup on a protected destination.
         let mut record = serializer.serialize_struct(
             "Profile",
-            3 + usize::from(self.setup.is_some()) + usize::from(self.trusted.is_some()),
+            3 + usize::from(!self.databases.is_empty())
+                + usize::from(self.setup.is_some())
+                + usize::from(self.trusted.is_some()),
         )?;
         record.serialize_field("destination_revision", &self.destination_revision)?;
         record.serialize_field("edit_id", &self.edit_id)?;
+        if !self.databases.is_empty() {
+            record.serialize_field("databases", &self.databases)?;
+        }
         if let Some(setup) = &self.setup {
             record.serialize_field("prepared", &self.connection)?;
             record.serialize_field("setup", setup)?;
@@ -86,6 +128,9 @@ impl Serialize for Profile {
 #[derive(Clone, Deserialize, Serialize)]
 struct Preference {
     id: Uuid,
+    // The directory order still determines startup, initials and agent targets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rail_position: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tag_id: Option<Uuid>,
     #[serde(default = "protected")]
@@ -184,11 +229,19 @@ struct Directory {
     extra: BTreeMap<String, Value>,
 }
 
+struct Staged {
+    id: Uuid,
+    expected: Uuid,
+    active: Option<String>,
+    activation: Uuid,
+}
+
 pub struct Profiles {
     vault: Vault,
     archive: Vault,
     history_key: Option<[u8; 32]>,
     directory: Directory,
+    staged: Option<Staged>,
     imported: Option<(Uuid, Connection)>,
     trust: Trust,
 }
@@ -298,6 +351,9 @@ struct Draft {
 )]
 enum Command {
     Profiles {},
+    OrderConnections {
+        profile_ids: Vec<Uuid>,
+    },
     Tags {},
     SaveTag {
         id: Option<Uuid>,
@@ -464,13 +520,21 @@ impl Directory {
                 }
                 let mut view = serde_json::to_value(&c.fields).map_err(|_| ())?;
                 view["profileId"] = json!(pref.id);
-                view["destinationRevision"] = json!(item.destination_revision);
+                if let Some(position) = pref.rail_position {
+                    view["railPosition"] = json!(position);
+                }
+                view["destinationRevision"] = json!(item.revision());
+                view["activation"] = json!(item.activation);
+                view["defaultDatabase"] = json!(c.fields.database);
+                if let Some(name) = &item.active {
+                    view["database"] = json!(name);
+                }
                 view["editId"] = json!(item.edit_id);
                 view["readOnly"] = json!(pref.read_only);
                 view["tag"] = json!(self.tag(pref));
                 view["settings"] = json!(Settings {
                     extra: BTreeMap::new(),
-                    ..pref.settings.clone()
+                    ..item.settings(pref).clone()
                 });
                 view["hasPassword"] = json!(!c.password.is_empty());
                 view["caName"] = json!(c.ca.as_ref().map(|ca| &ca.name));
@@ -520,6 +584,7 @@ impl Profiles {
             vault,
             archive,
             history_key: None,
+            staged: None,
             directory,
             imported: None,
             trust: Trust::default(),
@@ -605,12 +670,95 @@ impl Profiles {
         Ok(view)
     }
 
-    pub(crate) fn current(&self, id: Uuid, revision: Uuid) -> Option<&Connection> {
-        self.directory
+    pub(crate) fn current(&self, id: Uuid, revision: Uuid) -> Option<Connection> {
+        let profile = self
+            .directory
             .profiles
             .get(&id)
-            .filter(|p| p.destination_revision == revision)
-            .map(|p| &p.connection)
+            .filter(|p| p.revision() == revision)?;
+        let mut connection = profile.connection.clone();
+        if let Some(name) = &profile.active {
+            connection.fields.database.clone_from(name);
+            connection.change_user = None;
+        }
+        Some(connection)
+    }
+
+    pub(crate) fn activation(&self, id: Uuid) -> Option<Uuid> {
+        self.directory.profiles.get(&id).map(|p| p.activation)
+    }
+
+    pub(crate) fn database(&self, id: Uuid, revision: Uuid) -> Option<&str> {
+        let p = self.directory.profiles.get(&id)?;
+        if p.destination_revision == revision {
+            return Some(&p.connection.fields.database);
+        }
+        p.databases
+            .iter()
+            .find_map(|(name, db)| (db.revision == revision).then_some(name.as_str()))
+    }
+
+    pub(crate) fn default_database(&self, id: Uuid) -> Option<&str> {
+        Some(&self.directory.profiles.get(&id)?.connection.fields.database)
+    }
+
+    // Only the durable database identity and settings are saved. The service
+    // must accept the new activation before the host exposes it to the window.
+    pub(crate) fn stage(&mut self, id: Uuid, name: String) -> Result<Value, ()> {
+        let mut p = self.directory.profiles.get(&id).ok_or(())?.clone();
+        if name == p.connection.fields.database {
+            p.active = None;
+        } else {
+            if !p.databases.contains_key(&name) {
+                p.databases.insert(
+                    name.clone(),
+                    Database {
+                        revision: Uuid::new_v4(),
+                        settings: Settings {
+                            auto_stop_minutes: 5,
+                            ..Settings::default()
+                        },
+                    },
+                );
+                let mut next = self.directory.clone();
+                next.profiles.insert(id, p.clone());
+                self.persist(next)?;
+            }
+            p.active = Some(name);
+        }
+        let expected = p.activation;
+        p.activation = Uuid::new_v4();
+        let pref = self
+            .directory
+            .preferences
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or(())?;
+        let target = p.target(pref, self.directory.tag(pref));
+        self.staged = Some(Staged {
+            id,
+            expected,
+            active: p.active,
+            activation: p.activation,
+        });
+        Ok(target)
+    }
+
+    pub(crate) fn finish_switch(&mut self, receipt: &Value) -> Option<Uuid> {
+        let Staged {
+            id,
+            expected,
+            active,
+            activation,
+        } = self.staged.take()?;
+        let profile = self.directory.profiles.get_mut(&id)?;
+        if *receipt != json!(activation) || profile.activation != expected {
+            return None;
+        }
+        profile.active = active;
+        profile.activation = activation;
+        profile.edit_id = Uuid::new_v4();
+        Some(id)
     }
 
     pub(crate) fn lookup(&self, edit: Uuid) -> Result<Uuid, ()> {
@@ -633,14 +781,11 @@ impl Profiles {
         self.directory
             .profiles
             .iter()
-            .filter_map(|(&id, p)| p.setup.as_ref().map(|_| (id, p.destination_revision)))
+            .filter_map(|(&id, p)| p.setup.as_ref().map(|_| (id, p.revision())))
     }
 
     pub(crate) fn revision(&self, id: Uuid) -> Option<Uuid> {
-        self.directory
-            .profiles
-            .get(&id)
-            .map(|p| p.destination_revision)
+        self.directory.profiles.get(&id).map(Profile::revision)
     }
 
     pub(crate) fn color(&self, id: Uuid) -> Color {
@@ -673,14 +818,14 @@ impl Profiles {
             .preferences
             .iter()
             .find(|p| p.id == id)
-            .map(|p| u32::from(p.settings.auto_stop_minutes) * 60_000)
+            .map(|p| u32::from(self.directory.profiles[&id].settings(p).auto_stop_minutes) * 60_000)
     }
 
     pub(crate) fn shares_schema(&self, id: Uuid) -> bool {
         self.directory
             .preferences
             .iter()
-            .any(|pref| pref.id == id && pref.settings.schema_access)
+            .any(|pref| pref.id == id && self.directory.profiles[&id].settings(pref).schema_access)
     }
 
     pub(crate) fn targets(&self) -> Value {
@@ -690,10 +835,7 @@ impl Profiles {
                 .iter()
                 .map(|pref| {
                     let p = &self.directory.profiles[&pref.id];
-                    json!({"profileId":pref.id, "destinationRevision":p.destination_revision,
-                "name":p.connection.fields.name,
-                "tag":self.directory.tag(pref).map(|t| &t.name),
-                "schemaAccess":pref.settings.schema_access,"readOnly":pref.read_only})
+                    p.target(pref, self.directory.tag(pref))
                 })
                 .collect(),
         )
@@ -771,6 +913,19 @@ impl Profiles {
         let command = Command::parse(body)?;
         match command {
             Command::Profiles {} => Ok(json!(self.directory.summaries()?)),
+            Command::OrderConnections { profile_ids } => {
+                if profile_ids.len() != self.directory.preferences.len() {
+                    return Err(());
+                }
+                let positions: BTreeMap<_, _> = profile_ids.into_iter().zip(0..).collect();
+                let mut next = self.directory.clone();
+                for pref in &mut next.preferences {
+                    pref.rail_position = Some(*positions.get(&pref.id).ok_or(())?);
+                }
+                // A reply with profiles would publish a connection edit and invalidate prompts.
+                self.persist(next)?;
+                Ok(Value::Null)
+            }
             Command::Tags {} => Ok(json!(self.directory.tags)),
             Command::SaveTag { id, name, color } => {
                 let mut next = self.directory.clone();
@@ -809,13 +964,23 @@ impl Profiles {
                 }
                 let id = self.directory.lookup(edit_id)?;
                 let mut next = self.directory.clone();
-                let prior = &mut next
-                    .preferences
-                    .iter_mut()
-                    .find(|p| p.id == id)
-                    .ok_or(())?
-                    .settings;
-                if settings.setup_step.is_some()
+                let profile = next.profiles.get_mut(&id).ok_or(())?;
+                let prior = if let Some(name) = &profile.active {
+                    &mut profile.databases.get_mut(name).ok_or(())?.settings
+                } else {
+                    &mut next
+                        .preferences
+                        .iter_mut()
+                        .find(|p| p.id == id)
+                        .ok_or(())?
+                        .settings
+                };
+                if prior.setup_step == Some(1) && settings.setup_step == Some(1) {
+                    // Enabling access elsewhere also answers the pending question.
+                    if settings.schema_access {
+                        settings.setup_step = Some(2);
+                    }
+                } else if settings.setup_step.is_some()
                     && (prior.setup_step.is_none() || !matches!(settings.setup_step, Some(2 | 3)))
                 {
                     return Err(());
@@ -1027,6 +1192,9 @@ impl Profiles {
         next.profiles.insert(
             id,
             Profile {
+                databases: unchanged.map(|p| p.databases.clone()).unwrap_or_default(),
+                active: unchanged.and_then(|p| p.active.clone()),
+                activation: unchanged.map(|p| p.activation).unwrap_or_else(Uuid::new_v4),
                 connection: conn,
                 setup,
                 trusted: signer,
@@ -1037,8 +1205,7 @@ impl Profiles {
         // Settings::default also decodes old connections, which keep Never.
         let fresh = Settings {
             auto_stop_minutes: 5,
-            // Closing the permissions screen counts as completing it.
-            setup_step: self.directory.profiles.is_empty().then_some(2),
+            setup_step: self.directory.profiles.is_empty().then_some(1),
             ..Settings::default()
         };
         if let Some(pref) = next.preferences.iter_mut().find(|p| p.id == id) {
@@ -1050,6 +1217,7 @@ impl Profiles {
         } else {
             next.preferences.push(Preference {
                 id,
+                rail_position: None,
                 tag_id,
                 read_only,
                 settings: fresh,

@@ -10,7 +10,6 @@ import {
 } from "../html";
 import {
   agentBadge,
-  checkIcon,
   clockIcon,
   gaugeIcon,
   helpCircleIcon,
@@ -20,9 +19,8 @@ import {
   shieldQuestionIcon,
   trashIcon,
 } from "../icons";
-import type { ActivityEntry, Card, ConnectionName, HistItem } from "../types";
+import type { ActivityEntry, Card, HistItem } from "../types";
 import { AUTO_APPROVED, autoIcon } from "./auto";
-import { mention } from "./connection";
 import { CANCELLED_NOTE } from "./detail";
 import { historyIcons } from "./findings";
 import { AUTO_EVALUATING, evalNote, requestTitle, UNKNOWN_WORD } from "./queue";
@@ -125,13 +123,17 @@ export function rowFact(item: HistItem): string {
   if (item.status === "rejected") return "Declined";
   if (item.status === "failed") return unconfirmed(item) ? "Unconfirmed" : "Failed";
   if (item.status === "expired") return item.note === CANCELLED_NOTE ? "Cancelled" : "Expired";
+  return resultCount(item) || "Completed";
+}
+
+export function resultCount(item: HistItem): string {
   const r = item.result;
   if (r?.affectedRows != null) return `${formatCount(r.affectedRows)} affected`;
   // A write's empty result set says nothing about what it did.
   if (r?.rowCount != null && (recordedClass(item) === "read" || r.rowCount > 0)) {
     return `${formatCount(r.rowCount)} ${r.rowCount === 1 ? "row" : "rows"}`;
   }
-  return "Completed";
+  return "";
 }
 
 function rowGlyph(item: HistItem): string {
@@ -241,63 +243,19 @@ export function auditItem(e: ActivityEntry, connection: HistItem["connection"]):
   };
 }
 
-// An empty list is one composition; its group heads arrive with the first row. With decisions
-// below it, an empty Pending approval keeps its head over a smaller one.
 export function emptyListHtml(
-  list: "queue" | "pending" | "audit",
-  illustration: (icon: string) => string,
-  connection?: ConnectionName,
+  list: "queue" | "pending" | "audit" | "ask",
+  illustration: (icon: string, compact: boolean) => string,
 ): string {
-  const [icon, title, sub] = connection
-    ? [
-        historyIcon,
-        "Audit Trail is empty",
-        `Every decision on${mention(connection, " ")}is kept here.`,
-      ]
-    : [clockIcon, "Queue is empty", "Proposals waiting for your review<br>show up here."];
-  return `<div class="em-hive-wrap${list === "pending" ? " compact" : ""}">
-      ${illustration(icon)}
-      <div class="em-center"><b>${title}</b><span>${sub}</span></div>
-    </div>`;
+  const [icon, label] = {
+    queue: [clockIcon, "Queue is empty"],
+    pending: [clockIcon, "Nothing pending"],
+    audit: [historyIcon, "No decisions yet"],
+    ask: [messageIcon, "No conversations yet"],
+  }[list];
+  return `<div class="em-hive-wrap${list === "pending" ? " compact" : ""}">${illustration(icon, list === "pending")}<span>${label}</span></div>`;
 }
 
-export function stepsHtml(title: string, steps: [string, string, string][]): string {
-  const items = steps
-    .map(
-      ([icon, head, rest]) =>
-        `<li><span class="em-tile">${icon}</span><span><b>${head}</b> ${rest}</span></li>`,
-    )
-    .join("");
-  return `<div class="em-steps"><div class="em-steps-title">${title}</div><ol>${items}</ol></div>`;
-}
-
-export interface PaneEmptyContext {
-  // The Audit Trail loaded and holds no decision for this connection.
-  auditEmpty: boolean;
-  connection: ConnectionName;
-  illustration: string;
-}
-
-// What the right pane shows with nothing selected, beside a list that has something to select.
-// With no decision yet in the Audit Trail, what it will keep.
-export function paneEmptyHtml(
-  waiting: number,
-  tab: "queue" | "audit",
-  ctx: PaneEmptyContext,
-): string {
-  if (tab === "audit") {
-    return ctx.auditEmpty
-      ? stepsHtml(`What the Audit Trail keeps for${mention(ctx.connection)}`, [
-          [messageIcon, "What was asked", "the SQL, the agent's intent and its session."],
-          [checkIcon, "Who decided", "you or Auto mode, and when."],
-          [
-            historyIcon,
-            "How it ended",
-            "completed, declined, failed, cancelled or expired, with the rows it returned.",
-          ],
-        ])
-      : `<div class="pane-empty">${ctx.illustration}<span class="pe-title">Select an entry</span><span class="pe-sub">Its query, its outcome and who asked appear here.</span></div>`;
-  }
-  const what = waiting === 1 ? "1 proposal waits for you" : `${waiting} proposals wait for you`;
-  return `<div class="pane-empty">${ctx.illustration}<span class="pe-title">${what}</span><span class="pe-sub">Select one on the left to review it.</span></div>`;
+export function paneEmptyHtml(illustration: string, title: string, sub?: string): string {
+  return `<div class="pane-empty">${illustration}<span class="pe-title">${escapeHtml(title)}</span>${sub ? `<span class="pe-sub">${escapeHtml(sub)}</span>` : ""}</div>`;
 }

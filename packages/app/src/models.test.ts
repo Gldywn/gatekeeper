@@ -209,6 +209,8 @@ it("keeps unavailable models out of the keyboard path and displays the selected 
   expect(list).not.toContain('class="privacy"');
   const content = fields(catalog, cloud);
   expect(content).toContain("Saved in Keychain");
+  expect(content).toContain("Turn off");
+  expect(fields(catalog, cloud, "cutoffs")).toContain("disabled>Turn off");
   expect(content).toContain("Example Remote is a cloud model.");
   expect(content).toContain("25%");
   expect(fields(catalog, cloud, "cutoffs")).toContain('value="25"');
@@ -230,7 +232,7 @@ it("keeps unavailable models out of the keyboard path and displays the selected 
 it("shows only the opened model's saved key and cutoffs", () => {
   const second = { ...cloud, name: "Gemini Decision", id: "gemini-decision-2" };
   const other = { ...catalog, available: [cloud, second] };
-  expect(library(other).match(/API key required/g)).toHaveLength(1);
+  expect(library(other)).not.toContain("API key required");
   const first = fields(other, second);
   expect(first).toContain('type="password"');
   expect(first).toContain("Paste your API key");
@@ -253,7 +255,7 @@ it("shows only the opened model's saved key and cutoffs", () => {
   expect(fields(both, second)).toContain("73%");
   expect(fields(both, cloud)).toContain("25%");
   expect(library(both).match(/In use/g)).toHaveLength(1);
-  expect(library(both)).not.toContain("API key required");
+  expect(library(both)).toBe(library(other));
   expect(fields(both, second, "key")).toMatch(/New API key.*Cancel/s);
   expect(fields(both, second, "key")).toContain(disclosure(second));
   expect(fields(both, second)).toContain(disclosure(second));

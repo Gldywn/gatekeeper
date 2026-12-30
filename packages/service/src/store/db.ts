@@ -290,6 +290,24 @@ const MIGRATIONS = [
   -- what the person decides. Null on a request that no conversation sent.
   ALTER TABLE requests ADD COLUMN told INTEGER CHECK (told IN (0,1,2));
   CREATE INDEX idx_ask_told ON requests(decided_at) WHERE told!=1;`,
+  `CREATE TABLE ask_questions (
+    profile_id TEXT PRIMARY KEY, destination_revision TEXT NOT NULL,
+    fingerprint TEXT NOT NULL, attempted_at INTEGER NOT NULL, payload BLOB
+  );`,
+  `ALTER TABLE ask_questions RENAME TO old_questions;
+  CREATE TABLE ask_questions (
+    profile_id TEXT NOT NULL, destination_revision TEXT NOT NULL,
+    fingerprint TEXT NOT NULL, attempted_at INTEGER NOT NULL, payload BLOB,
+    PRIMARY KEY (profile_id,destination_revision)
+  );
+  INSERT INTO ask_questions SELECT * FROM old_questions;
+  DROP TABLE old_questions;
+  DROP INDEX idx_requests_activity;
+  CREATE INDEX idx_requests_activity ON requests(profile_id,destination_revision,decided_at DESC,id DESC,session_id)
+    WHERE decided_at IS NOT NULL AND released=1;
+  CREATE TABLE last_activation (singleton INTEGER PRIMARY KEY CHECK(singleton=1), activation TEXT NOT NULL);
+  CREATE TABLE schema_hints (profile_id TEXT NOT NULL, destination_revision TEXT NOT NULL,
+    PRIMARY KEY (profile_id,destination_revision));`,
 ];
 
 export class UnsupportedSchema extends Error {

@@ -191,7 +191,7 @@ impl Process {
         root: &Path,
         sockets: &Path,
         owner: Owner,
-        profiles: &Profiles,
+        profiles: &mut Profiles,
         busy: &mut bool,
         kev: Arc<Installation>,
         bell: Arc<Bell>,
@@ -262,6 +262,9 @@ impl Process {
         if ready["parser"] == false {
             eprintln!("SQL grammar unavailable. Every statement needs manual confirmation.");
         }
+        // A broken stream can lose the acknowledgment of a committed switch.
+        // Recover the directory before attach can reconcile against the wrong database.
+        profiles.finish_switch(&ready["lastActivation"]);
         service.attach(profiles)?;
         #[cfg(feature = "proof")]
         println!(
@@ -274,7 +277,9 @@ impl Process {
 
     fn exchange(&mut self, value: Value) -> Result<Value, ()> {
         let archive = value["input"]["command"] == "archive";
-        let structure = value["input"]["command"] == "collected";
+        let large = value["input"]["command"] == "collected"
+            || (value["input"]["command"] == "ask"
+                && value["input"]["input"]["action"] == "shareResult");
         let decision = value["input"]["action"]["kind"] == "resolve"
             || value["input"]["action"]["observation"].is_object();
         if self.child.wait(libc::WNOHANG)?.is_some() {
@@ -284,7 +289,7 @@ impl Process {
         if data.len()
             > if decision {
                 21 * 1024 * 1024
-            } else if structure {
+            } else if large {
                 9 * 1024 * 1024
             } else {
                 1024 * 1024

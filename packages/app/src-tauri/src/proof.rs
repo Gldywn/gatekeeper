@@ -229,10 +229,10 @@ pub fn capture(window: WebviewWindow, body: &serde_json::Value) -> Result<String
     }
     if let Some(
         client @ ("codex-cli" | "claude-code" | "opencode" | "warehouse" | "close" | "read"
-        | "metadata" | "verify" | "queue" | "decisions" | "exports" | "finish" | "create"
-        | "update" | "receipt" | "again" | "hold" | "feedback" | "targets" | "sentinels"
-        | "permission" | "busy" | "about" | "quit" | "hide" | "reopen" | "settings"
-        | "login" | "restart"),
+        | "prepare" | "firstReady" | "secondReady" | "metadata" | "verify" | "queue"
+        | "decisions" | "exports" | "finish" | "create" | "update" | "receipt" | "again"
+        | "hold" | "feedback" | "targets" | "sentinels" | "permission" | "busy" | "about"
+        | "quit" | "hide" | "reopen" | "settings" | "login" | "restart"),
     ) = body["sample"].as_str()
         && body == &serde_json::json!({"action":"captureSample","sample":client})
     {
@@ -407,12 +407,15 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
     let run = window.state::<Run>();
     let mut samples = run.samples.lock().map_err(|_| ())?;
     if matches!(client, "about" | "quit" | "settings" | "restart") {
-        super::desktop::select(match client {
-            "about" => 1,
-            "settings" => 2,
-            "restart" => 5,
-            _ => 6,
-        });
+        super::desktop::select(
+            match client {
+                "about" => 1,
+                "settings" => 2,
+                "restart" => 5,
+                _ => 6,
+            },
+            std::ptr::null(),
+        );
         return Ok(());
     }
     if matches!(client, "hide" | "reopen") {
@@ -457,7 +460,7 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
                 return Err(());
             }
         } else {
-            super::desktop::select(7);
+            super::desktop::select(7, std::ptr::null());
         }
         for _ in 0..50 {
             if window.is_visible().map_err(|_| ())? {
@@ -516,7 +519,9 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
     }
     if matches!(
         client,
-        "metadata"
+        "firstReady"
+            | "secondReady"
+            | "metadata"
             | "verify"
             | "queue"
             | "decisions"
@@ -529,16 +534,22 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             | "again"
             | "hold"
     ) {
-        let child = samples.last_mut().ok_or(())?;
+        let child = samples
+            .iter_mut()
+            .rev()
+            .nth(usize::from(client == "firstReady"))
+            .ok_or(())?;
         let mut out = BufReader::new(child.stdout.as_mut().ok_or(())?);
         let input = child.stdin.as_mut().ok_or(())?;
         let mut call = |id: i32, params: serde_json::Value| -> Result<serde_json::Value, ()> {
-            writeln!(
-                input,
-                "{}",
-                json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":params})
-            )
-            .map_err(|_| ())?;
+            if !params.is_null() {
+                writeln!(
+                    input,
+                    "{}",
+                    json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":params})
+                )
+                .map_err(|_| ())?;
+            }
             let mut fd = libc::pollfd {
                 fd: out.get_ref().as_raw_fd(),
                 events: libc::POLLIN,
@@ -551,10 +562,13 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             let mut frame = String::new();
             out.read_line(&mut frame).map_err(|_| ())?;
             let response: serde_json::Value = serde_json::from_str(&frame).map_err(|_| ())?;
+            if response["id"] != id {
+                return Err(());
+            }
             if client == "metadata"
-                && response["id"] == id
                 && response["result"]["isError"] == true
-                && response["result"]["content"][0]["text"] == "Database unavailable."
+                && response["result"]["content"][0]["text"]
+                    == "Still waiting for access or the connection. Call get_connection_info again."
             {
                 return Ok(serde_json::Value::Null);
             }
@@ -596,11 +610,18 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             } else {
                 "Billing"
             };
+            let info = call(
+                80,
+                json!({"name":"get_connection_info","arguments":{"target":target}}),
+            )?;
+            if info["databaseName"] != "gatekeeper_test" {
+                return Err(());
+            }
             for sql in statements {
                 let ticket = call(
                     81 + ids.len() as i32,
                     json!({"name":"submit_query","arguments":{
-                    "target":target,"sql":sql,"intent":"Test the connection"}}),
+                    "target":target,"database_ref":info["databaseRef"],"sql":sql,"intent":"Test the connection"}}),
                 )?;
                 ids.push(ticket["requestId"].as_str().ok_or(())?.to_owned());
                 std::thread::sleep(Duration::from_millis(10));
@@ -617,6 +638,19 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             return (result == json!({"status":"pending_review"}))
                 .then_some(())
                 .ok_or(());
+        }
+        if matches!(client, "firstReady" | "secondReady") {
+            let info = call(99, serde_json::Value::Null)?;
+            if info["databaseName"] != "gatekeeper_test" {
+                return Err(());
+            }
+            let ticket = call(
+                3,
+                json!({"name":"submit_query","arguments":{
+                "target":"Billing (read-only)", "database_ref":info["databaseRef"],
+                "sql":"SELECT 1", "intent":"Test the connection"}}),
+            )?;
+            return ticket["requestId"].is_string().then_some(()).ok_or(());
         }
         if client == "metadata" {
             let request =
@@ -650,9 +684,16 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
                 return Err(());
             }
             println!("verified first contact through connection info");
+            let billing = call(
+                19,
+                json!({"name":"get_connection_info","arguments":{"target":"Billing (read-only)"}}),
+            )?;
+            if billing["databaseName"] != "gatekeeper_test" {
+                return Err(());
+            }
             let schema = call(
                 21,
-                json!({"name":"get_schema","arguments":{"target":"Billing (read-only)","schema":"public"}}),
+                json!({"name":"get_schema","arguments":{"target":"Billing (read-only)","database_ref":billing["databaseRef"],"schema":"public"}}),
             )?;
             if schema["databaseName"] != "gatekeeper_test"
                 || schema["tables"][0]["name"] != "invoices"
@@ -662,21 +703,23 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
                 return Err(());
             }
             println!("verified schema grant and table structure");
-            for (id, target, sql) in [
+            for (id, target, context, sql) in [
                 (
                     22,
                     "Billing (read-only)",
+                    &billing,
                     "SELECT marker, pg_sleep(5) FROM public.invoices",
                 ),
                 (
                     23,
                     "Warehouse (read-only)",
+                    &info,
                     "SELECT marker FROM public.stock",
                 ),
             ] {
                 let ticket = call(
                     id,
-                    json!({"name":"submit_query","arguments":{"target":target,"sql":sql,"intent":"Test the connection"}}),
+                    json!({"name":"submit_query","arguments":{"target":target,"database_ref":context["databaseRef"],"sql":sql,"intent":"Test the connection"}}),
                 )?;
                 if !ticket["requestId"].is_string() {
                     return Err(());
@@ -706,6 +749,13 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             return Ok(());
         }
         if client == "queue" {
+            let info = call(
+                10,
+                json!({"name":"get_connection_info","arguments":{"target":"Billing (read-only)"}}),
+            )?;
+            if info["databaseName"] != "gatekeeper_test" {
+                return Err(());
+            }
             let columns = (1..=90)
                 .map(|i| i.to_string())
                 .collect::<Vec<_>>()
@@ -717,7 +767,7 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
                 let ticket = call(
                     id,
                     json!({"name":"submit_query","arguments":{
-                    "target":"Billing (read-only)","sql":sql,"intent":"Test the connection"}}),
+                    "target":"Billing (read-only)","database_ref":info["databaseRef"],"sql":sql,"intent":"Test the connection"}}),
                 )?;
                 if ticket["requestId"].as_str().is_none() {
                     return Err(());
@@ -761,7 +811,8 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
         println!("verified one approved read through relay");
         return Ok(());
     }
-    let read = client == "read";
+    let prepare = client == "prepare";
+    let read = client == "read" || prepare;
     let client = if read { "codex-cli" } else { client };
     let warehouse = client == "warehouse";
     let client = if warehouse { "codex-cli" } else { client };
@@ -773,40 +824,41 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
     let result: Result<(), ()> = (|| {
         let input = child.stdin.as_mut().ok_or(())?;
         let mut output = BufReader::new(child.stdout.as_mut().ok_or(())?);
-        let mut call = |id: i32, method: &str, params: serde_json::Value| -> Result<(), ()> {
-            writeln!(
-                input,
-                "{}",
-                json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
-            )
-            .map_err(|_| ())?;
-            let mut fd = libc::pollfd {
-                fd: output.get_ref().as_raw_fd(),
-                events: libc::POLLIN,
-                revents: 0,
-            };
-            if unsafe { libc::poll(&mut fd, 1, 6500) } <= 0 {
-                return Err(());
-            }
-            let mut frame = String::new();
-            output.read_line(&mut frame).map_err(|_| ())?;
-            let response: serde_json::Value = serde_json::from_str(&frame).map_err(|_| ())?;
-            if response["id"] != id
-                || response["result"].is_null()
-                || response["result"]["isError"] == true
-            {
-                return Err(());
-            }
-            if id == 1 {
+        let mut call =
+            |id: i32, method: &str, params: serde_json::Value| -> Result<serde_json::Value, ()> {
                 writeln!(
                     input,
                     "{}",
-                    json!({"jsonrpc":"2.0","method":"notifications/initialized"})
+                    json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
                 )
                 .map_err(|_| ())?;
-            }
-            Ok(())
-        };
+                let mut fd = libc::pollfd {
+                    fd: output.get_ref().as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                if unsafe { libc::poll(&mut fd, 1, 6500) } <= 0 {
+                    return Err(());
+                }
+                let mut frame = String::new();
+                output.read_line(&mut frame).map_err(|_| ())?;
+                let response: serde_json::Value = serde_json::from_str(&frame).map_err(|_| ())?;
+                if response["id"] != id
+                    || response["result"].is_null()
+                    || response["result"]["isError"] == true
+                {
+                    return Err(());
+                }
+                if id == 1 {
+                    writeln!(
+                        input,
+                        "{}",
+                        json!({"jsonrpc":"2.0","method":"notifications/initialized"})
+                    )
+                    .map_err(|_| ())?;
+                }
+                Ok(response["result"].clone())
+            };
         call(
             1,
             "initialize",
@@ -817,8 +869,41 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
             "tools/call",
             json!({"name":"set_session_label","arguments":{"label":if read{"Connection test"}else if warehouse{"Quarterly report"}else{"Invoice check"}}}),
         )?;
+        if prepare {
+            // The test drives sign-in in the window before either session can prepare SQL.
+            writeln!(
+                input,
+                "{}",
+                json!({"jsonrpc":"2.0","id":99,"method":"tools/call","params":{
+                "name":"get_connection_info","arguments":{"target":"Billing (read-only)"}}})
+            )
+            .map_err(|_| ())?;
+            return Ok(());
+        }
         if client != "opencode" && env::var_os("GATEKEEPER_TEST_ACCEPT").is_none() {
             let desktop = env::var_os("GATEKEEPER_TEST_DESKTOP").is_some();
+            let target = if warehouse {
+                "Warehouse (read-only)"
+            } else {
+                "Billing (read-only)"
+            };
+            let reply = call(
+                99,
+                "tools/call",
+                json!({"name":"get_connection_info","arguments":{"target":target}}),
+            )?;
+            let info: serde_json::Value =
+                serde_json::from_str(reply["content"][0]["text"].as_str().ok_or(())?)
+                    .map_err(|_| ())?;
+            if info["databaseName"]
+                != if warehouse {
+                    "gatekeeper_warehouse"
+                } else {
+                    "gatekeeper_test"
+                }
+            {
+                return Err(());
+            }
             for id in 3..if desktop { 7 } else { 4 } {
                 let sql = if env::var_os("GATEKEEPER_TEST_LIFE").is_some() || desktop && id == 3 {
                     "SELECT 1, pg_sleep(6)"
@@ -828,7 +913,7 @@ fn sample(window: &WebviewWindow, client: &str) -> Result<(), ()> {
                 call(
                     id,
                     "tools/call",
-                    json!({"name":"submit_query","arguments":{"target":if warehouse{"Warehouse (read-only)"}else{"Billing (read-only)"},"sql":sql,"intent":"Test the connection"}}),
+                    json!({"name":"submit_query","arguments":{"target":target,"database_ref":info["databaseRef"],"sql":sql,"intent":"Test the connection"}}),
                 )?;
                 std::thread::sleep(Duration::from_millis(10));
             }

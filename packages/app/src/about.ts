@@ -2,7 +2,6 @@ import license from "../../../LICENSE?raw";
 import logo from "../../ui/src/assets/gatekeeper-logo.svg?url";
 import { escapeName } from "../../ui/src/html";
 import { xIcon } from "../../ui/src/icons";
-import notices from "../../ui/THIRD-PARTY-NOTICES.txt?raw";
 import { showConfirmation } from "./sheet";
 
 export function about(version: string) {
@@ -20,7 +19,9 @@ export function about(version: string) {
       .catch(() => console.error("Could not open release notes"));
   };
   const show = dialog.querySelector<HTMLButtonElement>("button.licenses")!;
-  show.onclick = () => {
+  show.onclick = async () => {
+    // Long, and seldom read: not part of what the window loads at the start.
+    const { default: notices } = await import("../../ui/THIRD-PARTY-NOTICES.txt?raw");
     const text = dialog.querySelector("pre")!;
     text.textContent = `${license}\n${notices.slice(notices.indexOf("==="))}`;
     text.hidden = false;

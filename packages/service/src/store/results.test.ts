@@ -107,13 +107,13 @@ describe("kept results", () => {
     });
   });
 
-  it("keeps released rows across edits of the same saved profile only", () => {
+  it("keeps released rows on their original destination only", () => {
     const scoped = approve(SEALED);
     const alpha = { profileId: "alpha", destinationRevision: "1" };
     ctx.db.prepare("UPDATE requests SET profile_id = 'alpha' WHERE id = ?").run(scoped);
     expect(readArchive(ctx, scoped, alpha)).toEqual(SEALED);
     expect(readArchive(ctx, scoped, { ...alpha, profileId: "beta" })).toBeNull();
-    expect(readArchive(ctx, scoped, { ...alpha, destinationRevision: "2" })).toEqual(SEALED);
+    expect(readArchive(ctx, scoped, { ...alpha, destinationRevision: "2" })).toBeNull();
     ctx.db.prepare("UPDATE requests SET released = 0 WHERE id = ?").run(scoped);
     expect(readArchive(ctx, scoped, alpha)).toBeNull();
   });
@@ -142,7 +142,7 @@ it.each(["approved", "failed", "rejected", "expired", "cancelled"])(
       .run(state, JSON.stringify({ approval }), id);
     const expected = state === "approved" || state === "failed" ? approval : undefined;
     expect(listActivity(ctx, HOME)[0].approval).toEqual(expected);
-    expect(exportReader(ctx, HOME.profileId)(id).approval).toEqual(expected);
+    expect(exportReader(ctx, HOME)(id).approval).toEqual(expected);
   },
 );
 

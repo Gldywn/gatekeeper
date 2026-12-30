@@ -4,7 +4,7 @@ import type { Entry } from "../src/history";
 import type { Profile } from "../src/profile";
 import type { Review } from "../src/review";
 import type { Message } from "../src/thread";
-import { MIN, NOW, scenario, table } from "./fixtures";
+import { askName, MIN, NOW, scenario, table } from "./fixtures";
 
 const late =
   "FROM public.orders WHERE paid_at < now() - interval '24 hours' AND shipped_at IS NULL";
@@ -109,6 +109,51 @@ const samples = {
       [["8417", "1842", "35.00"]],
     ),
   },
+  status: {
+    title: "Orders by status",
+    question: "How many orders are there for each status?",
+    sql: `SELECT CASE WHEN refunded_at IS NOT NULL THEN 'Refunded'
+      WHEN shipped_at IS NOT NULL THEN 'Shipped'
+      WHEN paid_at IS NOT NULL THEN 'Paid'
+      ELSE 'Waiting for payment' END AS status,
+      count(*) AS orders,
+      count(*) FILTER (WHERE created_at >= now() - interval '7 days') AS last_week,
+      count(*) FILTER (WHERE created_at >= now() - interval '30 days') AS last_month,
+      min(created_at) AS first_order, max(created_at) AS last_order
+      FROM public.orders WHERE test_order IS NOT TRUE GROUP BY 1 ORDER BY orders DESC`,
+    data: table(
+      [
+        ["status", 25],
+        ["orders", 20],
+        ["last_week", 20],
+      ],
+      [
+        ["Shipped", "1284", "61"],
+        ["Paid", "37", "22"],
+        ["Refunded", "19", "2"],
+        ["Waiting for payment", "8", "8"],
+      ],
+    ),
+  },
+  wide: {
+    title: "Last order",
+    question: "Show everything about the last order.",
+    sql: "SELECT * FROM public.orders ORDER BY id DESC LIMIT 1",
+    data: table(
+      Array.from({ length: scenario.columns }, (_, i): [string, number] => [
+        ["order_id", "warehouse", "paid_at", "estimated_delivery_window_after_customs_check"][
+          i % 4
+        ]! + (i > 3 ? `_${i + 1}` : ""),
+        25,
+      ]),
+      Array.from({ length: scenario.rows }, (_, row) =>
+        Array.from(
+          { length: scenario.columns },
+          (_, i) => `${["A", "North", "Dec 26", "2 days"][i % 4]} ${row + 1}`,
+        ),
+      ),
+    ),
+  },
   write: {
     title: "Change the shipping date",
     question: "Mark order 1842 as shipped.",
@@ -118,7 +163,16 @@ const samples = {
     title: "Missing tracking numbers",
     question: "Are any shipped orders missing a tracking number?",
     sql: "SELECT id FROM public.orders WHERE shipped_at IS NOT NULL AND tracking_id IS NULL",
-    note: 'column "tracking_id" does not exist',
+    note:
+      scenario.stage === "longError"
+        ? '42703  column "tracking_id" does not exist\nLINE 1: SELECT id FROM public.orders WHERE shipped_at IS NOT NULL AND tracking_id IS NULL\nHINT: Perhaps you meant to reference the column "orders.tracking_number".'
+        : '42703  column "tracking_id" does not exist',
+  },
+  connection: {
+    title: "Orders waiting to ship by warehouse",
+    question: "How many open orders per warehouse?",
+    sql: "SELECT warehouse, count(*) FROM public.orders WHERE shipped_at IS NULL GROUP BY warehouse",
+    note: "The connection check failed or approval authority changed before execution.",
   },
   report: {
     title: "Dispatch report",
@@ -168,6 +222,7 @@ const samples = {
 };
 type Key = keyof typeof samples;
 const intro: Partial<Record<Key, string>> = {
+  connection: "I’ll count orders that haven’t shipped yet.",
   count: "I’ll count orders paid over 24 hours ago that haven’t shipped, including refunds.",
   net: "I’ll exclude orders with a refund date.",
   late: "I’ll measure the wait from payment and list the oldest first.",
@@ -192,6 +247,8 @@ const summary: Partial<Record<Key, string>> = {
   report: "Each delay is measured from payment to shipment, rounded down to whole hours.",
 };
 const explanation: Partial<Record<Key, string>> = {
+  connection: "The query didn’t run. I don’t have the counts yet.",
+  failed: "I used the wrong column. I can check tracking_number instead.",
   count: "Three orders have waited over 24 hours.",
   net: "Two orders are still waiting after excluding refunds.",
   late: "Two are in North. Order 1842 has waited the longest, 39 hours.",
@@ -200,11 +257,13 @@ const explanation: Partial<Record<Key, string>> = {
   payments: "Both payments were €35. The first was refunded.",
   warehouse: "Two orders are in North and one is in West.",
   empty: "No shipped orders matched this filter.",
+  status: "Most orders have shipped. 37 are paid and still waiting.",
   report: "The longest wait was 62 hours.",
 };
 
 type Chat = {
   id: string;
+  agent: string;
   title: string;
   share: boolean;
   at: number;
@@ -214,12 +273,15 @@ type Chat = {
   replying: boolean;
   current: boolean;
   profileId: string;
+  destinationRevision: string;
 };
 type Input = {
   action: string;
   profileId: string;
   conversationId: string;
+  requestId: string;
   text: string;
+  agent: string;
   share: boolean;
   title: string;
   ids: string[];
@@ -229,13 +291,16 @@ type Input = {
 };
 
 export function conversations(
-  profiles: Profile[],
+  profiles: () => Profile[],
   pending: () => Review[],
   decided: Map<string, Entry[]>,
   later: (change: () => void, wait: number, event?: string) => void,
   disconnect: () => void,
 ) {
   const chats: Chat[] = [];
+  const profile = (id: string) => profiles().find((p) => p.profileId === id);
+  const visible = (chat: Chat) =>
+    profile(chat.profileId)?.destinationRevision === chat.destinationRevision;
   const requests = new Map<string, { chat: Chat; key: Key; shared?: boolean }>();
   const scene = scenario.ask;
   let busy = scene === "busy" || scenario.stage === "busy";
@@ -243,13 +308,19 @@ export function conversations(
   let serial = 0;
   function create(
     title: string,
-    profileId = profiles[0].profileId,
+    profileId = profiles()[0].profileId,
     id = `chat-${++serial}`,
     share = true,
   ) {
     const chat: Chat = {
+      // With two agents, the first conversation is always of the other one.
+      agent:
+        scenario.agent?.startsWith("claude") || (scenario.agent && !chats.length)
+          ? "claude"
+          : "codex-cli",
       id,
       profileId,
+      destinationRevision: profile(profileId)!.destinationRevision,
       title,
       share,
       at: NOW,
@@ -278,27 +349,34 @@ export function conversations(
     minutes = 0,
     reply = question(chat, samples[key].question, "done", minutes),
   ) {
+    if (!visible(chat)) {
+      reply.end = "done";
+      chat.replying = false;
+      return;
+    }
     const sample = samples[key];
     const id = `req_${(0xd05e7a1b3c96 + serial * 104729).toString(16)}`;
     const open = phase === "review" || phase === "running";
     const session = {
       sessionId: chat.id,
-      harness: "codex-cli",
-      project: "Codex",
+      harness: chat.agent,
+      project: askName(chat.agent),
       sessionLabel: chat.title,
     };
     const row: Review = {
       id,
       profileId: chat.profileId,
-      destinationRevision: profiles.find((p) => p.profileId === chat.profileId)!
-        .destinationRevision,
+      destinationRevision: chat.destinationRevision,
       reference: `ref-${id}`,
-      createdAt: chat.at - 3000,
+      createdAt: chat.at - (phase === "expired" ? 15 * MIN : 3000),
       expiresAt: NOW + 897000,
       sessionId: chat.id,
       session,
       sql: sample.sql,
-      intent: sample.title,
+      intent:
+        scene === "receipts" && key === "warehouse"
+          ? "Paid orders waiting more than 24 hours at each warehouse, including refunded orders that have not shipped"
+          : sample.title,
       verdict: key === "write" ? "write" : "read",
     };
     requests.set(id, { chat, key });
@@ -314,7 +392,7 @@ export function conversations(
         row.limitMs = 60000;
       }
       if (scene === "held") row.hold = { kind: "relation", name: "orders" };
-      if (scene === "review" || scene === "long" || scene === "running" || scene === "held") {
+      if (["review", "long", "running", "held", "place"].includes(scene!)) {
         reply.end = null;
         chat.replying = true;
         if (scenario.stage === "finish")
@@ -332,7 +410,9 @@ export function conversations(
       return;
     }
     const declined = phase === "declined";
-    const data = "data" in sample && !declined ? sample.data : null;
+    const expired = phase === "expired" || phase === "cancelled";
+    const reason = declined && scenario.stage === "reason" ? "Exclude refunded orders." : null;
+    const data = "data" in sample && !declined && !expired ? sample.data : null;
     const error =
       phase === "unconfirmed" ? EXECUTION_UNKNOWN : "note" in sample ? sample.note : null;
     const count = data?.rowCount ?? null;
@@ -342,32 +422,37 @@ export function conversations(
       createdAt: row.createdAt,
       decidedAt: chat.at,
       sql: sample.sql,
-      intent: sample.title,
-      state: declined ? "rejected" : error ? "failed" : "approved",
+      intent: row.intent ?? null,
+      state: expired ? phase : declined ? "rejected" : error ? "failed" : "approved",
       error,
-      reason: null,
+      reason,
+      reasonTyped: !!reason,
       verdict: row.verdict,
-      approval: declined ? undefined : { source: "human" },
+      approval:
+        declined || expired
+          ? undefined
+          : { source: scenario.stage === "automatic" ? "automatic" : "human" },
       declinedBy: declined ? "human" : undefined,
-      kept: !!data,
+      kept: !!data || key === "failed",
       sentCount: count,
       rowCount: count,
       affectedRows: null,
       truncated: false,
       ...(!chat.current && { previousDestination: true }),
       ...(!chat.share && !declined && { shared: false as const }),
+      ...(scenario.stage === "shared" && { sharedAt: NOW }),
     });
-    if (chat.share && explanation[key] && !declined) reply.parts.push({ text: explanation[key]! });
-    if (error && error !== EXECUTION_UNKNOWN && chat.share)
-      reply.parts.push({ text: "I used the wrong column. I can check tracking_number instead." });
+    const answer = reason ? intro.net : !declined && !expired && chat.share && explanation[key];
+    if (answer)
+      chat.messages.push({ id: ++serial, author: "agent", parts: [{ text: answer }], end: "done" });
   }
-  if (scene && !["none", "start", "new"].includes(scene)) {
+  if (scene && !["none", "start", "new", "looking", "generating"].includes(scene)) {
     query(create("Payments for order 1842"), "payments", "done", 1660);
     const tracking = create("Missing tracking numbers", undefined, undefined, scene !== "failed");
     if (scene === "failed" || scene === "error") query(tracking, "failed", "error");
     else {
       query(tracking, "empty", "done", 81);
-      if (scene !== "ready" && scene !== "auto") {
+      if (scene !== "ready" && scene !== "auto" && scene !== "zero") {
         const c = create(
           scene === "refunds" ? "Orders and refunds" : "Shipping backlog",
           undefined,
@@ -383,7 +468,40 @@ export function conversations(
           "tooLong",
           "unavailable",
         ];
-        if (scene === "reveal") {
+        if (scene === "working") {
+          const reply = question(c, samples.warehouse.question, null);
+          if (scenario.stage === "sql") reply.tool = "submit_query";
+          if (scenario.stage === "reply") reply.parts = [{ text: intro.warehouse! }];
+        } else if (scene === "updates") {
+          query(c, "count");
+          query(c, "warehouse");
+          question(c, "What should we ship first?", null);
+        } else if (scene === "summary" || scene === "proposal") {
+          query(c, "warehouse", scene === "proposal" ? "review" : "done");
+        } else if (scene === "format") {
+          query(c, "count");
+          c.messages.at(-1)!.parts = [
+            { text: "**Three orders** have waited over 24 hours. I measured from `paid_at`." },
+          ];
+        } else if (scene === "literal") {
+          question(c, "Can I use **late** in a note?").parts = [
+            { text: "Yes. The stars in `**late**` are part of the note." },
+          ];
+          question(c, "What about links and tags?").parts = [
+            {
+              text: "These stay as text.\n[Orders](https://example.com)\n<b>Late</b>\n**Unfinished",
+            },
+          ];
+        } else if (scene === "receipts") {
+          query(c, "count");
+          const next: Message = { id: ++serial, author: "agent", parts: [], end: "done" };
+          c.messages.push(next);
+          query(c, "warehouse", "done", 0, next);
+        } else if (scene === "connection") {
+          query(c, "connection", "error");
+        } else if (scene === "expired" || scene === "cancelled") {
+          query(c, "warehouse", scene);
+        } else if (scene === "reveal") {
           query(c, "late", "review");
           later(() => {
             const reply = question(c, samples.sample.question);
@@ -403,7 +521,7 @@ export function conversations(
         } else if (scene === "interrupted") {
           const reply = question(c, samples.count.question);
           query(c, "count", "done", 0, reply);
-          reply.parts!.pop();
+          c.messages.pop();
           reply.end = "stopped";
         } else if (endings.includes(scene)) {
           const reply = question(
@@ -450,7 +568,7 @@ export function conversations(
               }, 950);
             }
           }
-        } else if (scene === "five" || scene === "fold") {
+        } else if (scene === "five") {
           for (const key of ["count", "late", "warehouse", "net", "netLate"] as const)
             query(c, key);
         } else if (scene === "manyMessages" || scene === "stream" || scene === "resume") {
@@ -474,6 +592,10 @@ export function conversations(
                 "ask",
               );
           }
+        } else if (scene === "place") {
+          for (let i = 0; i < scenario.turns; i++)
+            query(c, (["count", "late", "warehouse", "net"] as const)[i % 4]);
+          query(c, scenario.stage === "error" ? "failed" : "status", "review");
         } else if (scene === "plain")
           question(c, "What did it say?").parts = [
             {
@@ -485,8 +607,8 @@ export function conversations(
           if (scene !== "list" && scene !== "old")
             query(
               c,
-              scene === "write"
-                ? "write"
+              scene === "write" || scene === "wide"
+                ? scene
                 : scene === "large" || scene === "long"
                   ? "report"
                   : scene === "refunds"
@@ -502,30 +624,74 @@ export function conversations(
       }
     }
   }
+  if (scene === "chat" || scene === "busy") chats[0].messages.at(-1)!.next = "What counts as paid?";
+  const preparing = new Map<string, string>();
   return {
+    // The request that waits in the conversation on screen, for a play to change it.
+    waiting: () => pending().find((r) => r.sessionId === chats[0].id),
+    answer() {
+      const c = chats[0];
+      const reply = c.messages.at(-1)!;
+      reply.parts = [{ text: "Start with order 1842 in North. It has been waiting for 39 hours." }];
+      reply.end = "done";
+      c.messages.push({
+        id: ++serial,
+        author: "agent",
+        parts: [{ text: "West has one order left, number 1857." }],
+        end: "done",
+      });
+      c.replying = false;
+    },
+    // What the agent adds to the conversation on screen.
+    write(text: string) {
+      const parts = chats[0].messages.at(-1)!.parts!;
+      const last = parts.at(-1);
+      if (last && "text" in last) last.text += text;
+      else parts.push({ text });
+    },
+    suggestions(profileId: string, agent: string) {
+      if (scene === "generating") {
+        if (!preparing.has(profileId)) preparing.set(profileId, agent);
+        return { preparing: preparing.get(profileId) };
+      }
+      return {
+        questions: [samples.count.question, samples.empty.question, samples.refunds.question],
+      };
+    },
     presence(roster: Agent[]) {
       if (!scene) return roster;
-      return [...roster].reverse().map((agent) => {
+      const shown = [...roster].reverse().map((agent) => {
         const codex = agent.client === "codex-cli";
         const sessions = agent.sessions.map((s) => ({
           ...s,
           active: NOW,
           label: codex ? "Invoice review" : "Quarterly revenue",
         }));
-        if (codex && sessions.length && chats.length > 2 && scene !== "old")
-          sessions.push({
-            ...sessions[0],
-            label: chats[0].title,
-            sessionId: chats[0].id,
-            active: chats[0].at,
-          });
         return { ...agent, sessions };
       });
+      const chat = chats.find(visible);
+      if (chat && shown[0]?.sessions.length && scene !== "old") {
+        const client = chat.agent;
+        const id = `ask-${client}`;
+        const allowed = shown[0].allowed
+          .filter((g) => g.profileId === chat.profileId)
+          .map((g) => ({ ...g, generation: `${id}-${g.profileId}` }));
+        const session = {
+          ...shown[0].sessions[0],
+          label: chat.title,
+          sessionId: chat.id,
+          active: chat.at,
+          targets: allowed.map((g) => g.generation),
+        };
+        shown.push({ id, name: askName(client), client, ask: true, sessions: [session], allowed });
+      }
+      return shown;
     },
     result(id: string) {
       const info = requests.get(id);
       if (!info) return;
       const sample = samples[info.key];
+      if ("note" in sample) return { note: sample.note, databaseMessage: sample.note };
       if (scene === "truncated" && info.key === "late")
         return { ...orders, truncated: true, rowCount: null };
       if ("data" in sample)
@@ -543,7 +709,7 @@ export function conversations(
       const reply = chat.messages.find((m) =>
         m.parts?.some((p) => "request" in p && p.request === id),
       );
-      if (reply) {
+      if (reply && scenario.stage !== "longReply") {
         reply.end = "done";
         chat.replying = false;
         if (approved && shared && explanation[key]) reply.parts!.push({ text: explanation[key]! });
@@ -555,20 +721,30 @@ export function conversations(
       const { action, profileId, conversationId, share, text } = input;
       if (action === "list")
         return {
-          agents: { "codex-cli": scene === "none" ? "notFound" : "found" },
-          conversations: chats.filter((c) => c.profileId === profileId),
+          agents:
+            scene === "looking"
+              ? {}
+              : {
+                  "codex-cli":
+                    scene === "none" || scenario.agent === "claude-only" ? "notFound" : "found",
+                  claude: scenario.agent ? "found" : "notFound",
+                },
+          preparing: preparing.get(profileId),
+          conversations: chats.filter((c) => c.profileId === profileId && visible(c)),
           more: false,
         };
       let c = chats.find((c) => c.id === conversationId);
+      if (c && !visible(c)) throw Error("Unknown conversation");
+      if (action === "send" && input.enableSchema) profile(profileId)!.settings.schemaAccess = true;
+      if ((action === "send" || action === "shareResult") && (busy || c?.replying)) {
+        busy = false;
+        return { busy: true };
+      }
       if (action === "send") {
-        if (input.enableSchema)
-          profiles.find((p) => p.profileId === profileId)!.settings.schemaAccess = true;
-        if (busy) {
-          busy = false;
-          return { busy: true };
+        if (!c) {
+          c = create(text, profileId, conversationId, share);
+          c.agent = input.agent;
         }
-        if (c?.replying) return { busy: true };
-        c ??= create(text, profileId, conversationId, share);
         const chat = c,
           reply = question(c, text, null);
         later(() => {
@@ -596,6 +772,16 @@ export function conversations(
       }
       if (action === "rename") c.title = input.title;
       if (action === "share") c.share = share;
+      if (action === "shareResult") {
+        const info = requests.get(input.requestId);
+        const entry = decided.get(c.profileId)?.find((e) => e.id === input.requestId);
+        if (info?.chat !== c || entry?.shared !== false) throw Error();
+        delete entry.shared;
+        entry.sharedAt = Date.now();
+        const text = explanation[info.key]!;
+        c.messages.push({ id: ++serial, author: "agent", parts: [{ text }], end: "done" });
+        return { sharedAt: entry.sharedAt };
+      }
       if (action === "delete") {
         if (c.waiting) throw Error("Pending request");
         chats.splice(chats.indexOf(c), 1);

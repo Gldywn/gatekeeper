@@ -71,7 +71,8 @@ export interface ActivityCursor {
   id: string;
 }
 
-export const ACTIVITY_SCOPE = "decided_at IS NOT NULL AND released = 1 AND profile_id = @profileId";
+export const ACTIVITY_SCOPE =
+  "decided_at IS NOT NULL AND released = 1 AND profile_id = @profileId AND destination_revision = @destinationRevision";
 
 const ACTIVITY_COLUMNS = `SELECT r.id, r.created_at, r.decided_at, r.session_id, r.sql, r.intent, r.state, r.policy_json,
            r.verdict, r.access, r.armed_mode,
@@ -177,6 +178,7 @@ export function listActivity(
     )
     .all({
       profileId: destination.profileId,
+      destinationRevision: destination.destinationRevision,
       limit,
       ...(before ? { beforeAt: before.decidedAt, beforeId: before.id } : {}),
     }) as ActivityRow[];
@@ -187,19 +189,24 @@ export function listActivity(
 export function historyItem(ctx: StoreContext, destination: Destination, entry: ActivityEntry) {
   const meta = ctx.db
     .prepare(`SELECT json_extract(policy_json,'$.sentCount') AS sentCount,
+      json_extract(policy_json,'$.sharedAt') AS sharedAt,
       withheld IS NOT NULL AND decided_at IS NOT NULL AND result_json IS NULL AS unshared,
-      json_extract(policy_json,'$.truncated') AS truncated, destination_revision != ? AS previous
-      FROM requests WHERE id=? AND released=1 AND profile_id=?`)
+      json_extract(policy_json,'$.truncated') AS truncated
+      FROM requests WHERE destination_revision=? AND id=? AND released=1 AND profile_id=?`)
     .get(destination.destinationRevision, entry.id, destination.profileId) as
-    | { sentCount: number | null; truncated: number | null; previous: number; unshared: number }
+    | {
+        sentCount: number | null;
+        truncated: number | null;
+        unshared: number;
+        sharedAt: number | null;
+      }
     | undefined;
   if (!meta) throw Error();
   return {
     ...entry,
     sentCount: meta.sentCount,
-    ...(meta.unshared && { shared: false }),
+    ...(meta.sharedAt !== null ? { sharedAt: meta.sharedAt } : meta.unshared && { shared: false }),
     truncated: meta.truncated === 1,
-    ...(meta.previous && { previousDestination: true }),
   };
 }
 
@@ -219,11 +226,13 @@ export function listRequests(
   if (!destination) return [];
   const read =
     ctx.db.prepare(`${ACTIVITY_COLUMNS} FROM requests r JOIN sessions s USING (session_id)
-    WHERE r.id=? AND s.conversation_id=?`);
+    WHERE r.id=? AND s.conversation_id=? AND r.profile_id=? AND r.destination_revision=?`);
   let room = MAX_INPUT - 256;
   const items = [];
   for (const id of ids) {
-    const row = read.get(id, conversation) as ActivityRow | undefined;
+    const row = read.get(id, conversation, profileId, destination.destinationRevision) as
+      | ActivityRow
+      | undefined;
     if (!row) continue;
     const item = historyItem(ctx, destination, activity(row));
     room -= Buffer.byteLength(JSON.stringify(item)) + 1;
@@ -235,12 +244,12 @@ export function listRequests(
 
 // Exports share the list's scalar outcome projection. A model decision in the stored
 // policy can also hold private reservation details, so only export the attribution.
-export function exportReader(ctx: StoreContext, profileId: string) {
+export function exportReader(ctx: StoreContext, { profileId, destinationRevision }: Destination) {
   const read = ctx.db.prepare(`${ACTIVITY_COLUMNS}
     FROM requests r LEFT JOIN sessions s ON s.session_id = r.session_id
     WHERE r.id = @id AND ${ACTIVITY_SCOPE}`);
   return (id: string): import("@gatekeeper/shared").ActivityEntry => {
-    const row = read.get({ profileId, id }) as ActivityRow | undefined;
+    const row = read.get({ profileId, destinationRevision, id }) as ActivityRow | undefined;
     if (!row) throw Error();
     const { verdict: _verdict, approval, ...entry } = activity(row);
     return {
@@ -269,8 +278,10 @@ export function readArchive(
     .prepare(
       `SELECT k.payload FROM results k JOIN requests r ON r.id = k.request_id
          WHERE k.request_id = ? AND r.state IN ('approved','failed') AND r.released = 1
-           AND r.profile_id = ?`,
+           AND r.profile_id = ? AND r.destination_revision=?`,
     )
-    .get(requestId, destination.profileId) as { payload: Buffer } | undefined;
+    .get(requestId, destination.profileId, destination.destinationRevision) as
+    | { payload: Buffer }
+    | undefined;
   return row?.payload ?? null;
 }

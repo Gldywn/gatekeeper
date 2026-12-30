@@ -1,5 +1,9 @@
 import { createPrivateKey, createPublicKey } from "node:crypto";
+import { createRequire } from "node:module";
 import { Socket } from "node:net";
+import { getAsset } from "node:sea";
+import { compileFunction } from "node:vm";
+import { ROLE } from "./ask/adapter.js";
 import { postgresInput } from "./postgres-input.js";
 import { startAppService } from "./service.js";
 import { UnsupportedSchema } from "./store/db.js";
@@ -32,7 +36,7 @@ async function start() {
   const publicKey = Array.from(
     createPublicKey(key).export({ format: "der", type: "spki" }).subarray(-32),
   );
-  await startAppService({
+  const { lastActivation } = await startAppService({
     stateDir,
     socketDir,
     key,
@@ -46,11 +50,21 @@ async function start() {
   });
   const parser = postgresInput("SELECT 1") === "SELECT $1";
   control.write(
-    `${JSON.stringify({ protocol: 1, pid: process.pid, launch, publicKey, parser })}\n`,
+    `${JSON.stringify({ protocol: 1, pid: process.pid, launch, publicKey, parser, lastActivation })}\n`,
   );
+}
+// One executable, two processes. The one that speaks to Claude gets nothing from the host, and runs
+// only the script that bundle.mjs sealed here.
+function speakToClaude() {
+  const names = ["require", "module", "exports", "__filename"];
+  const run = compileFunction(getAsset("claude-adapter.cjs", "utf8"), names);
+  const module = { exports: {} };
+  run(createRequire(process.execPath), module, module.exports, process.execPath);
 }
 // The host keeps no stderr from this process: 75 tells it the store is busy, 65 that the store
 // comes from another version, which no retry fixes.
-void start().catch((error) =>
-  process.exit(process.exitCode === 75 ? 75 : error instanceof UnsupportedSchema ? 65 : 1),
-);
+if (process.argv[2] === ROLE) speakToClaude();
+else
+  void start().catch((error) =>
+    process.exit(process.exitCode === 75 ? 75 : error instanceof UnsupportedSchema ? 65 : 1),
+  );

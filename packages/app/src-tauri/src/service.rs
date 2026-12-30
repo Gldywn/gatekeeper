@@ -64,6 +64,11 @@ pub(crate) struct Registry {
     offline_grants: Option<BTreeSet<Uuid>>,
     #[serde(default)]
     login_requested: bool,
+    // Reordering a tab must never opt someone into opening Ask.
+    #[serde(default)]
+    pub(crate) ask_first: bool,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    tab_order: Value,
     seed: [u8; 32],
     public: Option<[u8; 32]>,
     // Seals the text of the conversations of Ask. It opens no result.
@@ -88,6 +93,8 @@ impl Default for Registry {
             disabled: false,
             offline_grants: None,
             login_requested: false,
+            ask_first: false,
+            tab_order: Value::Null,
             seed,
             public: None,
             ask_key: None,
@@ -98,6 +105,15 @@ impl Default for Registry {
             extra: BTreeMap::new(),
         }
     }
+}
+
+fn tab_order(value: &Value) -> Option<&Value> {
+    let order = value.as_array()?;
+    (order.len() == 3
+        && ["Queue", "Ask", "Schema"]
+            .iter()
+            .all(|name| order.iter().any(|v| v == name)))
+    .then_some(value)
 }
 
 struct Pending {
@@ -333,7 +349,7 @@ impl Host {
             &self.root,
             &self.sockets,
             owner,
-            &self.profiles,
+            &mut self.profiles,
             &mut self.busy,
             self.kev.clone(),
             self.bell.clone(),
@@ -355,6 +371,8 @@ impl Host {
                 return Err(());
             }
         }
+        self.armed
+            .retain(|id, mode| self.profiles.revision(*id) == Some(mode.destination));
         self.restore_modes(&mut process)?;
         self.service = Some(process);
         self.reconcile()?;
@@ -404,7 +422,7 @@ impl Host {
 
     pub fn supervise(
         host: &Arc<Mutex<Self>>,
-        mut deliver: impl FnMut(bool, u64, bool) + Send + 'static,
+        mut deliver: impl FnMut(bool, u64, Option<&str>) + Send + 'static,
         changed: impl Fn(&'static str) + Send + 'static,
     ) {
         let weak = Arc::downgrade(host);
@@ -444,8 +462,8 @@ impl Host {
                     continue;
                 };
                 let count = attention["count"].as_u64().unwrap_or_default();
-                let alert = attention["alert"] == true;
-                if turn.reopen || last != Some(count) || alert {
+                let alert = attention["alert"].as_str();
+                if turn.reopen || last != Some(count) || alert.is_some() {
                     last = Some(count);
                     deliver(turn.reopen, count, alert);
                 }
@@ -644,13 +662,9 @@ impl Host {
             registry.registrations.retain(|_, r| r.id != *id);
         }
         for generation in &registry.withdrawing {
-            if self
-                .grants()?
-                .iter()
-                .any(|g| g["generation"] == json!(generation))
-                && self.service()?.call(
-                    json!({"command":"decide","decision":"withdraw","generation":generation}),
-                )? != json!({})
+            if self.service()?.call(
+                json!({"command":"decide","decision":"ensureWithdrawn","generation":generation}),
+            )? != json!({})
             {
                 return Err(());
             }
@@ -661,7 +675,15 @@ impl Host {
     }
 
     fn grants(&mut self) -> Result<Vec<Value>, ()> {
-        let mut input = json!({"command":"grants"});
+        self.read_grants(json!({"command":"grants"}))
+    }
+
+    // Only the owner's access list, withdrawal and edit warnings include inactive databases.
+    fn retained_grants(&mut self) -> Result<Vec<Value>, ()> {
+        self.read_grants(json!({"command":"grants","retained":true}))
+    }
+
+    fn read_grants(&mut self, mut input: Value) -> Result<Vec<Value>, ()> {
         let mut grants = Vec::new();
         loop {
             let page = self.service()?.call(input.clone())?;
@@ -877,6 +899,24 @@ impl Host {
             self.usage.choose(enabled)?;
             return Ok(Response::Done(json!(enabled)));
         }
+        if let Some(ask) = body["ask"].as_bool()
+            && body == &json!({"action":"setFirstTab","ask":ask})
+        {
+            let mut registry = self.profiles.registry().clone();
+            registry.ask_first = ask;
+            self.profiles.save_registry(registry)?;
+            return Ok(Response::Done(json!(ask)));
+        }
+        if body["action"] == "setTabOrder" {
+            let order = tab_order(&body["order"]).ok_or(())?;
+            if body != &json!({"action":"setTabOrder","order":order}) {
+                return Err(());
+            }
+            let mut registry = self.profiles.registry().clone();
+            registry.tab_order = order.clone();
+            self.profiles.save_registry(registry)?;
+            return Ok(Response::Done(json!(true)));
+        }
         if body["action"] == "autoMode" {
             return self.change_mode(body);
         }
@@ -906,7 +946,7 @@ impl Host {
             return self.change_service(action).map(Response::Done);
         }
         if self.service.is_none() {
-            if body == &json!({"action":"accesses"}) {
+            if body["action"] == "accesses" {
                 return Ok(Response::Done(
                     json!({"agents":[],"ready":[],"lost":[],"reviews":[],"automatic":self.armed.keys().collect::<Vec<_>>()}),
                 ));
@@ -916,6 +956,9 @@ impl Host {
             }
         }
         if matches!(body["action"].as_str(), Some("review" | "history" | "rows")) {
+            if body["action"] != "review" {
+                self.check_activation(&body["id"], &body["activation"])?;
+            }
             return self.review_command(body).map(Response::Done);
         }
         if let Some(client) = body["client"].as_str()
@@ -930,6 +973,13 @@ impl Host {
             .profiles
             .prepare(body, |id| self.reviews.running_on(id))?;
         self.publish(body, reply)
+    }
+
+    fn check_activation(&self, id: &Value, activation: &Value) -> Result<(), ()> {
+        let id = Uuid::deserialize(id).map_err(|_| ())?;
+        (self.profiles.activation(id) == Some(Uuid::deserialize(activation).map_err(|_| ())?))
+            .then_some(())
+            .ok_or(())
     }
 
     fn publish(&mut self, body: &Value, reply: Response) -> Result<Response, ()> {

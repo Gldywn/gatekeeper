@@ -556,7 +556,7 @@ describe("sensitivity record", () => {
     reopened.resolve(request.id, request.leaseId!, { status: "approved", rows: [], fields: [] });
     const entries = reopened.listActivity();
     expect(entries.slice(1)).toEqual(before);
-    const load = exportReader(reopened.ctx, HOME.profileId);
+    const load = exportReader(reopened.ctx, HOME);
     for (const format of ["md", "csv", "json"] as const) {
       const file = [
         ...activityFile(format, entries, "Demo", load, { locale: "en-US", timeZone: "UTC" }),
@@ -608,24 +608,25 @@ describe("desktop alerts", () => {
     const handOff = (sql: string) => {
       const { id } = store.submit({ sessionId: "s1", sql });
       store.ctx.db.prepare("UPDATE requests SET alert_stage = 0 WHERE id = ?").run(id);
-      return handOffAlerts(store.ctx, [id], CD) !== null;
+      return handOffAlerts(store.ctx, [id], CD) === id && id;
     };
-    store.submit({ sessionId: "s1", sql: "SELECT 1" });
+    const first = store.submit({ sessionId: "s1", sql: "SELECT 1" });
     clock.t += 30_000;
-    expect(remindAlerts(store.ctx, CD)).toBe(true);
+    expect(remindAlerts(store.ctx, CD)).toBe(first.id);
     clock.t += 3_000;
-    expect(handOff("SELECT fresh")).toBe(true);
+    const fresh = handOff("SELECT fresh");
+    expect(fresh).toBeTruthy();
     // Next to a sound that just rang, a reminder stays quiet, then comes once the window passed.
     store.submit({ sessionId: "s1", sql: "SELECT 2" });
     clock.t += 30_000;
-    expect(handOff("SELECT fresher")).toBe(true);
-    expect(remindAlerts(store.ctx, CD)).toBe(false);
+    expect(handOff("SELECT fresher")).toBeTruthy();
+    expect(remindAlerts(store.ctx, CD)).toBeNull();
     clock.t += CD - 1;
-    expect(remindAlerts(store.ctx, CD)).toBe(false);
+    expect(remindAlerts(store.ctx, CD)).toBeNull();
     clock.t += 1;
-    expect(remindAlerts(store.ctx, CD)).toBe(true);
+    expect(remindAlerts(store.ctx, CD)).toBe(fresh);
     clock.t += CD;
-    expect(remindAlerts(store.ctx, CD)).toBe(false);
+    expect(remindAlerts(store.ctx, CD)).toBeNull();
   });
 });
 
@@ -655,14 +656,16 @@ describe("migration", () => {
       const created = objects(ctx);
       migrate(ctx.db);
       expect(objects(ctx)).toEqual(created);
-      expect(ctx.db.pragma("user_version", { simple: true })).toBe(7);
+      expect(ctx.db.pragma("user_version", { simple: true })).toBe(9);
       expect(created.filter((o) => o.type === "table").map((o) => o.name)).toEqual([
         "alerts",
+        "ask_questions",
         "audit",
         "conversations",
         "feedback_drafts",
         "feedback_receipts",
         "grants",
+        "last_activation",
         "messages",
         "permission_proposals",
         "permissions",
@@ -672,6 +675,7 @@ describe("migration", () => {
         "requests",
         "results",
         "schema_hint_closed",
+        "schema_hints",
         "sessions",
       ]);
       expect(ctx.db.prepare("SELECT verdict, access, armed_mode FROM requests").all()).toEqual([]);
@@ -684,7 +688,8 @@ describe("migration", () => {
   // also without the feedback tables.
   const older = (ctx: ReturnType<typeof createContext>, version: 1 | 2) => {
     migrate(ctx.db);
-    ctx.db.exec(`DROP TABLE messages; DROP TABLE conversations; DROP INDEX idx_ask_errors;
+    ctx.db.exec(`DROP TABLE last_activation;
+      DROP TABLE schema_hints; DROP TABLE ask_questions; DROP TABLE messages; DROP TABLE conversations; DROP INDEX idx_ask_errors;
       DROP INDEX idx_ask_sessions; DROP INDEX idx_ask_told; ALTER TABLE requests DROP COLUMN told;
       ALTER TABLE sessions DROP COLUMN conversation_id; ALTER TABLE requests DROP COLUMN withheld;
       DROP TABLE schema_hint_closed; ALTER TABLE requests DROP COLUMN verdict; ALTER TABLE requests DROP COLUMN access;
@@ -699,7 +704,7 @@ describe("migration", () => {
       older(ctx, 1);
       const { request } = submit(ctx, { sessionId: "s", sql: "DELETE FROM t" });
       migrate(ctx.db);
-      expect(ctx.db.pragma("user_version", { simple: true })).toBe(7);
+      expect(ctx.db.pragma("user_version", { simple: true })).toBe(9);
       expect(ctx.db.prepare("SELECT count(*) FROM feedback_drafts").pluck().get()).toBe(0);
       expect(ctx.db.prepare("SELECT sql, verdict, access, armed_mode FROM requests").get()).toEqual(
         { sql: "DELETE FROM t", verdict: null, access: null, armed_mode: null },
@@ -718,7 +723,7 @@ describe("migration", () => {
         VALUES ('agent', 'bug', 'Title', 'Description')`);
       const { request } = submit(ctx, { sessionId: "s", sql: "UPDATE t SET v = 1" });
       migrate(ctx.db);
-      expect(ctx.db.pragma("user_version", { simple: true })).toBe(7);
+      expect(ctx.db.pragma("user_version", { simple: true })).toBe(9);
       expect(ctx.db.prepare("SELECT title FROM feedback_drafts").pluck().all()).toEqual(["Title"]);
       expect(ctx.db.prepare("SELECT verdict, access, armed_mode FROM requests").get()).toEqual({
         verdict: null,
@@ -734,7 +739,7 @@ describe("migration", () => {
   it("refuses a store from before schema versions or from a newer version, unchanged", () => {
     for (const [setup, version] of [
       ["CREATE TABLE requests (id TEXT PRIMARY KEY, connection TEXT)", 0],
-      ["PRAGMA user_version = 8", 8],
+      ["PRAGMA user_version = 10", 10],
       ["PRAGMA user_version = 99", 99],
     ] as const) {
       const ctx = createContext();

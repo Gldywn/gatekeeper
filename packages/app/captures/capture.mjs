@@ -48,8 +48,10 @@ await build({
 const jobs = resolve(output, "screens.json");
 writeFileSync(jobs, JSON.stringify(screens));
 const tool = resolve(output, "capture");
+// Each screen has its own limits in capture.swift. This one only ends a run that hangs.
+const timeout = 5 * 60_000 + screens.length * 1_000;
 const run = (command, ...args) =>
-  execFileSync(command, args, { stdio: ["ignore", "ignore", "inherit"], timeout: 10 * 60_000 });
+  execFileSync(command, args, { stdio: ["ignore", "ignore", "inherit"], timeout });
 const modules = ["-module-cache-path", resolve(output, "modules")];
 run("xcrun", "swiftc", ...modules, resolve(import.meta.dirname, "capture.swift"), "-o", tool);
 run(tool, resolve(output, "pages"), resolve(app, "src-tauri/tauri.conf.json"), jobs, output);

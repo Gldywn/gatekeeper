@@ -16,7 +16,7 @@ async function find(selector: string, enabled = "*", proof = false) {
     if (node && !document.querySelector(".loading-cover")) return node;
     await sleep(50);
   }
-  throw Error(`Missing ${selector}`);
+  throw Error(`Missing ${selector}. ${document.title}`);
 }
 
 // The offscreen window gets neither pointer nor keyboard input.
@@ -41,10 +41,8 @@ function enableSimulation() {
 async function show(steps: string[]) {
   // A click that opens nothing would leave the previous screen to pass in place of this one.
   const actions = steps.map((step) => step.split(" ")[0]);
-  if (
-    Math.max(actions.lastIndexOf("click"), actions.lastIndexOf("press")) >
-    actions.lastIndexOf("see")
-  )
+  const last = actions.slice(actions.lastIndexOf("see") + 1);
+  if (last.some((action) => action.endsWith("click") || action === "press"))
     throw Error("Name what the last click opens with a see step");
   await find("main > *");
   // One refresh of the window, and the steps of the preview's own `view`.
@@ -53,20 +51,36 @@ async function show(steps: string[]) {
   enableSimulation();
   for (const step of steps) {
     const [, action, selector] =
-      /^(click|press|scroll|hover|focus|active|see) (.+)$/.exec(step) ?? [];
+      /^(click|pointer-click|dblclick|press|scroll|hover|focus|pointer-focus|active|see|in-view) (.+)$/.exec(
+        step,
+      ) ?? [];
     if (!action) throw Error(`Unknown step ${step}`);
     const node = await find(
       selector,
-      action === "click" ? ":not(:disabled)" : "*",
+      action.endsWith("click") ? ":not(:disabled)" : "*",
       action === "press",
     );
     if (action === "click" || action === "press") node.click();
-    if (action === "focus") keyboardFocus(node, true);
+    if (action === "pointer-click" || action === "dblclick") {
+      // The first click tells guardScreenClicks which screen the gesture started on.
+      const count = action === "dblclick" ? 2 : 1;
+      for (let detail = 1; detail <= count; detail++) {
+        const init = { bubbles: true, cancelable: true, detail };
+        node.dispatchEvent(new PointerEvent("pointerdown", init));
+        node.dispatchEvent(new MouseEvent("mousedown", init));
+        node.dispatchEvent(new MouseEvent("click", init));
+      }
+      if (count === 2) node.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, detail: 2 }));
+    }
+    if (action === "in-view" && control(selector) !== node) throw Error(`Out of view: ${selector}`);
+    if (action === "pointer-focus") node.dispatchEvent(new PointerEvent("pointerdown"));
+    if (action === "focus" || action === "pointer-focus") keyboardFocus(node, true);
     if (action === "active" && document.activeElement !== node)
       throw Error(`Focus did not return to ${selector}`);
     if (action === "scroll") node.scrollIntoView({ block: "start" });
     if (action === "hover") {
       node.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+      node.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
       for (let n: Element | null = node; n; n = n.parentElement) n.classList.add("hover");
     }
     if (action !== "press") await sleep(300);

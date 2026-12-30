@@ -126,7 +126,8 @@ impl Host {
                 .clone(),
             Some("save" | "correct") => input["changes"].clone(),
             Some("get") => input["targets"].clone(),
-            Some("count") => Value::Null,
+            Some("suggest") if state.profiles.shares_schema(profile) => Value::Null,
+            Some("count" | "schema") => Value::Null,
             _ => return Err(()),
         };
         if !changes.is_null()
@@ -160,9 +161,21 @@ impl Host {
         if route.is_none() && state.profiles.setup(profile).is_some() {
             return Err(());
         }
+        let schema = input["kind"] == "schema";
+        if schema
+            && input
+                != &json!({"kind":"schema","profileId":profile,
+            "destinationRevision":revision,"editId":key.1,"attempt":route})
+        {
+            return Err(());
+        }
         let probes = state.probes.clone();
         drop(state);
-        let query = json!({"count":count,"targets":changes});
+        let query = if schema {
+            json!({"schema":true})
+        } else {
+            json!({"count":count,"targets":changes})
+        };
         let tables = probes.probe(connection, json!({"catalog":query}))?;
         let mut state = Self::for_form(host, false)?;
         if state.profiles.revision(profile) != Some(revision)
@@ -172,10 +185,13 @@ impl Host {
             return Err(());
         }
         let tables = catalog_result(&mut state.access, key, revision, count, tables)?;
-        if count {
+        if count || schema {
             return Ok(tables);
         }
         let rows = tables.as_array().ok_or(())?;
+        if input["kind"] == "suggest" {
+            return state.suggest_questions(profile, revision, input, rows);
+        }
         if input["kind"] == "get" {
             let mut reply = state.permission_call(&json!({
                 "kind":"get","profileId":profile,"destinationRevision":revision

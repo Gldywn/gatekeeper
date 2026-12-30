@@ -55,13 +55,14 @@ export function appSessions(
 ) {
   const present = new Map<string, () => boolean>();
   const sessions = new ServiceSessions((registrationId, ask) => {
-    const granted = () => {
+    const binding = () => {
       const agent = agents.get(registrationId);
-      return !!(ask && agent && askTarget(ctx, registrationId, ask, agent.harness));
+      return ask && agent && askTarget(ctx, registrationId, ask, agent.harness);
     };
+    const original = ask && binding();
     if (
       ask
-        ? !granted()
+        ? !original
         : !ctx.db
             .prepare("SELECT 1 FROM registrations WHERE id=? AND channel='relay'")
             .get(registrationId)
@@ -82,23 +83,31 @@ export function appSessions(
       // Well above the largest valid call, 50 permission changes or about 300 values.
       { instructions: ask ? undefined : instructions, maxToolInputElements: 1000 },
     );
-    const authorized = () =>
-      sessions.registrationFor(sessionId) === registrationId && (!ask || granted());
+    const authorized = () => {
+      if (sessions.registrationFor(sessionId) !== registrationId) return false;
+      if (!ask) return true;
+      const active = binding();
+      return !!active && !!original && active.database_activation === original.database_activation;
+    };
     server.server.oninitialized = () => {
       const client = server.server.getClientVersion();
       if (!client || present.has(sessionId) || !authorized()) return;
       try {
-        // History outlives the access. Keep the host's display name separate from the task label.
+        // Audit Trail and exports read the session name for every decision in the conversation.
+        const agent = agents.get(registrationId);
         upsertSession(ctx, {
           sessionId,
-          ...agents.get(registrationId),
+          harness: agent?.harness,
+          project: kept ? undefined : agent?.project,
           harnessVersion: client.version,
         });
         if (ask) {
           ctx.db
             .prepare("UPDATE sessions SET conversation_id=? WHERE session_id=?")
             .run(ask.conversationId, sessionId);
-          ctx.db.prepare("INSERT INTO session_targets VALUES (?,?)").run(sessionId, ask.generation);
+          ctx.db
+            .prepare("INSERT INTO session_targets(session_id,generation) VALUES (?,?)")
+            .run(sessionId, ask.generation);
         }
         present.set(sessionId, authorized);
         announce(ctx);
@@ -110,6 +119,7 @@ export function appSessions(
       if (!present.delete(sessionId)) return;
       try {
         markSessionLeft(ctx, sessionId);
+        ctx.db.prepare("DELETE FROM database_notices WHERE session_id=?").run(sessionId);
         ctx.db.prepare("DELETE FROM session_targets WHERE session_id=?").run(sessionId);
         expireMetadata(ctx);
         ctx.db.prepare("DELETE FROM metadata WHERE session_id=?").run(sessionId);
@@ -289,7 +299,9 @@ export async function startAppService(options: {
     };
     process.on("SIGCONT", tick);
     timer = setInterval(tick, config.SWEEP_INTERVAL_MS).unref();
-    return { socketPath, close };
+    const lastActivation =
+      store.db.prepare("SELECT activation FROM last_activation").pluck().get() ?? null;
+    return { socketPath, close, lastActivation };
   } catch (error) {
     if (
       error instanceof Database.SqliteError &&

@@ -40,7 +40,7 @@ const MULTI_STATEMENT_NOTE = "A single, non-empty SQL statement is required.";
 export const UNREAD_SENTENCE = "Gatekeeper cannot read this statement.";
 
 const ALERT_ICON =
-  '<svg viewBox="0 0 16 16" fill="none"><path d="M8 1.7 1 14h14L8 1.7Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M8 6.3v3.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="11.7" r=".8" fill="currentColor"/></svg>';
+  '<svg viewBox="-0.5 -0.5 17 17" fill="none"><path d="M8 1.7 1 14h14L8 1.7Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M8 6.3v3.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="11.7" r=".8" fill="currentColor"/></svg>';
 
 // The armed-mode decision for one card: risk class, whether Approve is live, its
 // label, and (when not) the blocked-note text.

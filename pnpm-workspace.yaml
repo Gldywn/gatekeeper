@@ -19,9 +19,17 @@ overrides:
   "@modelcontextprotocol/sdk>express": "-"
   "@modelcontextprotocol/sdk>express-rate-limit": "-"
   "@modelcontextprotocol/sdk>hono": "-"
+  # The Claude Agent SDK needs these two for its types and for tools of its own, which the Ask
+  # adapter does not load.
+  "@anthropic-ai/claude-agent-sdk>@anthropic-ai/sdk": "-"
+  "@anthropic-ai/claude-agent-sdk>@modelcontextprotocol/sdk": "-"
   # astro loads sharp only in its default image service. The landing sets the passthrough one.
   # Remove this line only if the landing ever enables build-time image optimization.
   "astro>sharp": "-"
+
+# Ask starts the Claude installed on the person's computer, never these copies of 230 MB each.
+ignoredOptionalDependencies:
+  - "@anthropic-ai/claude-agent-sdk-*"
 
 # Post-install/build scripts are blocked by default; only these audited native
 # builds are allowed to run.

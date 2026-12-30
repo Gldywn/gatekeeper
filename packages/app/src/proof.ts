@@ -149,9 +149,8 @@ async function proveRead(mode: unknown) {
       await press("save-0");
       await wait(".cell");
       if ((await press("launches")) !== "1") throw Error();
-      await invoke("captureSample", "read");
+      await invoke("captureSample", "prepare");
       await wait(state("command"));
-      await wait(".ix-row:not(.pend)");
       if (document.querySelector(".pend")) throw Error();
       await snap("09", state("command"));
       await press("output-0");
@@ -164,11 +163,10 @@ async function proveRead(mode: unknown) {
       await press("support");
       if ((await press("launches")) !== "2") throw Error();
       await press("sign");
-      await invoke("captureSample", "read");
+      await invoke("captureSample", "prepare");
       await snap("06", state("running"));
-      await wait(".pend:disabled");
-      await invoke("captureSample", "read");
-      await wait(".pend:disabled + .pend:disabled");
+      await invoke("captureSample", "prepare");
+      if (document.querySelector(".pend")) throw Error();
       if ((await press("launches")) !== "3") throw Error();
       await press("slow");
       await sleep(950);
@@ -183,9 +181,13 @@ async function proveRead(mode: unknown) {
       await snap("Connect", state("connecting"));
       await press("ready");
       await wait('.bar .inspect [data-mark="ok"]');
+      if (document.querySelector(".pend")) throw Error();
+      await invoke("captureSample", "firstReady");
+      await invoke("captureSample", "secondReady");
+      await wait(".pend:enabled + .pend:enabled");
       if (document.querySelectorAll(".pend").length !== 2) throw Error();
       await snap("Header", ".pend:enabled + .pend:enabled");
-      // The failed read and both pending reads each keep their own relay session.
+      // The failed opening and both prepared reads each keep their own relay session.
       await wait(".agent-group .agent-chip:nth-child(3)");
       if (document.querySelectorAll(".agent-chip").length !== 3) throw Error();
       const second = await click(".pend:enabled + .pend:enabled");
@@ -194,7 +196,7 @@ async function proveRead(mode: unknown) {
       await wait(`.ix-row:not(.pend)[data-row="${second.dataset.row}"]`);
       await invoke("captureSample", "verify");
       await click(".bar .inspect");
-      await click("#details .link-command");
+      await click("#details .probe-foot button");
       await press("closed");
       await sleep(900);
       if (document.querySelector('.pend,.opening,.bar .inspect [data-mark="ok"]')) throw Error();
@@ -203,7 +205,7 @@ async function proveRead(mode: unknown) {
       await wait('.bar .inspect [data-mark="ok"]');
       if ((await press("launches")) !== "4" || document.querySelector(".pend")) throw Error();
       await click(".bar .inspect");
-      await click("#details .link-command");
+      await click("#details .probe-foot button");
       await sleep(900);
       await press("closed");
       await press("ready");
@@ -224,7 +226,7 @@ async function proveRead(mode: unknown) {
       await press("closed");
       await click(".profile .cancel");
       await press("sign");
-      await invoke("captureSample", "read");
+      await invoke("captureSample", "prepare");
       await wait(state("running"));
       await click(".cell .plain");
       await wait(".command");
@@ -420,13 +422,13 @@ async function proveRead(mode: unknown) {
         await click(".bar .inspect");
         await snap("38", "#details:not([hidden])");
         await edit("Warehouse", "gatekeeper_warehouse");
-        const interrupted = (await run("restore"))[5];
+        const interrupted = (await run("restore"))[4];
         await click(".cell:first-child .select");
         await wait(".cell:first-child [aria-current]");
         await approve(interrupted);
         await run("interrupt");
         await sleep(4200);
-        const last = (await run("reconnect"))[6];
+        const last = (await run("reconnect"))[5];
         await back();
         await snap("12", `#listQueue .pend${row(last)}`);
         await run("sleep");
@@ -705,6 +707,16 @@ async function proveRead(mode: unknown) {
       throw Error();
     retry.value = reason;
     retry.setSelectionRange(2, 5);
+    await click("#tabSchema");
+    await click("#tabQueue");
+    const reopened = await draft();
+    if (
+      document.activeElement?.id !== "tabQueue" ||
+      reopened.value !== reason ||
+      reopened.selectionStart !== 2 ||
+      reopened.selectionEnd !== 5
+    )
+      throw Error();
     for (const checked of [true, false]) {
       await focus();
       const gear = await click(".bar .gear");
@@ -783,6 +795,30 @@ async function proveRead(mode: unknown) {
       check = "change";
       await choose("read");
       await wait('.bar [data-chosen="read"]');
+      // Exercise the fixed catalog query through the same window and disposable connection.
+      await click("#tabSchema");
+      await click('.map-column[title="public.proof_items.id · integer"]');
+      await click("#mapDetails");
+      await checkText(".map-info code", "integer");
+      const [{ profileId, editId, destinationRevision }] = (await invoke(
+        "profiles",
+      )) as import("./profile").Profile[];
+      const current = { kind: "schema", profileId, editId, destinationRevision, attempt: null };
+      for (const invalid of [
+        { attempt: crypto.randomUUID() },
+        { editId: crypto.randomUUID() },
+        { destinationRevision: crypto.randomUUID() },
+        { extra: true },
+      ]) {
+        const refused = await window.__TAURI__.core
+          .invoke("shell", { action: "permissions", input: { ...current, ...invalid } })
+          .then(
+            () => false,
+            () => true,
+          );
+        if (!refused) throw Error();
+      }
+      await click("#tabQueue");
       const [update] = await submit("update");
       await open(update);
       await wait(".approve.write:disabled");
@@ -828,7 +864,7 @@ async function proveRead(mode: unknown) {
       check = "disconnect";
       await wait('.bar [data-chosen="write"]');
       await click(".bar .inspect");
-      await click("#details .link-command");
+      await click("#details .probe-foot button");
       await wait('.bar [data-chosen="read"]');
       await wait('.bar [data-mark="off"]');
     }
@@ -1032,8 +1068,12 @@ export async function prove() {
   await click(".ct-trigger", ".ct-pick");
   await click(".ct-pick");
   await click(".switch");
-  // The first connection opens the default permissions step once.
-  await click(".profile footer .btn", ".first-step .keep");
+  async function addConnection(ready: string) {
+    await click(".profile footer .btn", ".schema-step .keep:disabled");
+    await click('.schema-step input[value="off"]');
+    await click(".schema-step .keep", ready);
+  }
+  await addConnection(".permissions-step .keep");
   await click(".first-step .keep", ".auto-stop .keep");
   await click(".auto-stop .keep", ".setup .keep");
   await click(".setup .keep", ".cell");
@@ -1076,7 +1116,7 @@ export async function prove() {
     set("host", "db.example.com");
     set("user", "analyst");
     set("database", "ledger");
-    await click(".profile footer .btn", ".cell");
+    await addConnection(".cell");
   }
   const marks = [...document.querySelectorAll(".mark")].map((el) => el.textContent);
   if (marks.join() !== "B,BE,BU,OE,OU") return fail("snapshot");
@@ -1112,8 +1152,8 @@ export async function prove() {
   });
   await snapshot("captureOpen");
   if (!(await escaped)) return fail("escape");
-  const queue = document.querySelector<HTMLElement>("#listQueue")!;
-  if (document.activeElement !== queue || getComputedStyle(queue).outlineStyle !== "none")
+  const tab = get('.pane-tab[aria-selected="true"]');
+  if (document.activeElement !== tab || getComputedStyle(tab).outlineStyle !== "solid")
     return fail("focus");
   await click(".setup-link", ".setup");
   await snapshot("capture07");
@@ -1134,12 +1174,13 @@ export async function prove() {
   set("host", "reports.example.com");
   set("user", "offline");
   set("database", "sales");
-  await click(".profile footer .btn", ".cell");
+  await addConnection(".cell");
   await sample("warehouse");
   await snapshot("capture38");
   await sample("claude-code");
   await sample("opencode");
-  await click(".setup-link", "[data-agent]");
+  await click(".app-settings", ".servicebox");
+  await click(".servicebox .tabs .agents", "[data-agent]");
   await snapshot("capture43");
   await click('[data-agent="0"]', ".access");
   if (document.querySelectorAll(".grantrow").length !== 2) return fail("snapshot");

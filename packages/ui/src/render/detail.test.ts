@@ -271,7 +271,7 @@ describe("render/detail", () => {
     expect(detailHtml(write, "audit", pg)).not.toContain("not available");
   });
 
-  it("puts an execution error in the Message box, and a stop request on its own line", () => {
+  it("shows an execution error directly, and a stop request on its own line", () => {
     const failed = detailHtml(
       { ...item, status: "failed", note: 'relation "customer" does not exist', result: undefined },
       "hist",
@@ -280,7 +280,7 @@ describe("render/detail", () => {
     expect(failed).toContain('<div class="dt-status fail">');
     expect(failed).toContain(">Failed</span>");
     expect(failed).toContain(
-      '<div class="dt-msg err"><span class="q">Message</span>relation &quot;customer&quot; does not exist</div>',
+      '<div class="dt-msg err">relation &quot;customer&quot; does not exist</div>',
     );
     const stopped = detailHtml(
       {
@@ -293,42 +293,34 @@ describe("render/detail", () => {
       pg,
     );
     expect(stopped).toContain('<div class="dt-sub">Stop requested by you after 42s.</div>');
-    expect(stopped).toContain(
-      '<span class="q">Message</span>canceling statement due to user request</div>',
-    );
+    expect(stopped).toContain("canceling statement due to user request</div>");
     // Still Failed: a stop request is not proof the stop took effect.
     expect(stopped).toContain(">Failed</span>");
   });
 
-  it("gives every decline a Message, and only one recorded as a person's reads as your words", () => {
+  it("shows each decline directly, and only one recorded as a person's reads as your words", () => {
     const declined = (patch: Partial<HistItem>) =>
       ({ ...item, status: "rejected", note: "declined", result: undefined, ...patch }) as HistItem;
     const typed = declined({ note: "use a bind param", reason: "use a bind param" });
     for (const source of ["hist", "audit"] as const) {
       const yours = detailHtml({ ...typed, declinedBy: "human" }, source, pg);
-      expect(yours).toContain(">Declined</span>");
-      expect(yours).toContain('<div class="dt-sub parts"><span>Declined by you</span><span>');
-      expect(yours).toContain(
-        '<div class="dt-msg reason"><span class="q">Message</span>use a bind param</div>',
-      );
+      expect(yours.match(/Declined by you/g)).toHaveLength(1);
+      expect(yours).not.toContain(">Message<");
+      expect(yours).toContain('<div class="dt-msg reason">use a bind param</div>');
     }
     expect(detailHtml(declined({ declinedBy: "human" }), "hist", pg)).toContain(
-      '<div class="dt-msg"><span class="q">Message</span>You declined this proposal without giving a reason.</div>',
+      '<div class="dt-msg">No query ran.</div>',
     );
     // The service's own refusal has no author: no name, no tint.
     const unmarked = detailHtml(typed, "hist", pg);
     expect(unmarked).toContain(
       '<div class="dt-sub parts"><span>Resolved Jan 1, 09:30 AM</span></div>',
     );
-    expect(unmarked).toContain(
-      '<div class="dt-msg"><span class="q">Message</span>use a bind param</div>',
-    );
-    expect(detailHtml(declined({}), "audit", pg)).toContain("The proposal was declined.");
+    expect(unmarked).toContain('<div class="dt-msg">use a bind param</div>');
+    expect(detailHtml(declined({}), "audit", pg)).toContain("No query ran.");
     // A typed "declined" is still a typed reason, told apart from a decline with none.
     const literal = detailHtml(declined({ reason: "declined", declinedBy: "human" }), "hist", pg);
-    expect(literal).toContain(
-      '<div class="dt-msg reason"><span class="q">Message</span>declined</div>',
-    );
+    expect(literal).toContain('<div class="dt-msg reason">declined</div>');
   });
 
   it("shows the text the agent received", () => {
@@ -346,9 +338,7 @@ describe("render/detail", () => {
       "hist",
       pg,
     );
-    expect(typed).toContain(
-      `<div class="dt-msg reason"><span class="q">Message</span>use a bind param. ${hints}</div>`,
-    );
+    expect(typed).toContain(`<div class="dt-msg reason">use a bind param. ${hints}</div>`);
     const hintsOnly = detailHtml(
       {
         ...item,
@@ -361,7 +351,7 @@ describe("render/detail", () => {
       "hist",
       pg,
     );
-    expect(hintsOnly).toContain(`<div class="dt-msg"><span class="q">Message</span>${hints}</div>`);
+    expect(hintsOnly).toContain(`<div class="dt-msg">${hints}</div>`);
   });
 
   it("keeps the load check's alert on a decided request, once, whoever decided", () => {
@@ -391,7 +381,7 @@ describe("render/detail", () => {
     expect(light).not.toContain(badge);
   });
 
-  it("tells an agent cancellation apart from an expiry, and both ran nothing", () => {
+  it("keeps recorded approval on cancellation without assigning its cause", () => {
     const cancelled = detailHtml(
       { ...item, status: "expired", note: CANCELLED_NOTE, result: undefined },
       "hist",
@@ -399,9 +389,15 @@ describe("render/detail", () => {
     );
     expect(cancelled).toContain(">Cancelled</span>");
     expect(cancelled).toContain(
-      '<div class="dt-sub parts"><span>Withdrawn by the agent</span><span>Resolved',
+      '<div class="dt-sub parts"><span>Approved by you</span><span>Resolved',
     );
-    expect(cancelled).toContain("The agent withdrew the proposal before execution.");
+    expect(cancelled).toContain("No query ran.");
+    const disconnected = detailHtml(
+      { ...item, status: "expired", note: CANCELLED_NOTE, approval: undefined, result: undefined },
+      "hist",
+      pg,
+    );
+    expect(disconnected).not.toMatch(/agent withdrew|Withdrawn by|Approved by/);
     const expired = detailHtml(
       { ...item, status: "expired", note: "expired", approval: undefined, result: undefined },
       "hist",
@@ -443,7 +439,7 @@ describe("render/detail", () => {
       for (const source of ["hist", "audit"] as const) {
         const raw = detailHtml({ ...item, status: "failed", note, result: undefined }, source, pg);
         expect(raw).toContain(">Failed</span>");
-        expect(raw).toContain(`<span class="q">Message</span>${note}</div>`);
+        expect(raw).toContain(`${note}</div>`);
       }
     }
   });

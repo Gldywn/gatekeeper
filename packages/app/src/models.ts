@@ -206,7 +206,7 @@ export function disclosure(model: Model) {
     ? privacy(`${modelName(model)} is a cloud model.`, cloudData)
     : privacy(`${modelName(model)} is a local model that runs on this Mac.`, localData);
 }
-const inUseLabel = '<small class="current">In use</small>';
+const autoWarning = "Auto mode will turn off on all connections.";
 export function library(catalog: Catalog) {
   const soon = (icon: string, kind: string, name: string) =>
     `<div class="lined soon">${mark(icon, kind)}<b>${name}</b><small>Coming soon</small></div>`;
@@ -224,18 +224,15 @@ export function library(catalog: Catalog) {
         const label = `${modelMark(model)}<b>${modelName(model)}${recommendation}</b>`;
         if (model.state === "unavailable" && !model.failed && !model.checking)
           return `<div class="lined soon">${label}<small>${model.memory ? `Needs ${model.memory} GB of memory` : "Unavailable"}</small></div>`;
-        const saved = savedFor(catalog, model);
-        const state = saved?.inUse
-          ? inUseLabel
-          : model.credential && !saved?.hasKey
-            ? '<small class="needs">API key required</small>'
-            : "";
+        const state = savedFor(catalog, model)?.inUse
+          ? '<small class="current">In use</small>'
+          : "";
         return `<button class="lined" data-open="${escapeName(model.id)}">${label}${state}${chevronRight}</button>`;
       })
       .join("");
   return `<section class="sheet flow library" aria-labelledby="heading">${heading("Settings")}
  <div class="flowbody">${tabs("models", !!catalog.policy)}
- ${foreword("The decision model checks <strong>every read</strong> for sensitive data. When <strong>Auto mode</strong> is on, it also decides which reads can run without your approval.", shieldCheckIcon)}
+ ${foreword("The model you choose checks every read on <strong>all connections</strong> for sensitive data. When <strong>Auto mode</strong> is on, it also decides which reads can run without your approval.", shieldCheckIcon)}
  <section><h2>${cloud}Cloud</h2><p class="kind">Cloud models run on the provider’s servers. ${cloudData}</p><div class="bunch">${entries("cloud") || "Unavailable"}${soon(openaiIcon, "openai", "OpenAI Decisions")}</div></section>
  <section><h2>${mac}Local</h2><p class="kind">Local models run on this Mac. ${localData}</p><div class="bunch">${entries("local") || "Unavailable"}</div></section>
  </div></section>`;
@@ -299,7 +296,7 @@ export function fields(catalog: Catalog, model: Model, edit?: Edit) {
   const missing = model.state !== "available" || model.failed || model.checking || !model.defaults;
   const editing = edit === "cutoffs";
   const use = saved?.inUse
-    ? `<span class="using">${checkIcon}In use</span>`
+    ? `<div class="commands"><span class="using">${checkIcon}In use</span><button class="plain off" ${editing ? "disabled" : ""}>Turn off</button></div>`
     : `<button class="btn approve write use" ${missing || editing ? "disabled" : ""}>Use ${name}</button>`;
   const status = '<span role="status"></span>';
   const resource = local
@@ -402,7 +399,7 @@ export async function models(
     find(".back").onclick = overview;
     const saved = savedFor(catalog, model);
     const inUse = saved?.inUse ?? false;
-    const warning = inUse ? " Auto mode will turn off on all connections." : "";
+    const warning = inUse ? ` ${autoWarning}` : "";
     const args = { model: model.id, revision: saved?.revision };
     const error = find(".failure");
     const secret = find<HTMLInputElement>('input[type="password"]');
@@ -528,7 +525,27 @@ export async function models(
     }
     let use = () => save(undefined, true);
     let finish = (): Promise<void> | undefined => undefined;
-    if (!inUse)
+    if (inUse) {
+      const off = find(".off");
+      off.onclick = async () => {
+        // Only a fresh catalog lists the connections still using Auto mode.
+        off.disabled = true;
+        const current = await getModels().catch(() => undefined);
+        if (!off.isConnected) return;
+        off.disabled = false;
+        off.focus();
+        if (!current?.policy || current.selected?.revision !== args.revision) {
+          find(".setup-group").after(error);
+          error.hidden = false;
+          return;
+        }
+        if (
+          !current.automatic?.length ||
+          (await confirmChange(`Turn off ${model.name}?`, autoWarning, "Turn off"))
+        )
+          await save(undefined, false);
+      };
+    } else {
       find(".use").onclick = async () => {
         if (
           catalog.hasSelection &&
@@ -542,6 +559,7 @@ export async function models(
           return;
         await use();
       };
+    }
     if (model.location === "local") {
       const resource = find(".resource");
       const row = find(".resource small");

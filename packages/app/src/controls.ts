@@ -1,5 +1,5 @@
 import { escapeName } from "../../ui/src/html";
-import { chevronDown, terminalIcon, xCircleIcon } from "../../ui/src/icons";
+import { chevronDown, moreIcon, terminalIcon, xCircleIcon } from "../../ui/src/icons";
 import type { Profile, SaveResult } from "./profile";
 import { type Presented, refusal, type Trusted } from "./trust";
 
@@ -118,7 +118,14 @@ export async function layout() {
             areas.push(area(node, node.dataset.control!));
         }
       }
-      const attempt = surface.querySelector<HTMLElement>("[data-attempt]")?.dataset.attempt;
+      // AppKit drops the output when a sheet or a dialog covers it. Its empty frame closes too.
+      if (
+        !areas.some(({ kind }) => kind === "tail") &&
+        document.querySelector(".opening pre:not([hidden])")
+      )
+        clear();
+      // The connection menu names an attempt too, empty once nothing runs. Only the bar counts here.
+      const attempt = surface.querySelector<HTMLElement>(".opening")?.dataset.attempt;
       // AppKit keeps the offer its button is for, so the draft cannot name another one.
       const offer = surface.querySelector<HTMLElement>("[data-offer]")?.dataset.offer;
       const args = {
@@ -184,7 +191,12 @@ export async function controls() {
   });
   await window.__TAURI__.event.listen("controls", ({ payload }) => {
     const value = JSON.parse(payload);
-    if (value.clear) return clear();
+    if (value.clear) {
+      // The host erased the output, and nothing refreshes the bar of a test that already failed.
+      for (const gone of document.querySelectorAll(".opening .show, .before .opening"))
+        gone.remove();
+      return clear();
+    }
     if (value.choices) {
       if (
         editor?.form.isConnected &&
@@ -215,7 +227,8 @@ export async function controls() {
       if (result) editor.finish(action, result);
     }
   });
-  const schedule = () => void layout().catch(() => {});
+  const schedule = () =>
+    void layout().catch(() => console.warn("Could not lay out the native controls."));
   window.addEventListener("resize", schedule);
   window.addEventListener("blur", clear);
   document.addEventListener("scroll", schedule, true);
@@ -231,7 +244,13 @@ export async function controls() {
 export async function startEditor(value: Editor) {
   editor = value;
   previous = "";
-  await invoke({ action: "editor", editId: editor.editId, session: editor.session, areas: [] });
+  // A press on the old native controls cannot finish once their edit ID changes.
+  value.busy = true;
+  try {
+    await invoke({ action: "editor", editId: value.editId, session: value.session, areas: [] });
+  } finally {
+    value.busy = false;
+  }
   await layout();
 }
 
@@ -241,9 +260,9 @@ export function commandRows({ choices, menu }: Rows) {
   return choices
     .map(
       (keep, i) => `<div class="command">
-    <span>${i + 1}</span><div class="terminal">${terminalIcon}<div data-control="line" data-index="${i}"></div></div>
+    <span>${i + 1}</span><div class="terminal" data-control="terminal" data-index="${i}">${terminalIcon}<div data-control="line" data-index="${i}"></div></div>
     <button type="button" class="choice" data-control="choice" data-index="${i}" aria-label="Command behavior">${keep ? "Keep running" : "Wait until it finishes"}${chevronDown}</button>
-    <button type="button" class="plain more" data-control="menu" data-index="${i}" aria-label="Command actions" aria-expanded="${menu === i}">•••</button>
+    <button type="button" class="plain more" data-control="menu" data-index="${i}" aria-label="Command actions" aria-expanded="${menu === i}">${moreIcon}</button>
     ${menu === i ? `<div class="command-menu">${i ? button("up", i, "Move up", "↑") : ""}${i + 1 < choices.length ? button("down", i, "Move down", "↓") : ""}${button("remove", i, "Remove", "−")}</div>` : ""}
   </div>`,
     )

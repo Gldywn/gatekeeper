@@ -22,12 +22,12 @@ export function connectionName(
   const { name, label, tag, readOnly } = profile;
   const full = detail !== undefined;
   const letters = (full || tag) && label ? label : (Array.from(name.trim().toUpperCase())[0] ?? "");
-  const mark = `<span class="mini-cell" aria-hidden="true"><svg viewBox="0 0 36 40"><path d="M15 1.8q3-1.6 6 0l11 6.1q3 1.7 3 5.2v13.8q0 3.5-3 5.2l-11 6.1q-3 1.6-6 0l-11-6.1q-3-1.7-3-5.2V13.1q0-3.5 3-5.2Z"/></svg><span data-label="${escapeName(letters)}"></span></span>`;
+  const mark = `<span class="mini-cell" aria-hidden="true"><svg viewBox="0 0 36 40"><path d="M15 1.8q3-1.6 6 0l11 6.1q3 1.7 3 5.2v13.8q0 3.5-3 5.2l-11 6.1q-3 1.6-6 0l-11-6.1q-3-1.7-3-5.2V13.1q0-3.5 3-5.2Z"/></svg><gk-initials data-label="${escapeName(letters)}"></gk-initials></span>`;
   const text = literal === undefined ? connectionTitle(profile) : escapeName(literal);
   const database = typeof detail === "string";
   const value = escapeName(database ? detail : (detail?.address ?? ""));
   const content = full
-    ? `<span class="name-text"><b class="chip-name${tag ? " ct-pair" : ""}"${tag || readOnly ? "" : ` title="${text}"`}>${text}</b><span class="technical"${database ? ' aria-label="Database"' : ""}>${database ? dbCylinderIcon : ""}<code title="${value}">${value}</code></span></span>`
+    ? `<span class="name-text"><b class="chip-name${tag ? " ct-pair" : ""}">${text}</b><span class="technical"${database ? ' aria-label="Database"' : ""}>${database ? dbCylinderIcon : ""}<code title="${value}">${value}</code></span></span>`
     : text;
   return `<span class="${full ? "destination" : "mention"}" data-color="${escapeName(connectionColor(profile))}"${literal === undefined && (tag || readOnly) ? ` aria-label="${escapeName(description(profile))}${full ? `, ${value}` : ""}"` : ""}>${mark}${content}${readOnly ? connectionLock(true) : ""}</span>`;
 }

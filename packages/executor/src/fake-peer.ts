@@ -184,6 +184,7 @@ export interface FakeOptions {
   // Answering false ends the connection there, after anything sent through `reply`.
   beforeAuth?: (seen: Seen, reply: Reply) => unknown;
   onStatement?: (sql: string, reply: Reply, seen: Seen) => Promise<void> | void;
+  actualDatabase?: string;
   onSimple?: (sql: string, reply: Reply, seen: Seen) => Promise<void> | void;
   onCancel?: (seen: Seen) => void;
   finishCancel?: boolean;
@@ -343,6 +344,15 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
         const sql = next.body.toString("utf8", 0, next.body.length - 1);
         seen.messages.push(`Q:${sql}`);
         seen.simple.push(sql);
+        if (sql === "SELECT pg_catalog.current_database()") {
+          reply.send(
+            backend.rowDescription([["current_database", 19]]),
+            backend.dataRow([options.actualDatabase ?? seen.startup.database]),
+            backend.commandComplete("SELECT 1"),
+            backend.ready("T"),
+          );
+          continue;
+        }
         if (sql.startsWith("SELECT pg_catalog.set_config('statement_timeout'"))
           reply.send(backend.rowDescription([["set_config", 25]]));
         await (options.onSimple ?? defaultSimple)(sql, reply, seen);

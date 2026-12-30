@@ -11,6 +11,7 @@ import {
 
 export type Connection = {
   profileId: string;
+  railPosition?: number;
   name: string;
   readOnly?: boolean;
   tag?: { name: string; color: string } | null;
@@ -39,11 +40,10 @@ function mark(name: string, names: string[]) {
   return initial + (different ?? letters.slice(-2).join(""));
 }
 
-// Keep the rail's distinct letters and expose the full target without a delayed native tooltip.
 export function connectionContext(profile: Identity) {
   const name = escapeName(description(profile));
   const database = escapeName(profile.database);
-  return `<span class="connection-token${profile.label && Array.from(profile.label).length > 2 ? " wide-label" : ""}" role="img" aria-label="${name}, ${database}" tabindex="0">${identity(profile)}</span>`;
+  return `<span class="connection-token" role="img" aria-label="${name}, ${database}" tabindex="0">${identity(profile)}</span>`;
 }
 
 export function labeled<T extends Connection>(rows: T[]) {
@@ -82,7 +82,13 @@ export function labeled<T extends Connection>(rows: T[]) {
 }
 
 export function cells(rows: Connection[], selected?: string) {
+  const shortcut =
+    rows.length > 1
+      ? ' title="Shift + ↑ or ↓ to move" aria-keyshortcuts="Shift+ArrowUp Shift+ArrowDown" aria-description="Hold Shift and press Up or Down to move this connection."'
+      : "";
+  // Resolve colliding initials in the same order as the connection header.
   return labeled(rows)
+    .sort((a, b) => (a.railPosition ?? Infinity) - (b.railPosition ?? Infinity))
     .map((row, i) => {
       const { profileId, connected, pending, mode: active, auto, label, tag, readOnly } = row;
       const spoken = escapeName(description(row));
@@ -93,8 +99,8 @@ export function cells(rows: Connection[], selected?: string) {
             ? `<span class="write">${pencilIcon}<span>Write</span></span>`
             : "<span>Read</span>";
       return `<div class="cell" data-color="${escapeName(connectionColor(row))}" data-profile="${escapeName(profileId)}">
-      <button class="select" type="button"${tag || readOnly ? ` data-connection-hint="${spoken}"` : ""}${selected === profileId ? ' aria-current="true"' : ""}>
-      <span class="mark" aria-hidden="true">${escapeName(label)}</span>
+      <button class="select" type="button"${shortcut}${selected === profileId ? ' aria-current="true"' : ""}>
+      <span class="mark" aria-hidden="true"><gk-initials>${escapeName(label)}</gk-initials></span>
       ${connected ? '<span class="dot" role="img" aria-label="Connected"></span>' : ""}
       ${pending && Number.isSafeInteger(pending) && pending > 0 ? `<span class="count">${pending}</span>` : ""}
       <b id="name-${i}"${tag ? ' class="ct-pair"' : ""}${tag || readOnly ? ` aria-label="${spoken}"` : ""}>${connectionTitle(row)}</b>
@@ -106,55 +112,184 @@ export function cells(rows: Connection[], selected?: string) {
     .join("");
 }
 
+export function moved(ids: string[], id: string, gap: number) {
+  const from = ids.indexOf(id);
+  const to = gap > from ? gap - 1 : gap;
+  if (from < 0 || from === to || to < 0 || to >= ids.length) return;
+  const order = ids.slice();
+  order.splice(from, 1);
+  order.splice(to, 0, id);
+  return order;
+}
+
+export function rail(
+  list: HTMLElement,
+  profiles: Connection[],
+  links: () => string,
+  failed: () => void,
+) {
+  const row = (id: string) => list.querySelector<HTMLElement>(`[data-profile="${CSS.escape(id)}"]`);
+  const ids = () => Array.from(list.children, (node) => (node as HTMLElement).dataset.profile!);
+  let html = "";
+  let saving = false;
+  let dragged = false;
+  let cue: (() => void) | undefined;
+
+  function draw() {
+    const next = links();
+    if (html === next) return;
+    const focus = document.activeElement;
+    const button = focus && list.contains(focus) ? focus : null;
+    const id = button?.closest<HTMLElement>(".cell")?.dataset.profile;
+    html = next;
+    list.innerHTML = next;
+    if (id)
+      row(id)
+        ?.querySelector<HTMLElement>(button?.matches(".plain") ? ".plain" : ".select")
+        ?.focus({ preventScroll: true });
+    cue?.();
+  }
+
+  async function move(id: string, gap: number, keyboard = false) {
+    const profileIds = moved(ids(), id, gap);
+    if (!profileIds || saving || !list.isConnected) return;
+    saving = true;
+    try {
+      await window.__TAURI__.core.invoke("shell", { action: "orderConnections", profileIds });
+    } catch {
+      if (list.isConnected) failed();
+      return;
+    } finally {
+      saving = false;
+    }
+    const positions = new Map(profileIds.map((id, i) => [id, i]));
+    for (const profile of profiles) profile.railPosition = positions.get(profile.profileId);
+    if (!list.isConnected) return;
+    draw();
+    if (keyboard) row(id)?.scrollIntoView({ block: "nearest" });
+    const profile = profiles.find((p) => p.profileId === id)!;
+    list.parentElement!.querySelector('[role="status"]')!.textContent =
+      `${description(profile)}, ${profile.railPosition! + 1} of ${profileIds.length}`;
+  }
+
+  list.onkeydown = (event) => {
+    if (!event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.isComposing)
+      return;
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    if (!(event.target instanceof Element) || !event.target.matches(".select")) return;
+    event.preventDefault();
+    const id = event.target.closest<HTMLElement>(".cell")!.dataset.profile!;
+    if (!event.repeat && !cue)
+      void move(id, ids().indexOf(id) + (event.key === "ArrowUp" ? -1 : 2), true);
+  };
+  // A release back on the pressed button is still a valid click to guardPresses.
+  list.addEventListener(
+    "click",
+    (event) => {
+      if (dragged && event.detail) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    },
+    true,
+  );
+  list.onpointerdown = (down) => {
+    if (!down.isPrimary || down.button !== 0) return;
+    dragged = false;
+    if (down.ctrlKey || profiles.length < 2 || !(down.target instanceof Element)) return;
+    const id = down.target.closest(".select")?.closest<HTMLElement>(".cell")?.dataset.profile;
+    if (!id) return;
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    let pointer = down;
+    let frame = 0;
+    function gap({ left, right, top, bottom } = list.getBoundingClientRect()) {
+      const { clientX: x, clientY: y } = pointer;
+      if (x < left || x >= right || y < top || y >= bottom) return -1;
+      const height = (list.firstElementChild as HTMLElement).offsetHeight;
+      return Math.max(
+        0,
+        Math.min(list.children.length, Math.round((list.scrollTop + y - top) / height)),
+      );
+    }
+    function paint() {
+      cancelAnimationFrame(frame);
+      if (!list.isConnected) return cancel();
+      const bounds = list.getBoundingClientRect();
+      const at = gap(bounds);
+      list.querySelector("[data-insert]")?.removeAttribute("data-insert");
+      row(id!)?.classList.add("moving");
+      if (at < 0) return;
+      const target = list.children[at] ?? list.lastElementChild!;
+      target.setAttribute("data-insert", at === list.children.length ? "after" : "before");
+      const { top, bottom } = bounds;
+      const step = pointer.clientY < top + 24 ? -6 : pointer.clientY > bottom - 24 ? 6 : 0;
+      if (
+        step &&
+        (step < 0 ? list.scrollTop > 0 : list.scrollTop + list.clientHeight < list.scrollHeight)
+      )
+        frame = requestAnimationFrame(() => {
+          list.scrollTop += step;
+        });
+    }
+    function cancel() {
+      controller.abort();
+      cancelAnimationFrame(frame);
+      if (list.hasPointerCapture(down.pointerId)) list.releasePointerCapture(down.pointerId);
+      list.querySelector(".moving")?.classList.remove("moving");
+      list.querySelector("[data-insert]")?.removeAttribute("data-insert");
+      cue = undefined;
+      dragged = true;
+    }
+    window.addEventListener(
+      "pointermove",
+      (event) => {
+        if (event.pointerId !== down.pointerId) return;
+        if (!dragged && Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) < 6)
+          return;
+        // Capture on the list only after mousedown. A badge refresh can replace the button.
+        if (!dragged && event.isTrusted && list.isConnected) list.setPointerCapture(down.pointerId);
+        pointer = event;
+        dragged = true;
+        cue = paint;
+        paint();
+      },
+      options,
+    );
+    window.addEventListener(
+      "pointerup",
+      (event) => {
+        if (event.pointerId !== down.pointerId) return;
+        if (!dragged) return controller.abort();
+        pointer = event;
+        const at = gap();
+        cancel();
+        void move(id, at);
+      },
+      options,
+    );
+    list.addEventListener("scroll", () => cue?.(), options);
+    list.addEventListener("lostpointercapture", cancel, options);
+    window.addEventListener("pointercancel", cancel, options);
+    window.addEventListener("blur", cancel, options);
+    window.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        cancel();
+      },
+      { ...options, capture: true },
+    );
+  };
+  return draw;
+}
+
 type Identity = Pick<Connection, "name" | "readOnly" | "tag"> & {
   database: string;
   label?: string;
 };
 export function identity(profile: Identity) {
   return connectionName(profile, profile.database);
-}
-
-export function connectionHints() {
-  let pending: number | undefined;
-  const tip = document.createElement("span");
-  tip.className = "ct-tip";
-  tip.setAttribute("aria-hidden", "true");
-  function hide() {
-    window.clearTimeout(pending);
-    tip.remove();
-  }
-  function show(e: Event) {
-    if (!(e.target instanceof Element)) return;
-    const button = e.target.closest<HTMLElement>("[data-connection-hint]");
-    if (
-      !button ||
-      (e instanceof MouseEvent &&
-        e.relatedTarget instanceof Node &&
-        button.contains(e.relatedTarget))
-    )
-      return;
-    hide();
-    function reveal() {
-      if (!button?.isConnected || button.matches('[aria-expanded="true"]')) return;
-      tip.textContent = button.dataset.connectionHint!;
-      document.body.append(tip);
-      const box = button.getBoundingClientRect();
-      tip.style.left = `${Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, box.left + 10))}px`;
-      tip.style.top = `${
-        box.bottom + tip.offsetHeight + 12 > innerHeight
-          ? box.top - tip.offsetHeight - 3
-          : box.bottom + 3
-      }px`;
-    }
-    if (e.type === "mouseover") pending = window.setTimeout(reveal, 170);
-    else if (button.matches(":focus-visible")) reveal();
-  }
-  document.addEventListener("mouseover", show);
-  document.addEventListener("focusin", show);
-  document.addEventListener("mouseout", (e) => {
-    const button = e.target instanceof Element && e.target.closest("[data-connection-hint]");
-    if (button && (!(e.relatedTarget instanceof Node) || !button.contains(e.relatedTarget))) hide();
-  });
-  for (const event of ["scroll", "focusout", "pointerdown", "keydown"])
-    document.addEventListener(event, hide, true);
 }

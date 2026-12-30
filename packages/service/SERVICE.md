@@ -63,8 +63,16 @@ There is no MCP operation to read a draft or check what happened to it.
 
 ## Targeted requests
 
-`submit_query` takes the exact connection label in `target` (up to 256 UTF-16
-code units), one `sql` statement and optional `intent` and `idempotency_key`.
+Call `get_connection_info` with the exact connection label in `target` (up to
+256 UTF-16 code units). Check `databaseName` before preparing a request.
+Supply the returned `databaseRef` as `database_ref` alongside `target` on
+`submit_query`, `get_schema` and `propose_permissions`. The reference is
+opaque and belongs to this session, registration, connection, database
+activation and grant. It grants no access. Missing or stale references
+cannot create a ticket, permission proposal or access prompt.
+
+`submit_query` also takes one `sql` statement and optional `intent` and
+`idempotency_key`.
 When PostgreSQL's grammar is available, the service checks statement
 boundaries at submission. Several statements, or one whose boundaries depend
 on a server setting, get the same refusal as an empty statement.
@@ -78,16 +86,21 @@ Only a complete match selects a connection. A label with a suffix cannot match
 another connection’s name or label. If the supplied name matches no
 label, the service can return labels for that name already granted to this
 registration. This refusal reserves no ticket or idempotency key.
-Otherwise a new request returns a pending ticket. Missing, ambiguous and
-declined destinations get the same rejection on follow-up. No tool uses the
-currently displayed database.
+A change of database, reconnection or change of access invalidates the old
+reference. This includes a switch back to the same database. Affected
+sessions receive a generic notice in a second text item on the next tool
+reply. The first item keeps its usual format. The notice carries no database
+name and continues until the session presents a fresh reference. There is
+no push notification. Check the database again and prepare a new request.
+Never reuse the old SQL, filters or permission proposals with a new reference.
 
 The reservation and its `request_targets` row commit together. The row records
 the installation, registration, original label, profile ID, destination revision
 and generation for a match. The request keeps the same profile ID and revision,
 and whether a grant released it. Only a released request can be claimed, and
 only for its own destination. A retry in the same session must match the SQL,
-label and stored binding. It never looks up the label again.
+label and stored binding, including the original `database_ref`. The same key
+cannot move to another activation or be reused after a reconnect.
 Only the user can arm a mode. The agent cannot supply an execution class.
 If a reply is lost or `poll_results` reports failure, look up the original
 ticket with `get_query_result` while authorized. On `execution_unknown`,
@@ -102,14 +115,17 @@ writes fit Write mode. Other changes, including CREATE, require Destructive.
 The user confirms an unparsed statement separately in the current mode.
 When the grammar is unavailable, every statement is unknown. Each needs
 both clicks. Auto mode approves nothing and the model receives no SQL.
-The 32 open requests per session and 15-minute lifetime include permission waits.
+Each session can have 32 open requests. Proposals expire after 15 minutes.
 `poll_results` and `get_query_result` can wait up to 25 seconds. With 32 calls
 already waiting in the session, further calls return immediately. Disconnecting
 stops the wait. A poll returns every open ticket and the latest 200 decisions
 from the last ten minutes. If `truncated` is true, use `get_query_result` for
 older tickets. Agents can use `cancel_query` for pending or leased requests.
 Approved rows are available for up to ten minutes, including on retries.
-On rejection, `terminal.reason` contains only the user's note, when available.
+On rejection, `terminal.reason` contains the user's note, if any, or the
+reason Gatekeeper refused a waiting request on a database switch. A
+previously completed request can appear as `settled` without its result.
+An unknown execution outcome still reports `execution_unknown`.
 `terminal.gatekeeperWarnings` lists any messages from Gatekeeper. A warning
 of `Database unavailable.` can hide an earlier outcome after access changes.
 Never infer that a change did not run from this warning.
@@ -123,17 +139,18 @@ Dispatch returns `withheld` for Ask. With sharing off the host sends counts
 and status alongside the sealed copy. Reads report `settled` with
 `shared: false` for both success and failure, except for `execution_unknown`.
 With sharing on, the agent can read the primary database error message
-for up to ten minutes. The detail stays sealed.
+for up to ten minutes. The detail stays sealed. A later share of one result is described under [Ask](#ask).
 
 Use the exact connection label as `target` with `get_connection_info`
-or `get_schema`. Each can request access before the first query.
+or `get_schema`. Only `get_connection_info` can request access.
 The first returns the database, engine and default schema, with the saved
 protection (`readOnly`) and the connection's current `mode` as they are at
 delivery. Both describe the app's controls, never database privileges.
 The second also requires Schema access for this destination. Filter with
 an optional schema and up to 100 unqualified table names. Each call times
 out after 25 seconds without stopping an authorized opening, so another
-request can join it. The session, grant generation, label and revision must
+request can join it. If `get_connection_info` says it is still waiting, call it
+again in the same session. A refusal ends the request. The session, grant generation, label and revision must
 still match at delivery. No metadata survives a restart.
 
 For inserts, a `required` column needs a value. An `automatic` column has a
@@ -196,12 +213,24 @@ Each profile supplies `profileId`, `destinationRevision` and `name`
 (off by default) and `readOnly` (on when omitted). Changing only `tag` or `readOnly`
 keeps the revision. IDs must be unique. The native
 host must preserve both ID and revision across launches and child restarts.
-Omitting a profile or changing its revision deletes its grants, pending
-permission proposals and saved permission settings. Change the revision on
-every destination change, including
+The host includes the current `activation` UUID and the exact `revisions`
+belonging to this saved connection. Omitting a profile or removing a
+revision from the directory deletes the corresponding grants, pending
+permission proposals and saved permission settings. Use a distinct revision
+for each database. Change the saved destination revision on changes to
 host, port, user, database, TLS, verified server name, CA and the
 ordered Before connecting list with its wait choices. Keep it on rename
 and reordering profiles. Serialize directory changes on the stream.
+
+After verifying the new database, send `switchDatabase` with `expected`
+set to the current activation and `profile` set to the new target.
+A stale activation returns `null`. Work already sent for execution returns
+`{"busy":true}`. Only `{}` confirms the switch. In the same transaction the
+service rejects outstanding unsent proposals for that profile, resets its
+mode to Read and records the activation. If the reply is lost, check
+`lastActivation` in the next child's startup reply before sending `attach`.
+`renewPreparation` takes the current destination and invalidates references
+on reconnection without changing the database.
 
 For a closed profile with commands, use `opening` to page through authorized
 requests before launch. The reply contains no SQL. Each page marks its pending
@@ -212,9 +241,9 @@ those tickets on attach after expiry and reconciliation. Reattaching the
 same stream after sleep preserves the native opening. Metadata calls are
 ephemeral. The native owner shares one opening per profile and revision.
 Wait for readiness before `claim` or `collect`. Send `end` on failure,
-Cancel or Disconnect. This settles live pending or leased tickets and
-unanswered metadata for that revision. Executing attempts keep their own
-settlement path. A fresh authorized submission can open the same revision
+Cancel or Disconnect. This settles live pending and leased tickets, reserved
+attempts that have not been sent and unanswered metadata for that revision.
+A dispatched attempt keeps its own settlement path. A fresh authorized submission can open the same revision
 again. No command, output or driver credential crosses the service channel.
 
 | `input.command` | Other input fields | Reply |
@@ -229,8 +258,8 @@ again. No command, output or driver credential crosses the service channel.
 | `setProfiles` | `profiles` (full replacement) | `{}` |
 | `roster` | None | `sessions` with registration ID, session ID, version, label, active and seen timestamps, plus `drafts` and per-profile `modes` with `generation` and schema suggestion `offer` |
 | `feedback` | `input.action` of `list` (optional `after`), `get`, `save` or `discard` by draft ID | `page` of summaries and `more`, one draft, or `{}` after a change |
-| `grants` | Optional `after` | `grants` with registration, profile, revision, generation and flags, optional `next` |
-| `decide` | `generation`, `decision` (`allow`, `decline` or `withdraw`) | `{}` |
+| `grants` | Optional `after` and `retained` | `grants` with registration, profile, revision, generation and flags, optional `next` |
+| `decide` | `generation`, `decision` (`allow`, `decline`, `withdraw` or `ensureWithdrawn`) | `{}` |
 | `opening` | `profileId`, `destinationRevision`, optional `after` or `end` (`failed` or `cancelled`) | `pending`, `metadata`, optional `next` or `{}` after settlement |
 | `claim` | `profileId`, `destinationRevision`, optional `opened` and `model` | Proposal, `verdict`, the current `mode` and `modeGeneration`, registration, generation, lease, deadline, `permissionPlan`, `revision`, `marks` and optional evaluation plan or `null` |
 | `collect` | Optional `checking` list of up to four profile IDs in readiness checks | Destination, `batch` and `structure` or `{}` |
@@ -239,11 +268,12 @@ again. No command, output or driver credential crosses the service channel.
 | `review` | Bound `action` | Evaluation status, reservation (including `routineCheck` and fresh `marks` for automatic reads), dispatch deadline, acknowledgment or `null` |
 | `history` | `profileId`, `destinationRevision`, optional `before` cursor or `labelsFor` (up to 256 request IDs) | `page`, `more`, and optional `labelRevision` after a rename. With `labelsFor`, only session IDs and labels of released decisions on this profile |
 | `audit` | Destination and `input.kind` of `days`, `count`, `file`, `next` or `stop` | Day summaries, totals, a file chunk, completion or `null` |
-| `archive` | `profileId`, `destinationRevision`, `requestId` | Base64 sealed rows or database message, or `null` |
+| `archive` | `profileId`, `destinationRevision`, `requestId`, optional `conversationId` to check eligibility for `shareResult` | Base64 sealed rows or database message, or `null` |
 
-These three commands require the current destination and include released
-decisions from earlier revisions of the saved profile. History marks those
-entries with `previousDestination`. For `audit`, `days` returns the latest
+These three commands require the current destination and include only
+released decisions for that revision. Switching back restores the history
+of that database. Earlier records with no matching revision stay in the
+store. For `audit`, `days` returns the latest
 decision time and query and session counts per local day. Both `count`
 and `file` take sorted, disjoint `ranges` of decision times in milliseconds
 with exclusive ends. The host supplies the expected `queries`, `format`
@@ -257,7 +287,8 @@ optional 9 MiB sealed copy encoded as base64. Only the archive reply allows
 12 MiB of base64. Other control replies stay within 1 MiB. The service records
 the number of rows the host retained after applying the cap (`sentCount`) and
 any cut alongside the decision. History marks an unshared Ask outcome with
-`shared: false`, even when sharing was on but sealing failed. An unknown total
+`shared: false`, even when sharing was on but sealing failed. After a later share
+of one result, history returns `sharedAt` in milliseconds instead. An unknown total
 stays unknown after the retained rows expire.
 
 If the permission plan would take a claim over the reply limit, the
@@ -353,6 +384,8 @@ an answer. Declining rejects this group. A new proposal may ask again.
 When `allowed` and `pending` are both 1 the native host can open the
 profile on demand, even after relaunch. No foreground selection is required.
 Roster inactivity, disconnect and registration renewal preserve grants.
+Use `retained: true` only for the owner to review or withdraw access, including
+on inactive databases. An inactive grant cannot authorize a request.
 
 Withdrawal, deletion or a changed revision rejects unsent work and prevents
 delivery of metadata for the old grant. `policy_json.targetRejection` keeps the cause of an access
@@ -368,8 +401,9 @@ this queue transaction. Its revocation rules do not apply to `startAppService`.
 
 These commands use the same envelope and owner. Keep a pending revocation
 or withdrawal until acknowledged. A `null` reply never confirms removal.
-After a lapse, reattach and retry the revocation by registration ID or check
-`grants` and retry withdrawal only for the original generation. Access can
+After a lapse, reattach and retry the revocation by registration ID or use
+`ensureWithdrawn` with the original generation. It also succeeds if the grant
+has already been removed, even when another database is active. Access can
 resume between reattachment and the removal transaction. Confirm removal
 before reporting success.
 
@@ -392,20 +426,28 @@ grants and rejects unsent requests.
 
 ### Ask
 
-`agents` comes from the host alone, never from the window. The host checks the person's click
-before `send`, and before `share` turns sharing on.
+`agents` and the names in `suggest` come from the host alone, never from the window. The host checks the person's click
+before `send`, before `share` turns sharing on and before `shareResult`.
 
 | `input.input.action` | Other fields | Reply |
 | --- | --- | --- |
 | `agents` | `paths` by agent (null when not found), `env`, `guard` (the command that runs an agent) | `{}` |
-| `list` | `profileId`, optional `before` (`at` and `id` of the last one) | `agents` with their state, 100 `conversations`, newest first, and `more` |
+| `suggest` | Destination, `agent`, `tables` (each with `table` and `columns`), `checkOnly` to skip starting an agent | `questions`, the agent `preparing` them, or `{}` |
+| `list` | `profileId`, optional `before` (`at` and `id` of the last one) | `agents` with their state, optional `preparing`, 100 `conversations`, newest first, and `more` |
 | `open` | `conversationId`, optional `from` or `before` message ID | `conversation`, `messages` oldest first, and `more` when older ones are left |
 | `requests` | `conversationId`, up to 64 `ids` | `requests` as in `history`, open ones included. Ask again for those that did not fit |
 | `send` | `conversationId`, `registrationId`, `generation`, `text` | `{}`, or `busy` when a reply runs or four agents reply |
 | `stop` | `conversationId` | `{}`. The reply ends as `stopped` |
 | `rename` | `conversationId`, `title` | `{}` |
 | `share` | `conversationId`, `share` | `{}`. It applies to every query not yet sent |
+| `shareResult` | `conversationId`, `requestId`, `profileId`, `destinationRevision`, `result` supplied by the host | `{sharedAt}`, `{busy: true}` as for `send`, or `null` on refusal |
 | `delete` | `conversationId` | `{}`, or `null` with an open request |
+
+For a withheld request with its original grant and destination, the host sends the approved
+result or `{status: "failed", error}` with only the primary database message. A new reply
+names the request. Only that conversation can read it through `get_query_result`, for ten
+minutes from `sharedAt`. The service keeps at most 40,000 characters in memory and marks
+a cut with `truncated`. No copy goes to `result_json`.
 
 A conversation has `agent`, `title` (or `question`, its first words, until it has one), `share`, `at`,
 `waiting` (open requests), `replying` and `current` (false once the connection leads elsewhere).
@@ -414,6 +456,7 @@ A message has `author`, `at`, `parts` and `end`. A part is a `text` or a `reques
 came. `parts` is null when the text no longer opens. `end` is null on a question and on a running
 reply, whose `tool` names what the agent uses now. Otherwise it is `done`, `stopped`, `failed`, `limit`
 (the agent's own usage limit), `tooLong`, `signedOut`, `unsupported` or `notClosed`.
+A completed answer can include `next`, one suggested question.
 
 When a conversation has more to read, the service writes `{"changed":"ask"}` on its own line, ten
 times a second at most. The rules of `{"changed":true}` apply. The host passes it to the window

@@ -89,7 +89,8 @@ Column alerts help human reviewers and have no vote in Auto mode.
 
 Each decision model has separate cutoffs and settings. Saving a key and
 testing the connection do not select a model. Open its settings and use
-the activation button to select it. Switching models, changing the active
+the activation button to select it. **Turn off** stops model checks and Auto mode
+on all connections. It keeps the key and cutoffs. Switching models, changing the active
 model's cutoffs or replacing or deleting its key ends Auto mode on every
 connection. Saving settings for another model leaves Auto mode and pending
 checks in place.
@@ -216,6 +217,13 @@ finish. The whole check, including connection and login, has twelve
 seconds. If either deadline expires or the result exceeds 64,000 tables
 or 16 MiB, the app shows Unavailable instead of a partial list. Reviewing
 or applying a proposal checks only its named targets.
+
+The Schema tab uses the same catalog limits and login as Permissions. Opening
+it reads metadata in one snapshot. It never samples table rows. The driver
+pairs foreign key columns with their referenced columns in constraint order.
+If an endpoint is hidden, the map omits the whole relationship and marks
+the readable side as partial. On large catalogs the map shows a neighborhood
+of up to nine tables. Search and Trace path still use the full readable catalog.
 
 The app checks references in each query, including filters, joins, grouping,
 windows and sorting. For example, in

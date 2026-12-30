@@ -4,6 +4,7 @@ import { dayKey } from "../../ui/src/html";
 import type { Color } from "../src/appearance";
 import type { ConnectionFailure } from "../src/controls";
 import type { Entry } from "../src/history";
+import type { Model } from "../src/models";
 import { type Profile, savedName } from "../src/profile";
 import type { Review } from "../src/review";
 import { concernsCertificate, type Signer } from "../src/trust";
@@ -21,6 +22,7 @@ import {
   reviews,
   SQL,
   scenario,
+  schemaCatalog,
   signers,
   TABLES,
   tableMarks,
@@ -42,29 +44,38 @@ const savedMarks = new Map(
 let offered: { id: string; signer: Signer } | undefined;
 const names = new Map<string, string>();
 let proven: { id: string; signer: Signer } | undefined;
+const installation = crypto.randomUUID().replaceAll("-", "");
 let directory: Profile[] = profiles();
 let tags = tagBank();
-const roster = agents(directory);
+let roster = scenario.stage === "register" ? [] : agents(directory);
 let pending = reviews(directory);
 if (scenario.arrive) {
   // The host takes them four at a time and tells the window after each turn.
   const all = pending;
   pending = [];
   for (let n = 4; n < all.length + 4; n += 4)
-    later(() => (pending = all.slice(0, n)), scenario.arrive + n);
+    later(() => {
+      // Keep what the conversation itself has asked meanwhile.
+      pending = [...pending.filter((r) => !all.includes(r)), ...all.slice(0, n)];
+    }, scenario.arrive + n);
 }
 let followUp: Review | undefined;
 const automatic = new Set(scenario.auto && directory[0] ? [directory[0].profileId] : []);
 const opening = scenario.health === "opening";
 const rejected = scenario.health === "rejected";
-const modes = directory.map(({ profileId, destinationRevision, readOnly }, i) => ({
+const failedAttempt = crypto.randomUUID();
+const connectionMode = (
+  { profileId, destinationRevision, readOnly, activation }: Profile,
+  i: number,
+) => ({
+  activation,
   profileId,
   destinationRevision,
   mode: i || readOnly || scenario.lock || rejected || opening ? "read" : scenario.mode,
   generation: "g",
   offer: 1,
   checking: scenario.health === "start" || opening,
-  opening: opening ? `opening-${profileId}` : undefined,
+  opening: opening ? crypto.randomUUID() : undefined,
   rejected,
   cause: scenario.cause,
   connected: !["off", "lost", "start", "opening"].includes(scenario.health ?? ""),
@@ -72,7 +83,8 @@ const modes = directory.map(({ profileId, destinationRevision, readOnly }, i) =>
   age: rejected ? undefined : scenario.health === "due" ? 15 : 4,
   databaseReadOnly: rejected ? undefined : scenario.lock === "database",
   retry: scenario.health === "lost" ? 3 : undefined,
-}));
+});
+const modes = directory.map(connectionMode);
 const models = catalog();
 const kev = models.available.find((m) => m.location === "local")!;
 if (scenario.judging) {
@@ -83,8 +95,8 @@ if (scenario.judging) {
     const source = { model: model.id, name: model.name };
     row.judging = { ...source, automatic: automatic.has(row.profileId) && !scenario.manual };
     later(() => {
-      if (row.startedAt || !pending.includes(row)) return;
-      const delegated = row.judging?.automatic;
+      if (!row.judging || row.startedAt || !pending.includes(row)) return;
+      const delegated = row.judging.automatic;
       row.judging = undefined;
       if (scenario.finding === "withdrawn") return;
       if (scenario.finding === "stopped") {
@@ -125,10 +137,64 @@ let writing: { token: unknown; stop: () => void } | undefined;
 const decided = new Map<string, Entry[]>(
   directory.map((p, i) => [p.profileId, i === 0 ? history(directory) : []]),
 );
+const destinations = new Map<
+  string,
+  Pick<Profile, "destinationRevision" | "settings"> & { history: Entry[] }
+>();
+function activate(profile: Profile, name: string, connected = true) {
+  const id = profile.profileId;
+  const key = (database: string) => JSON.stringify([id, database]);
+  destinations.set(key(profile.database), {
+    destinationRevision: profile.destinationRevision,
+    settings: profile.settings,
+    history: decided.get(id) ?? [],
+  });
+  const saved = destinations.get(key(name));
+  const next = {
+    ...profile,
+    database: name,
+    activation: crypto.randomUUID(),
+    editId: crypto.randomUUID(),
+    destinationRevision: saved?.destinationRevision ?? crypto.randomUUID(),
+    settings: saved?.settings ?? { schemaAccess: false, recentlyResolved: 20, autoStopMinutes: 5 },
+  };
+  for (const agent of roster) {
+    const allowed = agent.allowed.find((g) => g.profileId === id);
+    agent.inactive ??= [];
+    const inactive = agent.inactive;
+    if (allowed) inactive.push({ ...allowed, database: profile.database });
+    agent.allowed = agent.allowed.filter((g) => g.profileId !== id);
+    const restored = inactive.find(
+      (g) => g.profileId === id && g.destinationRevision === next.destinationRevision,
+    );
+    if (restored) {
+      agent.allowed.push({
+        profileId: id,
+        generation: restored.generation,
+        destinationRevision: restored.destinationRevision,
+      });
+      agent.inactive = inactive.filter((g) => g !== restored);
+    }
+  }
+  directory = directory.map((p) => (p === profile ? next : p));
+  for (const row of pending) if (row.profileId === id) chat.settle(row.id, false);
+  pending = pending.filter((r) => r.profileId !== id);
+  decided.set(id, saved?.history ?? []);
+  automatic.delete(id);
+  Object.assign(modes.find((m) => m.profileId === id)!, {
+    connected,
+    activation: next.activation,
+    destinationRevision: next.destinationRevision,
+    mode: "read",
+    generation: crypto.randomUUID(),
+    age: 0,
+    failures: 0,
+  });
+}
 const stopNotes = new Map<string, string>();
 const listeners = new Map<string, Handler[]>();
-const chat = conversations(
-  directory,
+export const chat = conversations(
+  () => directory,
   () => pending,
   decided,
   later,
@@ -137,7 +203,7 @@ const chat = conversations(
   },
 );
 // What the native host says after a change nobody in the window asked for.
-function later(change: () => void, wait?: number, event = "changed") {
+export function later(change: () => void, wait?: number, event = "changed") {
   setTimeout(() => {
     change();
     for (const handler of listeners.get(event) ?? []) handler({ payload: "" });
@@ -145,6 +211,8 @@ function later(change: () => void, wait?: number, event = "changed") {
 }
 const PAGE = 20;
 let sound = scenario.sound !== "off";
+let askFirst = scenario.first === "ask";
+let tabOrder: unknown;
 let usage: boolean | undefined = scenario.usage === "on" ? true : undefined;
 
 function page(id: string, before?: { decidedAt: number; id: string }) {
@@ -171,7 +239,8 @@ function settle(body: Body) {
     (body.flags as { checked?: boolean })?.checked || row.automatic ? row.decision : null;
   const record = (state: Entry["state"]) => {
     pending = pending.filter((r) => r !== row);
-    const rows = state === "approved" ? (chat.result(row.id) ?? result(row.sql)) : null;
+    const saved = state === "approved" ? (chat.result(row.id) ?? result(row.sql)) : null;
+    const rows = saved && "rows" in saved ? saved : null;
     const shared = chat.settle(row.id, state === "approved");
     if (rows && row.sql === SQL.check) followUp = voidDuplicates(row);
     decided.get(row.profileId)?.unshift({
@@ -211,7 +280,7 @@ function settle(body: Body) {
               }),
             }
           : undefined,
-      kept: !!rows || stopNotes.has(row.id),
+      kept: !!rows || state === "failed",
       declinedBy: state === "rejected" ? "human" : undefined,
       reasonTyped: reason ? true : undefined,
       ...(shared === false && state !== "rejected" && { shared: false as const }),
@@ -246,7 +315,8 @@ function settle(body: Body) {
     withoutAutoStop.add(row.reference);
   }
   later(() => {
-    if (pending.includes(row)) record("approved");
+    const answer = chat.result(row.id);
+    if (pending.includes(row)) record(answer && "note" in answer ? "failed" : "approved");
   }, scenario.delay);
 }
 
@@ -261,6 +331,15 @@ function authority(body: Body, current?: Profile) {
 }
 
 function shell(body: Body): unknown {
+  const request = body.action === "ask" ? (body.input as Body) : body;
+  if (
+    request.action === "history" ||
+    request.action === "rows" ||
+    (body.action === "ask" && request.action === "list")
+  ) {
+    const p = directory.find((profile) => profile.profileId === (request.profileId ?? request.id));
+    if (!p || p.activation !== request.activation) throw Error("Database changed");
+  }
   if (
     ["test", "trust", "save"].includes(body.action) &&
     !body.confirmed &&
@@ -321,11 +400,57 @@ function shell(body: Body): unknown {
       return { id, tags, profiles: directory, profileId: null };
     }
     case "profiles":
-      return directory;
+      return structuredClone(directory);
+    case "databases":
+    case "switchDatabase": {
+      const current = directory.find(
+        (p) => p.profileId === body.profileId && p.editId === body.editId,
+      );
+      if (!current || scenario.switchFailure === "list") return null;
+      const databases = [
+        current.defaultDatabase ?? current.database,
+        "analytics",
+        "warehouse",
+        "archive",
+        "billing_archive",
+        "reporting",
+        "sales",
+        "finance_europe_monthly_statements_and_open_invoices",
+        "projects",
+        "metrics",
+      ].slice(0, scenario.databases);
+      if (body.action === "databases") return { databases };
+      const database = String(body.database);
+      if (!databases.includes(database) || scenario.switchFailure === "switch") return null;
+      if (pending.some((r) => r.profileId === current.profileId && r.startedAt))
+        return { busy: true };
+      activate(current, database);
+      return { ok: true };
+    }
+    case "orderConnections": {
+      const ids = body.profileIds as string[];
+      if (scenario.settings === "error" || ids.length !== directory.length)
+        throw Error("Cannot save order");
+      directory = directory.map((p) => {
+        const railPosition = ids.indexOf(p.profileId);
+        if (railPosition < 0) throw Error("Unknown profile");
+        return { ...p, railPosition };
+      });
+      return null;
+    }
     case "importOffer":
       return !!scenario.imports;
     case "importList":
       return importList(scenario.imports ?? "empty");
+    case "withdraw":
+      for (const agent of roster) {
+        agent.allowed = agent.allowed.filter((g) => g.generation !== body.id);
+        agent.inactive = agent.inactive?.filter((g) => g.generation !== body.id);
+      }
+      return shell({ action: "accesses" });
+    case "revoke":
+      roster = roster.filter((agent) => agent.id !== body.id);
+      return shell({ action: "accesses" });
     case "accesses": {
       for (const row of pending) {
         if (row.startedAt && row.limitMs && Date.now() - row.startedAt >= row.limitMs)
@@ -350,12 +475,20 @@ function shell(body: Body): unknown {
                 {
                   id: directory[0].profileId,
                   revision: directory[0].destinationRevision,
-                  attempt: "failed",
+                  attempt: failedAttempt,
                   phase: { state: "connection", number: 1, total: 1, cause: scenario.cause },
                   hasOutput: scenario.output,
                 },
               ]
-            : [],
+            : modes
+                .filter((m) => m.opening)
+                .map((m) => ({
+                  id: m.profileId,
+                  revision: m.destinationRevision,
+                  attempt: m.opening,
+                  phase: { state: "running", number: 2, total: 2 },
+                  hasOutput: scenario.output,
+                })),
         reviews: pending.map((row) => ({
           ...row,
           mode: modes.find((m) => m.profileId === row.profileId)?.mode,
@@ -376,7 +509,17 @@ function shell(body: Body): unknown {
         state: scenario.service,
         usage: !!usage,
         sound: { enabled: sound, blocked: scenario.soundBlocked },
+        askFirst,
+        tabOrder,
       };
+    case "setTabOrder":
+      if (scenario.first === "error") throw Error();
+      tabOrder = body.order;
+      return true;
+    case "setFirstTab":
+      if (scenario.first === "error") throw Error();
+      askFirst = body.ask === true;
+      return askFirst;
     case "setAlertSound":
       if (scenario.sound === "error") throw Error();
       sound = body.enabled === true;
@@ -445,13 +588,15 @@ function shell(body: Body): unknown {
       const entry = decided.get(String(body.id))?.find((e) => e.id === body.requestId);
       if (!entry?.kept) throw Error("no rows");
       if (stopNotes.has(entry.id)) return { note: stopNotes.get(entry.id) };
+      const saved = chat.result(entry.id);
+      if (saved) return saved;
       if (scenario.changes === "user" && entry.state === "failed")
         return { note: "The database user “nova” didn’t match “lino”." };
       if (entry.state === "failed")
         return {
           note: '23514  new row for relation "items" violates check constraint "minimum_price"\nFailing row contains (184, 9.00).',
         };
-      return chat.result(entry.id) ?? result(entry.sql);
+      return result(entry.sql);
     }
     case "autoMode":
       if (body.enabled) automatic.add(String(body.profileId));
@@ -472,6 +617,16 @@ function shell(body: Body): unknown {
       if (body.action === "mode") m.mode = body.mode as typeof m.mode;
       else {
         m.connected = body.action === "connect";
+        const profile = directory.find((p) => p.profileId === m.profileId);
+        if (
+          !m.connected &&
+          profile?.defaultDatabase &&
+          profile.defaultDatabase !== profile.database
+        ) {
+          const name = profile.defaultDatabase;
+          if (scenario.wait) later(() => activate(profile, name, false), scenario.wait);
+          else activate(profile, name, false);
+        }
         m.mode = "read";
         m.retry = undefined;
         m.checking = false;
@@ -488,21 +643,30 @@ function shell(body: Body): unknown {
       return settle(body) ?? true;
     case "settings": {
       const profile = directory.find((p) => p.editId === body.editId);
-      if (!profile) throw Error("stale edit");
+      const settings = body.settings as Profile["settings"];
+      if (
+        !profile ||
+        scenario.settings === "error" ||
+        (scenario.settings === "disable-error" && !settings.schemaAccess)
+      )
+        throw Error("stale edit");
+      const mode = modes.find((m) => m.profileId === profile.profileId);
+      if (settings.setupStep === 1 && settings.schemaAccess) settings.setupStep = 2;
+      if (mode && settings.schemaAccess) mode.offer = 0;
       directory = directory.map((p) =>
-        p === profile
-          ? { ...p, settings: body.settings as Profile["settings"], editId: `${p.editId}+` }
-          : p,
+        p === profile ? { ...p, settings, editId: crypto.randomUUID() } : p,
       );
       return { profiles: directory, profileId: profile.profileId };
     }
     case "setup":
+      if (scenario.stage === "register" && !roster.length)
+        later(() => (roster = agents(directory)), scenario.wait);
       return {
         relay: "/Applications/Gatekeeper.app/Contents/MacOS/gatekeeper-relay",
-        reference: `ref-${String(body.client)}`,
+        reference: `${body.client}-${installation}-${crypto.randomUUID().replaceAll("-", "")}`,
       };
     case "models":
-      return structuredClone(models);
+      return structuredClone({ ...models, automatic: [...automatic] });
     case "checkModel":
       kev.checking = true;
       setTimeout(() => (kev.checking = false), 3000);
@@ -512,13 +676,20 @@ function shell(body: Body): unknown {
       const saved = [...(models.selected ? [models.selected] : []), ...(models.saved ?? [])];
       const next = {
         model,
-        revision: "next",
+        revision: crypto.randomUUID(),
         inUse: !!body.activate,
         hasKey:
           body.key === undefined ? !!saved.find((m) => m.model === model)?.hasKey : !!body.key,
-        thresholds: null,
+        thresholds: body.thresholds as Model["defaults"],
         needsUpdate: false,
       };
+      if (next.inUse || (models.selected?.inUse && models.selected.model === model)) {
+        automatic.clear();
+        for (const row of pending) {
+          row.judging = undefined;
+          row.decision = null;
+        }
+      }
       models.saved = saved
         .filter((m) => m.model !== model && (!m.inUse || next.inUse))
         .map((m) => ({ ...m, inUse: false }));
@@ -542,7 +713,14 @@ function shell(body: Body): unknown {
       Object.assign(kev, { state: "download", received: undefined, failed: false });
       return structuredClone(models);
     case "permissions": {
-      const input = body.input as { kind: string; changes: Change[] };
+      const input = body.input as {
+        kind: string;
+        profileId: string;
+        agent: string;
+        changes: Change[];
+      };
+      if (input.kind === "schema") return schemaCatalog();
+      if (input.kind === "suggest") return chat.suggestions(input.profileId, input.agent);
       if (input.kind === "save" || input.kind === "correct") {
         for (const c of input.changes) savedMarks.set(key(c, c.property), c);
       }
@@ -574,6 +752,8 @@ function shell(body: Body): unknown {
       if (body.id === cancelled) throw Error("cancelled");
       offer = scenario.update === "available";
       return scenario.update;
+    case "export":
+      return (body.format === "csv" || body.format === "json") && typeof body.data === "string";
     case "copy":
       if (scenario.feedback === "copy-error") throw Error("copy failed");
       return true;
@@ -704,20 +884,26 @@ function shell(body: Body): unknown {
         !body.trusted &&
         !body.forgetCa &&
         (["host", "serverName", "port", "database", "user", "tls"] as const).every(
-          (key) => (current[key] ?? "") === fields[key],
+          (key) =>
+            ((key === "database" ? (current.defaultDatabase ?? current.database) : current[key]) ??
+              "") === fields[key],
         );
       const profile: Profile = {
         ...fields,
+        defaultDatabase: fields.database,
+        database: same ? current.database : fields.database,
+        activation: same ? current.activation : crypto.randomUUID(),
         name: savedName(fields.name),
         tag: tags.find((t) => t.id === body.tagId),
         profileId,
+        railPosition: current?.railPosition,
         editId: profileId,
         destinationRevision: same ? current.destinationRevision : crypto.randomUUID(),
         settings: {
           schemaAccess: false,
           recentlyResolved: 20,
           autoStopMinutes: 5,
-          ...(!directory.length && { setupStep: 2 as const }),
+          ...(!directory.length && { setupStep: 1 as const }),
           ...(same && current.settings),
         },
         hasPassword: !!body.password || !!current?.hasPassword,
@@ -727,9 +913,19 @@ function shell(body: Body): unknown {
       directory = current
         ? directory.map((p) => (p === current ? profile : p))
         : [...directory, profile];
+      if (!current) modes.push({ ...connectionMode(profile, directory.length), connected: false });
+      else if (!same)
+        Object.assign(modes.find((m) => m.profileId === profileId)!, {
+          ...connectionMode(profile, 0),
+          connected: false,
+        });
       return { profiles: directory, profileId };
     }
     case "layout":
+      // The host refuses a whole layout over one bad identifier, and AppKit keeps the last one.
+      if (body.attempt !== undefined && !/^[\da-f-]{36}$/.test(String(body.attempt)))
+        throw Error("invalid attempt");
+      return true;
     case "repository":
     case "releaseNotes":
     case "quit":
@@ -748,6 +944,10 @@ window.__TAURI__ = {
         const { kind } = (body.input ?? {}) as { kind?: string };
         if (scenario.ask === "resume" && body.action === "ask")
           await new Promise((resolve) => setTimeout(resolve, 40));
+        if (body.action === "ask" && (body.input as Body).action === "send") {
+          if (scenario.wait) await new Promise((resolve) => setTimeout(resolve, scenario.wait));
+          if (scenario.stage === "unconfirmed") throw Error("No reply");
+        }
         if (slow.has(body.action) || (body.action === "permissions" && logsIn.has(kind ?? "")))
           await new Promise((resolve) => setTimeout(resolve, scenario.wait));
         return shell(body);
@@ -774,6 +974,15 @@ export function invalidCommandReply(action: "save" | "test") {
     result: { invalid: scenario.invalid },
   });
   for (const handler of listeners.get("controls") ?? []) handler({ payload });
+}
+
+export function finishInspection() {
+  pending[0].permissions = { unresolved: true, hits: [] };
+}
+
+export function withdraw(id: string) {
+  const { reference } = pending.find((r) => r.id === id)!;
+  later(() => settle({ action: "review", reference, decision: "cancel" }));
 }
 
 export function desktop(payload: string) {

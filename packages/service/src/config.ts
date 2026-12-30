@@ -24,6 +24,8 @@ export const NOTIFY_COOLDOWN_MS = 10_000;
 // input is killed before that.
 export const ASK_STOP_MS = 1_000;
 export const ASK_START_MS = 20_000;
+// How long a call waits for the agent to say which tools it has.
+export const ASK_LIST_MS = 5_000;
 export const ASK_IDLE_MS = 5 * 60_000;
 export const ASK_MAX_AGENTS = 4;
 export const ASK_MAX_QUERIES = 20;

@@ -153,11 +153,15 @@ function cutMark(svg: SVGSVGElement): Broken[] {
 
 // The square or round frame that holds nothing but this icon.
 function frameOf(svg: SVGSVGElement) {
+  const layer = svg.previousElementSibling;
+  if (layer instanceof SVGSVGElement && layer.getBoundingClientRect().width > 80) return layer;
   for (let e = svg.parentElement, i = 0; e && i < 3; e = e.parentElement, i++) {
     const { width, height } = e.getBoundingClientRect();
-    if (e.textContent?.trim() || Math.abs(width - height) > 4 || width > 80) return;
+    if (e.textContent?.trim() || Math.abs(width - height) > 10 || width > 80) return;
     const style = getComputedStyle(e);
     if (
+      e instanceof HTMLButtonElement ||
+      (style.display.includes("grid") && style.placeItems === "center") ||
       style.backgroundImage !== "none" ||
       style.backgroundColor !== "rgba(0, 0, 0, 0)" ||
       px(style.borderTopWidth)
@@ -174,7 +178,16 @@ async function leaning(svg: SVGSVGElement): Promise<Broken[]> {
   const size = 240;
   const copy = svg.cloneNode(true) as SVGSVGElement;
   // The copy leaves the page and its styles, so each shape takes the values it is drawn with.
-  const drawnWith = ["display", "opacity", "fill", "stroke", "stroke-width", "stroke-dasharray"];
+  const drawnWith = [
+    "display",
+    "opacity",
+    "fill",
+    "stroke",
+    "stroke-width",
+    "stroke-dasharray",
+    "stroke-linecap",
+    "stroke-linejoin",
+  ];
   const shapes = [copy, ...copy.querySelectorAll("*")];
   [svg, ...svg.querySelectorAll("*")].forEach((shape, i) => {
     const style = getComputedStyle(shape);
@@ -209,9 +222,118 @@ async function leaning(svg: SVGSVGElement): Promise<Broken[]> {
   const y =
     middle(box.y, box.height) - middle(around.y, around.height) + (down / ink - size / 2) * scale;
   const by = Math.max(Math.abs(x), Math.abs(y));
-  return by >= 0.5
-    ? [{ what: name(frame), by, detail: `${round(x)} right, ${round(y)} down` }]
-    : [];
+  return by > 0.5 ? [{ what: name(frame), by, detail: `${round(x)} right, ${round(y)} down` }] : [];
+}
+
+// An empty inline block rests on the same baseline as generated text.
+function baseline(node: Element) {
+  const probe = document.createElement("i");
+  probe.style.display = "inline-block";
+  node.prepend(probe);
+  const start = probe.getBoundingClientRect();
+  probe.remove();
+  return start;
+}
+
+function badges(): Broken[] {
+  const context = document.createElement("canvas").getContext("2d")!;
+  return drawn(document.body).flatMap((node) => {
+    if (node.childElementCount || !node.textContent?.trim() || node instanceof HTMLButtonElement)
+      return [];
+    const style = getComputedStyle(node);
+    if (
+      !px(style.borderTopLeftRadius) ||
+      (style.backgroundColor === "rgba(0, 0, 0, 0)" && style.backgroundImage === "none")
+    )
+      return [];
+    const frame = node.getBoundingClientRect();
+    if (frame.height > 2.4 * px(style.fontSize)) return [];
+    const label = document.createElement("span");
+    label.append(...node.childNodes);
+    node.append(label);
+    const start = baseline(label);
+    const single = label.getClientRects().length === 1;
+    const text = label.getBoundingClientRect();
+    label.replaceWith(...label.childNodes);
+    if (!single) return [];
+    context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    // A clipped tag shows an ellipsis in place of its right edge.
+    const x =
+      node.scrollWidth > node.clientWidth ? 0 : text.x + text.width / 2 - frame.x - frame.width / 2;
+    const y = start.y - context.measureText("H").actualBoundingBoxAscent / 2 - middle(frame);
+    const by = Math.max(Math.abs(x), Math.abs(y));
+    return by > 0.5
+      ? [{ what: name(node), by, detail: `${round(x)} right, ${round(y)} down` }]
+      : [];
+  });
+}
+
+function inkBounds(): Broken[] {
+  const size = 320;
+  const scale = 4;
+  const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+  context.canvas.width = context.canvas.height = size;
+  return visible("gk-initials, img").flatMap((node) => {
+    const image = node instanceof HTMLImageElement;
+    const frame = image ? node : node.parentElement!;
+    const box = frame.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    if (image && (!px(style.paddingLeft) || box.width > 80)) return [];
+    context.clearRect(0, 0, size, size);
+    context.save();
+    context.translate(size / 2, size / 2);
+    context.scale(scale, scale);
+    context.translate(-box.width / 2, -box.height / 2);
+    if (image) {
+      const left = px(style.paddingLeft);
+      const top = px(style.paddingTop);
+      context.drawImage(
+        node,
+        left,
+        top,
+        box.width - left - px(style.paddingRight),
+        box.height - top - px(style.paddingBottom),
+      );
+    } else {
+      const start = baseline(node);
+      context.translate(start.x - box.x, start.y - box.y);
+      if (style.transform !== "none") context.scale(new DOMMatrix(style.transform).a, 1);
+      context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      context.letterSpacing = style.letterSpacing === "normal" ? "0px" : style.letterSpacing;
+      context.fillText(node.getAttribute("data-label") ?? node.textContent ?? "", 0, 0);
+    }
+    context.restore();
+    // Read the painted edges independently of the correction used to position the letters.
+    const { data } = context.getImageData(0, 0, size, size);
+    let left = size,
+      top = size,
+      right = 0,
+      bottom = 0;
+    for (let i = 0; i < size * size; i++) {
+      if (data[i * 4 + 3] < 128) continue;
+      const column = i % size;
+      const row = Math.floor(i / size);
+      left = Math.min(left, column);
+      right = Math.max(right, column + 1);
+      top = Math.min(top, row);
+      bottom = Math.max(bottom, row + 1);
+    }
+    if (!right) return [];
+    const x = (left + right - size) / (2 * scale);
+    const y = (top + bottom - size) / (2 * scale);
+    const width = (right - left) / scale;
+    const room = box.width * (image ? 1 : 0.82);
+    const by = Math.max(Math.abs(x), Math.abs(y), width - room);
+    return by > 0.5
+      ? [
+          {
+            what: name(frame),
+            by,
+            detail: `${round(x)} right, ${round(y)} down, ${round(width)} wide in ${round(room)}`,
+          },
+        ]
+      : [];
+  });
 }
 
 const token = (key: string) => px(getComputedStyle(document.documentElement).getPropertyValue(key));
@@ -235,6 +357,24 @@ function windows() {
     expect(e, "center", middle(box), y);
     expect(e, "width", box.width, token("--close-size"));
     expect(e, "height", box.height, token("--close-size"));
+  }
+  for (const actions of visible(".title-actions")) {
+    const title = document.querySelector("header strong")!.getBoundingClientRect();
+    const gap = actions.getBoundingClientRect().left - title.right;
+    if (gap < token("--s2"))
+      issues.push({
+        what: name(actions),
+        by: token("--s2") - gap,
+        detail: "too close to the title",
+      });
+    const invite = actions.querySelector<HTMLButtonElement>(".setup-link")!;
+    const label = actions.querySelector(".app-settings span")!;
+    if (seen(invite) === invite.hidden || seen(label) !== invite.hidden)
+      issues.push({
+        what: name(actions),
+        by: 1,
+        detail: "show either Connect an agent or the Settings label",
+      });
   }
   let parent = document
     .querySelector("body:has(> .issue-draft[open]) main > .engine-list")
@@ -275,6 +415,73 @@ function windows() {
     cross(close, box.right - px(border.borderRightWidth) - token("--pad"), center);
   }
 
+  for (const art of visible(".pane-list .vignette")) {
+    const box = art.getBoundingClientRect();
+    const icon = art.lastElementChild!.getBoundingClientRect();
+    // WebKit rounds the two layers independently, even when their centres match in layout.
+    for (const inset of [icon.left - box.left, icon.top - box.top]) {
+      const by = Math.abs(inset - Math.round(inset));
+      if (by > 0.01)
+        issues.push({ what: name(art), by, detail: `fractional inset ${round(inset)}` });
+    }
+    if (!art.closest(".compact")) continue;
+    const row = art.closest(".pane-body")!.querySelector(".ix-row")!;
+    const mark = row.querySelector(".ix-mark")!.getBoundingClientRect();
+    const title = row.querySelector(".ix-title")!.getBoundingClientRect();
+    expect(art, "status column", box.left + box.width / 2, mark.left + mark.width / 2);
+    expect(art, "title column", art.nextElementSibling!.getBoundingClientRect().left, title.left);
+  }
+  for (const lock of visible(".mention > .ct-mini-lock")) {
+    const box = lock.getBoundingClientRect();
+    const mark = lock.parentElement!.querySelector(".mini-cell")!.getBoundingClientRect();
+    expect(lock, "center", middle(box), middle(mark));
+    if (box.right >= mark.left)
+      issues.push({ what: name(lock), by: box.right - mark.left, detail: "lock touches initials" });
+  }
+  for (const bar of visible(".map-line")) {
+    const rect = bar.getBoundingClientRect();
+    expect(bar, "stable status line", rect.height, 38);
+    const action = bar.querySelector("button")!;
+    const box = action.getBoundingClientRect();
+    expect(action, "right edge", box.right, rect.right);
+    expect(action, "hit width", box.width, 82);
+    expect(action, "hit height", box.height, rect.height);
+    const icon = action.querySelector("svg")!.getBoundingClientRect();
+    expect(action, "panel width", icon.width, 17);
+    expect(action, "panel height", icon.height, 17);
+    expect(action, "panel center", middle(icon), middle(rect));
+    const overflow = Math.max(
+      box.right - rect.right,
+      bar.firstElementChild!.getBoundingClientRect().right - box.left,
+      ...[...bar.firstElementChild!.children].map(
+        (node) => node.getBoundingClientRect().right - box.left,
+      ),
+      action.scrollWidth - action.clientWidth,
+    );
+    if (overflow > 1) issues.push({ what: name(bar), by: overflow, detail: "Details is clipped" });
+  }
+  for (const bar of visible(".pane-tabs")) {
+    const rect = bar.getBoundingClientRect();
+    const audit = bar.querySelector("#tabAudit")!;
+    const box = audit.getBoundingClientRect();
+    expect(bar, "fixed edge", box.right + px(getComputedStyle(bar).paddingRight), rect.right);
+    expect(bar, "top", box.top, rect.top);
+    expect(bar, "height", box.height, rect.height - px(getComputedStyle(bar).borderBottomWidth));
+    for (const tab of bar.children) {
+      const bounds = tab.getBoundingClientRect();
+      for (const child of tab.children) {
+        const content = child.getBoundingClientRect();
+        const over = Math.max(bounds.left - content.left, content.right - bounds.right);
+        if (over > 1) issues.push({ what: name(tab), by: over, detail: "tab content overflows" });
+      }
+      if (tab !== audit && tab.getBoundingClientRect().right > box.left)
+        issues.push({
+          what: name(tab),
+          by: tab.getBoundingClientRect().right - box.left,
+          detail: "overlaps Audit Trail",
+        });
+    }
+  }
   for (const tab of visible(".pane-tab.focus-visible, .tabs button.focus-visible")) {
     const style = getComputedStyle(tab);
     const gap = Math.min(px(style.paddingLeft), px(style.paddingRight)) + px(style.outlineOffset);
@@ -291,6 +498,11 @@ function windows() {
     }
   }
 
+  for (const card of visible(".results-overlay[open] > .results-card")) {
+    const bottom = document.querySelector("body > header")!.getBoundingClientRect().bottom;
+    const by = bottom - card.getBoundingClientRect().top;
+    if (by > 0) issues.push({ what: name(card), by, detail: `${by} px into the title bar` });
+  }
   for (const close of visible(".pane-close, .results-card > .panel-head > .detail-close")) {
     const line = close.parentElement!;
     const content =
@@ -319,6 +531,7 @@ function focusRings(): Broken[] {
   const root = [...document.querySelectorAll("dialog[open]")].at(-1) ?? document.body;
   const focused = root.querySelector(".focus-visible");
   if (focused) keyboardFocus(focused, false);
+  document.body.removeAttribute("data-pointer");
   const honey = measured(
     document.body,
     { "outline-color": "var(--honey)" },
@@ -326,6 +539,7 @@ function focusRings(): Broken[] {
   );
   const targets =
     "button, input, select, textarea, a[href], summary, [tabindex], [contenteditable]";
+  const rings = new Map<Element, Element>();
   for (const node of root.querySelectorAll<HTMLElement>(targets)) {
     if (!seen(node) || node.matches(":disabled") || node.closest("[inert]")) continue;
     if (node.tabIndex < 0 && !node.matches("button, input, select, textarea, a[href]")) continue;
@@ -333,7 +547,7 @@ function focusRings(): Broken[] {
     // The edit pencil fades in as the rail opens.
     for (const animation of node.getAnimations())
       if (animation instanceof CSSTransition) animation.finish();
-    let rings = 0;
+    let count = 0;
     for (let n: Element | null = node; n && n !== root; n = n.parentElement) {
       const style = getComputedStyle(n);
       if (
@@ -342,11 +556,13 @@ function focusRings(): Broken[] {
         style.outlineColor === honey &&
         style.clipPath === "none" &&
         style.opacity !== "0"
-      )
-        rings++;
+      ) {
+        count++;
+        rings.set(node, n);
+      }
     }
-    if (rings !== 1)
-      issues.push({ what: name(node), by: 1, detail: `${rings} visible honey focus rings` });
+    if (count !== 1)
+      issues.push({ what: name(node), by: 1, detail: `${count} visible honey focus rings` });
     if (node.matches(".bunch > button.lined")) {
       const row = getComputedStyle(node);
       const card = getComputedStyle(node.parentElement!);
@@ -356,26 +572,56 @@ function focusRings(): Broken[] {
       )
         issues.push({ what: name(node), by: 1, detail: "focus ring misses the card corners" });
     }
-    if (node.matches("dialog button")) {
-      document.body.toggleAttribute("data-pointer", true);
-      if (getComputedStyle(node).outlineStyle !== "none")
-        issues.push({ what: name(node), by: 1, detail: "keyboard ring after pointer open" });
-      document.body.removeAttribute("data-pointer");
-    }
     keyboardFocus(node, false);
   }
+  // Changing an inherited style for every row would restyle the whole list for each one.
+  document.body.toggleAttribute("data-pointer", true);
+  for (const [node, ring] of rings) {
+    const shadow = ring === node ? undefined : getComputedStyle(ring).boxShadow;
+    keyboardFocus(node, true);
+    const style = getComputedStyle(ring);
+    if (style.outlineStyle !== "none" || (shadow !== undefined && style.boxShadow !== shadow))
+      issues.push({ what: name(node), by: 1, detail: "keyboard ring after pointer focus" });
+    keyboardFocus(node, false);
+  }
+  document.body.removeAttribute("data-pointer");
   if (focused) keyboardFocus(focused, true);
 
   // Run last because a pointer outside a menu dismisses it.
-  document.dispatchEvent(new PointerEvent("pointerdown"));
-  if (!document.body.hasAttribute("data-pointer"))
-    issues.push({ what: "body", by: 1, detail: "pointerdown did not set pointer mode" });
+  const pointer = () => document.dispatchEvent(new PointerEvent("pointerdown"));
+  const expectPointer = (expected: boolean, detail: string) => {
+    if (document.body.hasAttribute("data-pointer") !== expected)
+      issues.push({ what: "body", by: 1, detail });
+  };
+  pointer();
+  expectPointer(true, "pointerdown did not set pointer mode");
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Meta", metaKey: true }));
-  if (!document.body.hasAttribute("data-pointer"))
-    issues.push({ what: "body", by: 1, detail: "modifier alone showed keyboard focus" });
+  expectPointer(true, "modifier alone showed keyboard focus");
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "c", metaKey: true }));
+  expectPointer(true, "copy showed keyboard focus");
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", altKey: true }));
+  document.dispatchEvent(new FocusEvent("focusin"));
+  expectPointer(false, "modified navigation did not show keyboard focus");
+  const field = root.querySelector("textarea:read-write, input[type=search]:read-write");
+  if (field) {
+    pointer();
+    for (const key of ["a", "ArrowLeft"]) {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key }));
+      expectPointer(true, `${key} while editing showed keyboard focus`);
+    }
+    field.dispatchEvent(new FocusEvent("focusin"));
+    expectPointer(true, "refocusing the same field showed keyboard focus");
+    document.body.dispatchEvent(new FocusEvent("focusin"));
+    expectPointer(false, "keyboard focus stayed hidden after editing");
+    pointer();
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+    pointer();
+    document.body.dispatchEvent(new FocusEvent("focusin"));
+    expectPointer(true, "a click after editing showed keyboard focus");
+  }
+  pointer();
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
-  if (document.body.hasAttribute("data-pointer"))
-    issues.push({ what: "body", by: 1, detail: "Tab did not restore keyboard mode" });
+  expectPointer(false, "Tab did not restore keyboard mode");
   return issues;
 }
 
@@ -459,6 +705,12 @@ const rules: Record<string, () => Broken[] | Promise<Broken[]>> = {
   windows,
   panels,
   connectionGaps,
+  connectionHover: () =>
+    visible(".ct-tip, .connection-token.hover .name-text, .chip-name.hover[title]").map((e) => ({
+      what: name(e),
+      by: 1,
+      detail: "connection name shown on hover",
+    })),
   fieldFocus: () =>
     visible('[aria-invalid="true"][aria-describedby~="field-error"]')
       .filter((field) => field !== document.activeElement)
@@ -470,6 +722,39 @@ const rules: Record<string, () => Broken[] | Promise<Broken[]>> = {
       return by > 1 ? [{ what: name(legend), by, detail: "legend scrolls out of sight" }] : [];
     }),
   editorButtons,
+  conversationInsets: () =>
+    visible(".new-q, .messages .sql-toggle").flatMap((button) => {
+      const bar = button.parentElement!;
+      const box = button.getBoundingClientRect();
+      const bounds = bar.getBoundingClientRect();
+      const gap = box.top - bounds.top + bar.scrollTop;
+      return gap < 3 ? [{ what: name(button), by: 3 - gap, detail: "touches the divider" }] : [];
+    }),
+  resultMenu: () =>
+    visible(".grid-slot > .res .flyout-menu").flatMap((menu) => {
+      const pane = menu.closest(".pane-body")!.getBoundingClientRect();
+      const box = menu.getBoundingClientRect();
+      const by = Math.max(pane.left - box.left, box.right - pane.right);
+      return by > 1 ? [{ what: name(menu), by, detail: "result menu clipped" }] : [];
+    }),
+  previewRows: () =>
+    visible(".partial > .res .tabulator-tableholder").flatMap((holder) => {
+      const row = holder.querySelectorAll(".tabulator-row")[2];
+      if (!row) return [];
+      const bottom = holder.getBoundingClientRect().top + holder.clientHeight;
+      const by = row.getBoundingClientRect().bottom - bottom;
+      return by > 1 ? [{ what: name(row), by, detail: "last preview row clipped" }] : [];
+    }),
+  resultGrid: () =>
+    visible(".gk-grid.tabulator").flatMap((grid) => {
+      const box = grid.getBoundingClientRect();
+      const header = grid.querySelector(".tabulator-header")?.getBoundingClientRect();
+      const rows = grid.querySelector(".tabulator-tableholder")?.getBoundingClientRect();
+      if (!header?.height || !rows?.height)
+        return [{ what: name(grid), by: 1, detail: "missing header or rows" }];
+      const by = Math.max(box.top - header.top, rows.bottom - box.bottom);
+      return by > 1 ? [{ what: name(grid), by, detail: `${round(by)} outside the grid` }] : [];
+    }),
   space: () => {
     const front = sheet();
     if (!(front instanceof HTMLElement)) return [];
@@ -483,6 +768,8 @@ const rules: Record<string, () => Broken[] | Promise<Broken[]>> = {
   },
   clipped: () => drawn(document.body).flatMap(clipped),
   mark: () => icons().flatMap(cutMark),
+  badges,
+  inkBounds,
   centre: async () => (await Promise.all(icons().map(leaning))).flat(),
   focusRings,
 };

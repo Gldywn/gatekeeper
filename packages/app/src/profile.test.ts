@@ -1,7 +1,18 @@
 import { expect, it, vi } from "vitest";
-import { connected, identifier, nameInUse, type Profile, readCertificate, sheet } from "./profile";
+import * as native from "./controls";
+import {
+  connected,
+  editProfile,
+  identifier,
+  nameInUse,
+  type Profile,
+  readCertificate,
+  sheet,
+} from "./profile";
 import { cells, labeled } from "./rail";
 import { settingsHtml } from "./settings";
+import * as sheets from "./sheet";
+import * as tags from "./tags";
 
 it("keeps the normal status and announces a different user as isolated text", () => {
   expect(sheet()).toContain('class="change-user" role="status"');
@@ -116,4 +127,187 @@ it("keeps the password out of the editor and escapes imported names and ignored 
   expect(html).not.toMatch(/private-import-id|<script>|New password/);
   expect(html).toContain("Before connecting");
   expect(html).toContain("Prevents you from enabling Write or Destructive mode.");
+});
+
+function editorFixture() {
+  // Stand-ins for all that the form reads and writes, made as it asks for them.
+  let printed = false;
+  const made = new Map<string, unknown>();
+  const stand = (): object =>
+    new Proxy(
+      { dataset: {}, value: "", isConnected: true, inert: false } as Record<string, unknown>,
+      {
+        get: (own, key) => {
+          if (typeof key !== "string" || key in own) return Reflect.get(own, key);
+          if (key === "classList") return stand();
+          return key.startsWith("query") ? query(key) : () => null;
+        },
+      },
+    );
+  const bar = {
+    remove() {
+      printed = false;
+    },
+  };
+  const query = (key: string) => (selector: string) => {
+    if (key === "querySelectorAll") return [];
+    if (selector.endsWith(".opening")) return printed ? bar : null;
+    if (/failure|field-error|\.saved|\.issue/.test(selector)) return null;
+    if (!made.has(selector)) made.set(selector, stand());
+    return made.get(selector);
+  };
+  const invoke = vi.fn().mockRejectedValueOnce(new Error()).mockResolvedValue(undefined);
+  vi.stubGlobal("window", { __TAURI__: { core: { invoke } } });
+  vi.stubGlobal("document", { createElement: stand, body: stand() });
+  vi.spyOn(native, "layout").mockResolvedValue();
+  vi.spyOn(native, "opening").mockImplementation(() => {
+    printed = true;
+    return undefined;
+  });
+  const start = vi.spyOn(native, "startEditor").mockResolvedValue();
+  const original: Profile = {
+    profileId: "p",
+    destinationRevision: "b",
+    activation: "before",
+    editId: "active",
+    defaultDatabase: "billing",
+    database: "analytics",
+    name: "Billing",
+    host: "db.example.com",
+    port: 5432,
+    user: "analyst",
+    tls: "verify-full",
+    readOnly: true,
+    hasPassword: false,
+    caName: null,
+    settings: { schemaAccess: false, recentlyResolved: 20 },
+  };
+  const saved: Profile = {
+    ...original,
+    tag: { id: "t", name: "Prod", color: "Sky" },
+    destinationRevision: "a",
+    activation: "after",
+    database: "billing",
+    editId: "returned",
+  };
+  return {
+    start,
+    invoke,
+    made,
+    original,
+    saved,
+    main: stand() as HTMLElement,
+    printed: () => printed,
+  };
+}
+
+it.each([false, true])(
+  "keeps Delete password after Cancel, with deferred return %s",
+  async (returned) => {
+    const { start, invoke, made, original, saved, main } = editorFixture();
+    original.hasPassword = true;
+    const updated = { ...(returned ? saved : original), editId: "forgot", hasPassword: false };
+    const state = { profiles: [updated], profileId: "p" };
+    invoke.mockReset().mockResolvedValue(state);
+    vi.stubGlobal("DocumentFragment", class {});
+    vi.spyOn(sheets, "showConfirmation").mockImplementation((dialog) => {
+      dialog.returnValue = "yes";
+      dialog.onclose!(new Event("close"));
+    });
+    const click = (key: string) =>
+      (made.get(key) as HTMLButtonElement).onclick!({} as PointerEvent);
+    try {
+      const refresh = editProfile(main, original, () => {}, [original]);
+      if (returned) refresh([saved]);
+      await click(".forget");
+      await vi.waitFor(() => expect(start.mock.calls.at(-1)![0].editId).toBe("forgot"));
+      expect(invoke).toHaveBeenCalledWith("shell", {
+        action: "forget",
+        editId: returned ? "returned" : "active",
+      });
+      click(".cancel");
+      expect(original).toMatchObject({
+        editId: returned ? "active" : "forgot",
+        hasPassword: returned,
+        activation: "before",
+      });
+      const row = returned ? updated : original;
+      editProfile(main, row, () => {}, [row]);
+      click(".btn");
+      await vi.waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith(
+          "shell",
+          expect.objectContaining({ action: "save", editId: "forgot" }),
+        ),
+      );
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it("keeps typed fields through a database change without rebinding the panel on a tag save", async () => {
+  const { start, made, main, original, saved } = editorFixture();
+  const picker = vi.spyOn(tags, "tagPicker");
+  try {
+    const refresh = editProfile(main, original, () => {}, [original]);
+    const [session] = start.mock.calls[0];
+    const name = made.get('[name="name"]') as HTMLInputElement;
+    name.value = "Billing operations";
+    picker.mock.calls[0][3]({ profiles: [saved], profileId: null });
+    expect(original).toMatchObject({
+      tag: saved.tag,
+      database: "analytics",
+      activation: "before",
+      editId: "active",
+      destinationRevision: "b",
+    });
+    session.form.inert = true;
+    refresh([saved]);
+    expect(session.editId).toBe("active");
+    session.form.inert = false;
+    refresh([saved]);
+    expect(start).toHaveBeenLastCalledWith(session);
+    expect(session.editId).toBe("returned");
+    expect(await session.read()).toMatchObject({
+      editId: "returned",
+      fields: { name: "Billing operations" },
+    });
+    expect(original.editId).toBe("active");
+    refresh([saved]);
+    expect(start).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("lets go of what a failed test printed once an edit takes its button away", async () => {
+  const { start, invoke, main, printed } = editorFixture();
+  const released = { action: "cancelOpening", attempt: "one" };
+  try {
+    editProfile(main, undefined, () => {}, []);
+    const [form] = start.mock.calls[0];
+    form.finish("test", {
+      ...{ id: "", revision: "", attempt: "one", hasOutput: true },
+      phase: { state: "timeout", number: 1, total: 1, cause: "unreachable" },
+    });
+    expect(printed()).toBe(true);
+    expect(invoke).not.toHaveBeenCalledWith("shell", released);
+    form.form.oninput!({ target: null } as unknown as InputEvent);
+    expect(printed()).toBe(false);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("shell", released);
+    // A refused release is asked again before the next test, then settled for good.
+    await new Promise((resolve) => setTimeout(resolve));
+    await form.read();
+    await form.read();
+    expect(invoke.mock.calls).toEqual([
+      ["shell", released],
+      ["shell", released],
+    ]);
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
 });

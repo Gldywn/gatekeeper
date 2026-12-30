@@ -1,5 +1,35 @@
 import { expect, it } from "vitest";
-import { cells, labeled } from "./rail";
+import { cells, labeled, moved } from "./rail";
+
+it("inserts on either edge without activating a neighbour or changing colliding marks", () => {
+  const ids = ["first", "second", "third"];
+  expect(moved(ids, "third", 1)).toEqual(["first", "third", "second"]);
+  expect(moved(ids, "first", 3)).toEqual(["second", "third", "first"]);
+  expect(moved(ids, "second", 0)).toEqual(["second", "first", "third"]);
+  for (const gap of [-1, 1, 2, 4]) expect(moved(ids, "second", gap)).toBeUndefined();
+  expect(moved(ids, "missing", 0)).toBeUndefined();
+  const rows = [
+    { profileId: "first", name: "Atlas", railPosition: 7, pending: 2 },
+    { profileId: "second", name: "ATLAS", railPosition: 0 },
+    { profileId: "third", name: "New" },
+  ];
+  const html = cells(rows, "first");
+  expect(Array.from(html.matchAll(/data-profile="(.*?)"/g), (match) => match[1])).toEqual([
+    "second",
+    "first",
+    "third",
+  ]);
+  expect(Array.from(html.matchAll(/<gk-initials>(.*?)</g), (match) => match[1])).toEqual([
+    "A1",
+    "A",
+    "N",
+  ]);
+  expect(html).toMatch(
+    /data-profile="first">\s*<button [^>]+aria-current="true".*?class="count">2/s,
+  );
+  expect(rows.map((p) => p.profileId)).toEqual(ids);
+  expect(cells(rows.slice(0, 1))).not.toContain("aria-keyshortcuts");
+});
 
 it("distinguishes similar connection names and escapes both the name and the mark", () => {
   const html = cells(
@@ -9,17 +39,14 @@ it("distinguishes similar connection names and escapes both the name and the mar
     })),
   );
   for (const mark of ["B", "EU", "UK", "US", "L", "&lt;"])
-    expect(html).toContain(`true">${mark}</span>`);
+    expect(html).toContain(`<gk-initials>${mark}</gk-initials>`);
   expect(html).toContain("&lt;tag&gt;");
   expect(html).not.toContain("<tag>");
 });
 
 function marks(...names: string[]) {
   const html = cells(names.map((name, i) => ({ name, profileId: String(i) })));
-  return Array.from(
-    html.matchAll(/class="mark" aria-hidden="true">([^<]+)</g),
-    (match) => match[1],
-  );
+  return Array.from(html.matchAll(/<gk-initials>([^<]+)</g), (match) => match[1]);
 }
 
 it("combines the initial and the distinguishing letter when suffixes collide", () => {
@@ -90,7 +117,9 @@ it("uses the tag for the letters and color, and a lock for protection only", () 
   expect(labeled(rows).map((p) => p.label)).toEqual(["BP", "BD", "A", "A"]);
   const html = cells(rows);
   expect(html.match(/class="ct-lock"/g)).toHaveLength(1);
-  expect(html).toContain('data-connection-hint="Atlas, Read-only connection"');
+  expect(html).toContain('aria-label="Atlas, Read-only connection"');
+  expect(html).toContain('aria-label="Billing, Prod"');
+  expect(html).not.toContain("data-connection-hint");
   expect(html).toContain('data-color="Rose" data-profile="0"');
   expect(html).toContain('data-color="Graphite" data-profile="3"');
   const same = ["Atlas", "ATLAS", "Billing", "Orders"].map((name, i) => ({

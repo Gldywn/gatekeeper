@@ -2,7 +2,14 @@ import { expect, it, vi } from "vitest";
 import { type Proposal, permissions } from "../../service/src/marks";
 import { currentReceipts, undoValue } from "./corrections";
 import { tabs } from "./models";
-import { batch, byTable, countTables, permissionFinding, ruleSummary } from "./permissions";
+import {
+  batch,
+  byTable,
+  catalogReader,
+  countTables,
+  permissionFinding,
+  ruleSummary,
+} from "./permissions";
 import type { Profile } from "./profile";
 
 it("shares active counts across visits and skips queued work after leaving", async () => {
@@ -27,6 +34,17 @@ it("shares active counts across visits and skips queued work after leaving", asy
     invoke.mockResolvedValueOnce(null).mockRejectedValueOnce(Error());
     expect(await countTables(profile, next)).toBeNull();
     expect(await countTables(profile, next)).toBeUndefined();
+    invoke.mockClear();
+    const readSuggestions = catalogReader("suggest");
+    const start = { agent: "codex-cli", checkOnly: false };
+    await Promise.all([
+      readSuggestions(profile, next, start),
+      readSuggestions({ ...profile }, next, start),
+      readSuggestions(profile, next, { ...start, checkOnly: true }),
+      readSuggestions({ ...profile, profileId: "b" }, first as HTMLElement, start),
+    ]);
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke.mock.calls.map(([, body]) => body.input.checkOnly)).toEqual([false, true]);
   } finally {
     vi.unstubAllGlobals();
   }

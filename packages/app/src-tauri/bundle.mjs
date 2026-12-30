@@ -1,16 +1,14 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire, isBuiltin } from "node:module";
 import { dirname, relative, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { build } from "vite";
 
 const node = readFileSync("service-node-version", "utf8").trim();
 if (process.versions.node !== node || process.arch !== "arm64")
   throw Error(`Node ${node} arm64 required`);
 const sql = createRequire(resolve("../../sql/package.json"));
-const ui = createRequire(resolve("../../ui/package.json"));
 const service = resolve("../../service");
 const require = createRequire(resolve(service, "package.json"));
 const version = process.env.CARGO_PKG_VERSION;
@@ -46,6 +44,35 @@ const addon = `${native}/Frameworks/better_sqlite3.node`;
 copyFileSync(binding, addon);
 execFileSync("/usr/bin/codesign", ["--force", "-s", "-", addon]);
 
+// The adapter Ask uses to speak to the person's own Claude, sealed in the service as one script.
+async function adapter() {
+  const { output } = await build({
+    logLevel: "silent",
+    configFile: false,
+    publicDir: false,
+    ssr: { noExternal: true },
+    build: {
+      ssr: resolve(service, "src/ask/claude-adapter.mjs"),
+      target: "node26",
+      outDir: out,
+      emptyOutDir: false,
+      rollupOptions: {
+        output: {
+          format: "cjs",
+          entryFileNames: "claude-adapter.cjs",
+          inlineDynamicImports: true,
+          dynamicImportInCjs: false,
+        },
+      },
+    },
+  });
+  // Nothing outside the executable can be loaded.
+  const [{ imports, dynamicImports }] = output;
+  const outside = [...imports, ...dynamicImports].filter((name) => !isBuiltin(name));
+  if (output.length !== 1 || outside.length) throw Error(`Adapter needs ${outside.join(", ")}`);
+}
+await adapter();
+
 async function bundle(proof) {
   const name = proof ? "test-service" : "gatekeeper-service";
   await build({
@@ -70,6 +97,9 @@ async function bundle(proof) {
         load(id) {
           if (id === resolve(service, "src/version.ts"))
             return `export const SERVER_IDENTITY = ${JSON.stringify({ version })};`;
+          if (id === resolve(service, "src/ask/adapter.ts"))
+            return `export const ROLE = "claude-adapter";
+export const adapter = [process.execPath, ROLE];`;
         },
       },
     ],
@@ -97,7 +127,10 @@ async function bundle(proof) {
       main: relative(".", resolve(out, `${name}.mjs`)),
       mainFormat: "module",
       useCodeCache: true,
-      assets: { "libpg-query.wasm": sql.resolve("libpg-query/wasm/libpg-query.wasm") },
+      assets: {
+        "libpg-query.wasm": sql.resolve("libpg-query/wasm/libpg-query.wasm"),
+        "claude-adapter.cjs": resolve(out, "claude-adapter.cjs"),
+      },
       execArgv: ["--disable-sigusr1"],
       execArgvExtension: "none",
       disableExperimentalSEAWarning: true,
@@ -110,13 +143,6 @@ async function bundle(proof) {
 }
 await bundle(false);
 if (debug) await bundle(true);
-for (const name of ["codex", "claude-code", "opencode"]) {
-  const module = await import(pathToFileURL(ui.resolve(`@thesvg/icons/${name}`)).href);
-  writeFileSync(
-    `target/native/${name}.svg`,
-    module.svg.replace(/ style="[^"]*"/g, "").replace("<svg ", '<svg width="64" height="64" '),
-  );
-}
 // The folder tests install from, laid out like the one kev:proof prepares.
 if (debug) {
   const cwd = resolve(out, "kev-build");

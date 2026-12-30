@@ -11,7 +11,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as grammar from "../../sql/src/pg/parse.js";
 import { WAIT_STEP_MS } from "./config.js";
 import { concerns, policy } from "./decision.js";
@@ -19,6 +19,7 @@ import { jevId } from "./jev.js";
 import { forget, requestMetadata } from "./metadata.js";
 import { ModelReviews } from "./models.js";
 import * as postgres from "./postgres-input.js";
+import * as preparation from "./preparation.js";
 import { lines } from "./private.js";
 import { currentMode, decide, type Profile, submitTargeted } from "./queue.js";
 import { startAppService } from "./service.js";
@@ -169,11 +170,13 @@ async function checkTools(client: Client) {
     "get_schema",
   ]);
   for (const tool of tools.slice(-2)) {
-    expect(tool.inputSchema.required).toEqual(["target"]);
+    expect(tool.inputSchema.required).toEqual(
+      tool.name === "get_schema" ? ["target", "database_ref"] : ["target"],
+    );
     expect((await client.callTool({ name: tool.name, arguments: {} })).isError).toBe(true);
   }
   expect(JSON.stringify(tools)).not.toMatch(/Beekeeper|plugin/i);
-  expect(tools[1].inputSchema.required).toEqual(["target", "sql"]);
+  expect(tools[1].inputSchema.required).toEqual(["target", "database_ref", "sql"]);
   // The plugin route's skill sends no target. Validation refuses it before the queue.
   const legacy = await client.callTool({ name: propose, arguments: { sql: "SELECT 1" } });
   expect(legacy.isError).toBe(true);
@@ -186,7 +189,7 @@ async function checkTools(client: Client) {
   expect((await client.callTool(label)).isError).toBeFalsy();
 }
 
-async function connect(app: App, secret: string) {
+async function connectRaw(app: App, secret: string) {
   const id = app.accesses.authenticate(secret);
   if (!id) throw new Error("Unregistered client.");
   const [remote, local] = InMemoryTransport.createLinkedPair();
@@ -234,6 +237,310 @@ afterEach(async () => {
 });
 
 describe.skipIf(process.platform === "win32")("standalone service", () => {
+  it("keeps a real first access prompt after the wait but not past its deadline", async () => {
+    const app = await start(root(), [billing, warehouse]);
+    const { client } = await connectRaw(app, app.accesses.register().secret);
+    const { ctx } = app;
+    const began = ctx.now();
+    const clock = vi.spyOn(ctx, "now").mockReturnValue(began);
+    const info = (target: string) =>
+      client.callTool({ name: "get_connection_info", arguments: { target } });
+    const first = [info(billing.name), info(warehouse.name)];
+    await vi.waitFor(async () => expect(await app.grants()).toHaveLength(2));
+    const [one, two] = await app.grants();
+    clock.mockReturnValue(began + 25_001);
+    for (const wake of ctx.waiters) wake();
+    const retry = {
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: "Still waiting for access or the connection. Call get_connection_info again.",
+        },
+      ],
+    };
+    for (const reply of await Promise.all(first)) expect(reply).toMatchObject(retry);
+    expect(await app.send({ command: "maintain", leases: [] })).not.toBeNull();
+    expect(await app.send({ command: "renewPreparation", ...scopeOf(billing) })).toEqual({});
+    expect(await app.answer("allow", one.generation)).toEqual({});
+    expect(await app.send({ command: "collect" })).toEqual({});
+    const slow = info(one.profileId === billing.profileId ? billing.name : warehouse.name);
+    await vi.waitFor(async () =>
+      expect((await app.send({ command: "collect" })).batch).toBeDefined(),
+    );
+    clock.mockReturnValue(began + 50_002);
+    for (const wake of ctx.waiters) wake();
+    expect(await slow).toMatchObject({
+      isError: true,
+      content: [...retry.content, { text: expect.stringContaining("database or access changed") }],
+    });
+    clock.mockReturnValue(began + ctx.ttl);
+    await app.send({ command: "attach", profiles: [billing, warehouse] });
+    expect(await app.answer("allow", two.generation)).toBeNull();
+  });
+  it("publishes the external tool contract before any preparation", async () => {
+    const app = await start(root(), [billing]);
+    const { client } = await connectRaw(app, app.accesses.register().secret);
+    await checkTools(client);
+    expect(await app.grants()).toEqual([]);
+  });
+  it("binds two agents to the verified database through a round trip", async () => {
+    const source = {
+      ...billing,
+      schemaAccess: true,
+      activation: randomUUID(),
+      revisions: ["1", "2"],
+    };
+    const other = {
+      ...source,
+      schemaAccess: false,
+      destinationRevision: "2",
+      activation: randomUUID(),
+    };
+    const app = await start(root(), [source, warehouse]);
+    const clients = await Promise.all(
+      [0, 1].map(async () => {
+        const { client } = await connectRaw(app, app.accesses.register().secret);
+        await client.callTool(label);
+        return client;
+      }),
+    );
+    const [a, b] = clients;
+    const target = billing.name;
+    const sql = "SELECT total FROM invoices";
+    const query = (database_ref: string) => ({ ...proposal, sql, database_ref });
+    const prepare = async (
+      client: Client,
+      databaseName: string,
+      prompt = true,
+      target = billing.name,
+    ) => {
+      const answer = call(client, "get_connection_info", { target });
+      if (prompt)
+        await vi.waitFor(async () => {
+          const grant = (await app.grants()).find((g) => !g.allowed);
+          expect(grant).toBeDefined();
+          expect(await app.answer("allow", grant!.generation)).toEqual({});
+        });
+      await vi.waitFor(async () => {
+        const { structure, ...batch } = await app.send({ command: "collect" });
+        expect(structure).toBe(false);
+        expect(
+          await app.send({
+            ...batch,
+            command: "collected",
+            result: { databaseName, schema: "public", capturedAt: app.ctx.now() },
+          }),
+        ).toEqual({});
+      });
+      const info = await answer;
+      expect(info.databaseName).toBe(databaseName);
+      expect(info.databaseRef).toEqual(expect.any(String));
+      return info.databaseRef as string;
+    };
+    const refuse = async (client: Client, args: object, name = propose) => {
+      const reply = await client.callTool({ name, arguments: { ...args } });
+      expect(reply.isError).toBe(true);
+      expect(JSON.stringify(reply.content)).not.toContain("analytics");
+    };
+    const filters = { target, tables: ["invoices"] };
+    const settings = {
+      target,
+      reason: "Review these reads",
+      changes: [{ schema: "public", table: "invoices", property: "always_ask", value: true }],
+    };
+    const blocked = async (client: Client, ref?: string) => {
+      const args = ref ? { database_ref: ref } : {};
+      const counts = () =>
+        app.ctx.db
+          .prepare(`SELECT (SELECT count(*) FROM requests) AS requests,(SELECT count(*) FROM grants) AS grants,
+        (SELECT count(*) FROM permission_proposals) AS proposals,(SELECT count(*) FROM metadata) AS metadata`)
+          .get();
+      const before = counts();
+      await refuse(client, { ...proposal, sql, ...args });
+      await refuse(client, { ...filters, ...args }, "get_schema");
+      await refuse(client, { ...settings, ...args, reason: "Not approved" }, "propose_permissions");
+      expect(counts()).toEqual(before);
+    };
+    await blocked(a);
+    expect(await app.grants()).toHaveLength(0);
+    const first = await prepare(a, "billing");
+    const second = await prepare(b, "billing");
+    await blocked(b, first);
+    await blocked(a);
+    const schema = call(a, "get_schema", { ...filters, database_ref: first });
+    await vi.waitFor(async () => {
+      const { structure, ...batch } = await app.send({ command: "collect" });
+      expect(structure).toBe(true);
+      expect(
+        await app.send({
+          ...batch,
+          command: "collected",
+          result: {
+            databaseName: "billing",
+            schema: "public",
+            capturedAt: app.ctx.now(),
+            tables: [{ name: "invoices", schema: "public", columns: [] }],
+          },
+        }),
+      ).toEqual({});
+    });
+    expect(await schema).toMatchObject({ matched: 1, tables: [{ name: "invoices" }] });
+    expect(await call(a, "propose_permissions", { ...settings, database_ref: first })).toEqual({
+      ok: true,
+    });
+    const pending = () => app.send({ command: "permissions", input: { kind: "pending" } });
+    expect(await pending()).toMatchObject([{ ...scopeOf(billing), reason: settings.reason }]);
+    const third = await prepare(a, "warehouse", true, warehouse.name);
+    const unrelated = {
+      ...proposal,
+      target: warehouse.name,
+      database_ref: third,
+      idempotency_key: "unrelated",
+    };
+    const otherTicket = await call(a, propose, unrelated);
+    const { requestId } = await call(a, propose, query(first));
+    await call(b, propose, query(second));
+    const change = (from: typeof source, to: typeof source) =>
+      app.send({ command: "switchDatabase", expected: from.activation, profile: to });
+    expect(await change(other, source)).toBeNull();
+    expect((await call(a, read, { request_id: requestId })).state).toBe("pending");
+    const act = (action: object) => app.send({ command: "review", action });
+    const approval = async () => {
+      const { requestId, leaseId, generation, registrationId } = await app.claim(billing);
+      return {
+        kind: "approve",
+        source: "human",
+        sql,
+        ...scopeOf(billing),
+        requestId,
+        leaseId,
+        generation,
+        registrationId,
+      };
+    };
+    const reserve = async () => (await act(await approval())).bound;
+    const running = await reserve();
+    const dispatch = (bound: object) => act({ ...bound, kind: "dispatch" });
+    expect(await dispatch(running)).toMatchObject({ attemptId: running.attemptId });
+    expect(await change(source, other)).toEqual({ busy: true });
+    expect(get(app.ctx, running.requestId)?.state).toBe("executing");
+    expect(
+      await act({
+        ...running,
+        kind: "resolve",
+        outcome: {
+          status: "approved",
+          rows: [["private total"]],
+          fields: [{ name: "total", typeOid: 25 }],
+          rowCount: 1,
+          truncated: false,
+        },
+      }),
+    ).toEqual({});
+    const reserved = await reserve();
+    const waiting = await call(a, propose, { ...query(first), idempotency_key: "waiting" });
+    expect(await change(source, other)).toEqual({});
+    expect(await dispatch(reserved)).toBeNull();
+    expect(await call(a, propose, unrelated)).toMatchObject({
+      requestId: otherTicket.requestId,
+      state: "pending",
+    });
+    const notified = async (client: Client, name = poll, args = {}) => {
+      const response = await client.callTool({ name, arguments: args });
+      const [data, notice] = response.content as { text: string }[];
+      expect(notice.text).toContain("get_connection_info");
+      expect(JSON.stringify(response.content)).not.toContain("analytics");
+      return JSON.parse(data.text);
+    };
+    for (const client of clients) {
+      expect((await notified(client)).results).toContainEqual(
+        expect.objectContaining({ state: "rejected" }),
+      );
+      await notified(client);
+    }
+    const result = () => notified(a, read, { request_id: waiting.requestId });
+    const former = await notified(a, read, { request_id: running.requestId });
+    expect(former).toMatchObject({ state: "settled" });
+    expect(JSON.stringify(former)).not.toContain("private total");
+    expect((await notified(b, read, { request_id: reserved.requestId })).terminal.reason).toContain(
+      "database changed",
+    );
+    expect((await result()).terminal.reason).toContain("database changed");
+    await blocked(a, first);
+    expect(await pending()).toEqual([]);
+    expect(await app.grants()).toMatchObject([{ profileId: warehouse.profileId }]);
+    const current = await prepare(a, "analytics");
+    await notified(a);
+    await refuse(a, query(current));
+    await call(a, propose, { ...query(current), idempotency_key: "analytics-query" });
+    expect((await a.callTool({ name: poll, arguments: {} })).content).toHaveLength(1);
+    expect(await change(other, { ...source, activation: randomUUID() })).toEqual({});
+    await refuse(a, query(first));
+    await refuse(b, query(second));
+    expect((await result()).terminal.reason).toContain("database changed");
+    const back = await prepare(a, "billing", false);
+    expect(back).not.toBe(first);
+    await blocked(a, first);
+    expect(await pending()).toMatchObject([{ ...scopeOf(billing), reason: settings.reason }]);
+    expect((await a.callTool({ name: propose, arguments: query(back) })).content).toMatchObject([
+      { text: expect.stringContaining("idempotency_key") },
+      expect.anything(),
+    ]);
+    expect((await notified(a, read, { request_id: running.requestId })).state).toBe("settled");
+    const again = (ref: string) => ({ ...query(ref), idempotency_key: "fresh" });
+    const before = await call(a, propose, again(back));
+    expect(await call(a, propose, again(back))).toMatchObject({ requestId: before.requestId });
+    const unsent = await reserve();
+    await call(a, propose, { ...query(back), idempotency_key: "stale-confirmation" });
+    const confirming = await approval();
+    expect(await app.send({ command: "opening", ...scopeOf(billing), end: "cancelled" })).toEqual(
+      {},
+    );
+    expect(await app.send({ command: "renewPreparation", ...scopeOf(billing) })).toEqual({});
+    expect(await dispatch(unsent)).toBeNull();
+    expect(await act(confirming)).toBeNull();
+    for (const request of [unsent, confirming])
+      expect(get(app.ctx, request.requestId)?.state).toBe("cancelled");
+    await blocked(a, back);
+    const renewed = await prepare(a, "billing", false);
+    expect(renewed).not.toBe(back);
+    await refuse(a, again(renewed));
+    expect(
+      await call(a, propose, { ...query(renewed), idempotency_key: "new-route" }),
+    ).toMatchObject({ state: "pending" });
+    const active = (await app.grants()).find(
+      (g) =>
+        g.allowed &&
+        app.ctx.db
+          .prepare("SELECT 1 FROM session_targets WHERE generation=? AND reference=?")
+          .get(g.generation, renewed),
+    )!;
+    expect(await app.answer("withdraw", active.generation)).toEqual({});
+    await blocked(a, renewed);
+    expect((await app.grants()).every((g) => g.allowed)).toBe(true);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("queue and delivery after preparation", () => {
+  // Exercise the underlying queue, including older unreleased tickets. The wire
+  // contract and authorization are exercised without this stub in the suite above.
+  beforeEach(() => {
+    vi.spyOn(preparation, "verifyReference").mockImplementation(() => {});
+  });
+  async function connect(app: App, secret: string) {
+    const session = await connectRaw(app, secret);
+    const callTool = session.client.callTool.bind(session.client);
+    session.client.callTool = (tool, ...options) => {
+      if (
+        tool.arguments?.target &&
+        [propose, "get_schema", "propose_permissions"].includes(tool.name)
+      )
+        tool = { ...tool, arguments: { database_ref: randomUUID(), ...tool.arguments } };
+      return callTool(tool, ...options);
+    };
+    return session;
+  }
   it("only accepts complete feedback drafts and never echoes rejected data", async () => {
     const app = await start(root());
     const { client } = await connect(app, app.accesses.register().secret);
@@ -739,7 +1046,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
   });
 
   async function askSession(app: App) {
-    const agent = { harness: "codex-cli", project: "Codex in Ask" };
+    const agent = { harness: "codex-cli", project: "Codex CLI in Ask" };
     const access = await app.send({ command: "registerAsk", agent });
     expect(access).toEqual({ registrationId: expect.any(String) });
     const { registrationId } = access;
@@ -901,7 +1208,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const { db } = app.ctx;
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const frames = vi.spyOn(app.control, "write");
-    const { client, agent, act, dispatch, share, target } = await askSession(app);
+    const { client, agent, act, dispatch, share, target, grant } = await askSession(app);
     const replies = vi.spyOn(client, "callTool");
     const row = "only-in-the-private-row";
     const message = "only-in-the-private-error";
@@ -920,7 +1227,9 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       sqlstate: "23505",
       databaseMessage: message,
     };
+    let chosen = "";
     for (const [key, invalid, outcome] of [
+      ["other", full, counts],
       ["row", full, counts],
       ["error", error, { status: "failed" }],
     ] as const) {
@@ -933,6 +1242,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       expect(await act(done)).toEqual({});
       expect(await act(done)).toBeNull();
       const { requestId } = bound;
+      if (key === "row") chosen = requestId;
       const settled = {
         requestId,
         state: "settled",
@@ -955,7 +1265,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await client.callTool(label);
     await client.callTool({ name: "get_schema", arguments: {} });
     const { page } = await app.send({ command: "history", ...target });
-    expect(page).toHaveLength(2);
+    expect(page).toHaveLength(3);
     expect(page.find((r: { state: string }) => r.state === "approved")).toMatchObject({
       ...agent,
       rowCount: 2,
@@ -964,47 +1274,69 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       truncated: true,
       kept: true,
     });
-    for (const format of ["md", "csv", "json"]) {
-      const token = randomUUID();
-      const audit = (input: object) => app.send({ command: "audit", ...target, input });
-      let chunk = await audit({
-        kind: "file",
-        format,
-        token,
-        ranges: [[0, Date.now() + 1000]],
-        queries: 2,
-        locale: "en",
-        timeZone: "UTC",
-      });
-      let file = "";
-      while (!chunk.done) {
-        file += chunk.data;
-        chunk = await audit({ kind: "next", token });
+    const outside = await connect(app, app.accesses.register().secret);
+    await outside.client.callTool(label);
+    for (const sharing of [false, true]) {
+      if (sharing) {
+        const input = {
+          action: "shareResult",
+          requestId: chosen,
+          conversationId: grant.conversationId,
+          ...target,
+          result: full,
+        };
+        expect(await app.send({ command: "ask", input })).toEqual({ sharedAt: expect.any(Number) });
       }
-      if (format === "md") expect(file).toContain(agent.project);
-      expect(file).not.toContain(archive);
-    }
-    const outputs = [
-      JSON.stringify(await Promise.all(replies.mock.results.map((r) => r.value))),
-      JSON.stringify(frames.mock.calls),
-      JSON.stringify(log.mock.calls),
-    ];
-    for (const schema of ["main", "temp"]) {
-      const tables = db
-        .prepare(`SELECT name FROM ${schema}.sqlite_master WHERE type='table'`)
-        .pluck()
-        .all() as string[];
-      for (const table of tables)
-        outputs.push(JSON.stringify(db.prepare(`SELECT * FROM ${schema}."${table}"`).all()));
-    }
-    for (const suffix of ["", "-wal"]) {
-      const path = join(dir, `app.sqlite${suffix}`);
-      if (fs.existsSync(path)) outputs.push(fs.readFileSync(path).toString("latin1"));
-    }
-    for (const output of outputs) {
-      expect(output).not.toContain(row);
-      expect(output).not.toContain(message);
-      expect(output).not.toContain("sqlstate");
+      const reply = await outside.client.callTool({
+        name: read,
+        arguments: { request_id: chosen },
+      });
+      expect(reply.isError).toBe(true);
+      expect(JSON.stringify(reply)).not.toContain(row);
+      for (const format of ["md", "csv", "json"]) {
+        const token = randomUUID();
+        const audit = (input: object) => app.send({ command: "audit", ...target, input });
+        let chunk = await audit({
+          kind: "file",
+          format,
+          token,
+          ranges: [[0, Date.now() + 1000]],
+          queries: 3,
+          locale: "en",
+          timeZone: "UTC",
+        });
+        let file = "";
+        while (!chunk.done) {
+          file += chunk.data;
+          chunk = await audit({ kind: "next", token });
+        }
+        if (format === "md") expect(file).toContain(agent.project);
+        expect(file).not.toContain(archive);
+        expect(file).not.toContain(row);
+        expect(file).not.toContain(message);
+      }
+      const outputs = [
+        JSON.stringify(await Promise.all(replies.mock.results.map((r) => r.value))),
+        JSON.stringify(frames.mock.calls),
+        JSON.stringify(log.mock.calls),
+      ];
+      for (const schema of ["main", "temp"]) {
+        const tables = db
+          .prepare(`SELECT name FROM ${schema}.sqlite_master WHERE type='table'`)
+          .pluck()
+          .all() as string[];
+        for (const table of tables)
+          outputs.push(JSON.stringify(db.prepare(`SELECT * FROM ${schema}."${table}"`).all()));
+      }
+      for (const suffix of ["", "-wal"]) {
+        const path = join(dir, `app.sqlite${suffix}`);
+        if (fs.existsSync(path)) outputs.push(fs.readFileSync(path).toString("latin1"));
+      }
+      for (const output of outputs) {
+        expect(output).not.toContain(row);
+        expect(output).not.toContain(message);
+        expect(output).not.toContain("sqlstate");
+      }
     }
   });
 
@@ -1905,7 +2237,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       kind: "resolve",
       outcome: { status: "approved", rows: [], fields: [], rowCount: 0, truncated: false },
     });
-    expect(exportReader(app.ctx, target.profileId)(taken.requestId).approval).toEqual({
+    expect(exportReader(app.ctx, target)(taken.requestId).approval).toEqual({
       source: "human",
     });
     score = 0.2;
@@ -2351,7 +2683,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await app.answer("allow");
     expect(await app.send({ command: "attention", ready: [randomUUID()] })).toMatchObject({
       count: 1,
-      alert: true,
+      alert: expect.any(String),
     });
     // A connection ready for Auto mode holds back only the read, never a change or an unknown.
     for (const sql of ["UPDATE lab.orders SET status='x'", "SELEKT 1", "SELECT 2"])
@@ -2369,7 +2701,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       const model = { model: jevId, key: randomUUID(), revision, policy, thresholds: null };
       const mode = { command: "autoMode", ...target, revision, activation: randomUUID() };
       const status = { command: "attention", ready: [mode.activation] };
-      const silent = { count: 0, alert: false };
+      const silent = { count: 0, alert: null };
       await app.send(mode);
       await call(app.client, propose, proposal);
       await app.answer("allow");
@@ -2400,14 +2732,14 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
             },
           }),
         ).toEqual({ started: true, automatic: true });
-      expect(await app.send(status)).toMatchObject({ count: 1, alert: true });
+      expect(await app.send(status)).toMatchObject({ count: 1, alert: expect.any(String) });
       await call(app.client, propose, { ...proposal, idempotency_key: randomUUID() });
-      expect(await app.send(status)).toMatchObject({ count: 1, alert: false });
+      expect(await app.send(status)).toMatchObject({ count: 1, alert: null });
       app.ctx.db.exec("UPDATE alerts SET last_alert_at=0");
       app.ctx.db
         .prepare("UPDATE requests SET created_at=created_at-? WHERE state='pending'")
         .run(app.ctx.ttl + 1000);
-      expect(await app.send(status)).toMatchObject({ count: 2, alert: true });
+      expect(await app.send(status)).toMatchObject({ count: 2, alert: expect.any(String) });
       expect(fetch).toHaveBeenCalledTimes(reason === "withdrawn" ? 0 : 1);
     },
   );
@@ -2418,15 +2750,15 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const now = Date.now();
     app.ctx.now = () => now;
     const status = { command: "attention" };
-    const silent = { count: 0, alert: false };
+    const silent = { count: 0, alert: null };
     await call(app.client, propose, proposal);
     expect(await app.send(status)).toMatchObject(silent);
     await app.answer("allow");
     const first = await app.claim(billing);
-    expect(await app.send(status)).toMatchObject({ count: 1, alert: true });
+    expect(await app.send(status)).toMatchObject({ count: 1, alert: first.requestId });
     for (let i = 0; i < 3; i++)
       await call(app.client, propose, { ...proposal, idempotency_key: `more${i}` });
-    expect(await app.send(status)).toMatchObject({ count: 4, alert: false });
+    expect(await app.send(status)).toMatchObject({ count: 4, alert: null });
     expect(
       await app.send({
         command: "review",
@@ -2443,7 +2775,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         },
       }),
     ).toHaveProperty("bound");
-    expect(await app.send(status)).toMatchObject({ count: 3, alert: false });
+    expect(await app.send(status)).toMatchObject({ count: 3, alert: null });
     const day = Math.floor(now / 86_400_000);
     expect(await app.send({ command: "usage", day })).toEqual({
       requests: 4,
@@ -2461,18 +2793,18 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     });
     await app.close();
     const next = await start(dir, [billing]);
-    expect(await next.send(status)).toMatchObject({ count: 3, alert: false });
+    expect(await next.send(status)).toMatchObject({ count: 3, alert: null });
     const pastHalf = now + Math.ceil(app.ctx.ttl / 2) + 100;
     next.ctx.db
       .prepare("UPDATE requests SET created_at=created_at-?,expires_at=expires_at-?")
       .run(pastHalf - now, pastHalf - now);
-    expect(await next.send(status)).toMatchObject({ count: 3, alert: false });
+    expect(await next.send(status)).toMatchObject({ count: 3, alert: null });
     next.ctx.db.exec("UPDATE alerts SET last_alert_at=0");
-    expect(await next.send(status)).toMatchObject({ count: 3, alert: true });
+    expect(await next.send(status)).toMatchObject({ count: 3, alert: expect.any(String) });
     await next.close();
     const relaunch = await start(dir, [billing]);
     relaunch.ctx.db.exec("UPDATE alerts SET last_remind_at=0");
-    expect(await relaunch.send(status)).toMatchObject({ count: 3, alert: false });
+    expect(await relaunch.send(status)).toMatchObject({ count: 3, alert: null });
     await relaunch.answer("withdraw");
     expect(await relaunch.send(status)).toMatchObject(silent);
   });
@@ -3219,8 +3551,9 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
         status: "failed",
         error: "The connection check failed or approval authority changed before execution.",
       };
-      expect(await act({ ...unsent.bound, kind: "resolve", outcome: refused })).toEqual({});
-      expect(get(ctx, unsent.bound.requestId)?.state).toBe("failed");
+      expect(await act({ ...unsent.bound, kind: "resolve", outcome: refused })).toBeNull();
+      expect(await act({ ...unsent.bound, kind: "withdraw" })).toBeNull();
+      expect(get(ctx, unsent.bound.requestId)?.state).toBe(end);
       // A sent attempt still settles for history after the end.
       const sent = await reserve();
       expect(await act({ ...sent.bound, kind: "dispatch" })).toBeTruthy();
@@ -3444,14 +3777,16 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await send({ command: "setProfiles", profiles: [edited, warehouse] })).toEqual({});
     const archive = (profile: Profile) =>
       send({ command: "archive", ...scopeOf(profile), requestId });
-    expect(await archive(edited)).toBe(payload.toString("base64"));
+    expect(await archive(edited)).toBeNull();
     expect(await archive(warehouse)).toBeNull();
     expect(await archive(billing)).toBeNull();
-    const scope = scopeOf(edited);
+    expect((await send({ command: "history", ...scopeOf(edited) })).page).toEqual([]);
+    expect(await send({ command: "setProfiles", profiles: [billing, warehouse] })).toEqual({});
+    expect(await archive(billing)).toBe(payload.toString("base64"));
+    const scope = scopeOf(billing);
     expect((await send({ command: "history", ...scope })).page[0]).toMatchObject({
       id: requestId,
       state: "failed",
-      previousDestination: true,
       kept: true,
     });
     const audit = (input: object) => send({ command: "audit", ...scope, input });
@@ -3477,8 +3812,9 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     }
   });
 
-  it("exports the saved profile across revisions, only released decisions on selected days", async () => {
-    const app = await start(root(), [billing, warehouse]);
+  it("exports the active revision, only released decisions on selected days", async () => {
+    const first = { ...billing, activation: randomUUID(), revisions: ["1", "2"] };
+    const app = await start(root(), [first, warehouse]);
     const audit = (input: object, profile = billing) =>
       app.send({ command: "audit", ...scopeOf(profile), input });
     const insert = app.ctx.db.prepare(`INSERT INTO requests
@@ -3491,7 +3827,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     const policy = JSON.stringify({
       approval: { source: "automatic", decision: { key: "private key" } },
     });
-    insert.run("old", "one", sql, at(24), "a", "old", 1, policy);
+    insert.run("unrelated", "one", "SELECT hidden", at(24), "a", "old", 1, policy);
+    insert.run("old", "one", sql, at(24), "a", "1", 1, policy);
     insert.run("gap", "two", sql, at(25), "a", "1", 1, policy);
     insert.run(
       "new",
@@ -3564,6 +3901,30 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     await audit({ ...file, format: "json" });
     expect(await audit({ kind: "stop", token })).toEqual({});
     expect(await audit({ kind: "next", token })).toBeNull();
+    const open = await audit({ ...file, format: "json" });
+    expect(open.data).toContain("old");
+    const away = { ...first, destinationRevision: "2", activation: randomUUID() };
+    expect(
+      await app.send({ command: "switchDatabase", expected: first.activation, profile: away }),
+    ).toEqual({});
+    expect(await audit({ kind: "days" }, away)).toEqual([]);
+    const back = { ...first, activation: randomUUID() };
+    expect(
+      await app.send({ command: "switchDatabase", expected: away.activation, profile: back }),
+    ).toEqual({});
+    expect(await audit({ kind: "next", token })).toBeNull();
+    const fresh = randomUUID();
+    let part = await audit({ ...file, token: fresh, format: "json" });
+    let text = "";
+    while (!part.done) {
+      text += part.data;
+      part = await audit({ kind: "next", token: fresh });
+    }
+    expect(JSON.parse(text).map((row: { request_id: string }) => row.request_id)).toEqual([
+      "old",
+      "new",
+      "tie",
+    ]);
     await audit({ ...file, format: "json" });
     await app.send({ command: "setProfiles", profiles: [warehouse] });
     expect(await audit({ kind: "next", token })).toBeNull();
@@ -3908,9 +4269,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(await grants()).toEqual([]);
     // Only the second request had a grant. Its decision survives the edit for the person.
     const history = { command: "history", ...scopeOf(billing) };
-    expect((await send(history)).page).toMatchObject([
-      { id: second.requestId, previousDestination: true },
-    ]);
+    expect((await send(history)).page).toEqual([]);
     expect(await send({ ...history, ...scopeOf(revision) })).toBeNull();
     expect(await replace([])).toEqual({});
     expect(await send(history)).toBeNull();
@@ -3964,7 +4323,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     }
     // Restore the queue as it existed at version 1, before feedback drafts and decision facts.
     const previous = new Database(path);
-    previous.exec(`DROP TABLE messages; DROP TABLE conversations; DROP INDEX idx_ask_errors;
+    previous.exec(`DROP TABLE last_activation;
+      DROP TABLE schema_hints; DROP TABLE ask_questions; DROP TABLE messages; DROP TABLE conversations; DROP INDEX idx_ask_errors;
       DROP INDEX idx_ask_sessions; DROP INDEX idx_ask_told; ALTER TABLE requests DROP COLUMN told;
       ALTER TABLE sessions DROP COLUMN conversation_id; ALTER TABLE requests DROP COLUMN withheld;
       DROP TABLE schema_hint_closed; DROP TABLE feedback_drafts; DROP TABLE feedback_receipts;
@@ -3973,7 +4333,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     previous.close();
     stamp(1);
     const next = await start(dir, [billing]);
-    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(7);
+    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(9);
     expect(get(next.ctx, requestId)?.state).toBe("pending");
     expect(next.ctx.db.prepare("SELECT registration_id FROM request_targets").pluck().get()).toBe(
       access.registrationId,
@@ -4236,7 +4596,8 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
     expect(grants).toMatchObject([{ registrationId, allowed: 1 }]);
     await app.close();
     const previous = new Database(join(dir, "app.sqlite"));
-    previous.exec(`DROP TABLE messages; DROP TABLE conversations; DROP INDEX idx_ask_errors;
+    previous.exec(`DROP TABLE last_activation;
+      DROP TABLE schema_hints; DROP TABLE ask_questions; DROP TABLE messages; DROP TABLE conversations; DROP INDEX idx_ask_errors;
       DROP INDEX idx_ask_sessions; DROP INDEX idx_ask_told; ALTER TABLE requests DROP COLUMN told;
       ALTER TABLE sessions DROP COLUMN conversation_id; ALTER TABLE requests DROP COLUMN withheld;
       PRAGMA user_version=5`);
@@ -4247,7 +4608,7 @@ describe.skipIf(process.platform === "win32")("standalone service", () => {
       profiles: [billing],
       agents: { [registrationId]: agent },
     });
-    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(7);
+    expect(next.ctx.db.pragma("user_version", { simple: true })).toBe(9);
     expect(await next.grants()).toEqual(grants);
     const fresh = await connect(next, secret);
     await fresh.client.callTool(label);

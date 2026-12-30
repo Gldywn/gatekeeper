@@ -72,7 +72,8 @@ pub(super) struct Access {
     prompt: Option<Prompt>,
     watches: BTreeMap<Uuid, health::Watch>,
     manual: BTreeSet<(Uuid, Uuid)>,
-    // When the window last read the state. It does so only while someone can see it.
+    returning: BTreeSet<(Uuid, Uuid)>,
+    // When the window last read the state while someone could see it.
     watched: Option<Instant>,
     openings: BTreeMap<(Uuid, Uuid), Opening>,
     pending: BTreeSet<(Uuid, Uuid)>,
@@ -260,8 +261,8 @@ impl Registration {
 
 pub(super) fn ask_name(client: &str) -> Option<&'static str> {
     match client {
-        "codex-cli" => Some("Codex in Ask"),
-        "claude-code" => Some("Claude in Ask"),
+        "codex-cli" => Some("Codex CLI in Ask"),
+        "claude" => Some("Claude Code in Ask"),
         _ => None,
     }
 }
@@ -283,6 +284,8 @@ pub(super) fn agent_name(client: &str, number: u32) -> String {
 
 #[test]
 fn access_numbers_qualify_the_client_name() {
+    assert_eq!(ask_name("codex-cli"), Some("Codex CLI in Ask"));
+    assert_eq!(ask_name("claude"), Some("Claude Code in Ask"));
     for (client, name) in [
         ("codex-cli", "Codex CLI"),
         ("claude-code", "Claude Code"),
@@ -311,19 +314,22 @@ impl Host {
         if name.is_empty() {
             return Err(());
         }
+        // CoreSVG misreads compact arc flags. Export the same marks from preview/marks.html.
         let icon: &[u8] = match access.client.as_str() {
-            "codex-cli" => include_bytes!("../../target/native/codex.svg"),
-            "claude-code" => include_bytes!("../../target/native/claude-code.svg"),
-            "opencode" => include_bytes!("../../target/native/opencode.svg"),
+            "codex-cli" => include_bytes!("../../marks/codex.png"),
+            "claude-code" => include_bytes!("../../marks/claude-code.png"),
+            "opencode" => include_bytes!("../../marks/opencode.png"),
             _ => &[],
         };
         let color = self.profiles.color(grant.profile_id).rgb();
+        let database = &connection.fields.database;
         let connection = std::ffi::CString::new(connection.fields.name.as_str()).map_err(|_| ())?;
         let tag = self.profiles.tag(grant.profile_id);
         let tag = std::ffi::CString::new(tag.map_or("", |t| t.name.as_str())).map_err(|_| ())?;
         let protected = self.profiles.read_only(grant.profile_id);
         let question =
-            std::ffi::CString::new(format!("Allow {} to use", access.name())).map_err(|_| ())?;
+            std::ffi::CString::new(format!("Allow {} to use {database} on", access.name()))
+                .map_err(|_| ())?;
         let (tx, answer) = mpsc::channel();
         #[cfg(feature = "proof")]
         let capture = std::ffi::CString::new(
@@ -484,6 +490,16 @@ impl Host {
     pub(super) fn refresh(&mut self) -> Result<(), ()> {
         let now = Instant::now();
         self.access.collect(now);
+        for key @ (id, revision) in self.access.returning.clone() {
+            if self.profiles.revision(id) != Some(revision) {
+                self.access.returning.remove(&key);
+            } else if !self.reviews.running_on(id) {
+                let name = self.profiles.default_database(id).ok_or(())?.to_owned();
+                if self.activate(id, revision, name, None)?["ok"] == true {
+                    self.access.returning.remove(&key);
+                }
+            }
+        }
         let mut grants = self.current_grants()?;
         if let Some(prompt) = self.access.prompt.take() {
             match prompt.answer.try_recv() {
@@ -555,7 +571,14 @@ impl Host {
     fn snapshot(&mut self) -> Result<Value, ()> {
         let roster = self.service()?.call(json!({"command":"roster"}))?;
         let sessions = roster["sessions"].as_array().ok_or(())?;
-        let grants = self.grants()?;
+        let mut grants = self.retained_grants()?;
+        for grant in &mut grants {
+            let profile = Uuid::deserialize(&grant["profileId"]).map_err(|_| ())?;
+            let revision = Uuid::deserialize(&grant["destinationRevision"]).map_err(|_| ())?;
+            if self.profiles.revision(profile) != Some(revision) {
+                grant["database"] = json!(self.profiles.database(profile, revision).ok_or(())?);
+            }
+        }
         let mut agents = Vec::new();
         for access in self.profiles.registry().registrations.values() {
             let id = json!(access.id);
@@ -563,15 +586,15 @@ impl Host {
                 .iter()
                 .filter(|s| s["registrationId"] == id)
                 .collect();
-            let allowed: Vec<_> = grants
+            let (allowed, inactive): (Vec<_>, Vec<_>) = grants
                 .iter()
                 .filter(|g| g["allowed"] == 1 && g["registrationId"] == id)
-                .collect();
-            agents.push(json!({"id":id,"name":access.name(),"client":access.client,"ask":access.ask,"sessions":active,"allowed":allowed}));
+                .partition(|g| g["database"].is_null());
+            agents.push(json!({"id":id,"name":access.name(),"client":access.client,"ask":access.ask,"sessions":active,"allowed":allowed,"inactive":inactive}));
         }
         agents.sort_by_key(|a| match a["client"].as_str() {
             Some("codex-cli") => 0,
-            Some("claude-code") => 1,
+            Some("claude" | "claude-code") => 1,
             Some("opencode") => 2,
             _ => 3,
         });
@@ -601,6 +624,7 @@ impl Host {
         let mut reply = json!({"agents":agents,"modes":modes,"drafts":roster["drafts"],"lost":lost,"ready":self.access.ready().collect::<Vec<_>>(),"reviews":reviews,"routes":routes,"automatic":self.armed.keys().collect::<Vec<_>>()});
         // The cards come first in `reviews`, before the requests waiting for a connection.
         let rows = reply["reviews"].as_array_mut().ok_or(())?;
+        grants.retain(|grant| grant["database"].is_null());
         for (row, judging) in rows.iter_mut().zip(self.judging(&grants)) {
             if let Some(source) = judging {
                 row["judging"] = source;
@@ -610,6 +634,10 @@ impl Host {
     }
 
     pub(super) fn access_command(&mut self, body: &Value) -> Option<Result<Value, ()>> {
+        // A hidden window reads for itself. Nobody looks at the connections.
+        if body == &json!({"action":"accesses","hidden":true}) {
+            return Some(self.snapshot());
+        }
         if body == &json!({"action":"accesses"}) {
             if !self.access.watched() {
                 // Checks of the connections wait for someone to look.
@@ -633,7 +661,7 @@ impl Host {
             let mut registry = self.profiles.registry().clone();
             if action == "withdraw" {
                 if !self
-                    .grants()?
+                    .retained_grants()?
                     .iter()
                     .any(|g| g["generation"] == json!(id) && g["allowed"] == 1)
                 {

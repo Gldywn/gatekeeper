@@ -64,6 +64,9 @@ pub fn probe_with_roots(published: &[[&str; 2]]) -> Result<(), ()> {
         Err(_) => return Err(()),
     };
     let value = match structure {
+        serde_json::Value::String(ref mode) if mode == "databases" => {
+            structure::databases(&mut client)?
+        }
         serde_json::Value::String(ref mode) if mode == "health" => {
             // transaction_read_only also reflects our own BEGIN READ ONLY on a primary.
             let rows = client
@@ -508,7 +511,8 @@ impl Client {
                 result => result?,
             }
         }
-        if config.pinned {
+        // A server or pooler can route a successful login to a different database.
+        {
             let db = client.query("SELECT pg_catalog.current_database()", PGRES_TUPLES_OK)?;
             unsafe {
                 if pq::PQntuples(db.0) != 1

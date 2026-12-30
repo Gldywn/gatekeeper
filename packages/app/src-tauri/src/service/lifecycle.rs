@@ -61,7 +61,7 @@ impl Host {
             &self.root,
             &self.sockets,
             owner,
-            &self.profiles,
+            &mut self.profiles,
             &mut busy,
             self.kev.clone(),
             self.bell.clone(),
@@ -91,7 +91,9 @@ impl Host {
                 _ => "login",
             }
         };
-        json!({"state":state,"downloading":self.download.as_ref().is_some_and(models::Download::running)})
+        json!({"state":state,"downloading":self.download.as_ref().is_some_and(models::Download::running),
+            "askFirst":self.profiles.registry().ask_first,
+            "tabOrder":tab_order(&self.profiles.registry().tab_order)})
     }
 
     pub fn executing(&self) -> bool {
@@ -229,7 +231,7 @@ impl Host {
         // snapshot and a successful drain while holding the host lock.
         let offline_grants = if disable && self.service.is_some() {
             Some(
-                self.grants()?
+                self.retained_grants()?
                     .iter()
                     .filter(|row| row["allowed"] == 1)
                     .map(|row| serde_json::from_value(row["destinationRevision"].clone()))

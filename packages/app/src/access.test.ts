@@ -1,5 +1,15 @@
-import { expect, it } from "vitest";
-import { type Agent, activeSessions, detail, list, sessionEntries, sessionNumbers } from "./access";
+import { expect, it, vi } from "vitest";
+import {
+  type Agent,
+  activeSessions,
+  detail,
+  hasAgent,
+  list,
+  presence,
+  sessionEntries,
+  sessionNumbers,
+} from "./access";
+import type { Profile } from "./profile";
 import { serviceSheet } from "./service";
 
 it("keeps login approval, stopped, startup failure and SQLite contention distinct", () => {
@@ -67,6 +77,45 @@ const agent: Agent = {
   sessions: [],
   allowed: [],
 };
+it("recognizes a registered agent before its first session, excluding Ask", () => {
+  expect(hasAgent({ agents: [agent] })).toBe(true);
+  expect(hasAgent({ agents: [{ ...agent, ask: true }] })).toBe(false);
+  expect(hasAgent({ agents: [] })).toBe(false);
+});
+
+it("hands focus to Settings only when the focused invitation disappears", () => {
+  const link = { hidden: false, disabled: true };
+  const settings = { focus: vi.fn() };
+  const strip = { querySelector: () => null };
+  const main = {
+    querySelector: (selector: string) => (selector === ".agents-strip" ? strip : null),
+  } as unknown as HTMLElement;
+  const page = {
+    activeElement: link as typeof link | null,
+    querySelector: (selector: string) =>
+      ({ ".setup-link": link, ".app-settings": settings })[selector],
+  };
+  vi.stubGlobal("document", page);
+  const update = (agents: Agent[]) =>
+    presence(main, { agents, lost: [] }, new Map(), {} as Profile, vi.fn());
+  try {
+    const ask = { ...agent, id: "ask", ask: true };
+    update([ask]);
+    expect(link).toEqual({ hidden: false, disabled: false });
+    expect(settings.focus).not.toHaveBeenCalled();
+    update([ask, agent]);
+    expect(link).toEqual({ hidden: true, disabled: true });
+    expect(settings.focus).toHaveBeenCalledOnce();
+    page.activeElement = null;
+    update([]);
+    expect(link).toEqual({ hidden: false, disabled: false });
+    update([agent]);
+    expect(settings.focus).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("counts a session only against the grant it used", () => {
   const profile = { profileId: "p", destinationRevision: "active" };
   const session = { sessionId: "s1", label: null, active: 1, seen: 1, version: null };
@@ -153,6 +202,76 @@ it("keeps separate session names and idle times for one grant", () => {
   expect(rows[1]).toMatch(/&lt;task&gt;<\/span>.* #2<\/span>.*Idle for 7 min/);
 });
 
+it("groups Ask first and keeps each row tied to its original registration", () => {
+  const ask = { ...agent, id: "ask", ask: true, name: "Codex CLI in Ask" };
+  const groups = (agents: Agent[]) =>
+    list(agents)
+      .split('<div class="bunch">')
+      .slice(1)
+      .map((group) => group.match(/data-agent="\d+"|Connect an agent/g));
+  expect(groups([agent, ask])).toEqual([
+    ['data-agent="1"'],
+    ['data-agent="0"', "Connect an agent"],
+  ]);
+  expect(groups([ask])).toEqual([['data-agent="0"'], ["Connect an agent"]]);
+  expect(groups([agent])).toEqual([['data-agent="0"', "Connect an agent"]]);
+  expect(groups([])).toEqual([["Connect an agent"]]);
+});
+
+it("badges only known Ask registrations in the list and access identity", () => {
+  const ask = { ...agent, ask: true, name: "Codex CLI in Ask" };
+  const unknown = { ...ask, client: "constructor", name: "<other>" };
+  for (const render of [(a: Agent) => list([a]), (a: Agent) => detail(a, [])]) {
+    const html = render(ask);
+    expect(html.match(/class="ct-tag"/g)).toHaveLength(1);
+    expect(html).toMatch(/Codex CLI <bdi [^>]+>in Ask<\/bdi>/);
+    expect(render(agent)).not.toContain("ct-tag");
+    expect(render(unknown)).toContain("&lt;other&gt;");
+  }
+});
+
+it("shows the session version only for external registrations", () => {
+  const sessions = [{ sessionId: "s1", label: null, active: 1, seen: 1, version: "1.2.3" }];
+  const ask = { ...agent, sessions, ask: true, name: "Codex CLI in Ask" };
+  expect(detail(ask, [])).not.toContain("client-version");
+  expect(detail({ ...agent, sessions, ask: false }, [])).toContain(
+    '<span class="client-version">1.2.3</span>',
+  );
+});
+
+it("lists retained access by database without adding inactive sessions to the connection", () => {
+  const profile = {
+    profileId: "p",
+    destinationRevision: "1",
+    database: "billing",
+    name: "Books",
+    readOnly: true,
+    host: "billing.db.example.com",
+    port: 5432,
+    tls: "verify-full",
+    user: "analyst",
+    editId: "edit",
+    hasPassword: true,
+    caName: null,
+    settings: { schemaAccess: false, recentlyResolved: 20, autoStopMinutes: 5 },
+  } satisfies Profile;
+  const current = {
+    ...agent,
+    allowed: [{ profileId: "p", destinationRevision: "1", generation: "current" }],
+    inactive: [
+      { profileId: "p", destinationRevision: "2", generation: "saved", database: "analytics" },
+    ],
+    sessions: [
+      { sessionId: "s", label: null, active: 1, seen: 1, version: null, targets: ["saved"] },
+    ],
+  };
+  const page = detail(current, [profile]);
+  expect(page.match(/data-withdraw=/g)).toHaveLength(2);
+  expect(page).toContain("billing");
+  expect(page).toContain("analytics");
+  expect(activeSessions(current, profile)).toEqual([]);
+});
+
 it("keeps a single access selectable and shows stale grants nowhere", () => {
   expect(list([agent]).match(/data-agent=/g)).toHaveLength(1);
   expect(
@@ -171,7 +290,7 @@ it("escapes untrusted session text and preserves unknown clients and idle labels
   const html = detail(
     {
       ...agent,
-      client: "report-bot",
+      client: 'report-"bot"',
       sessions: [
         { sessionId: "s1", label: "<b>Work", active: now, seen: now, version: "<script>" },
         { sessionId: "s2", label: "Other", active: now - 480000, seen: now, version: null },
@@ -181,6 +300,7 @@ it("escapes untrusted session text and preserves unknown clients and idle labels
   );
   expect(html).toContain("Active");
   expect(html).toContain("Idle for 8 min");
+  expect(html).toContain('data-harness="report-&quot;bot&quot;"');
   expect(html).not.toMatch(/<script>|<b>Work/);
   expect(html).toContain("polygon");
 });

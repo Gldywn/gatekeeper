@@ -54,12 +54,12 @@ const stack = (name: string, description: string) =>
 const mark = (icon: string) => `<span class="toolmark">${icon}</span>`;
 const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
 const code = (name: string) => `<code>${escapeName(name)}</code>`;
-const quote = (name: string) =>
+export const quote = (name: string) =>
   /^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`;
 const identifier = (name: string) => escapeName(quote(name)).replaceAll("_", "_<wbr>");
 export const qualified = ({ schema, table, column }: Target) =>
   `<code>${identifier(schema)}.${column ? `${identifier(table)}.<strong>${identifier(column)}</strong>` : `<strong>${identifier(table)}</strong>`}</code>`;
-const search = (text: string) =>
+export const search = (text: string) =>
   `<label class="filter">${glyph("M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6")}<input type="search" aria-label="${text}" placeholder="${text}"></label>`;
 const actions = (cancel: string, save: string, more = false) =>
   `${failure}<div class="commit"><button class="plain">${cancel}</button>${more ? `<button class="plain reject-more" aria-label="More rejection options">${chevronDown}</button>` : ""}<button class="btn approve write">${save}</button></div>`;
@@ -71,12 +71,21 @@ export const invoke = <T>(input: object) =>
   window.__TAURI__.core.invoke("shell", { action: "permissions", input }) as Promise<T>;
 // Leaving a screen does not cancel the native probe. Share identical reads
 // until they settle and skip queued requests for screens that have closed.
-function catalogReader<T>(kind: "get" | "count") {
-  const loading = new Map<string, Promise<T | null | undefined>>();
-  return async (profile: Profile, view: HTMLElement, targets?: Change[]) => {
-    const input = { kind, ...destination(profile), targets };
-    const key = JSON.stringify([profile.editId, input]);
-    while (view.isConnected) {
+export function catalogReader<T>(kind: "get" | "count" | "suggest" | "schema") {
+  const loading = new Map<string | AbortSignal, Promise<T | null | undefined>>();
+  return async (
+    profile: Profile,
+    view: HTMLElement,
+    options?:
+      | { targets: Change[] }
+      | { agent: string; checkOnly: boolean }
+      | { editId: string; attempt: string | null },
+    signal?: AbortSignal,
+  ) => {
+    const input = { kind, ...destination(profile), ...options };
+    // Direct connections can disconnect and reconnect with the same revision and no route.
+    const key = signal ?? JSON.stringify([profile.activation, profile.editId, input]);
+    while (view.isConnected && !signal?.aborted && (kind !== "schema" || !view.hidden)) {
       const active = loading.get(key);
       if (active) return active;
       if (loading.size < 2) {
@@ -281,7 +290,7 @@ export function permissionSettings(
     main.innerHTML = `<section class="sheet flow catalog ${style}" aria-labelledby="heading">${title}<div class="flowbody">${content}</div></section>`;
     find(".close").onclick = close;
     if (back) find(".back").onclick = back;
-    if (next) setupStep(main, 1, next);
+    if (next) setupStep(main, 2, next);
     find(back ? ".back" : ".close").focus();
   }
   function commit(cancel: Action, save: () => Promise<Action>) {
@@ -323,7 +332,7 @@ export function permissionSettings(
     missing.hidden = true;
     accept.insertAdjacentHTML("afterend", lateSpinner);
     // Rejecting a proposal never needs a database connection.
-    void load(profile, accept, p.changes).then((catalog) => {
+    void load(profile, accept, { targets: p.changes }).then((catalog) => {
       if (!accept.isConnected) return;
       find(".commit .spin").remove();
       const valid =

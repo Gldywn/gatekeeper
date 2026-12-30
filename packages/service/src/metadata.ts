@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { MAX_WAIT_MS } from "./config.js";
+import { issueReference, verifyReference } from "./preparation.js";
 import { type AskBinding, bindTarget, currentMode, expireMetadata } from "./queue.js";
 import { sanitizeSchema } from "./schema.js";
 import { type ConnectionInfo, type SchemaFilter, schemaPayload } from "./schema-payload.js";
@@ -32,8 +33,11 @@ export function requestMetadata(
   registration: string,
   target: string | AskBinding,
   filter?: SchemaFilter,
+  databaseRef?: string,
 ) {
   return queueTransaction(ctx, () => {
+    if (filter && typeof target === "string")
+      verifyReference(ctx, session, registration, target, databaseRef);
     const bound = bindTarget(ctx, registration, session, target);
     if (
       !bound ||
@@ -147,12 +151,13 @@ export function finishMetadata(
   registration: string,
 ) {
   const row = ctx.db
-    .prepare(`SELECT m.answer,m.filter,m.schema_access,p.read_only,m.profile_id AS profileId,
+    .prepare(`SELECT m.generation,m.answer,m.filter,m.schema_access,p.read_only,m.profile_id AS profileId,
  m.destination_revision AS destinationRevision FROM current_metadata m
  JOIN profiles p USING (profile_id, destination_revision) WHERE m.id=?
  AND m.session_id=? AND m.registration_id=? AND m.allowed AND m.expires>?`)
     .get(id, session, registration, ctx.now()) as
     | (Destination & {
+        generation: string;
         answer: string | null;
         filter: string | null;
         schema_access: number;
@@ -169,6 +174,7 @@ export function finishMetadata(
   // The app's controls as they are at delivery, never the database's privileges.
   if (!row.filter)
     Object.assign(result, {
+      databaseRef: issueReference(ctx, session, row.generation),
       readOnly: !!row.read_only,
       mode: currentMode(ctx, row)?.mode ?? "read",
     });

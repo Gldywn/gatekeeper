@@ -1,12 +1,457 @@
 {
-  "ask-start": ["view=ask&ask=start&sharing=0", "see .schema-request"],
-  "ask-ready": ["view=ask&ask=ready", "see .ask-home textarea"],
+  "schema-map": ["view=schema", "see .map-table.hot"],
+  "schema-details-hover": [
+    "view=schema",
+    "click .map-line [role=status]",
+    "see #mapDetails[aria-expanded=false]",
+    "hover #mapDetails"
+  ],
+  "schema-details-hover-open": [
+    "view=schema",
+    "pointer-click #mapDetails svg",
+    "see #mapDetails[aria-expanded=true]",
+    "hover #mapDetails"
+  ],
+  "schema-details-focus": [
+    "view=schema",
+    "click #mapDetails",
+    "see #mapDetails[aria-expanded=true]",
+    "focus #mapDetails"
+  ],
+  "schema-details-escape": [
+    "view=schema&play=details",
+    "see #mapDetails[aria-expanded=false]",
+    "active #mapDetails",
+    "focus #mapDetails"
+  ],
+  "schema-details-step": [
+    "view=schema&play=details",
+    "click #mapDetails",
+    "click .map-info .step:last-child",
+    "see #mapDetails[aria-expanded=false]",
+    "active .map-title[data-table='1']"
+  ],
+  "schema-chain-folded": [
+    "view=schema&catalog=chain",
+    "click #tracePath",
+    "click .schema-tree [data-table='47']",
+    "see #mapDetails[aria-expanded=false]"
+  ],
+  "schema-chain": [
+    "view=schema&catalog=chain",
+    "click #tracePath",
+    "click .schema-tree [data-table='47']",
+    "see #mapDetails[aria-expanded=false]",
+    "click #mapDetails",
+    "see .map-info .step",
+    "scroll .map-info .step:last-child",
+    "see .map-info .step[data-table='47']",
+    "scroll .map-info .step[data-table='47']"
+  ],
+  "schema-parallel": [
+    "view=schema&catalog=parallel",
+    "click #mapDetails",
+    "see .map-info:has(button[data-table='2']):not(:has(button[data-table='2'] ~ button[data-table='2']))"
+  ],
+  "schema-parallel-reference": [
+    "view=schema&catalog=parallel",
+    "click #mapDetails",
+    "click .map-info button[data-table='2']",
+    "see #mapDetails[aria-expanded=false]",
+    "click #mapDetails",
+    "see .map-info:has(button[data-table='4']):not(:has(button[data-table='4'] ~ button[data-table='4']))"
+  ],
+  "schema-connection": [
+    "view=schema&play=connection&health=off&queue=0",
+    "see .map-view[data-reconnected]"
+  ],
+  "schema-distant": ["view=schema&play=distant&catalog=paged", "see [data-expand][data-retained]"],
+  "queue-reminder": ["view=notification&queue=2&story=count&play=reminder", "see [data-reminded]"],
+  "queue-reactivate": [
+    "view=notification&queue=2&story=count&play=reactivate",
+    "see [data-reopened]"
+  ],
+  "queue-mode": [
+    "view=notification&queue=2&changes=1&mode=write&play=mode",
+    "see [data-mode-changed]"
+  ],
+  "queue-hidden-mode": [
+    "view=notification&queue=2&changes=1&mode=write&play=hidden-mode",
+    "see [data-mode-changed]"
+  ],
+  "queue-notification": [
+    "view=notification&queue=2&story=count",
+    "see [data-deny-input][data-restored]"
+  ],
+  "schema-map-details": [
+    "view=schema",
+    "see .map-table.hot",
+    "click #mapDetails",
+    "see .map-info:not([hidden])"
+  ],
+  "schema-column": [
+    "view=schema",
+    "click .map-table.hot [data-col='1']",
+    "see #mapDetails[aria-expanded=false]"
+  ],
+  "schema-column-details": [
+    "view=schema",
+    "click .map-table.hot [data-col='1']",
+    "see #mapDetails[aria-expanded=false]",
+    "click #mapDetails",
+    "see .map-info:not([hidden])"
+  ],
+  "schema-reference": [
+    "view=schema",
+    "click .map-table.hot [data-col='1']",
+    "click #mapDetails",
+    "click .map-info [data-col='0']",
+    "see #mapDetails[aria-expanded=false]"
+  ],
+  "schema-reference-details": [
+    "view=schema",
+    "click .map-table.hot [data-col='1']",
+    "click #mapDetails",
+    "click .map-info [data-col='0']",
+    "see #mapDetails[aria-expanded=false]",
+    "click #mapDetails",
+    "see .map-info:not([hidden])"
+  ],
+  "schema-composite": [
+    "view=schema&catalog=composite",
+    "click .map-table.hot [data-col='1']",
+    "see #mapDetails[aria-expanded=false]"
+  ],
+  "schema-composite-details": [
+    "view=schema&catalog=composite",
+    "click .map-table.hot [data-col='1']",
+    "see #mapDetails[aria-expanded=false]",
+    "click #mapDetails",
+    "see .map-info:not([hidden])"
+  ],
+  "schema-long": [
+    "view=schema&catalog=composite",
+    "click .map-table.hot [data-col='1']",
+    "see #mapDetails[aria-expanded=false]",
+    "click #mapDetails",
+    "see .map-info:not([hidden])",
+    "click .map-info [data-table=\"3\"]",
+    "see #mapDetails[aria-expanded=false]"
+  ],
+  "schema-long-details": [
+    "view=schema&catalog=composite",
+    "click .map-table.hot [data-col='1']",
+    "see #mapDetails[aria-expanded=false]",
+    "click #mapDetails",
+    "see .map-info:not([hidden])",
+    "click .map-info [data-table=\"3\"]",
+    "see #mapDetails[aria-expanded=false]",
+    "click #mapDetails",
+    "see .map-info:not([hidden])"
+  ],
+  "schema-many": [
+    "view=schema&catalog=crowded",
+    "click .map-table.hot [data-col='0']",
+    "see #mapDetails[aria-expanded=false]"
+  ],
+  "schema-many-details": [
+    "view=schema&catalog=crowded",
+    "click .map-table.hot [data-col='0']",
+    "see #mapDetails[aria-expanded=false]",
+    "click #mapDetails",
+    "see .map-info:not([hidden])"
+  ],
+  "schema-partial-table": [
+    "view=schema&catalog=partial",
+    "click .map-table [data-table='0']:not([data-col])",
+    "see #mapDetails[aria-expanded=false]"
+  ],
+  "schema-partial-table-details": [
+    "view=schema&catalog=partial",
+    "click .map-table [data-table='0']:not([data-col])",
+    "see #mapDetails[aria-expanded=false]",
+    "click #mapDetails",
+    "see .map-info:not([hidden])"
+  ],
+  "schema-path": [
+    "view=schema",
+    "click #tracePath",
+    "click .schema-tree [data-table='1']",
+    "see #mapDetails[aria-expanded=false]"
+  ],
+  "schema-path-details": [
+    "view=schema",
+    "click #tracePath",
+    "click .schema-tree [data-table='1']",
+    "see #mapDetails[aria-expanded=false]",
+    "click #mapDetails",
+    "see .map-info button"
+  ],
+  "schema-names": ["view=schema&catalog=names", "see .map-table.hot"],
+  "schema-empty": ["view=schema&catalog=empty", "see #listSchema .pane-empty"],
+  "schema-unavailable": ["view=schema&catalog=unavailable", "see #listSchema .plain"],
+  "schema-partial": ["view=schema&catalog=partial", "see .diagram .missing"],
+  "schema-cycle": ["view=schema&catalog=cycle", "see .map-table.hot"],
+  "schema-crowded": ["view=schema&catalog=crowded", "see .map-table.hot"],
+  "pair-hp": ["bank=pairs", "see .bar [data-label=HP]"],
+  "pair-hp-locked": [
+    "bank=pairs&lock=profile",
+    "see .bar .destination:has(.ct-mini-lock) [data-label=HP]"
+  ],
+  "pair-mw": ["bank=pairs", "click .cell:nth-child(2) .select", "see .bar [data-label=MW]"],
+  "pair-mw-locked": [
+    "bank=pairs&lock=profile",
+    "click .cell:nth-child(2) .select",
+    "see .bar .destination:has(.ct-mini-lock) [data-label=MW]"
+  ],
+  "accent": ["bank=pairs", "click .cell:nth-child(3) .select", "see .bar [data-label=É]"],
+  "accent-locked": [
+    "bank=pairs&lock=profile",
+    "click .cell:nth-child(3) .select",
+    "see .bar .destination:has(.ct-mini-lock) [data-label=É]"
+  ],
+  "mention-hp": [
+    "bank=pairs",
+    "click .cell:nth-child(1) .plain",
+    "click .profile .forget",
+    "see dialog.confirm-change p .mention:not(:has(.ct-mini-lock)) [data-label=HP]"
+  ],
+  "mention-hp-locked": [
+    "bank=pairs&lock=profile",
+    "click .cell:nth-child(1) .plain",
+    "click .profile .forget",
+    "see dialog.confirm-change p .mention:has(.ct-mini-lock) [data-label=HP]"
+  ],
+  "mention-mw": [
+    "bank=pairs",
+    "click .cell:nth-child(2) .plain",
+    "click .profile .forget",
+    "see dialog.confirm-change p .mention:not(:has(.ct-mini-lock)) [data-label=MW]"
+  ],
+  "mention-mw-locked": [
+    "bank=pairs&lock=profile",
+    "click .cell:nth-child(2) .plain",
+    "click .profile .forget",
+    "see dialog.confirm-change p .mention:has(.ct-mini-lock) [data-label=MW]"
+  ],
+  "mention-accent": [
+    "bank=pairs",
+    "click .cell:nth-child(3) .plain",
+    "click .profile .forget",
+    "see dialog.confirm-change p .mention:not(:has(.ct-mini-lock)) [data-label=É]"
+  ],
+  "mention-accent-locked": [
+    "bank=pairs&lock=profile",
+    "click .cell:nth-child(3) .plain",
+    "click .profile .forget",
+    "see dialog.confirm-change p .mention:has(.ct-mini-lock) [data-label=É]"
+  ],
+  "mention-menu": [
+    "bank=pairs&open=settings",
+    "click .tabs .permissions",
+    "click .ask-button",
+    "click .choose-connection",
+    "see .dd-menu .mention .ct-mini-lock",
+    "see .dd-menu [data-label=MW]"
+  ],
+  "mention-prompt": [
+    "bank=pairs&lock=profile&open=settings",
+    "click .tabs .permissions",
+    "click .ask-button",
+    "see .prompt-box .mention:has(.ct-mini-lock) [data-label=HP]"
+  ],
+  "mention-long": [
+    "bank=demo&longNames&lock=profile",
+    "click .cell .plain",
+    "click .profile .remove",
+    "see dialog.confirm-change h2 .mention .ct-mini-lock"
+  ],
+  "initials": ["bank=marks&agents=0&queue=0&history=0", "see .bar [data-label=HL]"],
+  "initials-wide": [
+    "bank=marks&agents=0&queue=0&history=0",
+    "click .cell:nth-child(2) .select",
+    "see .bar [data-label=WM]"
+  ],
+  "ask-start": ["view=ask&ask=start&sharing=0", "see [data-schema]"],
+  "ask-start-hover": ["view=ask&ask=start&sharing=0", "hover [data-schema]"],
+  "ask-start-focus": ["view=ask&ask=start&sharing=0", "focus [data-schema]"],
+  "ask-queue-schema": ["sharing=0", "see .schema-tip"],
+  "ask-audit-schema": ["view=audit&sharing=0", "see .schema-tip"],
+  "ask-questions": [
+    "view=ask&ask=start&sharing=0",
+    "click [data-schema]",
+    "click dialog.confirm-change [value=yes]",
+    "see .questions .suggest:nth-child(3)"
+  ],
+  "ask-claude-questions": ["view=ask&ask=start&agent=claude-only", "see .questions .suggest"],
+  "ask-agents-questions": ["view=ask&ask=start&agent=two", "see .questions .suggest"],
+  "ask-enabled": [
+    "view=ask&ask=generating&sharing=0",
+    "click [data-schema]",
+    "click dialog.confirm-change [value=yes]",
+    "see .questions [role=status]",
+    "active .ask-field textarea"
+  ],
+  "ask-ready": ["view=ask&ask=ready", "see .questions .suggest:nth-child(3)", "active #tabAsk"],
+  "ask-generating": [
+    "view=ask&ask=generating",
+    "see .questions [role=status]",
+    "focus .ask-field textarea"
+  ],
+  "ask-suggest-focus": ["view=ask&ask=ready", "focus .questions .suggest"],
+  "ask-next-hover": ["view=ask&ask=chat", "hover .continue .suggest"],
+  "ask-thinking": ["view=ask&ask=working&bank=demo&agents=1", "see .working .ask-progress"],
+  "ask-writing-sql": [
+    "view=ask&ask=working&bank=demo&agents=1&stage=sql",
+    "see .working .ask-progress"
+  ],
+  "ask-writing-reply": [
+    "view=ask&ask=working&bank=demo&agents=1&stage=reply",
+    "see .working .ask-progress"
+  ],
+  "ask-proposal": [
+    "view=ask&ask=proposal&bank=demo&agents=1",
+    "see .review-slot .block-bar:has(.sql-toggle[aria-expanded=true]) + .sql",
+    "see .review-slot [data-approve]"
+  ],
+  "ask-receipts": [
+    "view=ask&ask=receipts&bank=demo&agents=1",
+    "see .answer ~ .answer .query-receipt .result-title",
+    "see .grid-slot .tabulator",
+    "scroll .answer ~ .answer .query-receipt"
+  ],
+  "ask-summary": [
+    "view=ask&ask=summary&bank=demo&agents=1",
+    "see .query-receipt.ok .result-title",
+    "see .grid-slot .tabulator"
+  ],
+  "ask-format": [
+    "view=ask&ask=format&bank=demo&agents=1",
+    "see .grid-slot .tabulator",
+    "see .answer + .answer > p > strong + code"
+  ],
+  "ask-format-sql": [
+    "view=ask&ask=format&bank=demo&agents=1",
+    "see .res-bar:has(span.row-total) + .gk-grid",
+    "click .query-receipt .sql-toggle",
+    "see .proof > .sql",
+    "scroll .query-receipt"
+  ],
+  "ask-literal": [
+    "view=ask&ask=literal&agent=claude-only&bank=demo&agents=1",
+    "see .turn:first-child .answer > p > code",
+    "see .turn:nth-child(2) .answer > p:not(:has(*))"
+  ],
+  "ask-updates": [
+    "view=ask&ask=updates&bank=demo&agents=1",
+    "see #detailBody[data-reading] [data-reading-start]",
+    "see [data-newtext]:not([hidden])"
+  ],
+  "ask-reading": [
+    "view=ask&ask=updates&bank=demo&agents=1&stage=jump",
+    "see #detailBody[data-reading] [data-reading-start]",
+    "see .answer + .answer"
+  ],
+  "ask-reading-append": [
+    "view=ask&ask=updates&bank=demo&agents=1&stage=append",
+    "see #detailBody[data-reading] .turn:last-child .answer p:not([data-reading-start])"
+  ],
+  "ask-reading-inline": [
+    "view=ask&ask=updates&bank=demo&agents=1&stage=inline",
+    "see #detailBody[data-reading] .turn:last-child .answer p:not([data-reading-start])"
+  ],
+  "ask-reading-format": [
+    "view=ask&ask=updates&bank=demo&agents=1&stage=format",
+    "see #detailBody[data-reading] .turn:last-child .answer strong"
+  ],
+  "ask-reading-closing": [
+    "view=ask&ask=updates&bank=demo&agents=1&stage=closing",
+    "see #detailBody[data-reading] .turn:last-child .answer strong"
+  ],
+  "ask-reading-long": [
+    "view=ask&ask=updates&bank=demo&agents=1&stage=long",
+    "see #detailBody[data-reading] .turn:last-child .answer strong"
+  ],
+  "ask-reason": [
+    "view=ask&ask=declined&stage=reason",
+    "see .query-receipt.no .dt-msg.reason",
+    "see .turn:last-child .answer + .answer"
+  ],
+  "ask-expired": ["view=ask&ask=expired", "see .query-receipt.mut .result-title"],
+  "ask-error-long": ["view=ask&ask=error&stage=longError", "see .query-receipt.fail .dt-msg.err"],
+  "ask-connection": [
+    "view=ask&ask=connection",
+    "see .query-receipt.fail .dt-msg.err",
+    "see .answer + .answer"
+  ],
+  "ask-review-folded": [
+    "view=ask&ask=proposal&bank=demo&agents=1",
+    "click .review-slot .sql-toggle",
+    "see .review-slot .sql-toggle[aria-expanded=false]"
+  ],
+  "ask-review-open": [
+    "view=ask&ask=review",
+    "click .review-slot .sql-toggle",
+    "click .review-slot .sql-toggle",
+    "see .review-slot .block-bar:has(.sql-toggle[aria-expanded=true]) + .sql"
+  ],
   "ask-list": ["view=ask&ask=list", "see .pane-tab[aria-selected=true]"],
-  "ask-chat": ["view=ask&ask=chat", "see .grid-slot .tabulator"],
-  "ask-review": ["view=ask&ask=review", "see .review-slot [data-approve]"],
+  "ask-list-empty": ["view=ask&ask=new", "see #listAsk .new-q"],
+  "ask-new-hover": ["view=ask&ask=list", "hover .new-q"],
+  "ask-new-focus": ["view=ask&ask=list", "focus .new-q", "see .new-q.focus-visible"],
+  "ask-zero": ["view=ask&ask=zero", "see .query-receipt.ok"],
+  "ask-automatic": ["view=ask&ask=summary&stage=automatic&auto=1", "see .grid-slot .tabulator"],
+  "ask-cancelled": ["view=ask&ask=cancelled", "see .query-receipt.mut"],
+  "ask-sql-focus": ["view=ask&ask=summary", "focus .sql-toggle", "see .sql-toggle.focus-visible"],
+  "ask-export": [
+    "view=ask&ask=summary",
+    "click .res-tools .flyout-wrap:nth-child(2) .flyout",
+    "see [data-flyout-fmt=csv]"
+  ],
+  "ask-copy": [
+    "view=ask&ask=summary",
+    "click .res-tools .flyout-wrap:first-child .flyout",
+    "see [data-flyout-fmt=md]"
+  ],
+  "ask-partial-copy": [
+    "view=ask&ask=large",
+    "click .turn:last-child .res-tools .flyout-wrap:first-child .flyout",
+    "see .turn:last-child [data-flyout-fmt=md]"
+  ],
+  "ask-partial-export": [
+    "view=ask&ask=large",
+    "click .turn:last-child .res-tools .flyout-wrap:nth-child(2) .flyout",
+    "see .turn:last-child [data-flyout-fmt=csv]"
+  ],
+  "ask-row": ["view=ask&ask=summary", "click .open-row", "see .row-reader"],
+  "ask-cell-detail": [
+    "view=ask&ask=wide&columns=40&rows=120",
+    "scroll .partial > .res .tabulator-row:nth-child(2) [tabulator-field=c12]",
+    "pointer-click .partial > .res .tabulator-row:nth-child(2) [tabulator-field=c12]",
+    "see .partial > .res",
+    "dblclick .partial > .res .tabulator-row:nth-child(2) [tabulator-field=c12]",
+    "see .results-overlay[open] .tabulator-row:nth-child(2).reading",
+    "in-view .row-values #row-c12",
+    "in-view .row-values #row-c12 + dd",
+    "active .row-values"
+  ],
+  "ask-chat": [
+    "view=ask&ask=chat",
+    "see .grid-slot .tabulator",
+    "see .continue .suggest + [data-ask-retry]"
+  ],
+  "ask-review": [
+    "view=ask&ask=review",
+    "see .review-slot [data-approve]",
+    "see .agent-chip .harness-badge[aria-label='Codex CLI in Ask']"
+  ],
   "ask-running": ["view=ask&ask=running", "see .review-slot [data-stop]"],
   "ask-long": ["view=ask&ask=long", "see .review-slot [data-approve]"],
   "ask-double": ["view=ask&ask=double", "see .turn:nth-child(2) .review-slot [data-approve]"],
+  "ask-corrections": [
+    "view=ask&ask=double&play=corrections",
+    "see #detailBody[data-placed] [data-deny-input]"
+  ],
   "ask-settle": [
     "view=ask&ask=double&stage=settle",
     "see #detailBody[data-settled] [data-approve]:enabled"
@@ -19,7 +464,73 @@
     "view=ask&ask=review&stage=finish",
     "see #detailBody[data-settled] [data-approve]:enabled"
   ],
-  "ask-unconfirmed": ["view=ask&ask=unconfirmed", "see .line strong.err", "see .dt-msg"],
+  "ask-steady": ["view=ask&ask=place&play=steady", "see #detailBody[data-placed]"],
+  "ask-steady-short": ["view=ask&ask=place&play=steady&turns=0", "see #detailBody[data-placed]"],
+  "ask-returned": ["view=ask&ask=place&play=returned", "see #detailBody[data-placed]"],
+  "ask-reopen": ["view=ask&ask=place&play=reopen&turns=1", "see #detailBody[data-placed]"],
+  "ask-guard": ["view=ask&ask=place&play=guard", "see #detailBody[data-placed]"],
+  "ask-fold-guard": ["view=ask&ask=place&play=foldGuard", "see #detailBody[data-placed]"],
+  "ask-jump-guard": ["view=ask&ask=place&play=jump", "see #detailBody[data-placed]"],
+  "ask-sql-hover": ["view=ask&ask=proposal&bank=demo&agents=1", "hover .review-slot .sql-toggle"],
+  "ask-result-sql": [
+    "view=ask&ask=summary&bank=demo&agents=1",
+    "click .query-receipt .sql-toggle",
+    "see .res-bar:has(span.row-total) + .gk-grid",
+    "see .block-bar:has(.sql-toggle[aria-expanded=true]) + .proof > .sql:first-child"
+  ],
+  "ask-result-closed": [
+    "view=ask&ask=summary&bank=demo&agents=1",
+    "see .res-bar:has(span.row-total) + .gk-grid",
+    "see .sql-toggle[aria-expanded=false]"
+  ],
+  "ask-result-reopen": [
+    "view=ask&ask=summary&bank=demo&agents=1",
+    "click .query-receipt [data-result-zoom]",
+    "see .results-overlay[open] .tabulator-row",
+    "click .results-overlay [data-results-close]",
+    "see .grid-slot > .res .tabulator-row",
+    "active .grid-slot [data-result-zoom]"
+  ],
+  "ask-error-sql": [
+    "view=ask&ask=error",
+    "click .sql-toggle",
+    "see .line + .dt-msg.err",
+    "see .block-bar:has(.sql-toggle[aria-expanded=true]) + .proof > .sql:first-child"
+  ],
+  "ask-copy-hover": ["view=ask&ask=proposal&bank=demo&agents=1", "hover .block-bar .copy-sql"],
+  "ask-result-hover": [
+    "view=ask&ask=summary&bank=demo&agents=1",
+    "hover .query-receipt .row-total"
+  ],
+  "ask-marker-hover": [
+    "view=ask&ask=updates&bank=demo&agents=1",
+    "see #detailBody[data-reading]",
+    "hover [data-newtext]"
+  ],
+  "ask-end": ["view=ask&ask=place&play=end", "see #detailBody[data-placed]"],
+  "ask-end-long-reply": [
+    "view=ask&ask=place&play=end&stage=longReply",
+    "see #detailBody[data-placed] .turn:last-child .query-receipt + p:not([data-reading-start])"
+  ],
+  "ask-end-short": ["view=ask&ask=place&play=end&turns=0", "see #detailBody[data-placed]"],
+  "ask-end-refusal": ["view=ask&ask=place&play=end&stage=refusal", "see #detailBody[data-placed]"],
+  "ask-end-error": ["view=ask&ask=place&play=end&stage=error", "see #detailBody[data-placed]"],
+  "ask-middle": ["view=ask&ask=place&play=middle", "see #detailBody[data-placed]"],
+  "ask-middle-refusal": [
+    "view=ask&ask=place&play=middle&stage=refusal",
+    "see #detailBody[data-placed]"
+  ],
+  "ask-middle-error": [
+    "view=ask&ask=place&play=middle&stage=error",
+    "see #detailBody[data-placed]"
+  ],
+  "ask-unfold": ["view=ask&ask=place&play=fold", "see #detailBody[data-placed]"],
+  "ask-back": ["view=ask&ask=place&play=back", "see #detailBody[data-placed]"],
+  "ask-unconfirmed": [
+    "view=ask&ask=unconfirmed",
+    "see .query-receipt.fail .line strong",
+    "see .dt-msg"
+  ],
   "ask-reveal": [
     "view=ask&ask=reveal",
     "see .query-receipt",
@@ -36,9 +547,74 @@
   "ask-auto": ["view=ask&ask=auto&auto=1", "see .ask-home textarea"],
   "ask-declined": ["view=ask&ask=declined", "see .query-receipt strong"],
   "ask-error": ["view=ask&ask=error", "see .dt-msg.err"],
-  "ask-failed": ["view=ask&ask=failed", "see .dt-msg.err"],
-  "ask-private": ["view=ask&ask=private", "see .grid-slot .tabulator"],
+  "ask-failed": ["view=ask&ask=failed&bank=demo", "see .dt-msg.err"],
+  "ask-private": ["view=ask&ask=private&bank=demo", "see .grid-slot .tabulator"],
+  "ask-share-menu": [
+    "view=ask&ask=private&bank=demo",
+    "click .turn:last-child button.sharing",
+    "see [data-share-one]"
+  ],
+  "ask-share-focus": [
+    "view=ask&ask=private&bank=demo",
+    "click .turn:last-child button.sharing",
+    "see [data-share-one]",
+    "active [data-share-one]",
+    "focus [data-share-one]"
+  ],
+  "ask-share-busy": [
+    "view=ask&ask=private&bank=demo&stage=busy",
+    "click .turn:last-child button.sharing",
+    "click [data-share-one]",
+    "see .turn:last-child .share-error",
+    "active .turn:last-child button.sharing"
+  ],
+  "ask-shared": [
+    "view=ask&ask=private&bank=demo",
+    "click .turn:last-child button.sharing",
+    "click [data-share-one]",
+    "see .turn:last-child span.sharing",
+    "active .turn:last-child span.sharing",
+    "see .turn:first-child button.sharing",
+    "see .turn:last-child .answer + .answer p"
+  ],
+  "ask-failed-menu": [
+    "view=ask&ask=failed&bank=demo",
+    "click button.sharing",
+    "see [data-share-one]"
+  ],
+  "ask-failed-focus": [
+    "view=ask&ask=failed&bank=demo",
+    "click button.sharing",
+    "see [data-share-one]",
+    "active [data-share-one]",
+    "focus [data-share-one]"
+  ],
+  "ask-failed-shared": [
+    "view=ask&ask=failed&bank=demo",
+    "click button.sharing",
+    "click [data-share-one]",
+    "see span.sharing",
+    "active span.sharing",
+    "see .answer + .answer p"
+  ],
+  "ask-shared-audit": [
+    "view=audit&ask=error&stage=shared&bank=demo",
+    "click .done",
+    "see #detail .sharing time"
+  ],
   "ask-large": ["view=ask&ask=large", "see .grid-slot .tabulator"],
+  "ask-columns-1": ["view=ask&ask=wide&columns=1", "see .turn:last-child .grid-slot .tabulator"],
+  "ask-columns-3": [
+    "view=ask&ask=wide&columns=3&rows=120",
+    "see .turn:last-child .cut",
+    "see .turn:last-child .grid-slot .tabulator"
+  ],
+  "ask-columns-8": ["view=ask&ask=wide", "see .turn:last-child .grid-slot .tabulator"],
+  "ask-columns-40": [
+    "view=ask&ask=wide&columns=40&rows=120",
+    "see .turn:last-child .cut",
+    "see .turn:last-child .grid-slot .tabulator"
+  ],
   "ask-five": ["view=ask&ask=five", "see .grid-slot .tabulator"],
   "ask-refunds": ["view=ask&ask=refunds", "see .grid-slot .tabulator"],
   "ask-old": ["view=ask&ask=old", "see .grid-slot .tabulator"],
@@ -48,12 +624,13 @@
     "see .query-receipt",
     "see .continue [role=status]:not(:empty) + [data-ask-retry]"
   ],
+  "ask-delivery": ["view=ask&ask=ready&stage=unconfirmed", "see .compose .notice:not([hidden])"],
   "ask-busy-first": [
     "view=ask&ask=ready&stage=status",
     "see .ask-home .continue [role=status]:not(:empty) + [data-gesture=ask-resend]"
   ],
   "ask-write": ["view=ask&ask=write", "see .review-slot [data-approve]"],
-  "ask-plain": ["view=ask&ask=plain", "see .answer"],
+  "ask-plain": ["view=ask&ask=plain", "see .answer > p:not(:has(*))"],
   "ask-twenty": ["view=ask&ask=twenty", "see .turn:nth-child(20) .review-slot [data-approve]"],
   "ask-many-messages": ["view=ask&ask=manyMessages", "see .turn:nth-child(100)"],
   "ask-cell": ["view=ask&ask=cell", "see .grid-slot .tabulator"],
@@ -84,6 +661,117 @@
     "see .continue [role=status]:not(:empty) + [data-gesture=ask-resend]"
   ],
   "ask-unavailable": ["view=ask&ask=unavailable", "see .answer"],
+  "ask-looking": ["view=ask&ask=looking", "see .compose.looking"],
+  "ask-agents": ["view=ask&ask=ready&agent=two", "see button.choose-agent"],
+  "ask-agents-first": [
+    "view=ask&ask=generating&agent=two",
+    "see button.choose-agent[data-agent=codex-cli]",
+    "see .questions [role=status]"
+  ],
+  "ask-agents-start": ["view=ask&ask=start&sharing=0&agent=two", "see [data-schema]"],
+  "ask-agents-enable": [
+    "view=ask&ask=start&sharing=0&agent=two",
+    "click [data-schema]",
+    "see dialog.confirm-change[open]"
+  ],
+  "ask-agents-enabled": [
+    "view=ask&ask=generating&sharing=0&agent=two",
+    "click [data-schema]",
+    "click dialog.confirm-change [value=yes]",
+    "see .questions [role=status]"
+  ],
+  "ask-agents-menu": [
+    "view=ask&ask=ready&agent=two",
+    "click .choose-agent",
+    "see .conversation-menu .choices"
+  ],
+  "ask-agents-focus": ["view=ask&ask=ready&agent=two", "focus .choose-agent"],
+  "ask-claude": ["view=ask&ask=chat&agent=claude", "see .grid-slot .tabulator"],
+  "ask-claude-only": [
+    "view=ask&ask=chat&agent=claude-only",
+    "see .grid-slot .tabulator",
+    "see span.choose-agent[data-agent=claude]"
+  ],
+  "ask-claude-ready": [
+    "view=ask&ask=ready&agent=claude&bank=demo",
+    "see .questions .suggest",
+    "see button.choose-agent[data-agent=claude]"
+  ],
+  "ask-claude-generating": [
+    "view=ask&ask=generating&agent=claude-only",
+    "see .questions [role=status]",
+    "see .choose-agent[data-agent=claude]"
+  ],
+  "ask-claude-start": ["view=ask&ask=start&sharing=0&agent=claude-only", "see [data-schema]"],
+  "ask-claude-enable": [
+    "view=ask&ask=start&sharing=0&agent=claude-only",
+    "click [data-schema]",
+    "see dialog.confirm-change[open]"
+  ],
+  "ask-claude-enabled": [
+    "view=ask&ask=generating&sharing=0&agent=claude-only",
+    "click [data-schema]",
+    "click dialog.confirm-change [value=yes]",
+    "see .questions [role=status]"
+  ],
+  "ask-claude-share-menu": [
+    "view=ask&ask=private&agent=claude&bank=demo",
+    "click .turn:last-child button.sharing",
+    "see [data-share-one]"
+  ],
+  "ask-claude-shared": [
+    "view=ask&ask=private&agent=claude&bank=demo",
+    "click .turn:last-child button.sharing",
+    "click [data-share-one]",
+    "see .turn:last-child span.sharing",
+    "active .turn:last-child span.sharing",
+    "see .turn:first-child button.sharing"
+  ],
+  "ask-claude-away": [
+    "view=ask&ask=chat&agent=claude&queue=3&arrive=650&away=return&bank=demo",
+    "see #detailBody[data-away] [data-approve]"
+  ],
+  "ask-claude-own": [
+    "view=ask&ask=double&agent=claude&queue=3&arrive=650&away=own",
+    "see #detailBody[data-away] .messages"
+  ],
+  "ask-claude-menu": [
+    "view=ask&ask=chat&agent=claude",
+    "see .grid-slot .tabulator",
+    "click .choose-agent",
+    "see .conversation-menu .choices"
+  ],
+  "ask-claude-private": ["view=ask&ask=private&agent=claude", "see .grid-slot .tabulator"],
+  "ask-claude-audit": [
+    "view=audit&ask=private&agent=claude",
+    "click .done",
+    "see #detail .sharing"
+  ],
+  "ask-claude-queue": [
+    "view=pending&ask=review&agent=claude",
+    "see .pd-who .pd-name[title*='Claude Code in Ask']",
+    "see .agent-chip .harness-badge[aria-label='Claude Code in Ask']"
+  ],
+  "ask-claude-signed-out": [
+    "view=ask&ask=signedOut&agent=claude",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-claude-unsupported": [
+    "view=ask&ask=unsupported&agent=claude",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-claude-not-closed": [
+    "view=ask&ask=notClosed&agent=claude",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-claude-limit": [
+    "view=ask&ask=limit&agent=claude",
+    "see .continue [role=status]:not(:empty) + [data-ask-retry]"
+  ],
+  "ask-claude-busy": [
+    "view=ask&ask=busy&stage=status&agent=claude",
+    "see .continue [role=status]:not(:empty) + [data-gesture=ask-resend]"
+  ],
   "ask-schema": [
     "view=ask&ask=start&sharing=0",
     "click [data-schema]",
@@ -95,16 +783,75 @@
     "see .turn:last-child .proof pre"
   ],
   "ask-enlarge": ["view=ask&ask=large", "click .cut", "see .results-overlay[open]"],
+  "ask-enlarge-back": ["view=ask&ask=large&play=enlarge", "see #detailBody[data-placed]"],
+  "ask-rows-back": ["view=ask&ask=large&play=rows", "see #detailBody[data-placed]"],
+  "audit-enlarge": [
+    "view=audit&ask=wide&columns=40&rows=120",
+    "click #listAudit .done",
+    "click #detail .res-zoom",
+    "see .results-overlay[open] .tabulator-header"
+  ],
+  "ask-pointer": [
+    "view=ask&ask=chat",
+    "pointer-focus .ask-field textarea",
+    "active .ask-field textarea"
+  ],
   "ask-focus": [
     "view=ask&ask=chat",
     "see .messages .user",
     "focus .ask-field textarea",
     "active .ask-field textarea"
   ],
-  "ask-fold": ["view=ask&ask=fold", "see .turn .row-toggle[aria-expanded=false]"],
   "ask-audit": ["view=audit&ask=refunds", "click .done", "see #detail .tabulator"],
   "ask-arrival": ["view=ask&ask=arrival&queue=3&arrive=650", "see .messages .user"],
   "ask-menu": ["view=ask&ask=list", "click .row-menu", "see .conversation-menu [data-delete]"],
+  "ask-hidden": [
+    "view=ask&ask=chat&queue=3&arrive=650&away=hidden",
+    "see #queue .card",
+    "see #detailBody[data-away] [data-approve]"
+  ],
+  "ask-next": [
+    "view=ask&ask=chat&queue=3&arrive=650&away=next",
+    "see #detailBody[data-away] [data-approve]"
+  ],
+  "ask-order": [
+    "view=ask&ask=chat&queue=3&arrive=650&away=order",
+    "see #detailBody[data-away] .messages"
+  ],
+  "ask-away": [
+    "view=ask&ask=chat&queue=3&arrive=650&away=return&bank=demo",
+    "see #detailBody[data-away] [data-approve]"
+  ],
+  "ask-prepared": [
+    "view=ask&ask=chat&queue=3&arrive=650&away=prepared",
+    "see #detailBody[data-away] [data-approve]"
+  ],
+  "ask-recipient": [
+    "view=ask&ask=generating&agent=two&away=recipient",
+    "see #detailBody[data-away] .questions [role=status]",
+    "see .choose-agent[data-agent=claude]"
+  ],
+  "ask-stays": [
+    "view=ask&ask=chat&queue=3&arrive=650&away=stays",
+    "see #detailBody[data-away] [data-approve]"
+  ],
+  "ask-reply-first": [
+    "view=ask&ask=stream&queue=3&arrive=650&away=reply",
+    "see #detailBody[data-away] [data-approve]"
+  ],
+  "ask-own": [
+    "view=ask&ask=double&queue=3&arrive=650&away=own",
+    "see #detailBody[data-away] .messages"
+  ],
+  "ask-notification": [
+    "view=ask&ask=chat&queue=3&arrive=650&away=notification",
+    "see #detailBody[data-away] [data-approve]"
+  ],
+  "ask-first": ["first=ask&ask=ready&bank=demo", "see .ask-home textarea"],
+  "ask-first-list": [
+    "view=ask&first=ask&ask=list",
+    "see .pane-tab:first-child[aria-selected=true]"
+  ],
   "ask-rename": [
     "view=ask&ask=list",
     "click .row-menu",
@@ -143,6 +890,20 @@
     "see .continue [role=status]:not(:empty) + [data-ask-retry]"
   ],
   "tags-first": ["bank=first", "click .cell .plain", "click .ct-trigger", "see .ct-pick"],
+  "tags-focus": [
+    "bank=first",
+    "click .cell .plain",
+    "click .ct-trigger",
+    "see .ct-pick",
+    "focus .ct-search input"
+  ],
+  "tags-pointer": [
+    "bank=first",
+    "click .cell .plain",
+    "click .ct-trigger",
+    "see .ct-pick",
+    "pointer-focus .ct-search input"
+  ],
   "tags-one": ["bank=one", "click .cell .plain", "click .ct-trigger", "see .ct-pencil"],
   "tags-twenty": [
     "bank=twenty",
@@ -177,6 +938,10 @@
   "tags-bar": ["bank=demo&agents=1&queue=1&view=pending&mode=write&changes=1", "see .bar .ct-tag"],
   "tags-long": ["bank=demo&longNames&view=pending&mode=write&changes=1", "see .bar .ct-tag"],
   "tags-rail": ["bank=demo&mode=write", "hover aside"],
+  "rail-active-hover": ["bank=demo&longNames", "hover .cell [aria-current] .mark"],
+  "rail-inactive-hover": ["bank=demo&longNames", "hover .cell:nth-child(2) .mark"],
+  "tags-header-hover": ["bank=demo&longNames", "hover .bar .ct-tag"],
+  "plain-header-hover": ["longNames", "hover .bar .chip-name"],
   "tags-lock-tag": ["bank=demo&lock=profile", "see .bar .ct-mini-lock", "see .bar .ct-tag"],
   "tags-lock": ["bank=demo", "click .cell:last-child .select", "see .bar .ct-mini-lock"],
   "tags-audit": ["bank=demo&view=audit", "see [aria-controls=listAudit][aria-selected=true]"],
@@ -255,7 +1020,43 @@
     "see .app-settings",
     "active .app-settings"
   ],
-  "settings-icon-hover": ["", "hover .app-settings"],
+  "settings-icon-hover": ["agents=0&queue=0&history=0", "hover .app-settings"],
+  "settings-label-hover": ["", "hover .app-settings"],
+  "settings-menu-return": [
+    "open=settings",
+    "click .servicebox .close",
+    "see .app-settings span",
+    "active .app-settings"
+  ],
+  "setup-return": [
+    "agents=0&queue=0&history=0",
+    "click .setup-link",
+    "see .setup",
+    "click .setup .close",
+    "see .setup-link:enabled",
+    "active .setup-link"
+  ],
+  "first-registration": [
+    "stage=register&agents=1&sessions=0&queue=0&history=0",
+    "click .setup-link:enabled",
+    "see .setup",
+    "see .setup-link[hidden]:disabled + .app-settings span",
+    "click .setup .close",
+    "see .app-settings",
+    "active .app-settings"
+  ],
+  "last-registration-removed": [
+    "agents=1&sessions=0&queue=0&history=0",
+    "click .app-settings",
+    "click .servicebox .tabs .agents",
+    "click .roster [data-agent]",
+    "click .access .revoke",
+    "click .confirm-change [value=yes]",
+    "see .roster:not(:has([data-agent])) .connect",
+    "click .roster .close",
+    "see .setup-link:enabled",
+    "active .app-settings"
+  ],
   "connection-icon-hover": ["", "hover .bar .gear"],
   "tables-rules": [
     "view=settings&tables=300",
@@ -455,7 +1256,20 @@
   ],
   "import-form": ["view=import", "click .imports .bunch button", "see .sheet.profile"],
   "main": [""],
-  "main-empty": ["agents=0&queue=0&history=0"],
+  "main-empty": [
+    "agents=0&queue=0&history=0",
+    "see .setup-link:enabled + .app-settings[aria-label=Settings]"
+  ],
+  "queue-registered": [
+    "agents=1&sessions=0&queue=0&history=0",
+    "see #listQueue .em-hive-wrap",
+    "see .setup-link[hidden]:disabled + .app-settings[aria-label=Settings] span"
+  ],
+  "queue-idle": ["queue=0&history=0", "see #listQueue .em-hive-wrap"],
+  "queue-recent": ["queue=0&history=5", "see #listQueue .done"],
+  "queue-run": ["queue=1&running=8&history=0", "see #listQueue .ix-row"],
+  "queue-refusal": ["view=recent&ask=declined&stage=reason", "see #detail .dt-msg"],
+  "audit-failure": ["view=audit&ask=error", "click .done", "see #detail .dt-msg.err"],
   "main-modes": ["mode=write&auto=1&profiles=3"],
   "main-review": ["view=pending", "see [data-approve]"],
   "review-identity": [
@@ -613,14 +1427,46 @@
     "click .flyout-wrap:has([data-flyout-fmt=csv]) .flyout",
     "see [data-flyout-fmt=csv]"
   ],
+  "queue-count": ["queue=12", "see #queueCount"],
   "queue-focus": ["", "focus [aria-controls=listQueue]", "see .pane-tab.focus-visible"],
   "audit-focus": ["view=audit", "focus [aria-controls=listAudit]", "see .pane-tab.focus-visible"],
+  "audit-pointer": [
+    "view=audit",
+    "pointer-focus [aria-controls=listAudit]",
+    "see .pane-tab.focus-visible"
+  ],
   "settings-focus": [
     "open=settings",
     "focus .tabs .permissions:enabled",
     "see .tabs button.focus-visible"
   ],
   "rail-open": ["profiles=3", "hover aside"],
+  "rail-compact": ["view=order", "see .cell:nth-child(3) .select"],
+  "rail-order": ["view=order", "hover aside"],
+  "rail-drag": [
+    "view=order&stage=drag",
+    "hover aside",
+    "see .cell.moving[data-profile=profile-3]",
+    "see .cell[data-profile=profile-2][data-insert=before]"
+  ],
+  "rail-dropped": [
+    "view=order&stage=drop",
+    "hover aside",
+    "see .cell:nth-child(2)[data-profile=profile-3]",
+    "see .cell[data-profile=profile-1] [aria-current]"
+  ],
+  "rail-moved-focus": [
+    "view=order&stage=keyboard&arrive=450",
+    "active .cell:nth-child(2)[data-profile=profile-3] .select",
+    "see .cell[data-profile=profile-1] [aria-current] .count",
+    "focus .cell:nth-child(2)[data-profile=profile-3] .select"
+  ],
+  "rail-escape": [
+    "view=order&stage=escape",
+    "active [data-rail-return]",
+    "focus [data-rail-return]",
+    "see .inbox[data-show=detail] .pane-detail"
+  ],
   "rail-open-modes": ["profiles=3&mode=write&auto=1", "hover aside"],
   "rail-pencil-hover": ["profiles=3", "hover .cell:nth-child(1) .plain"],
   "mode-menu": ["view=menu", "see .bar [data-mode-trigger][aria-expanded=true]"],
@@ -635,7 +1481,36 @@
     "see .bar .mode-help.locked:not([hidden]):not(:has(strong)) p i svg"
   ],
   "auto-help": ["view=help", "see .bar .help-auto[aria-expanded=true]"],
-  "status-menu": ["view=status", "see .bar .inspect[aria-expanded=true]"],
+  "status-menu": ["view=status", "see .db-line[aria-current]"],
+  "database-access": [
+    "open=agents&profiles=1&agents=1&sessions=1&retained&queue=0&history=0",
+    "click .roster [data-agent]",
+    "see .access [data-withdraw='1']"
+  ],
+  "database-menu": [
+    "view=status&bank=shared&queue=0&history=0&agents=1&sessions=0",
+    "see .db-line[aria-current]"
+  ],
+  "database-search": [
+    "view=status&bank=shared&databases=7&queue=0&history=0",
+    "see .db-group input"
+  ],
+  "database-long": ["view=status&bank=shared&databases=9&longNames=1", "see .db-line:nth-child(8)"],
+  "database-activated": [
+    "view=status&bank=shared&queue=0&history=0",
+    "click .db-line:nth-child(2)",
+    "see .db-line:nth-child(2)[aria-current]"
+  ],
+  "database-busy": ["view=status&bank=shared&running=1", "see .db-notes [role=status]"],
+  "database-list-error": [
+    "view=status&bank=shared&switchFailure=list",
+    "see .db-group [role=alert]"
+  ],
+  "database-failed": [
+    "view=status&bank=shared&switchFailure=switch",
+    "click .db-line:nth-child(2)",
+    "see .db-group [role=alert]"
+  ],
   "conn-settings": ["", "click .bar .gear", "see .settings-card"],
   "conn-settings-write": ["mode=write", "click .bar .gear", "see .settings-card"],
   "conn-settings-destructive": ["mode=destructive", "click .bar .gear", "see .settings-card"],
@@ -655,6 +1530,12 @@
     "focus dialog.confirm-change[open] .typed input"
   ],
   "settings-general": ["open=settings", "see .tabs .service[aria-pressed=true]"],
+  "settings-first-tab": [
+    "open=settings&first=ask",
+    "focus .first-tab select",
+    "see .first-tab select"
+  ],
+  "settings-first-tab-failed": ["view=first&first=error", "see .first-tab[data-kept] [role=alert]"],
   "settings-tab-hover": [
     "open=settings",
     "see .tabs .service[aria-pressed=true]",
@@ -666,12 +1547,40 @@
     "see .tabs .permissions[aria-pressed=true]"
   ],
   "settings-agents": ["open=agents", "see .tabs .agents[aria-pressed=true]"],
+  "settings-ask-agents": [
+    "open=agents&askAgents",
+    "click .roster [data-agent='2']",
+    "click .access .back",
+    "see .roster .bunch + .bunch .connect",
+    "active .roster [data-agent='2']"
+  ],
+  "agent-access-ask": [
+    "open=agents&askAgents",
+    "click .roster [data-agent='2']",
+    "see .access .identity:not(:has(.client-version)) .ct-tag",
+    "see .access .grantrow [data-withdraw]"
+  ],
   "settings-models": [
     "open=settings",
     "click .tabs .models",
     "see .tabs .models[aria-pressed=true]"
   ],
-  "keys-list": ["open=settings&view=model", "see .library .needs"],
+  "keys-list": ["open=settings&view=model", "see .library [data-open]"],
+  "model-turn-off": [
+    "open=settings&auto=1",
+    "click .tabs .models",
+    "click .library .lined:has(.current)",
+    "click .model .off",
+    "see dialog.confirm-change[open]",
+    "active dialog.confirm-change[open] button[autofocus]"
+  ],
+  "model-off": [
+    "open=settings",
+    "click .tabs .models",
+    "click .library .lined:has(.current)",
+    "click .model .off",
+    "see .model .use"
+  ],
   "gemini-empty": [
     "open=settings&view=model&model=gemini",
     "active #model-key",
@@ -789,7 +1698,12 @@
     "see .more-data",
     "active .more-data"
   ],
-  "agent-access": ["open=agents", "click [data-agent]", "see [data-withdraw]"],
+  "agent-access": [
+    "open=agents&clientVersion=2.1.0",
+    "click [data-agent]",
+    "see .access .identity .client-version",
+    "see [data-withdraw]"
+  ],
   "agent-revoke": [
     "open=agents",
     "click [data-agent]",
@@ -980,6 +1894,7 @@
     "see .test[data-control=test]:enabled"
   ],
   "add-commands": ["profiles=0&view=test&commands=1", "see .test[data-control=test]:enabled"],
+  "add-command-pair": ["profiles=0&view=test&commands=2", "see .command:nth-child(2) .terminal"],
   "name-one": ["profiles=0&view=test&trust=name", "see .trust.offer", "active .more-facts"],
   "name-file": ["profiles=0&view=test&trust=name-file", "see .ca code", "see .trust.offer"],
   "name-pair": ["profiles=0&view=test&trust=name-pair", "see .trust.offer", "active .more-facts"],
@@ -1093,6 +2008,8 @@
     "click #field-error .retry",
     "see .testresult",
     "click .profile footer .btn",
+    "click .schema-step [value=off]",
+    "click .schema-step .keep",
     "see .cell .select[aria-current]",
     "click .cell:has(.select[aria-current]) .plain",
     "see .profile #tls-note"
@@ -1164,6 +2081,12 @@
   "trust-status": ["trusted&view=status", "see #details .personal"],
   "opening-refused": ["health=failed&cause=untrusted", "see .opening .edit"],
   "opening-refused-output": ["health=failed&cause=untrusted&output", "see .opening .show"],
+  "opening-running-output": ["health=opening&output", "see .opening .show"],
+  "opening-cancelled": [
+    "health=opening&output",
+    "click .opening .stop-setup",
+    "see .bar .inspect [data-mark=off]"
+  ],
   "opening-edit": [
     "health=failed&cause=untrusted&trusted&trust=change",
     "click .opening .edit",
@@ -1235,18 +2158,197 @@
     "see .field:has([name=password][aria-invalid=true][aria-describedby~=field-error]) + #field-error.failure"
   ],
   "test-failed": ["profiles=0&view=test&cause=password", "see .warning.failure"],
+  "schema-before": ["profiles=0&view=test&agents=0", "scroll .profile .testresult"],
+  "schema-choice": [
+    "profiles=0&view=test&agents=0",
+    "see .testresult",
+    "click .profile footer .btn",
+    "see .schema-step:not(:has(:checked)):has(.position) .keep:disabled"
+  ],
+  "schema-on": [
+    "profiles=0&view=test&agents=0",
+    "see .testresult",
+    "click .profile footer .btn",
+    "click .schema-step [value=on]",
+    "see .schema-step:has([value=on]:checked) .keep:enabled"
+  ],
+  "schema-off": [
+    "profiles=0&view=test&agents=0",
+    "see .testresult",
+    "click .profile footer .btn",
+    "click .schema-step [value=off]",
+    "see .schema-step:has([value=off]:checked) .keep:enabled"
+  ],
+  "schema-error": [
+    "profiles=0&view=test&agents=0&settings=error",
+    "see .testresult",
+    "click .profile footer .btn",
+    "click .schema-step [value=on]",
+    "click .schema-step .keep",
+    "see .schema-step:has([value=on]:checked) [role=alert]",
+    "active .schema-step .keep"
+  ],
+  "schema-saved": [
+    "profiles=0&view=test&agents=0",
+    "see .testresult",
+    "click .profile footer .btn",
+    "click .schema-step [value=on]",
+    "click .schema-step .keep",
+    "see .permissions-step",
+    "click .permissions-step .keep",
+    "click .auto-stop .keep",
+    "click .setup .keep",
+    "click .bar .gear",
+    "see .preferences [data-setting=schemaAccess]:checked"
+  ],
+  "schema-back": [
+    "profiles=0&view=test&agents=0",
+    "see .testresult",
+    "click .profile footer .btn",
+    "click .schema-step [value=on]",
+    "click .schema-step .keep",
+    "click .permissions-step .keep",
+    "click .auto-stop [value='15']",
+    "click .auto-stop .back",
+    "click .permissions-step .back",
+    "active .schema-step [value=on]:checked",
+    "click .schema-step [value=off]",
+    "click .schema-step .keep",
+    "click .permissions-step .keep",
+    "see .auto-stop [value='15']:checked",
+    "click .auto-stop .close",
+    "click .bar .gear",
+    "see .preferences [data-setting=schemaAccess]:not(:checked)"
+  ],
+  "schema-back-error": [
+    "profiles=0&view=test&agents=0&settings=disable-error",
+    "see .testresult",
+    "click .profile footer .btn",
+    "click .schema-step [value=on]",
+    "click .schema-step .keep",
+    "click .permissions-step .back",
+    "click .schema-step [value=off]",
+    "click .schema-step .keep",
+    "see .schema-step:has([value=off]:checked) [role=alert]",
+    "click .schema-step .close",
+    "click .bar .gear",
+    "see .preferences [data-setting=schemaAccess]:checked"
+  ],
+  "schema-standalone": [
+    "profiles=1&view=test&add",
+    "see .testresult",
+    "click .profile footer .btn",
+    "see .schema-step:not(:has(.position,:checked)) .keep:disabled"
+  ],
+  "schema-later": [
+    "profiles=1&view=test&add",
+    "see .testresult",
+    "click .profile footer .btn",
+    "click .schema-step [value=off]",
+    "click .schema-step .keep",
+    "see main:not(:has(.sheet-host,.schema-tip)) .bar",
+    "click .bar .gear",
+    "see .preferences [data-setting=schemaAccess]:not(:checked)"
+  ],
+  "schema-cancel": [
+    "profiles=0&view=test&agents=0",
+    "see .testresult",
+    "click .profile footer .btn",
+    "click .schema-step [value=on]",
+    "click .schema-step .close",
+    "see .schema-tip",
+    "click .schema-tip .dismiss",
+    "click .setup-link",
+    "see .schema-step:has(.position):not(:has(:checked)) .keep:disabled"
+  ],
+  "schema-cancel-import": [
+    "profiles=0&view=import&agents=0",
+    "click .imports [data-row='0']",
+    "click .profile footer .btn",
+    "click .imports [data-row='1']",
+    "click .profile footer .btn",
+    "click .imports .close",
+    "click .schema-step [value=on]",
+    "click .schema-step .keep",
+    "click .schema-step [value=off]",
+    "click .schema-step .close",
+    "click .setup-link",
+    "see .schema-step:has(.position):not(:has(:checked)) .keep:disabled"
+  ],
+  "schema-disable-error": [
+    "profiles=0&view=test&agents=0&settings=error",
+    "see .testresult",
+    "click .profile footer .btn",
+    "click .schema-step [value=off]",
+    "click .schema-step .keep",
+    "see .schema-step:has([value=off]:checked) [role=alert]",
+    "click .schema-step .close",
+    "click .setup-link",
+    "see .schema-step:not(:has(:checked)) .keep:disabled"
+  ],
+  "schema-import": [
+    "profiles=0&view=import&agents=0",
+    "click .imports [data-row='0']",
+    "click .profile footer .btn",
+    "click .imports [data-row='1']",
+    "click .profile footer .btn",
+    "click .imports .close",
+    "see .schema-step:not(:has(.position,:checked)) .keep:disabled",
+    "click .schema-step [value=off]",
+    "click .schema-step .keep",
+    "see .schema-step:has(.position):not(:has(:checked)) .keep:disabled",
+    "click .schema-step [value=on]",
+    "click .schema-step .keep",
+    "click .permissions-step .close",
+    "click .bar .gear",
+    "see .preferences [data-setting=schemaAccess]:checked",
+    "click .preferences .close",
+    "click .cell:nth-child(2) .select",
+    "see .cell:nth-child(2) [aria-current]",
+    "click .bar .gear",
+    "see .preferences [data-setting=schemaAccess]:not(:checked)"
+  ],
+  "schema-later-import": [
+    "profiles=1&view=import",
+    "click .imports [data-row='0']",
+    "click .profile footer .btn",
+    "click .imports [data-row='1']",
+    "click .profile footer .btn",
+    "click .imports .close",
+    "see .schema-step:not(:has(.position,:checked)) .keep:disabled",
+    "click .schema-step [value=on]",
+    "click .schema-step .keep",
+    "see .schema-step:not(:has(.position,:checked)) .keep:disabled",
+    "click .schema-step [value=off]",
+    "click .schema-step .keep",
+    "see main:not(:has(.sheet-host)) .bar",
+    "click .bar .gear",
+    "see .preferences [data-setting=schemaAccess]:checked"
+  ],
+  "schema-existing": [
+    "profiles=1&sharing=1",
+    "click .cell .plain",
+    "click .profile footer .btn",
+    "see main:not(:has(.sheet-host)) .bar",
+    "click .bar .gear",
+    "see .preferences [data-setting=schemaAccess]:checked"
+  ],
   "first-step": [
     "profiles=0&view=test&agents=0",
     "see .testresult",
     "click .profile footer .btn",
-    "see .first-step",
+    "click .schema-step [value=off]",
+    "click .schema-step .keep",
+    "see .permissions-step",
     "active .welcome footer .keep"
   ],
   "first-tables": [
     "profiles=0&view=test&agents=0",
     "see .testresult",
     "click .profile footer .btn",
-    "see .first-step",
+    "click .schema-step [value=off]",
+    "click .schema-step .keep",
+    "see .permissions-step",
     "click .manual",
     "see .database-table"
   ],
@@ -1254,7 +2356,9 @@
     "profiles=0&view=test&agents=0",
     "see .testresult",
     "click .profile footer .btn",
-    "see .first-step",
+    "click .schema-step [value=off]",
+    "click .schema-step .keep",
+    "see .permissions-step",
     "click .manual",
     "see .database-table",
     "click .database-table",
@@ -1268,7 +2372,9 @@
     "profiles=0&view=test&agents=0",
     "see .testresult",
     "click .profile footer .btn",
-    "see .first-step",
+    "click .schema-step [value=off]",
+    "click .schema-step .keep",
+    "see .permissions-step",
     "click .manual",
     "see .database-table",
     "click .database-table",
@@ -1283,13 +2389,24 @@
     "click .welcome .back",
     "see .tables",
     "click .welcome .back",
+    "see .permissions-step",
+    "click .permissions-step .back",
+    "active .schema-step [value=off]:checked",
+    "click .schema-step [value=on]",
+    "click .schema-step .keep",
+    "see .permissions-step",
+    "click .permissions-step .back",
+    "see .schema-step [value=on]:checked",
+    "click .schema-step .keep",
     "see .permissions-step"
   ],
   "first-time": [
     "profiles=0&view=test&agents=0",
     "see .testresult",
     "click .profile footer .btn",
-    "see .first-step",
+    "click .schema-step [value=off]",
+    "click .schema-step .keep",
+    "see .permissions-step",
     "click .welcome footer .keep",
     "see .auto-stop"
   ],
@@ -1297,7 +2414,9 @@
     "profiles=0&view=test&agents=0",
     "see .testresult",
     "click .profile footer .btn",
-    "see .first-step",
+    "click .schema-step [value=off]",
+    "click .schema-step .keep",
+    "see .permissions-step",
     "click .welcome footer .keep",
     "see .auto-stop",
     "click input[value=\"0\"]",
@@ -1307,7 +2426,9 @@
     "profiles=0&view=test&agents=0",
     "see .testresult",
     "click .profile footer .btn",
-    "see .first-step",
+    "click .schema-step [value=off]",
+    "click .schema-step .keep",
+    "see .permissions-step",
     "click .welcome footer .keep",
     "see .auto-stop",
     "click .welcome footer .keep",
@@ -1317,7 +2438,9 @@
     "profiles=0&view=test&agents=0",
     "see .testresult",
     "click .profile footer .btn",
-    "see .first-step",
+    "click .schema-step [value=off]",
+    "click .schema-step .keep",
+    "see .permissions-step",
     "click .welcome footer .keep",
     "see .auto-stop",
     "click .welcome footer .keep",
@@ -1330,7 +2453,9 @@
     "profiles=0&view=test&agents=0",
     "see .testresult",
     "click .profile footer .btn",
-    "see .first-step",
+    "click .schema-step [value=off]",
+    "click .schema-step .keep",
+    "see .permissions-step",
     "click .welcome .close",
     "click .setup-link",
     "see input[value=\"5\"]:checked"
@@ -1339,7 +2464,9 @@
     "profiles=0&view=test&agents=0",
     "see .testresult",
     "click .profile footer .btn",
-    "see .first-step",
+    "click .schema-step [value=off]",
+    "click .schema-step .keep",
+    "see .permissions-step",
     "click .manual",
     "see .database-table",
     "click .welcome .close",
@@ -1350,7 +2477,9 @@
     "profiles=0&view=test&agents=0",
     "see .testresult",
     "click .profile footer .btn",
-    "see .first-step",
+    "click .schema-step [value=off]",
+    "click .schema-step .keep",
+    "see .permissions-step",
     "click .manual",
     "see .database-table",
     "click .database-table",
@@ -1365,7 +2494,9 @@
     "profiles=0&view=test&agents=0",
     "see .testresult",
     "click .profile footer .btn",
-    "see .first-step",
+    "click .schema-step [value=off]",
+    "click .schema-step .keep",
+    "see .permissions-step",
     "click .welcome footer .keep",
     "see .auto-stop",
     "click .presets input[value=\"0\"]",
@@ -1373,11 +2504,25 @@
     "click .setup-link",
     "see input[value=\"5\"]:checked"
   ],
+  "resume-schema": [
+    "profiles=0&view=test&agents=0",
+    "see .testresult",
+    "click .profile footer .btn",
+    "click .schema-step [value=on]",
+    "click .schema-step .keep",
+    "click .permissions-step .close",
+    "click .setup-link",
+    "click .auto-stop .back",
+    "click .permissions-step .back",
+    "see .schema-step:has([value=on]:checked) .keep:enabled"
+  ],
   "resume-agent": [
     "profiles=0&view=test&agents=0",
     "see .testresult",
     "click .profile footer .btn",
-    "see .first-step",
+    "click .schema-step [value=off]",
+    "click .schema-step .keep",
+    "see .permissions-step",
     "click .welcome footer .keep",
     "see .auto-stop",
     "click .welcome footer .keep",
@@ -1466,6 +2611,15 @@
     "see dialog.results-overlay[open]"
   ],
   "result-row": ["view=recent", "see .open-row", "click .open-row", "see .row-reader"],
+  "result-cell": [
+    "view=recent",
+    "click .res-zoom",
+    "pointer-click .results-card .tabulator-row:nth-child(3) [tabulator-field=c0]",
+    "see .results-card .tabulator-row:nth-child(3).reading",
+    "pointer-click .results-card .tabulator-row:nth-child(2) [tabulator-field=c1]",
+    "see .results-card .tabulator-row:nth-child(2).reading",
+    "active .row-values"
+  ],
   "reject": [
     "view=pending",
     "see [data-approve]",

@@ -23,7 +23,7 @@ import { flyoutMenu } from "./controls";
 import { recordedClass, sessionHtml } from "./inbox";
 import { accessMatrix, heavyBadge, requestTitle, riskBadge, sqlBlockHtml } from "./queue";
 
-// An agent cancellation is stored as an expiry; this note is what tells the two apart.
+// The UI stores a cancellation as an expiry. The legacy marker does not identify the actor.
 export const CANCELLED_NOTE = "cancelled by the agent";
 
 // Which list a decided request was opened from: the Queue's Recently resolved says when it was
@@ -86,15 +86,11 @@ export function outcome(item: HistItem): Outcome {
     return {
       cls: "no",
       icon: xCircleIcon,
-      label: "Declined",
-      attr: yours ? "Declined by you" : "",
+      label: yours ? "Declined by you" : "Declined",
+      attr: "",
       message: said
         ? { text: said, tone: yours && typed ? "reason" : undefined }
-        : {
-            text: yours
-              ? "You declined this proposal without giving a reason."
-              : "The proposal was declined.",
-          },
+        : { text: "No query ran." },
     };
   }
   if (item.status === "failed") {
@@ -116,8 +112,8 @@ export function outcome(item: HistItem): Outcome {
         cls: "mut",
         icon: clockIcon,
         label: "Cancelled",
-        attr: "Withdrawn by the agent",
-        message: { text: "The agent withdrew the proposal before execution." },
+        attr: item.approval ? approver : "",
+        message: { text: "No query ran." },
       }
     : {
         cls: "mut",
@@ -133,24 +129,28 @@ function failed(label: string, attr: string, message: Outcome["message"]): Outco
   return { cls: "fail", icon: xCircleIcon, label, attr, message };
 }
 
+export const decisionTime = (at: number) =>
+  new Date(at).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+export function outcomeMessage(message: Outcome["message"]) {
+  return message
+    ? `<div class="dt-msg${message.tone ? ` ${message.tone}` : ""}">${escapeHtml(message.text)}</div>`
+    : "";
+}
+
 function statusHtml(item: HistItem, source: DetailSource): string {
   const o = outcome(item);
-  const when = `${source === "audit" ? "Recorded" : "Resolved"} ${escapeHtml(
-    new Date(item.resolvedAt).toLocaleString(undefined, {
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    }),
-  )}`;
+  const when = `${source === "audit" ? "Recorded" : "Resolved"} ${escapeHtml(decisionTime(item.resolvedAt))}`;
   const sub = [o.attr, when].filter(Boolean);
-  const message = o.message
-    ? `<div class="dt-msg${o.message.tone ? ` ${o.message.tone}` : ""}"><span class="q">Message</span>${escapeHtml(o.message.text)}</div>`
-    : "";
   const heavy = item.heavy
     ? `<div class="dt-sub dt-heavy">${gaugeIcon}<span>Flagged heavy by the load check</span></div>`
     : "";
-  return `<div class="dt-status ${o.cls}"><span class="dt-st">${o.icon}${o.label}</span></div>${factsLine(sub, "dt-sub")}${heavy}${o.line ? `<div class="dt-sub">${escapeHtml(o.line)}</div>` : ""}${message}`;
+  return `<div class="dt-status ${o.cls}"><span class="dt-st">${o.icon}${o.label}</span></div>${factsLine(sub, "dt-sub")}${heavy}${o.line ? `<div class="dt-sub">${escapeHtml(o.line)}</div>` : ""}${outcomeMessage(o.message)}`;
 }
 
 const rowsHtml = (n: number) => `<b>${formatCount(n)}</b> ${n === 1 ? "row" : "rows"}`;

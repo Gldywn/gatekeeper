@@ -2,11 +2,14 @@
 #import <WebKit/WebKit.h>
 #import <QuartzCore/QuartzCore.h>
 
+static const CGFloat CURSOR_ROOM = 2;
+
 // The WebView supplies layout and ordinary connection fields. Each line and
 // every change to the list stay here, including when a draft is cancelled.
 @interface GKLine : NSTextView
 @property(nonatomic) NSString *raw;
 @property NSArray<NSTextCheckingResult *> *markers;
+@property NSRect field;
 @end
 
 @implementation GKLine
@@ -44,8 +47,53 @@
 
 - (void)drawRect:(NSRect)dirty {
     [super drawRect:dirty];
-    if (!self.string.length) [@"access check" drawAtPoint:NSMakePoint(0,0)
+    if (!self.string.length) [@"access check" drawAtPoint:NSMakePoint(CURSOR_ROOM,0)
         withAttributes:@{NSFontAttributeName:self.font,NSForegroundColorAttributeName:NSColor.placeholderTextColor}];
+}
+
+- (BOOL)resignFirstResponder {
+    // Changing the selection after AppKit hides the caret brings it back on the old line.
+    self.selectedRange = NSMakeRange(0,0);
+    [self scrollRangeToVisible:self.selectedRange];
+    return [super resignFirstResponder];
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    if (NSPointInRect(point,self.visibleRect)) {
+        [super mouseDown:event];
+        return;
+    }
+    // Outside the text view AppKit treats a press as a drag past the line.
+    point.y = NSMidY(self.bounds);
+    self.selectedRange = NSMakeRange([self characterIndexForInsertionAtPoint:point],0);
+    [self scrollRangeToVisible:self.selectedRange];
+}
+
+// Home and End would leave the cursor out of sight: these scroll without moving it.
+- (void)scrollToBeginningOfDocument:(id)sender { [self moveToBeginningOfDocument:sender]; }
+- (void)scrollToEndOfDocument:(id)sender { [self moveToEndOfDocument:sender]; }
+
+- (void)doCommandBySelector:(SEL)selector {
+    NSRange before = self.selectedRange;
+    [super doCommandBySelector:selector];
+    NSRange after = self.selectedRange;
+    // AppKit can show the wrong end of a selection wider than the field.
+    if (after.length && !NSEqualRanges(before,after))
+        [self scrollRangeToVisible:NSMakeRange(before.location == after.location ? NSMaxRange(after) : after.location,0)];
+}
+
+// One selection, as in the other fields: a cut could not give several parts back.
+- (void)setSelectedRanges:(NSArray<NSValue *> *)ranges affinity:(NSSelectionAffinity)affinity stillSelecting:(BOOL)selecting {
+    [super setSelectedRanges:@[ranges.firstObject] affinity:affinity stillSelecting:selecting];
+}
+
+// A copy takes the command itself, not the marks that stand for its hidden characters.
+- (BOOL)writeSelectionToPasteboard:(NSPasteboard *)board type:(NSPasteboardType)type {
+    NSUInteger start = [self position:self.selectedRange.location display:NO];
+    NSUInteger end = [self position:NSMaxRange(self.selectedRange) display:NO];
+    if (start == NSNotFound || end == NSNotFound) return NO;
+    return [board setString:[self.raw substringWithRange:NSMakeRange(start,end-start)] forType:type];
 }
 
 - (void)scrollWheel:(NSEvent *)event {
@@ -122,7 +170,7 @@
 @property id session;
 @property(weak) WKWebView *web;
 @property NSInteger menuIndex;
-@property NSInteger focus;
+@property(weak) GKLine *focus;
 @end
 
 static GKControls *controls;
@@ -156,7 +204,22 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
 - (BOOL)isFlipped { return YES; }
 - (NSView *)hitTest:(NSPoint)point {
     NSView *hit = [super hitTest:point];
+    if ((hit == self || [hit isKindOfClass:GKLine.class]) && NSApp.currentEvent.type == NSEventTypeLeftMouseDown) {
+        // A click supersedes a pending Add or paste, even in the already active line.
+        self.focus = nil;
+        if (hit == self) {
+            point = [self convertPoint:point fromView:self.superview];
+            for (GKLine *line in self.lines)
+                if (line.editable && !line.enclosingScrollView.hidden && NSPointInRect(point,line.field)) return line;
+        }
+    }
     return hit == self ? nil : hit;
+}
+
+- (BOOL)textView:(NSTextView *)view doCommandBySelector:(SEL)selector {
+    // Keyboard navigation also supersedes deferred focus.
+    self.focus = nil;
+    return NO;
 }
 
 - (void)send:(NSDictionary *)message {
@@ -187,7 +250,7 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
     line.automaticLinkDetectionEnabled = NO;
     line.automaticDataDetectionEnabled = NO;
     line.drawsBackground = NO;
-    line.textContainer.lineFragmentPadding = 0;
+    line.textContainer.lineFragmentPadding = CURSOR_ROOM;
     line.textContainer.widthTracksTextView = NO;
     line.textContainer.containerSize = NSMakeSize(2000000,80);
     line.horizontallyResizable = YES;
@@ -197,6 +260,7 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
     line.insertionPointColor = NSColor.whiteColor;
     line.accessibilityLabel = @"Command line";
     line.raw = raw;
+    line.selectedRange = NSMakeRange(0,0);
     line.delegate = self;
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:line.frame];
     scroll.drawsBackground = NO;
@@ -238,7 +302,7 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
     [line scrollRangeToVisible:line.selectedRange];
     NSClipView *clip = line.enclosingScrollView.contentView;
     [clip scrollToPoint:NSMakePoint(clip.bounds.origin.x,NSMinY(line.frame))];
-    if (parts.count>1) self.focus = index+parts.count-1;
+    self.focus = parts.count>1 ? line : nil;
     self.menuIndex = -1;
     [self publish];
     return NO;
@@ -288,8 +352,7 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
     NSInteger previous = self.menuIndex;
     self.menuIndex = -1;
     if ([kind isEqual:@"add"]) {
-        self.focus = self.lines.count;
-        [self insert:@"" keep:NO at:self.lines.count];
+        self.focus = [self insert:@"" keep:NO at:self.lines.count];
     } else if (i>=self.lines.count) return;
     else if ([kind isEqual:@"choice"]) {
         [behavior_menu(self,i,self.choices[i]) popUpMenuPositioningItem:nil atLocation:NSZeroPoint inView:button];
@@ -320,7 +383,8 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
         for (GKLine *line in self.lines) [line.enclosingScrollView removeFromSuperview];
         self.lines = [NSMutableArray new];
         self.choices = [NSMutableArray new];
-        self.menuIndex = self.focus = -1;
+        self.menuIndex = -1;
+        self.focus = nil;
         for (NSDictionary *row in form[@"rows"])
             [self insert:row[@"line"] keep:[row[@"keep"] boolValue] at:self.lines.count];
     }
@@ -335,6 +399,8 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
     if (![form[@"session"] isEqual:self.session] && form[@"session"] != NSNull.null) return;
     NSMutableSet *unused = [NSMutableSet setWithArray:self.buttons.allKeys];
     NSMutableSet *shown = [NSMutableSet new];
+    NSRect field = NSZeroRect;
+    NSInteger fieldIndex = -1;
     NSRect clip = self.bounds;
     for (NSDictionary *item in form[@"areas"]) {
         NSArray *r = item[@"rect"];
@@ -342,6 +408,13 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
         NSString *kind = item[@"kind"];
         NSInteger i = [item[@"index"] integerValue];
         if ([kind isEqual:@"mask"]) {clip = NSIntersectionRect(rect,self.bounds); continue;}
+        if ([kind isEqual:@"terminal"]) {
+            field = NSIntersectionRect(clip,rect);
+            fieldIndex = i;
+            continue;
+        }
+        // Room for the cursor at both ends of a line, whose text stays on its box.
+        if ([kind isEqual:@"line"]) rect = NSInsetRect(rect,-CURSOR_ROOM,0);
         if (NSIsEmptyRect(rect) || !NSContainsRect(clip,rect)) continue;
         if ([kind isEqual:@"tail"]) {
             revealed = YES;
@@ -359,19 +432,22 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
         if ([kind isEqual:@"line"]) {
             if (i>=self.lines.count || ![form[@"editId"] isEqual:self.edit]) continue;
             GKLine *line = self.lines[i];
+            line.field = i == fieldIndex && NSContainsRect(field,rect) ? NSIntersectionRect(clip,field) : NSZeroRect;
             NSScrollView *scroll = line.enclosingScrollView;
             scroll.frame = rect;
             line.minSize = NSMakeSize(rect.size.width,rect.size.height);
             line.maxSize = NSMakeSize(2000000,rect.size.height);
-            [line setFrameSize:NSMakeSize(MAX(line.frame.size.width,rect.size.width),rect.size.height)];
+            [line setFrameSize:NSMakeSize(line.frame.size.width,rect.size.height)];
+            [line sizeToFit];
             [line setFrameOrigin:NSZeroPoint];
             [scroll.contentView scrollToPoint:NSMakePoint(scroll.contentView.bounds.origin.x,NSMinY(line.frame))];
             scroll.hidden = NO;
             line.editable = ![item[@"disabled"] boolValue];
             [shown addObject:line];
-            if (i==self.focus) {
+            if (line == self.focus) {
                 [self.window makeFirstResponder:line];
-                self.focus = -1;
+                [line scrollRangeToVisible:line.selectedRange];
+                self.focus = nil;
             }
             continue;
         }
@@ -400,7 +476,6 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
             self.buttons[key] = btn;
             [self addSubview:btn];
         }
-        if ([kind isEqual:@"output"]) btn.accessibilityLabel = self.output ? @"Hide output" : @"Show output";
         [unused removeObject:key];
         btn.enabled = ![item[@"disabled"] boolValue];
         if ([btn isKindOfClass:GKAction.class]) {
@@ -415,6 +490,8 @@ bool behavior_choice(size_t entry,char *text,size_t size) {
         [self.output removeFromSuperview];
         self.output = nil;
     }
+    // Named once the text is gone or stays, or the button would offer to hide what just closed.
+    self.buttons[@"output-0"].accessibilityLabel = self.output ? @"Hide output" : @"Show output";
     for (NSString *key in unused) {
         [self.buttons[key] removeFromSuperview];
         [self.buttons removeObjectForKey:key];

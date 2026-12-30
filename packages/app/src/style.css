@@ -1,7 +1,8 @@
 body {
+  --titlebar-height: 46px;
   height: 100vh;
   display: grid;
-  grid-template-rows: 46px minmax(0, 1fr);
+  grid-template-rows: var(--titlebar-height) minmax(0, 1fr);
   background:
     radial-gradient(
       110% 100% at 9% -20%,
@@ -94,9 +95,10 @@ main {
 .plain:enabled:hover {
   background: var(--hi);
 }
-.mac[data-pointer] button:focus-visible,
-.mac[data-pointer] .destination-line:has(> .choose-connection:focus-visible) {
-  outline: none;
+@media not (forced-colors: active) {
+  .mac[data-pointer] {
+    --focus-style: none;
+  }
 }
 .mac :is(.plain.close, .dismiss, .detail-close:not([data-export-open])):focus-visible {
   border-radius: 50%;
@@ -164,6 +166,9 @@ main {
 .title-actions .plain {
   color: var(--text);
   font-weight: 500;
+}
+.title-actions [hidden] {
+  display: none;
 }
 main {
   position: relative;
@@ -248,10 +253,35 @@ aside:is(:hover, :focus-within) {
 .cells {
   overflow-y: auto;
   overflow-x: hidden;
+  user-select: none;
+  -webkit-user-select: none;
 }
 .cell {
   position: relative;
   margin-inline: 8px;
+}
+.cells:has(.moving),
+.cells:has(.moving) * {
+  cursor: grabbing;
+}
+.cell.moving {
+  z-index: 1;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--elev-pop);
+}
+.cell[data-insert]::after {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  inset: 0 0 auto;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--honey);
+  pointer-events: none;
+}
+.cell[data-insert="after"]::after {
+  inset-block: auto 0;
 }
 .cell .select {
   width: 100%;
@@ -426,10 +456,6 @@ main[data-update] .ver-dock {
 main .gk span.pane-tab {
   pointer-events: none;
 }
-/* Escape moves focus off the drawer to this non-interactive pane. */
-#listQueue:focus {
-  outline: none;
-}
 dialog.results-overlay {
   background: transparent;
   color: inherit;
@@ -439,6 +465,9 @@ dialog.results-overlay {
   max-width: none;
   height: 100%;
   max-height: none;
+}
+dialog.results-overlay > .results-card {
+  margin-top: var(--titlebar-height);
 }
 .inbox-panes:has(.pane-list:only-child) {
   grid-template-columns: minmax(0, 1fr);
@@ -464,14 +493,6 @@ dialog.results-overlay {
     background-color: #ffffff10;
   }
 }
-.pane-head .pane-tabs {
-  flex: 1;
-  min-width: 0;
-}
-.pane-tabs [aria-controls="listAudit"] {
-  margin-left: auto;
-  white-space: nowrap;
-}
 .pane-list .pane-body[hidden] {
   display: none;
 }
@@ -493,4 +514,5 @@ dialog.results-overlay {
 }
 .detail-flat .sharing {
   margin-block: var(--s2);
+  flex-wrap: wrap;
 }

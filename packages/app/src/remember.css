@@ -315,9 +315,6 @@ body:has(.memory-menu[open]) .feedback.inline > button {
   background: linear-gradient(140deg, #544435, #32291f);
   color: var(--honey);
 }
-.toolmark.remember svg {
-  transform: translate(0.5px, 0.5px);
-}
 .catalog .memory-item .stack small {
   display: flex;
 }

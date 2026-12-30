@@ -69,7 +69,34 @@ fn attach_with_grant(host: &mut Host, reference: &str, accept: bool, grant: &[&s
     submit_to("Billing (read-only)", host, reference, accept, grant);
 }
 
-// Submits each statement in `grant` to one connection over the relay, then allows the grant.
+// No database is behind the fixture. Answer the relay's real metadata wait as the host.
+fn prepare_database(host: &mut Host) {
+    let until = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < until {
+        for grant in host.grants().unwrap() {
+            if grant["allowed"] == 0 {
+                assert_eq!(host.service().unwrap().call(json!({"command":"decide","generation":grant["generation"],"decision":"allow"})).unwrap(),json!({}));
+            }
+        }
+        let mut batch = host
+            .service()
+            .unwrap()
+            .call(json!({"command":"collect"}))
+            .unwrap();
+        if batch["batch"].is_string() {
+            let id = Uuid::deserialize(&batch["profileId"]).unwrap();
+            let revision = Uuid::deserialize(&batch["destinationRevision"]).unwrap();
+            let conn = host.profiles.current(id, revision).unwrap();
+            batch.as_object_mut().unwrap().remove("structure");
+            batch["command"] = json!("collected");
+            batch["result"] = json!({"databaseName":conn.fields.database,"schema":"public","capturedAt":crate::executor::now()});
+            assert_eq!(host.service().unwrap().call(batch).unwrap(), json!({}));
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("missing database information request")
+}
 fn submit_to(target: &str, host: &mut Host, reference: &str, accept: bool, grant: &[&str]) {
     let mut relay = Command::new(&host.relay)
         .env_clear()
@@ -125,10 +152,15 @@ fn submit_to(target: &str, host: &mut Host, reference: &str, accept: bool, grant
         let submissions = grant
             .iter()
             .map(|sql| ("submit_query", json!({"target":target,"sql":sql})));
+        let mut database_ref = Value::Null;
         let calls = std::iter::once(label.clone())
+            .chain(std::iter::once((
+                "get_connection_info",
+                json!({"target":target}),
+            )))
             .chain(submissions)
             .chain(std::iter::once(label));
-        for (id, (name, arguments)) in (2..).zip(calls) {
+        for (id, (name, mut arguments)) in (2..).zip(calls) {
             let mut poll = libc::pollfd {
                 fd: output.get_ref().as_raw_fd(),
                 events: libc::POLLIN,
@@ -144,10 +176,21 @@ fn submit_to(target: &str, host: &mut Host, reference: &str, accept: bool, grant
             let response: Value = serde_json::from_str(&frame).unwrap();
             assert_eq!(response["id"], id - 1);
             assert_ne!(response["result"]["isError"], true);
+            if id == 4 {
+                let info: Value = serde_json::from_str(
+                    response["result"]["content"][0]["text"].as_str().unwrap(),
+                )
+                .unwrap();
+                database_ref = info["databaseRef"].clone();
+                assert!(database_ref.is_string());
+            }
+            if name == "submit_query" {
+                arguments["database_ref"] = database_ref.clone()
+            }
             writeln!(input,"{}",json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":arguments}})).unwrap();
-        }
-        while host.grants().unwrap().is_empty() && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(10));
+            if name == "get_connection_info" {
+                prepare_database(host)
+            }
         }
     }
     drop(input);
@@ -158,20 +201,7 @@ fn submit_to(target: &str, host: &mut Host, reference: &str, accept: bool, grant
     if !grant.is_empty() {
         let grants = host.grants().unwrap();
         assert!(!grants.is_empty());
-        for current in grants {
-            if current["allowed"] == 1 {
-                continue;
-            }
-            let generation = &current["generation"];
-            assert_eq!(
-                host.service()
-                    .unwrap()
-                    .call(json!({"command":"decide","generation":generation,"decision":"allow"}))
-                    .unwrap(),
-                json!({})
-            );
-        }
-        assert!(host.grants().unwrap().iter().all(|g| g["allowed"] == 1));
+        assert!(grants.iter().all(|g| g["allowed"] == 1));
     } else if accept {
         let frame: Value = serde_json::from_slice(&output.stdout).expect("initialize reply");
         assert_eq!(frame["result"]["protocolVersion"], "2025-11-25");
@@ -373,6 +403,61 @@ fn received(host: &mut Host, wanted: impl Fn(&Value) -> bool) -> Option<Value> {
 
 // One agent reads under Auto mode with Kev selected, installed and out of memory. The
 // cutoffs let every canned score pass, so only the rules can hold a read.
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_lost_switch_reply_is_resolved_before_reattachment() {
+    let root = private_root();
+    let mut host = start(&root);
+    let saved = host
+        .handle(
+            &json!({"action":"save","fields":{"name":"Billing","host":"127.0.0.1",
+        "port":1,"database":"billing","user":"analyst","tls":"disable"},
+        "password":Uuid::new_v4(),"readOnly":true,"confirmed":false}),
+        )
+        .unwrap()
+        .finish(|_| panic!());
+    let id = Uuid::deserialize(&saved["profileId"]).unwrap();
+    let original = host.profiles.revision(id).unwrap();
+    let first = host.profiles.activation(id).unwrap();
+    let reference = host.setup("codex-cli").unwrap()["reference"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    attach_with_grant(&mut host, &reference, true, &["SELECT total FROM invoices"]);
+    let granted = host.grants().unwrap()[0]["generation"].clone();
+    // An interrupted probe that never published the database must leave the directory alone.
+    host.profiles.stage(id, "analytics".into()).unwrap();
+    host.restart().unwrap();
+    assert_eq!(host.profiles.activation(id), Some(first));
+    assert_eq!(host.grants().unwrap()[0]["generation"], granted);
+
+    let next = host.profiles.stage(id, "analytics".into()).unwrap();
+    let switch = json!({"command":"switchDatabase","profile":next,"expected":first});
+    assert_eq!(host.service().unwrap().call(switch).unwrap(), json!({}));
+    // Do not run finish_switch. The committed receipt is all the next child has.
+    host.restart().unwrap();
+    let later = host.profiles.revision(id).unwrap();
+    assert_ne!(original, later);
+    assert_eq!(json!(host.profiles.activation(id)), next["activation"]);
+    assert_eq!(
+        host.profiles.current(id, later).unwrap().fields.database,
+        "analytics"
+    );
+    assert!(host.grants().unwrap().is_empty());
+    assert!(
+        host.handle(&json!({"action":"disconnect","profileId":id,"destinationRevision":original}))
+            .is_err()
+    );
+
+    host.handle(&json!({"action":"disconnect","profileId":id,"destinationRevision":later}))
+        .unwrap();
+    assert_eq!(host.profiles.revision(id), Some(original));
+    assert_ne!(host.profiles.activation(id), Some(first));
+    assert_eq!(host.grants().unwrap()[0]["generation"], granted);
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
 struct Cold {
     host: Host,
     root: PathBuf,
@@ -1195,6 +1280,11 @@ fn a_change_waits_for_a_new_check_after_a_pause() {
     host.refresh().unwrap();
     assert!(!host.can_write(id, revision));
     host.bell.clear();
+    // A hidden window that reads for itself is still gone.
+    let hidden = json!({"action":"accesses","hidden":true});
+    host.handle(&hidden).unwrap();
+    assert!(!host.bell.clear());
+    assert!(!host.can_write(id, revision));
     let state = json!({"action":"accesses"});
     let shown = host.handle(&state).unwrap().finish(|_| panic!());
     let modes = shown["modes"].as_array().unwrap();
@@ -1725,7 +1815,7 @@ fn ask_grants_follow_native_sends_and_never_provision_a_relay() {
             .get("secret")
             .is_none()
     );
-    assert_eq!(access.name(), "Codex in Ask");
+    assert_eq!(access.name(), "Codex CLI in Ask");
     let relay = host
         .profiles
         .registry()
@@ -2216,7 +2306,10 @@ fn service_lifecycle() {
         "port":5432,"database":"ledger","user":"analyst","tls":"verify-full"},
         "password":Uuid::new_v4(),"readOnly":true,"confirmed":false});
     let saved = host.handle(&body).unwrap().finish(|_| panic!());
-    body["editId"] = saved["profiles"][0]["editId"].clone();
+    let profile = Uuid::deserialize(&saved["profileId"]).unwrap();
+    let revision = host.profiles.revision(profile).unwrap();
+    host.activate(profile, revision, "analytics".into(), Some(false))
+        .unwrap();
     let access = host.setup("claude-code").unwrap();
     attach_with_grant(
         &mut host,
@@ -2224,18 +2317,57 @@ fn service_lifecycle() {
         true,
         &["SELECT 1"],
     );
+    let alternate = host.profiles.revision(profile).unwrap();
+    host.activate(profile, alternate, "ledger".into(), None)
+        .unwrap();
+    assert!(host.grants().unwrap().is_empty());
+    let edit = host.profiles.edit_id(profile).unwrap();
+    body["editId"] = json!(edit);
+    let editor = Uuid::new_v4();
+    host.editor_steps(Some(editor), Some(edit)).unwrap();
+    let warning = host
+        .local_edit(
+            editor,
+            &body,
+            &json!([{"line":"fixture","keep":false}]),
+            None,
+        )
+        .unwrap()
+        .finish(|_| panic!());
+    assert_eq!(warning["warning"]["access"], true);
     host.exercise_login(-1);
     assert!(host.change_service("disable").is_err());
     assert!(host.service.is_none() && host.profiles.registry().disabled);
     models::check_offline_download(&mut host);
     shutdown(host);
     let mut host = start(&root);
+    assert_eq!(host.status()["askFirst"], false);
+    assert!(host.status()["tabOrder"].is_null());
+    for bad in [
+        json!(false),
+        json!(["Ask", "Ask", "Queue"]),
+        json!(["Queue", "Ask", "Audit"]),
+    ] {
+        assert!(
+            host.handle(&json!({"action":"setTabOrder","order":bad}))
+                .is_err()
+        );
+    }
+    let order = json!(["Schema", "Queue", "Ask"]);
+    host.handle(&json!({"action":"setTabOrder","order":order}))
+        .unwrap();
+    assert_eq!(host.status()["askFirst"], false);
+    host.handle(&json!({"action":"setFirstTab","ask":true}))
+        .unwrap();
     assert!(host.service.is_none() && host.listener.is_none());
     assert!(Launch::acquire(&root).is_err());
     assert!(Host::show_existing(&root));
     host.reopen.as_ref().unwrap().socket.accept().unwrap();
     assert_eq!(host.status()["state"], "stopped");
-    let edit = serde_json::from_value(body["editId"].clone()).unwrap();
+    assert_eq!(host.status()["askFirst"], true);
+    assert_eq!(host.status()["tabOrder"], order);
+    let edit = host.profiles.edit_id(profile).unwrap();
+    body["editId"] = json!(edit);
     let session = Uuid::new_v4();
     assert_eq!(
         host.editor_steps(Some(session), Some(edit)).unwrap(),
@@ -2245,6 +2377,8 @@ fn service_lifecycle() {
     assert!(host.local_edit(Uuid::new_v4(), &body, &rows, None).is_err());
     let mut registry = host.profiles.registry().clone();
     let known = registry.offline_grants.take();
+    assert!(known.as_ref().unwrap().contains(&alternate));
+    assert!(!known.as_ref().unwrap().contains(&revision));
     host.profiles.save_registry(registry.clone()).unwrap();
     assert!(host.local_edit(session, &body, &rows, None).is_err());
     registry.offline_grants = known;
@@ -2383,6 +2517,59 @@ fn both_command_behaviors_can_be_tested_and_saved_from_the_menu() {
             (json!(false), true, Some(false)),
             (json!(true), true, Some(true))
         ]
+    );
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_command_longer_than_its_field_is_edited_from_end_to_end_and_saved_as_typed() {
+    // Two spaces, a tab, quotes and a last space: what a trim, a mark or a substitution would change.
+    let command = "access  forward\t--note \"a  b\" --profile example-company --region somewhere-far --target db.example.com:5432 --local 6432 ";
+    let added = r#"-- "it's" "#;
+    let (root, conn) = crate::opening::tests::fixture();
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let tool = root.join("editor-test");
+    let built = Command::new("xcrun")
+        .args(["clang", "-w", "-fobjc-arc"])
+        .args(["AppKit", "WebKit", "CoreText", "QuartzCore"].map(|f| format!("-Wl,-framework,{f}")))
+        .arg(dir.join("editor-test.m"))
+        .arg("-o")
+        .arg(&tool)
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let used = Command::new(&tool)
+        .arg(dir.join("../../ui/src/assets/fonts/geist-mono-latin-wght-normal.woff2"))
+        .args([command, added])
+        // A key scrolls with an animation, which needs a screen.
+        .args(["-NSScrollAnimationEnabled", "NO"])
+        .output()
+        .unwrap();
+    assert!(
+        used.status.success(),
+        "{}",
+        String::from_utf8_lossy(&used.stderr)
+    );
+    let rows: Value = serde_json::from_slice(&used.stdout).unwrap();
+
+    let mut host = start(&root);
+    let session = Uuid::new_v4();
+    host.editor_steps(Some(session), None).unwrap();
+    let draft = json!({"action":"save","fields":conn.fields,"password":conn.password,
+        "readOnly":true,"confirmed":false});
+    let saved = host
+        .local_edit(session, &draft, &rows, None)
+        .unwrap()
+        .finish(|_| panic!());
+    shutdown(host);
+    let host = start(&root);
+    let id = serde_json::from_value(saved["profileId"].clone()).unwrap();
+    let kept = &host.profiles.setup(id).unwrap().steps;
+    assert_eq!(
+        json!(kept),
+        json!([{"line":format!("{command}{added}"),"keep":false}])
     );
     shutdown(host);
     fs::remove_dir_all(root).unwrap();
@@ -2561,6 +2748,192 @@ fn with_statements(statements: &[&str]) -> (PathBuf, Host, Uuid) {
         host.update_reviews(true).unwrap();
     }
     (root, host, profile)
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_verified_switch_keeps_access_separate_and_waits_for_dispatch() {
+    let (root, mut host, id) = with_statements(&["SELECT total FROM invoices"]);
+    let reference = host
+        .profiles
+        .registry()
+        .registrations
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    let revision = host.profiles.revision(id).unwrap();
+    let edit = host.profiles.edit_id(id).unwrap();
+    let activation = host.profiles.activation(id).unwrap();
+    let original = host.grants().unwrap()[0]["generation"].clone();
+    let prior = host.reviews.waiting()[0].0;
+    let history = json!({"action":"history","id":id,"activation":activation});
+    assert!(host.handle(&history).is_ok());
+    let locked = Mutex::new(host);
+    let list = json!({"action":"databases","profileId":id,"editId":edit});
+    let action = |name: &str| json!({"action":"switchDatabase","profileId":id,"editId":edit,"database":name});
+    let probe = |body: &Value, healthy: bool| {
+        Host::check_database(&locked, body, |_, conn, kind| {
+            assert!(locked.try_lock().is_ok());
+            assert_eq!(conn.fields.port, 1);
+            assert_eq!(conn.fields.user, "analyst");
+            if kind == "databases" {
+                assert_eq!(conn.fields.database, "ledger");
+                return Ok(json!(["analytics", "ledger"]));
+            }
+            assert_eq!(conn.fields.database, "analytics");
+            assert_eq!(kind, "health");
+            healthy.then(|| json!({"readOnly":false})).ok_or(())
+        })
+    };
+    assert_eq!(
+        probe(&list, true),
+        Ok(json!({"databases":["ledger","analytics"]}))
+    );
+    assert!(probe(&action("unlisted"), true).is_err());
+    assert!(probe(&action("analytics"), false).is_err());
+    {
+        let mut host = locked.lock().unwrap();
+        assert_eq!(host.profiles.activation(id), Some(activation));
+        assert_eq!(host.reviews.waiting()[0].0, prior);
+        assert_eq!(host.grants().unwrap()[0]["generation"], original);
+    }
+    assert_eq!(probe(&action("analytics"), true), Ok(json!({"ok":true})));
+    assert!(probe(&list, true).is_err());
+    let mut host = locked.into_inner().unwrap();
+    let next = host.profiles.revision(id).unwrap();
+    assert_ne!(revision, next);
+    assert!(host.handle(&history).is_err());
+    assert!(
+        host.ask_command(
+            &json!({"action":"list","profileId":id,"activation":activation}),
+            false
+        )
+        .is_err()
+    );
+    assert!(host.reviews.waiting().is_empty());
+    assert!(host.grants().unwrap().is_empty());
+    assert!(!host.armed.contains_key(&id));
+    attach_with_grant(&mut host, &reference, true, &["SELECT total FROM invoices"]);
+    host.update_reviews(true).unwrap();
+    let active = host.grants().unwrap()[0]["generation"].clone();
+    let card = host.reviews.waiting()[0].0;
+    let state = host
+        .handle(&json!({"action":"accesses","hidden":true}))
+        .unwrap()
+        .finish(|_| panic!());
+    assert_eq!(state["modes"][0]["mode"], "read");
+    let agent = &state["agents"][0];
+    assert_eq!(agent["allowed"].as_array().unwrap().len(), 1);
+    assert_eq!(agent["allowed"][0]["generation"], active);
+    assert_eq!(agent["inactive"][0]["generation"], original);
+    assert_eq!(agent["inactive"][0]["database"], "ledger");
+    let withdraw = json!({"action":"withdraw","id":original});
+    let after = host.handle(&withdraw).unwrap().finish(|_| panic!());
+    assert_eq!(after["agents"][0]["inactive"], json!([]));
+    assert_eq!(after["agents"][0]["allowed"], agent["allowed"]);
+    assert_eq!(host.reviews.waiting()[0].0, card);
+    assert!(host.handle(&withdraw).is_err());
+
+    host.review_command(&json!({"action":"review","decision":"approve","reference":card}))
+        .unwrap();
+    let bound = host.reviews.waiting()[0].1.clone();
+    host.dispatch(card, &bound).unwrap();
+    let done = host.reviews.mock_result(card);
+    assert_eq!(
+        host.activate(id, next, "ledger".into(), Some(false)),
+        Ok(json!({"busy":true}))
+    );
+    host.handle(&json!({"action":"disconnect","profileId":id,"destinationRevision":next}))
+        .unwrap();
+    assert_eq!(host.profiles.revision(id), Some(next));
+    done.send(json!({"ok":true,"fields":[],"rows":[],"truncated":false}))
+        .unwrap();
+    host.update_reviews(true).unwrap();
+    host.refresh().unwrap();
+    assert_eq!(host.profiles.revision(id), Some(revision));
+    assert!(host.handle(&history).is_err());
+    assert!(host.grants().unwrap().is_empty());
+    assert_eq!(host.retained_grants().unwrap()[0]["generation"], active);
+    attach_with_grant(&mut host, &reference, true, &["SELECT total FROM invoices"]);
+    assert_ne!(host.grants().unwrap()[0]["generation"], original);
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn reopening_the_same_destination_requires_a_new_approval() {
+    let (root, mut host, id) = with_statements(&["SELECT 1", "SELEKT 1"]);
+    let revision = host.profiles.revision(id).unwrap();
+    let cards = host.reviews.waiting();
+    let read = cards.iter().find(|c| c.1["sql"] == "SELECT 1").unwrap().0;
+    let other = cards.iter().find(|c| c.0 != read).unwrap().0;
+    let token = host
+        .review_command(&json!({"action":"review","reference":other,"decision":"confirm"}))
+        .unwrap();
+    host.review_command(&json!({"action":"review","reference":read,"decision":"approve"}))
+        .unwrap();
+    let bound = host
+        .reviews
+        .waiting()
+        .into_iter()
+        .find(|c| c.0 == read)
+        .unwrap()
+        .1;
+    host.ended_connection(id, revision).unwrap();
+    assert!(host.dispatch(read, &bound).is_err());
+    assert!(
+        host.review_command(
+            &json!({"action":"review","reference":other,"decision":"run","token":token})
+        )
+        .is_err()
+    );
+    let again = host.reviews.waiting();
+    assert_eq!(again.len(), 2);
+    assert!(
+        again
+            .iter()
+            .all(|(r, _, running)| *r != read && *r != other && !running)
+    );
+    let unknown = again.iter().find(|c| c.1["sql"] == "SELEKT 1").unwrap().0;
+    let token = host
+        .review_command(&json!({"action":"review","reference":unknown,"decision":"confirm"}))
+        .unwrap();
+    host.review_command(
+        &json!({"action":"review","reference":unknown,"decision":"run","token":token}),
+    )
+    .unwrap();
+    host.ended_connection(id, revision).unwrap();
+    let returned = host.reviews.waiting();
+    let decline = returned
+        .iter()
+        .find(|c| c.1["sql"] == "SELEKT 1")
+        .unwrap()
+        .0;
+    assert_ne!(decline, unknown);
+    host.review_command(
+        &json!({"action":"review","reference":decline,"decision":"reject","reason":"Check the spelling."}),
+    )
+    .unwrap();
+    let history = host
+        .review_command(&json!({"action":"history","id":id}))
+        .unwrap();
+    assert_eq!(history["page"][0]["sql"], "SELEKT 1");
+    assert_eq!(history["page"][0]["state"], "rejected");
+    assert_eq!(history["page"][0]["reason"], "Check the spelling.");
+    let fresh = returned
+        .iter()
+        .find(|c| c.1["sql"] == "SELECT 1")
+        .unwrap()
+        .0;
+    host.review_command(&json!({"action":"review","reference":fresh,"decision":"approve"}))
+        .unwrap();
+    host.handle(&json!({"action":"disconnect","profileId":id,"destinationRevision":revision}))
+        .unwrap();
+    assert!(host.reviews.waiting().is_empty());
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
 }
 
 fn disable_auto_stop(host: &mut Host) {

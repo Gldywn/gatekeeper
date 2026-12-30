@@ -28,10 +28,11 @@ static NSString *const reviewId = @"gatekeeper.review";
 @interface GKDesktop : NSObject <UNUserNotificationCenterDelegate>
 @property NSStatusItem *item;
 @property NSMenuItem *count;
-@property void (*invoke)(int);
+@property void (*invoke)(int, const char *);
 @property BOOL requesting;
 @property BOOL soundBlocked;
 @property NSUInteger waiting;
+@property NSString *request;
 @property BOOL updates;
 @end
 
@@ -60,11 +61,11 @@ bool review_sound_blocked(UNAuthorizationStatus status, UNNotificationSetting so
 // An external termination can reach applicationWillTerminate without Tauri's
 // ExitRequested. Only request the menu action, never confirm it for the user.
 - (void)requestQuit:(NSNotification *)notification {
-    self.invoke(6);
+    self.invoke(6, NULL);
 }
 
 - (void)perform:(NSMenuItem *)item {
-    self.invoke((int)item.tag);
+    self.invoke((int)item.tag, NULL);
 }
 
 - (NSMenuItem *)item:(NSString *)title key:(NSString *)key tag:(int)tag {
@@ -129,7 +130,9 @@ bool review_sound_blocked(UNAuthorizationStatus status, UNNotificationSetting so
           withCompletionHandler:(void (^)(void))completionHandler {
     if ([response.actionIdentifier isEqualToString:UNNotificationDefaultActionIdentifier] &&
         [response.notification.request.identifier isEqualToString:reviewId])
-        dispatch_async(dispatch_get_main_queue(), ^{ self.invoke(7); });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.invoke(7, [response.notification.request.content.userInfo[@"request"] UTF8String]);
+        });
     completionHandler();
 }
 
@@ -146,12 +149,13 @@ bool review_sound_blocked(UNAuthorizationStatus status, UNNotificationSetting so
             content.title = @"Gatekeeper";
             content.body = reminder;
             content.sound = review_sound(alert_sound(NULL));
+            content.userInfo = @{@"request": self.request};
             [center addNotificationRequest:[UNNotificationRequest requestWithIdentifier:reviewId content:content trigger:nil] withCompletionHandler:nil];
         });
     }];
 }
 
-- (void)update:(NSUInteger)count alert:(BOOL)alert {
+- (void)update:(NSUInteger)count alert:(NSString *)request {
     self.waiting = count;
     self.item.button.title = count ? [NSString stringWithFormat:@" %lu", (unsigned long)count] : @"";
     self.count.hidden = !count;
@@ -160,7 +164,10 @@ bool review_sound_blocked(UNAuthorizationStatus status, UNNotificationSetting so
         UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
         [center removePendingNotificationRequestsWithIdentifiers:@[reviewId]];
         [center removeDeliveredNotificationsWithIdentifiers:@[reviewId]];
-    } else if (alert) [self notify];
+    } else if (request) {
+        self.request = request;
+        [self notify];
+    }
 }
 @end
 
@@ -174,13 +181,15 @@ bool keychain_retry(void) {
     return [alert runModal] == NSAlertFirstButtonReturn;
 }
 
-void start_desktop(void (*invoke)(int), bool updates) {
+void start_desktop(void (*invoke)(int, const char *), bool updates) {
     desktop = [GKDesktop new];
     desktop.invoke = invoke;
     desktop.updates = updates;
     [desktop install];
 }
 
-void review_count(uint64_t count, bool alert) {
+// `request` is the one to ring for. NULL keeps quiet.
+void review_count(uint64_t count, const char *request) {
+    NSString *alert = request ? @(request) : nil;
     dispatch_async(dispatch_get_main_queue(), ^{ [desktop update:count alert:alert]; });
 }

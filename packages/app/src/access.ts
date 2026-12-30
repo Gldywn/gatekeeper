@@ -1,10 +1,11 @@
 import { visibleControls } from "../../sql/src/sanitize";
 import { escapeName } from "../../ui/src/html";
-import { agentBadge, botIcon, chevronRight } from "../../ui/src/icons";
-import { mention } from "../../ui/src/render/connection";
+import { agentBadge, chevronRight } from "../../ui/src/icons";
+import { mention, tagHtml } from "../../ui/src/render/connection";
 import { sessionNameHtml } from "../../ui/src/render/inbox";
 import type { SessionMeta } from "../../ui/src/types";
-import { addBack, type Back, heading } from "./appearance";
+import { askAgents } from "./agents";
+import { addBack, type Back, heading, setText } from "./appearance";
 import { opening, type Route } from "./controls";
 import { tabs } from "./models";
 import { signal as light } from "./motion";
@@ -28,12 +29,20 @@ export type Agent = {
   client: string;
   sessions: Session[];
   allowed: { generation: string; profileId: string; destinationRevision: string }[];
+  inactive?: {
+    generation: string;
+    profileId: string;
+    destinationRevision: string;
+    database: string;
+  }[];
 };
 export type Roster = {
   routes?: Route[];
   agents: Agent[];
   lost: { id: string; seconds: number | null }[];
 };
+export const hasAgent = (roster: Pick<Roster, "agents">) => roster.agents.some((a) => !a.ask);
+
 const minutes = (time: number) => Math.max(0, Math.floor((Date.now() - time) / 60000));
 const signal =
   '<svg class="signal" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path fill="var(--face-right,#4bbc8c)" d="M8.6 1.6q1.4-.8 2.8 0l5.2 3Q18 5.4 18 7v6q0 1.6-1.4 2.4l-5.2 3q-1.4.8-2.8 0l-5.2-3Q2 14.6 2 13V7q0-1.6 1.4-2.4Z"/><path fill="var(--face-left,#79deaa)" d="M2.4 5.6 10 10v8.8q-.7 0-1.4-.4l-5.2-3Q2 14.6 2 13V7q0-.8.4-1.4"/><path fill="var(--face-top,#aeefcc)" d="M2.4 5.6q.3-.6 1-1l5.2-3q1.4-.8 2.8 0l5.2 3q.7.4 1 1L10 10Z"/><path class="facet" fill="var(--reflex,#e1fff1)" d="M10 1.2 13.7 7.8 10 10 6.3 7.8Z"/><path class="glow" fill="var(--glimmer,#b3ffdb)" d="m10 10 3.7-2.2L10 18.8Z"/></svg>';
@@ -43,15 +52,22 @@ function status(active: number, extra = "") {
   return `<span class="activity ${extra}${idle ? " rest" : ""}" role="img" aria-label="${label}" title="${label}">${signal}${idle ? `<span>${idle} min</span>` : ""}</span>`;
 }
 
+function registrationName({ ask, client, name }: Agent) {
+  if (!ask || !Object.hasOwn(askAgents, client)) return escapeName(name);
+  return `${escapeName(askAgents[client])} ${tagHtml({ name: "in Ask", color: "Honey" })}`;
+}
+
 export function list(agents: Agent[], canConnect = true) {
-  const rows = agents
-    .map(
-      (agent, index) =>
-        `<button type="button" class="lined" data-agent="${index}" data-harness="${escapeName(agent.client)}">${agentBadge(agent.client)}<b>${escapeName(agent.name)}</b>${chevronRight}</button>`,
-    )
-    .join("");
+  let ask = "";
+  let rows = "";
+  for (const [index, agent] of agents.entries()) {
+    const row = `<button type="button" class="lined" data-agent="${index}" data-harness="${escapeName(agent.client)}">${agentBadge(agent.client)}<b>${registrationName(agent)}</b>${chevronRight}</button>`;
+    if (agent.ask) ask += row;
+    else rows += row;
+  }
   return `<section class="sheet flow roster" aria-labelledby="heading">${heading("Settings")}
   <div class="flowbody">${tabs("agents")}
+  ${ask ? `<div class="bunch">${ask}</div>` : ""}
   <div class="bunch">${rows}<button type="button" class="lined add-row connect" ${canConnect ? "" : "disabled"}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Connect an agent</button></div></div></section>`;
 }
 
@@ -61,11 +77,20 @@ function allowed(agent: Agent, profiles: Profile[]) {
       (g) =>
         g.profileId === profile.profileId && g.destinationRevision === profile.destinationRevision,
     );
-    return grant ? [{ ...profile, generation: grant.generation }] : [];
+    const rows = grant ? [{ ...profile, generation: grant.generation }] : [];
+    for (const saved of agent.inactive ?? [])
+      if (saved.profileId === profile.profileId)
+        rows.push({
+          ...profile,
+          generation: saved.generation,
+          destinationRevision: saved.destinationRevision,
+          database: saved.database,
+        });
+    return rows;
   });
 }
 export function detail(agent: Agent, profiles: Profile[], numbers = new Map<string, number>()) {
-  const version = agent.sessions.find((s) => s.version)?.version;
+  const version = agent.ask ? null : agent.sessions.find((s) => s.version)?.version;
   const recent = agent.sessions.length
     ? minutes(Math.max(...agent.sessions.map((s) => s.seen)))
     : null;
@@ -82,7 +107,7 @@ export function detail(agent: Agent, profiles: Profile[], numbers = new Map<stri
     })
     .join("");
   return `<section class="sheet flow access" aria-labelledby="heading">${heading("Agent access", { back: "Agents" })}
- <div class="flowbody"><div class="identity">${agentBadge(agent.client)}<b>${escapeName(agent.name)}${version ? ` <span class="client-version">${escapeName(version)}</span>` : ""}
+ <div class="flowbody" data-harness="${escapeName(agent.client)}"><div class="identity">${agentBadge(agent.client)}<b>${registrationName(agent)}${version ? ` <span class="client-version">${escapeName(version)}</span>` : ""}
  <small>${recent === null ? "" : recent ? `${recent} min ago` : "Just now"}</small></b><button type="button" class="plain danger revoke">Revoke access…</button></div>
  <b>Allowed connections</b>${rows ? `<div class="bunch">${rows}</div>` : ""}<b>Sessions</b>${sessions ? `<div class="bunch">${sessions}</div>` : "<p>No active sessions</p>"}</div></section>`;
 }
@@ -119,7 +144,12 @@ export function accesses(
     const content = agent
       ? detail(agent, profiles, numbers)
       : list(roster.agents, !!profiles.length);
-    const identity = JSON.stringify([content, roster.agents.map((a) => a.id), agent?.allowed]);
+    const identity = JSON.stringify([
+      content,
+      roster.agents.map((a) => a.id),
+      agent?.allowed,
+      agent?.inactive,
+    ]);
     if (previous === identity && !focus) return;
     previous = identity;
     const index = Array.from(main.querySelectorAll("button")).indexOf(
@@ -147,10 +177,10 @@ export function accesses(
       find(".models").onclick = () => exit(models);
       find(".permissions").onclick = () => exit(permissions);
       find(".connect").onclick = () => exit(() => connect(find(".flowbody").scrollTop));
-      main.querySelectorAll<HTMLButtonElement>("[data-agent]").forEach((button, i) => {
+      main.querySelectorAll<HTMLButtonElement>("[data-agent]").forEach((button) => {
         button.onclick = () => {
           top = find(".flowbody").scrollTop;
-          selected = roster.agents[i].id;
+          selected = roster.agents[Number(button.dataset.agent)].id;
           paint(selected ? ".back" : ".close");
         };
       });
@@ -306,11 +336,11 @@ export function presence(
   const strip = main.querySelector<HTMLElement>(".agents-strip");
   if (!strip || !link) return;
   const active = roster.agents.flatMap((agent) => sessionEntries(agent, profile, numbers));
-  const connected = roster.agents.some((a) => !a.ask);
-  const label = connected ? "Agents" : "Connect an agent";
-  link.classList.toggle("invite", !connected);
-  link.disabled = !profile && !roster.agents.length;
-  if (link.textContent !== label) link.innerHTML = botIcon + label;
+  const connected = hasAgent(roster);
+  if (connected && document.activeElement === link)
+    document.querySelector<HTMLElement>(".app-settings")?.focus({ preventScroll: true });
+  link.hidden = connected;
+  link.disabled = connected || !profile;
   if (active.length) {
     const empty = strip.querySelector<HTMLElement>(".agents-empty");
     if (empty) empty.hidden = true;
@@ -332,6 +362,10 @@ export function presence(
   } else {
     strip.querySelector(".agent-group")?.remove();
     strip.querySelector(".agents-empty")?.removeAttribute("hidden");
+    setText(
+      strip.querySelector(".ae-title"),
+      connected ? "No sessions on this connection" : "No agent connected",
+    );
   }
   const route = roster.routes?.find(
     (r) => r.id === profile?.profileId && r.revision === profile.destinationRevision,

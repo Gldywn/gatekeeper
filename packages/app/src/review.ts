@@ -2,9 +2,9 @@ import type { AccessMode } from "@gatekeeper/shared";
 import type { RiskClass } from "../../sql/src/risk";
 import { visibleControls } from "../../sql/src/sanitize";
 import { clock, relAge } from "../../ui/src/html";
-import { checkIcon, historyIcon, terminalIcon, xCircleIcon } from "../../ui/src/icons";
+import { checkIcon, historyIcon, xCircleIcon } from "../../ui/src/icons";
 import { overflowCue, SCROLL_NOTE } from "../../ui/src/overflow-cue";
-import { detailHtml } from "../../ui/src/render/detail";
+import { decisionTime, detailHtml } from "../../ui/src/render/detail";
 import {
   auditItem,
   emptyListHtml,
@@ -23,11 +23,12 @@ import {
   verdictGate,
 } from "../../ui/src/render/queue";
 import type { Card, HistItem } from "../../ui/src/types";
+import { hasAgent, type Roster } from "./access";
 import { setText } from "./appearance";
 import { assessment, type TableFacts } from "./assessment";
 import { openExport } from "./audit-export";
 import type { conversations, Draft } from "./conversation";
-import { corrections, forgetClosed } from "./corrections";
+import { corrected, corrections, forgetClosed } from "./corrections";
 import { type Entry, historyList } from "./history";
 import {
   checkingRead,
@@ -40,9 +41,10 @@ import {
 } from "./models";
 import { type ConnectionMode, confirmRun, protection as connectionProtection } from "./modes";
 import { canHighlight, signal, signalChoice, signalQueue, traceCheck } from "./motion";
+import { bindTabs, first } from "./navigation";
 import { flyout, type PermissionFinding, permissionFinding } from "./permissions";
 import type { Profile } from "./profile";
-import { reviewSteps, sharing, tray, vignette } from "./queue";
+import { emptyQueue, sharing, vignette } from "./queue";
 import { delay, sendKey } from "./readiness";
 import { positional, type Result } from "./result-row";
 import { invitation } from "./usage";
@@ -182,22 +184,61 @@ export function afterDecision(rows: Review[], current: Review | undefined, state
   const pending = rows.filter((r) => !r.startedAt && r.expiresAt > Date.now());
   return pending.find((r) => r.createdAt > current.createdAt) ?? pending[0];
 }
-type ApprovalPosition = { top: number; left: number; scrollTop: number; end: number };
-export function approvalMoved(last: ApprovalPosition, next: ApprovalPosition, scrolled: boolean) {
-  // When the pane grows, the browser can pull it back without the person scrolling.
-  const pulled = next.end < last.end && last.scrollTop > next.end + 1;
-  const scroll = scrolled && !pulled ? next.scrollTop - last.scrollTop : 0;
+type ApprovalPosition = { top: number; left: number };
+// `scrolled` is how far the person scrolled in between. The bar stops at the foot of the pane, so
+// it follows all of that distance, a part or none. Anything else moved by itself.
+export function approvalMoved(last: ApprovalPosition, next: ApprovalPosition, scrolled: number) {
   const dy = next.top - last.top;
-  return Math.abs(next.left - last.left) > 1 || (Math.abs(dy) > 1 && Math.abs(dy + scroll) > 1);
+  return (
+    Math.abs(next.left - last.left) > 1 ||
+    dy < Math.min(0, -scrolled) - 1 ||
+    dy > Math.max(0, -scrolled) + 1
+  );
 }
+
+// What there is to read on a card before approving it, besides the statement. A check that runs,
+// or that finds nothing, adds nothing.
+export function toRead(
+  row: Review,
+  { schema, loadResult, notRun }: Pick<Card, "schema" | "loadResult" | "notRun">,
+  approval: object = {},
+) {
+  const { reference, startedAt, hold, permissions, decision } = row;
+  return new Set(
+    [
+      { ...approval, reference, running: !!startedAt, notRun },
+      hold,
+      permissions?.unresolved && "unresolved",
+      ...(permissions?.hits ?? []),
+      ...(loadResult?.lines ?? []),
+      ...(schema?.pii ?? []).map((name) => ["pii", name]),
+      ...(schema?.client ?? []).map((name) => ["client", name]),
+      schema?.complete === false && "incomplete",
+      decision?.concerns?.length !== 0 && decision,
+    ]
+      .filter(Boolean)
+      .map((item) => JSON.stringify(item)),
+  );
+}
+
+// `until` is known once the card is painted. A redraw then ends the same wait.
+type Wait = { ms: number; until?: number };
+const newWait = (): Wait => ({ ms: 800 });
 
 // Auto-advance can put another Approve under the pointer. After the person's own decision a
 // read can go at once, but one that arrived by itself can land under a click meant for Stop.
-export function holdApproval(row: Review, advanced: string, arrived: boolean, resume: () => void) {
+export function holdApproval(
+  row: Review,
+  advanced: string,
+  arrived: boolean,
+  resume: () => void,
+  wait = newWait(),
+) {
   if (row.id !== advanced || (!arrived && row.verdict === "read")) return;
   let timer: ReturnType<typeof setTimeout>;
   const frame = requestAnimationFrame(() => {
-    timer = setTimeout(resume, 800);
+    wait.until = performance.now() + wait.ms;
+    timer = setTimeout(resume, wait.ms);
   });
   return () => {
     cancelAnimationFrame(frame);
@@ -267,6 +308,7 @@ export function pendingRefresh(queue: HTMLElement, pane: HTMLElement, row?: Revi
   const top = pane.scrollTop;
   const sqlTop = card.querySelector(".sql")?.scrollTop ?? 0;
   return {
+    reference: row.reference,
     draft: card.querySelector<HTMLInputElement>("[data-deny-input]"),
     restore() {
       queue.querySelector(".card .sql")!.scrollTop = sqlTop;
@@ -315,20 +357,96 @@ export function changeRequests() {
   };
 }
 
+export function schemaRoute(profile: Profile, snapshot: Snapshot & Roster) {
+  const attempt = snapshot.routes?.find((r) => r.id === profile.profileId);
+  const mode = snapshot.modes?.find((m) => m.profileId === profile.profileId);
+  if (
+    mode?.rejected ||
+    mode?.retry !== undefined ||
+    (mode && mode.destinationRevision !== profile.destinationRevision) ||
+    snapshot.lost?.some((item) => item.id === profile.profileId) ||
+    (attempt &&
+      (attempt.revision !== profile.destinationRevision || attempt.phase.state !== "ready"))
+  )
+    return;
+  return attempt?.attempt ?? null;
+}
+
+type Correction = Pick<
+  HTMLInputElement,
+  "value" | "selectionStart" | "selectionEnd" | "selectionDirection"
+>;
+const pending = (r: Review) => !r.startedAt && r.expiresAt > Date.now();
+
+// A mode change replaces the approval reference, but not the request being corrected.
+export function correctionDrafts() {
+  const saved = new Map<string, { sql: string; draft: Correction }>();
+  const key = (r: Review) =>
+    JSON.stringify([r.profileId, r.destinationRevision, r.id, r.sessionId, r.createdAt]);
+  const has = (r: Review) => saved.size > 0 && pending(r) && saved.get(key(r))?.sql === r.sql;
+  return {
+    save(row: Review, rows: Review[], input: Correction) {
+      const id = key(row);
+      if (!rows.some((r) => r.id === row.id && pending(r) && r.sql === row.sql && key(r) === id))
+        return;
+      const { value, selectionStart, selectionEnd, selectionDirection } = input;
+      saved.set(id, {
+        sql: row.sql,
+        draft: { value, selectionStart, selectionEnd, selectionDirection },
+      });
+    },
+    has,
+    take(row: Review) {
+      if (!has(row)) return;
+      const id = key(row);
+      const draft = saved.get(id)!.draft;
+      saved.delete(id);
+      return draft;
+    },
+    prune(reviews: Review[]) {
+      if (!saved.size) return;
+      const live = new Set(reviews.filter(has).map(key));
+      for (const id of saved.keys()) if (!live.has(id)) saved.delete(id);
+    },
+  };
+}
+
 export function inbox(
   panel: HTMLElement,
   profile: Profile,
   refresh: () => void,
   drafts = new Map<string, Draft>(),
+  notes = correctionDrafts(),
 ) {
   const find = <T extends HTMLElement = HTMLElement>(s: string) => panel.querySelector<T>(s)!;
   const list = find("#listQueue");
   const audit = find("#listAudit");
+  const { activation } = profile;
   const ask = find("#listAsk");
   const askTab = find<HTMLButtonElement>('[aria-controls="listAsk"]');
   const queueTab = find<HTMLButtonElement>('[aria-controls="listQueue"]');
   const auditTab = find<HTMLButtonElement>('[aria-controls="listAudit"]');
   const frame = find("#inbox");
+  const schema = find("#listSchema");
+  const panes = find(".inbox-panes");
+  const tabs = [
+    [queueTab, list],
+    [askTab, ask],
+    [find<HTMLButtonElement>("#tabSchema"), schema],
+    [auditTab, audit],
+  ] as const;
+  let view = list;
+  const selections = new Map<HTMLElement, string>();
+  let route: string | null | undefined;
+  let connected = false,
+    disconnected = false;
+  let viewer: ReturnType<typeof import("./schema").viewer> | undefined;
+  async function showSchema() {
+    const module = await import("./schema");
+    if (!live || view !== schema || !schema.isConnected || !document.hasFocus()) return;
+    viewer ??= module.viewer(schema, profile);
+    viewer.open(disconnected ? undefined : route);
+  }
   frame.onpointerover = (event) => {
     if (!(event.target instanceof Element)) return;
     const icon = event.target.closest(".review-icon");
@@ -348,9 +466,11 @@ export function inbox(
   const detail = find("#detail");
   const empty = find(".pane-empty-host");
   let placeholder = empty.innerHTML;
+  let registered = false;
   const back = find("button.pane-back");
   const close = find("button.pane-close");
   let selected = "",
+    wanted = "",
     advanced = "",
     arrived = false,
     shown = "",
@@ -360,7 +480,9 @@ export function inbox(
   let rows: Review[] = [],
     history: HistItem[] = [];
   let release: (() => void) | undefined;
-  const trail = historyList(audit, profile, () => selected);
+  const trail = historyList(audit, profile, () =>
+    view === audit ? selected : selected || selections.get(audit) || selections.get(list) || "",
+  );
   const exportButton = find<HTMLButtonElement>("[data-export-open]");
   exportButton.onclick = () => openExport(exportButton, profile);
   let generation = 0;
@@ -370,7 +492,14 @@ export function inbox(
   let received = false;
   const invoke = (action: string, args: object) =>
     window.__TAURI__.core.invoke("shell", { action, ...args });
-  const primary = cardView(queue, pane, false);
+  const primary = cardView(queue, pane);
+  type Saved = {
+    restore(): void;
+    items: Set<string>;
+    wait?: Wait;
+  };
+  const retained = new Map<string, Saved>();
+  const positions = new Map<HTMLElement, number>();
   let chat: ReturnType<typeof conversations> | undefined;
   async function showAsk() {
     const { conversations } = await import("./conversation");
@@ -383,8 +512,14 @@ export function inbox(
       drafts,
       cardView,
       readResult,
-      () => tab(queueTab),
-      refresh,
+      (id) => {
+        showPending();
+        if (id) bring(id);
+      },
+      (id, sharedAt) => {
+        if (id && sharedAt) trail.shared(id, sharedAt);
+        refresh();
+      },
     );
     chat.show();
     chat.paint(rows);
@@ -432,7 +567,7 @@ export function inbox(
       find('.pane-tab[aria-selected="true"]')
     ).focus();
     if (
-      audit.hidden &&
+      view === list &&
       !rows.length &&
       entry?.state === "approved" &&
       entry.approval?.source === "human"
@@ -446,8 +581,7 @@ export function inbox(
             generation !== closed ||
             rows.length ||
             selected ||
-            !audit.hidden ||
-            !ask.hidden ||
+            view !== list ||
             !panel.isConnected
           )
             return;
@@ -466,9 +600,25 @@ export function inbox(
     }
   }
   back.onclick = close.onclick = exit;
-  function tab(target: HTMLButtonElement) {
+  function showPending() {
+    wanted = "";
+    selections.delete(list);
+    tab(queueTab);
+    if (selected) {
+      primary.remember(rows.find((r) => r.id === selected));
+      selected = "";
+      paint();
+    }
+  }
+  function tab(target: HTMLButtonElement, focus = true) {
+    if (focus) target.focus({ preventScroll: true });
+    if (target.getAttribute("aria-selected") === "true") return;
     dismiss();
-    if (!ask.hidden) chat?.hide();
+    if (view === ask) chat?.hide();
+    if (view === schema) viewer?.hide();
+    if (view === list) primary.remember(rows.find((r) => r.id === selected));
+    if (selected) positions.set(view, pane.scrollTop);
+    selections.set(view, selected);
     clear();
     shown = "";
     frame.dataset.show = "list";
@@ -478,43 +628,32 @@ export function inbox(
     queue.hidden = target !== askTab;
     for (const [button, body] of tabs) {
       body.hidden = button !== target;
+      if (!body.hidden) view = body;
       button.setAttribute("aria-selected", String(!body.hidden));
+      button.dataset.gesture = body.hidden ? "open" : "active";
       button.tabIndex = body.hidden ? -1 : 0;
     }
-    selected = "";
-    previous = "";
-    target.focus();
-    if (!ask.hidden) {
+    panes.hidden = view === schema;
+    const saved = selections.get(view);
+    selected =
+      saved &&
+      (trail.find(saved) || (view === list && rows.some((r) => r.id === saved && !r.waiting)))
+        ? saved
+        : "";
+    wanted = previous = "";
+    if (view === ask) {
       pane.before(back);
       void showAsk();
+    } else if (view === schema) {
+      disconnected = false;
+      void showSchema();
     }
-    paint();
+    paint(positions.get(view));
   }
-  const tabs = [
-    [queueTab, list],
-    [askTab, ask],
-    [auditTab, audit],
-  ] as const;
-  for (const [button] of tabs) button.onclick = () => tab(button);
-  find(".pane-tabs").onkeydown = (e) => {
-    const i = tabs.findIndex(([button]) => button === e.target);
-    if (i < 0) return;
-    const n = tabs.length;
-    const next =
-      e.key === "ArrowRight"
-        ? (i + 1) % n
-        : e.key === "ArrowLeft"
-          ? (i + n - 1) % n
-          : e.key === "Home"
-            ? 0
-            : e.key === "End"
-              ? n - 1
-              : -1;
-    if (next >= 0) {
-      e.preventDefault();
-      tab(tabs[next]![0]);
-    }
-  };
+  const unbind = bindTabs(find(".pane-tabs"), (button, activate) => {
+    if (activate && button === queueTab && view === list) showPending();
+    else tab(button);
+  });
   // Update every clock in the same frame, independently of polling and approval checks.
   function tick() {
     const now = Date.now();
@@ -529,11 +668,13 @@ export function inbox(
     }
   }
   let ticker: ReturnType<typeof setInterval> | undefined;
-  function paint() {
-    exportButton.hidden = trail.empty() || trail.unavailable();
-    if (prompt && (rows.length || selected || !audit.hidden)) dismiss();
+  function paint(scroll = 0) {
+    exportButton.hidden = view !== audit || trail.empty() || trail.unavailable();
+    exportButton.parentElement!.hidden = exportButton.hidden;
+    if (prompt && (rows.length || selected || view !== list)) dismiss();
     const pending = rows.filter((r) => !r.startedAt).length;
     setText(find("#queueCount"), pending ? String(pending) : "");
+    queueTab.ariaLabel = pending ? `Queue ${pending} pending` : "Queue";
     const badge = find("[data-results-queue]");
     if (badge) {
       badge.hidden = !pending;
@@ -605,8 +746,8 @@ export function inbox(
       else if (!wait)
         button?.querySelector(".ix-mark")?.insertAdjacentHTML("beforeend", checkingRead);
     }
-    if (!ask.hidden) {
-      find(".inbox-panes").classList.remove("no-decisions");
+    if (view === schema) return;
+    if (view === ask) {
       chat?.paint(rows);
       return;
     }
@@ -616,28 +757,23 @@ export function inbox(
     const item = entry && auditItem(entry, entry.previousDestination ? null : profile);
     const next = row ? `review-${row.id}` : (item?.id ?? "");
     empty.hidden = !!next;
-    const noDecisions = !audit.hidden && trail.empty();
-    find(".inbox-panes").classList.toggle("no-decisions", noDecisions);
     if (!next && !prompt) {
-      const agents = panel.querySelectorAll(".agent-chip").length;
       const waiting =
-        !audit.hidden || pending
-          ? paneEmptyHtml(pending, audit.hidden ? "queue" : "audit", {
-              connection: profile,
-              auditEmpty: noDecisions,
-              illustration: vignette(audit.hidden ? tray : historyIcon),
-            })
-          : agents
-            ? `<div class="waiting em-waiting">${vignette(terminalIcon)}<span>Waiting for a query proposal</span></div>`
-            : reviewSteps(profile);
+        view === list
+          ? emptyQueue(rows, !!history.length, registered || !!panel.querySelector(".agent-chip"))
+          : trail.unavailable()
+            ? ""
+            : trail.empty()
+              ? paneEmptyHtml(
+                  vignette(historyIcon),
+                  "Review past queries",
+                  "Each entry shows the request, the decision and the outcome.",
+                )
+              : paneEmptyHtml(vignette(historyIcon), "Select an entry");
       if (placeholder !== waiting) {
         placeholder = waiting;
         empty.innerHTML = waiting;
       }
-      empty.classList.toggle(
-        "awaiting",
-        audit.hidden && !!rows.length && rows.every((r) => r.waiting),
-      );
     }
     if (prompt) place();
     if (next !== shown) {
@@ -648,7 +784,7 @@ export function inbox(
       frame.dataset.show = next ? "detail" : "list";
       detail.hidden = !item;
       queue.hidden = !row;
-      if (item && entry && !row) void showResult(item, entry, !!completed);
+      if (item && entry && !row) void showResult(item, entry, !!completed, scroll);
     }
     if (row) primary.update(row);
     else if (item) updateName(detail, item);
@@ -679,9 +815,11 @@ export function inbox(
     if (!(event.target instanceof Element)) return;
     const id = event.target.closest<HTMLElement>("[data-row]")?.dataset.row;
     if (!id || rows.some((r) => r.id === id && r.waiting)) return;
-    const chosen = selected !== id && audit.hidden;
+    const chosen = selected !== id && view === list;
+    // A click on the row already open does not end the hold on its Approve.
+    if (selected !== id) arrived = false;
     selected = id;
-    arrived = false;
+    wanted = "";
     paint();
     if (chosen && rows.some((r) => r.id === id && canHighlight(r, failed)))
       signalChoice(list, event);
@@ -691,33 +829,41 @@ export function inbox(
         .querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`)
         ?.focus();
   };
+  // Opens a request the person did not pick in the list. `holdApproval` guards its Approve.
+  function bring(id: string, alone = true, follow = true) {
+    advanced = id;
+    arrived = alone;
+    selected = id;
+    paint();
+    if (!follow || document.querySelector("dialog[open]")) return;
+    if (back.offsetWidth) back.focus();
+    else list.querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`)?.focus();
+  }
   function advance(next: Review | undefined, alone: boolean) {
-    if (
-      !next ||
-      !audit.hidden ||
-      !ask.hidden ||
-      frame.dataset.show !== "detail" ||
-      frame.closest("[inert]")
-    )
+    if (!next || view !== list || frame.dataset.show !== "detail" || frame.closest("[inert]"))
       return false;
     const focus = document.activeElement;
     const follow =
       focus === document.body ||
       pane.contains(focus) ||
       (focus as HTMLElement | null)?.dataset.row === selected;
-    advanced = next.id;
-    arrived = alone;
-    selected = next.id;
-    paint();
-    if (follow && !document.querySelector("dialog[open]")) {
-      if (back.offsetWidth) back.focus();
-      else list.querySelector<HTMLElement>(`[data-row="${CSS.escape(next.id)}"]`)?.focus();
-    }
+    bring(next.id, alone, follow);
     return true;
   }
-  function cardView(queue: HTMLElement, pane: HTMLElement, inline = true) {
+  function cardView(queue: HTMLElement, pane: HTMLElement, statement?: (sql: HTMLElement) => void) {
+    const inline = !!statement;
     const outer = inline ? (pane.closest<HTMLElement>("#detailBody") ?? undefined) : undefined;
-    let place: ((scrolled: boolean) => void) | undefined;
+    let place: ((scrolled: number) => void) | undefined;
+    let hold: (() => void) | undefined;
+    // What the person had in front of them, for a redraw not to ask for it again.
+    type Shown = {
+      card: Card;
+      items: Set<string>;
+      note?: boolean;
+      at?: ApprovalPosition;
+      wait?: Wait;
+    };
+    let current: Shown | undefined;
     const find = <T extends HTMLElement = HTMLElement>(s: string) => queue.querySelector<T>(s)!;
     let selected = "",
       shown = "",
@@ -726,12 +872,13 @@ export function inbox(
     let release: (() => void) | undefined;
     let confirmation: HTMLDialogElement | undefined;
     let openDraft: (() => void) | undefined;
-    let updateApproval: ((current: Review) => void) | undefined;
+    let updateApproval: ((current: Review, drawn: boolean) => void) | undefined;
     function destroy() {
       generation++;
       shown = "";
       release?.();
-      release = openDraft = updateApproval = confirmation = place = undefined;
+      hold?.();
+      release = openDraft = updateApproval = confirmation = place = hold = current = undefined;
       queue.replaceChildren();
     }
     function update(row: Review) {
@@ -755,6 +902,7 @@ export function inbox(
       const running = !!(row?.startedAt && row.automatic);
       const beat = evaluating ? "judging" : running ? "approved" : undefined;
       const finding = concernText(row.decision, check, beat, evaluation);
+      const restore = !inline && !row.startedAt ? retained.get(row.reference) : undefined;
       const keep = next !== shown ? pendingRefresh(queue, pane, row) : undefined;
       const redraw = next !== shown && keep !== "defer";
       const approved =
@@ -762,12 +910,19 @@ export function inbox(
         queue.querySelector<HTMLElement>('[data-beat="judging"]')?.dataset.card === row.id;
       if (redraw) {
         // Refresh late findings without taking focus or losing a change request.
-        const draft = keep?.draft ?? null;
-        const focused = draft === document.activeElement;
+        const focused = keep?.draft === document.activeElement;
+        const focus = document.activeElement?.matches("[data-approve]") ?? false;
+        const before = current && {
+          ...current,
+          folded: inline && find(".card .sql").hidden,
+          held: !!hold,
+          focused: focus && queue.contains(document.activeElement),
+        };
         destroy();
         shown = next;
-        showCard(row, draft, focused, finding, evaluation);
-        keep?.restore();
+        showCard(row, notes.take(row), focused, finding, evaluation, before, restore);
+        if (restore) retained.delete(row.reference);
+        if (!restore) keep?.restore();
       }
       updateName(queue, row);
       if (redraw || finding !== modelHtml) {
@@ -784,7 +939,8 @@ export function inbox(
             .insertAdjacentHTML("beforeend", '<span class="sql-trace" aria-hidden="true"></span>');
         if (!evaluating) card.querySelector(".sql-trace")?.remove();
       }
-      updateApproval?.(row);
+      // What a press keeps off the card is not read yet.
+      updateApproval?.(row, keep !== "defer");
       modelHtml = finding;
       if (row.startedAt)
         queue.querySelector(".card")?.classList.toggle("long", now - row.startedAt >= LONG_RUN_MS);
@@ -795,22 +951,39 @@ export function inbox(
     }
     function showCard(
       row: Review,
-      draft: HTMLInputElement | null,
+      draft: Correction | undefined,
       focused: boolean,
       finding: string,
       evaluation: string,
+      before?: Shown & { held: boolean; focused: boolean; folded: boolean },
+      restored?: Saved,
     ) {
       const opening = generation;
       const card = proposal(row);
       if (failed === row.reference) card.notRun = true;
       Object.assign(card, assessment(card.sql, row.facts));
       const minutes = profile.settings.autoStopMinutes ?? 0;
+      const same = before?.card.id === row.id && before.card.sql === row.sql ? before : undefined;
+      card.sqlPinned = same?.card.sqlPinned;
+      const items = (latest: Review) => toRead(latest, card, { protection, minutes });
+      const display: Shown = { ...same, card, items: same?.items ?? restored?.items ?? items(row) };
+      current = display;
       queue.innerHTML = `<div class="pd-who">${sessionHtml(card.session, card.sessionId, "approval")}</div>${reviewCard(card, row, protection, minutes)}`;
       if (!inline) find(".pd-who").append(close);
+      const sql = find(".card .sql");
+      if (statement) {
+        sql.hidden = !!same?.folded;
+        statement(sql);
+      }
       const note = find(".cs-auto");
       const legend = find(".cs-legend");
+      // Adjust corrects a mark the person can see, or one they have just changed.
+      const marked =
+        legend.childElementCount ||
+        row.permissions?.hits.some((hit) => hit.property !== "always_ask") ||
+        corrected(row.reference);
       const columns =
-        row.verdict === "read" && !row.startedAt && !row.permissions?.unresolved
+        marked && row.verdict === "read" && !row.startedAt && !row.permissions?.unresolved
           ? row.permissions?.columns
           : undefined;
       if (legend.childElementCount || columns?.length)
@@ -835,7 +1008,8 @@ export function inbox(
       const approve = button("[data-approve]");
       if (approve) approve.dataset.gesture = JSON.stringify(approval);
       const stop = button("[data-stop]", "stop");
-      let busy = false;
+      let busy = false,
+        late = false;
       const fail = () => {
         if (selected !== row.id || !queue.isConnected) return;
         failed = reference;
@@ -856,16 +1030,20 @@ export function inbox(
           return;
         if (
           decision === "approve" &&
-          (approve?.disabled || !card.endSeen || Date.now() >= row.expiresAt)
-        )
+          (late || approve?.disabled || !card.endSeen || Date.now() >= row.expiresAt)
+        ) {
+          // Only this press is refused. The next one follows what is on the card.
+          if (late) paint();
+          late = false;
           return;
+        }
         busy = true;
         const controls = queue.querySelectorAll<HTMLButtonElement>(".dbar button");
         for (const b of controls) b.disabled = true;
         try {
           const flags =
             decision === "reject" || decision === "approve"
-              ? { heavy: card.loadResult?.heavy === true, checked: !!current.decision }
+              ? { heavy: card.loadResult?.heavy === true, checked: !!latest.decision }
               : undefined;
           let token: unknown;
           if (decision === "approve" && unread) {
@@ -920,7 +1098,12 @@ export function inbox(
         }
       }
       if (stop) stop.onclick = () => void decide("stop");
-      if (!approve) return;
+      // Stop takes the place of Approve. If the read comes back, that is a change.
+      if (!approve) {
+        card.endSeen = same?.card.endSeen;
+        display.items = items(row);
+        return;
+      }
       approve.disabled = true;
       const menu = approvalMenu(
         approve,
@@ -928,71 +1111,68 @@ export function inbox(
         approval,
         (exempt) => void decide("approve", undefined, exempt),
       );
-      let current = row;
+      let latest = row;
       const bar = find(".dbar");
       const cue = bar.querySelector<HTMLElement>(".nb-msg");
+      // Only a statement that can be approved has one.
       const indicator = queue.querySelector<HTMLElement>(".sql-frame");
-      const sql = find(".card .sql");
+      card.endSeen = !!indicator && !!same?.card.endSeen;
+      if (cue && card.endSeen) cue.hidden = !display.note;
+      let restoreFocus = !!same?.focused;
       const syncApproval = () => {
-        const owned = setApproval(approve, current, !!hold || !card.endSeen || busy);
+        const owned = setApproval(approve, latest, !indicator || !!hold || !card.endSeen || busy);
         if (indicator && cue) approvalCue(approve, sql, cue, owned, !!card.endSeen, evaluation);
         menu?.sync();
+        display.note = !!cue && !cue.hidden;
+        if (!restoreFocus || approve.disabled) return;
+        if (document.activeElement === document.body) approve.focus({ preventScroll: true });
+        restoreFocus = false;
       };
-      updateApproval = (latest) => {
-        current = latest;
-        syncApproval();
-      };
-      let restoreFocus = false;
       const resume = () => {
         hold = undefined;
         if (!inline) advanced = "";
         syncApproval();
-        if (restoreFocus && document.activeElement === document.body)
-          approve.focus({ preventScroll: true });
-        restoreFocus = false;
       };
-      let hold = holdApproval(row, inline ? row.id : advanced, inline || arrived, resume);
+      const wait = (next = newWait()) => {
+        hold?.();
+        restoreFocus ||= document.activeElement === approve;
+        display.wait = next;
+        hold = holdApproval(row, row.id, true, resume, next);
+      };
+      const adds = (next: Set<string>) => [...next].some((item) => !display.items.has(item));
+      // A notification or advance needs a fresh guard even if a saved delay has expired.
+      if (!same && !inline) {
+        display.wait = newWait();
+        hold = holdApproval(row, advanced, arrived, resume, display.wait);
+      }
+      if (!hold && (same ? same.held : inline || restored?.wait)) {
+        const { ms, until } = same?.wait ?? restored?.wait ?? newWait();
+        wait({ ms: until === undefined ? ms : Math.max(0, until - performance.now()) });
+      }
+
+      updateApproval = (next, drawn) => {
+        latest = next;
+        if (drawn) {
+          if (adds(items(next))) wait();
+          display.items = items(next);
+        } else {
+          // The card shows it once the press is over. That press must not approve without it.
+          const found = assessment(card.sql, next.facts);
+          late ||= adds(toRead(next, { ...card, ...found }, { protection, minutes }));
+        }
+        syncApproval();
+      };
       if (inline && outer) {
         // A grid loading or a card settling above can move Approve under the pointer.
-        const measure = () => {
-          const { top, left } = approve.getBoundingClientRect();
-          return {
-            top,
-            left,
-            scrollTop: outer.scrollTop,
-            end: outer.scrollHeight - outer.clientHeight,
-          };
-        };
-        let last = measure();
         place = (scrolled) => {
-          const next = measure();
-          const moved = approvalMoved(last, next, scrolled);
-          last = next;
+          const next = approve.getBoundingClientRect();
+          const moved = approvalMoved(display.at ?? next, next, scrolled);
+          display.at = next;
           if (!moved) return;
-          hold?.();
-          restoreFocus ||= document.activeElement === approve;
-          hold = holdApproval(row, row.id, true, resume);
+          wait();
           syncApproval();
         };
       }
-      const releaseCue =
-        indicator &&
-        overflowCue(
-          indicator,
-          sql,
-          () => {
-            card.endSeen = true;
-            syncApproval();
-          },
-          { pane, outer, bar, note: cue, request: card },
-        );
-      release = () => {
-        hold?.();
-        correcting?.release();
-        menu?.close();
-        confirmation?.close();
-        releaseCue?.();
-      };
       approve.onclick = (e) => {
         if (e.detail <= 1) void decide("approve");
       };
@@ -1000,7 +1180,7 @@ export function inbox(
         if (e.detail <= 1) void decide("reject");
       };
       const revise = button("[data-deny-open]", row.verdict === "read" ? "takeOver" : undefined)!;
-      const edit = (previous?: HTMLInputElement) => {
+      const edit = (previous?: Correction) => {
         revise.outerHTML = denyField(card.id, previous?.value);
         const input = find<HTMLInputElement>("[data-deny-input]");
         const send = button("[data-deny]", "reject")!;
@@ -1050,15 +1230,49 @@ export function inbox(
         refresh();
       };
       if (draft) edit(draft);
+      // The sticky actions grow with the draft. Measure the SQL only after restoring the visible space.
+      restored?.restore();
+      const releaseCue =
+        indicator &&
+        overflowCue(
+          indicator,
+          sql,
+          () => {
+            card.endSeen = true;
+            syncApproval();
+          },
+          { pane, outer, bar, note: card.endSeen ? null : cue, request: card },
+        );
+      release = () => {
+        // Ask and Queue can display the same request. Only its text and selection follow it.
+        const input = find<HTMLInputElement>("[data-deny-input]");
+        if (input) notes.save(row, rows, input);
+        correcting?.release();
+        menu?.close();
+        confirmation?.close();
+        releaseCue?.();
+      };
     }
-    return { update, destroy, place: (scrolled: boolean) => place?.(scrolled) };
+    function remember(row?: Review) {
+      advanced = "";
+      const keep = pendingRefresh(queue, pane, row);
+      // Rebuild every approval control. Only the findings already seen and any remaining delay carry over.
+      if (current && keep && keep !== "defer")
+        retained.set(keep.reference, {
+          restore: keep.restore,
+          items: current.items,
+          wait: hold ? current.wait : undefined,
+        });
+    }
+    return { update, destroy, remember, place: (scrolled: number) => place?.(scrolled) };
   }
   async function readResult(item: HistItem, entry: Entry) {
     const kept = entry.kept
-      ? ((await invoke("rows", { id: profile.profileId, requestId: item.id }).catch(() => null)) as
-          | Result
-          | { note: string }
-          | null)
+      ? ((await invoke("rows", {
+          id: profile.profileId,
+          activation,
+          requestId: item.id,
+        }).catch(() => null)) as Result | { note: string; databaseMessage?: string } | null)
       : null;
     if (item.status === "failed" && kept && "note" in kept) item.note = kept.note;
     const data = item.status === "approved" && kept && "rows" in kept ? kept : null;
@@ -1079,25 +1293,31 @@ export function inbox(
         rowCount: entry.rowCount ?? null,
         truncated: true,
       };
-    return { data, table, grid };
+    const shareable = !!data || !!(kept && "note" in kept && kept.databaseMessage);
+    return { data, table, grid, shareable };
   }
-  async function showResult(item: HistItem, entry: Entry, completed: boolean) {
+  async function showResult(item: HistItem, entry: Entry, completed: boolean, scroll: number) {
     const opening = generation;
     const { data, table, grid } = await readResult(item, entry);
     if (!live || opening !== generation || !detail.isConnected) return;
     detail.innerHTML = detailHtml(
       item,
-      audit.hidden ? "hist" : "audit",
+      view === list ? "hist" : "audit",
       engine,
       !grid || !table?.rows.length,
       entry.sentCount,
       recordedFindings(item.sensitivity),
-      entry.shared,
+      entry.sharedAt ? false : entry.shared,
     );
-    if (entry.shared === false)
+    if (entry.shared === false || entry.sharedAt)
       detail
         .querySelector(".dt-result .dt-fact,.dt-msg")
-        ?.insertAdjacentHTML("afterend", sharing(false));
+        ?.insertAdjacentHTML("afterend", sharing(!!entry.sharedAt, entry.harness!));
+    if (entry.sharedAt) {
+      const time = document.createElement("time");
+      time.textContent = decisionTime(entry.sharedAt);
+      detail.querySelector(".sharing")?.append(time);
+    }
     if (completed && item.status === "approved" && entry.approval?.source === "human")
       signal(detail.querySelector(".dt-status.ok .dt-st"), "cap");
     const title = document.createElement("h2");
@@ -1113,8 +1333,9 @@ export function inbox(
       toggle.setAttribute("aria-expanded", String(!block.hidden));
       find(".rq-label").textContent = block.hidden ? "Show request" : "Hide request";
     };
-    if (!grid || !data || !table?.rows.length) return;
-    release = grid.showGrid(pane, item, data, table, () => tab(queueTab));
+    if (grid && data && table?.rows.length)
+      release = grid.showGrid(pane, item, data, table, showPending);
+    pane.scrollTop = scroll;
   }
   pane.onclick = async (event) => {
     if (!(event.target instanceof Element)) return;
@@ -1128,23 +1349,40 @@ export function inbox(
       button.innerHTML = xCircleIcon;
     }
   };
+  if (first === "Ask") tab(askTab, false);
   return {
-    ask: () => chat?.stream(),
+    ask: () => chat?.notice(),
+    hasDraft: () => rows.some(notes.has),
+    // Shows Queue, then the request a notification is about once its connection holds it.
+    queue(id = "") {
+      if (list.hidden) showPending();
+      wanted = id;
+      refresh();
+    },
     preferences() {
       paint();
       refresh();
     },
-    async update(snapshot: Snapshot, currentNumbers: Map<string, number>) {
+    async update(snapshot: Snapshot & Roster, currentNumbers: Map<string, number>) {
+      const mode = snapshot.modes?.find((m) => m.profileId === profile.profileId);
+      const next = schemaRoute(profile, snapshot);
+      const ready = snapshot.ready.includes(profile.profileId);
+      // An agent's first successful connection leaves an existing direct catalog valid.
+      if ((connected && !ready) || (disconnected && ready) || route !== next) {
+        disconnected = !ready && (connected || disconnected);
+        route = next;
+        viewer?.destroy();
+        viewer = undefined;
+      }
+      connected = ready;
+      if (view === schema && !viewer && document.hasFocus()) void showSchema();
+      registered = hasAgent(snapshot);
       numbers = currentNumbers;
       const recent = await trail.refresh(numbers);
       if (!live || !panel.isConnected) return;
       const current = rows.find((r) => r.id === selected);
       forgetClosed(new Set(snapshot.reviews.map((row) => row.reference)));
-      protection =
-        connectionProtection(
-          profile,
-          snapshot.modes?.find((mode) => mode.profileId === profile.profileId),
-        ) ?? false;
+      protection = connectionProtection(profile, mode) ?? false;
       const before = received ? rows : undefined;
       received = true;
       // The host captured the label when it claimed this request. A later rename
@@ -1156,16 +1394,25 @@ export function inbox(
         clearInterval(ticker);
         ticker = undefined;
       }
+      for (const ref of retained.keys())
+        if (!rows.some((r) => r.reference === ref && pending(r))) retained.delete(ref);
+      notes.prune([...rows, ...snapshot.reviews.filter((r) => r.profileId !== profile.profileId)]);
       changes.apply(rows);
       checks.update(rows);
       history = recent.map((entry) => auditItem(entry, profile));
       if (!ask.hidden) void chat?.refresh();
+      // A snapshot from before the click may not hold it yet.
+      const asked = rows.find((r) => r.id === wanted);
+      if (view === list && asked && !asked.waiting) {
+        wanted = "";
+        const writing = queue.querySelector("[data-deny-input]");
+        if (!writing && !asked.startedAt && asked.id !== selected) return bring(asked.id);
+      }
       if (advance(afterDecision(rows, current, trail.find(selected)?.state), true)) return;
       paint();
       if (
         before &&
-        ask.hidden &&
-        audit.hidden &&
+        view === list &&
         !trail.unavailable() &&
         snapshot.ready.includes(profile.profileId)
       )
@@ -1176,7 +1423,8 @@ export function inbox(
         dismiss();
         return true;
       }
-      if (!ask.hidden) return chat?.escape() ?? false;
+      if (view === schema) return viewer?.escape() ?? false;
+      if (view === ask) return chat?.escape() ?? false;
       if (!selected) return false;
       exit();
       return true;
@@ -1185,6 +1433,8 @@ export function inbox(
       dismiss();
       if (!ask.hidden) chat?.hide();
       live = false;
+      unbind();
+      viewer?.destroy();
       clearInterval(ticker);
       checks.update([]);
       clear();

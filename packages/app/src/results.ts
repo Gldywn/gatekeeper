@@ -55,7 +55,7 @@ export function showGrid(
   const grid = mountResultGrid(
     find("[data-result-grid]"),
     table,
-    pane.classList.contains("partial") ? 133 : Math.max(150, pane.clientHeight - 225),
+    Math.max(150, pane.clientHeight - 225),
     { pager: find("[data-grid-pager]"), count: find("[data-grid-count]") },
     labels,
     {
@@ -74,7 +74,9 @@ export function showGrid(
         button.title = "Open row";
         button.innerHTML = arrowUpRight + chevronRight;
         label(button, row);
-        button.onclick = () => openRow(row);
+        button.onclick = (e) => {
+          if (selected !== row || e.detail < 2) openRow(row);
+        };
         button.onkeydown = (e) => {
           if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
           e.preventDefault();
@@ -96,6 +98,27 @@ export function showGrid(
     for (const button of wrapper.querySelectorAll<HTMLButtonElement>(".open-row"))
       button.tabIndex = active?.getElement().contains(button) ? 0 : -1;
   }
+  // A horizontal scrollbar takes space from the last preview row on some displays.
+  const scrollbar = pane.classList.contains("partial")
+    ? new ResizeObserver(([{ target }]) => {
+        if (wrapper.parentElement !== pane) return;
+        const holder = target as HTMLElement;
+        pane.style.setProperty("--scrollbar", `${holder.offsetHeight - holder.clientHeight}px`);
+      })
+    : undefined;
+  // A column that ends right at the edge would hide that others follow.
+  grid.on("tableBuilt", () => {
+    scrollbar?.observe(find(".tabulator-tableholder"));
+    const { clientWidth, scrollWidth } = find(".tabulator-tableholder");
+    if (!pane.classList.contains("grid-slot") || scrollWidth <= clientWidth + 1) return;
+    const columns = grid.getColumns().filter((column) => column.getField());
+    const ends = columns.map((column) => {
+      const { offsetLeft, offsetWidth } = column.getElement();
+      return offsetLeft + offsetWidth;
+    });
+    if (ends.some((end) => Math.abs(end - clientWidth) < 20))
+      columns[0]!.setWidth(columns[0]!.getWidth() + 40);
+  });
   grid.on("scrollVertical", tabStop);
   grid.on("renderComplete", () => {
     for (const row of grid.getRows("display")) {
@@ -112,8 +135,26 @@ export function showGrid(
         if (selected && wrapper.isConnected) navigate(row, 0, true);
       });
   });
+  const inCell = (e: Event) => e.target instanceof Element && e.target.closest(".tabulator-cell");
+  // The reader can appear under the second press. Allow drag selection on the first.
+  let press: { x: number; y: number } | undefined;
+  wrapper.addEventListener("mousedown", (e) => {
+    if (e.detail < 2) press = inCell(e) ? { x: e.clientX, y: e.clientY } : undefined;
+    else if (press || inCell(e)) e.preventDefault();
+  });
+  // Tabulator selects the cell itself, after its own callback. Its parent hears the event last.
+  wrapper.addEventListener("dblclick", (e) => {
+    if (inCell(e)) getSelection()?.removeAllRanges();
+  });
+  grid.on("cellClick", (e, cell) => {
+    if (!overlay.open || !cell.getField() || trigger || e.detail > 1) return;
+    // A stationary click on selected text can clear the old selection after the click event.
+    const moved = e.detail === 1 && press && (e.clientX !== press.x || e.clientY !== press.y);
+    if ((moved || e.shiftKey) && getSelection()?.isCollapsed === false) return;
+    openRow(cell.getRow(), cell.getField());
+  });
   grid.on("cellDblClick", (_, cell) => {
-    if (cell.getField()) openRow(cell.getRow(), cell.getField());
+    if (!overlay.open && cell.getField()) openRow(cell.getRow(), cell.getField());
   });
   grid.on("columnMoved", () => {
     if (selected) render(selected);
@@ -174,7 +215,8 @@ export function showGrid(
   function closeRow() {
     const row = selected;
     if (!row) return;
-    if (expandedHere) close();
+    // With other rows to read, only the detail closes.
+    if (expandedHere && order.length === 1) close();
     else {
       removeReader();
       grid.redraw();
@@ -209,11 +251,12 @@ export function showGrid(
     closeMenu();
     removeReader();
     marker.after(wrapper);
-    pane.style.removeProperty("min-height");
     overlay.close();
     overlay.hidden = true;
     overlay.replaceChildren();
     grid.redraw();
+    // The preview has no vertical scrollbar. Show entries from the start of the selected page.
+    if (pane.classList.contains("partial")) find(".tabulator-tableholder").scrollTop = 0;
     zoom.focus({ preventScroll: true });
   };
   // With no focused control Escape targets the body. The dialog's cancel event may be too late.
@@ -232,7 +275,6 @@ export function showGrid(
   zoom.onclick = enlarge;
   function enlarge() {
     closeMenu();
-    if (pane.classList.contains("grid-slot")) pane.style.minHeight = `${pane.offsetHeight}px`;
     const count = pane.closest("#inbox")!.querySelector("#queueCount")!;
     overlay.innerHTML = resultsDialogHtml(item, Number(count.textContent), "postgresql");
     overlay.querySelector(".panel-head")!.insertAdjacentHTML("afterbegin", relief);
@@ -300,6 +342,7 @@ export function showGrid(
     document.removeEventListener("keydown", escapeRow);
     if (overlay.open) overlay.close();
     overlay.remove();
+    scrollbar?.disconnect();
     grid.destroy();
   };
 }

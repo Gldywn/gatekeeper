@@ -22,7 +22,7 @@ import { registerEngines } from "../../sql/src/engine";
 import { pgEngine } from "../../sql/src/pg/engine";
 import { loadPgParser } from "../../sql/src/pg/parse";
 import { wasmBytes } from "../../sql/src/pg/wasm";
-import { gearIcon } from "../../ui/src/icons";
+import { botIcon, gearIcon } from "../../ui/src/icons";
 import { connectionName } from "../../ui/src/render/connection";
 import { about } from "./about";
 import { accesses, presence, type Roster, sessionNumbers } from "./access";
@@ -33,19 +33,23 @@ import { controls } from "./controls";
 import type { Draft } from "./conversation";
 import { feedback } from "./feedback";
 import { offerImport } from "./imports";
+import { Initials } from "./initials";
 import { models } from "./models";
 import { observePages, signal, trackVisibility } from "./motion";
+import { setFirstTab } from "./navigation";
 import { permissionSettings } from "./permissions";
 import { confirmChange, type Directory, editProfile, type Profile } from "./profile";
 import { queue, sidebar } from "./queue";
-import { cells, connectionHints, labeled } from "./rail";
+import { cells, labeled, rail } from "./rail";
 import { follow, guardPresses, guardScreenClicks, latest, revealTogether } from "./readiness";
-import { inbox, localReviews, type Snapshot } from "./review";
+import { correctionDrafts, inbox, localReviews, type Snapshot } from "./review";
 import { canManageAgents, service, serviceStatus } from "./service";
 import { preferences } from "./settings";
 import { connectAgent, setup } from "./setup";
 import { allowSetup, screen, updater } from "./update";
-import { welcome } from "./welcome";
+import { chooseSchema, newConnections, welcome } from "./welcome";
+
+customElements.define("gk-initials", Initials);
 
 declare global {
   interface Window {
@@ -59,35 +63,66 @@ declare global {
 }
 
 function mount(version: string, profiles: Profile[]) {
-  connectionHints();
   document.body.replaceChildren(document.querySelector("template")!.content);
   const main = document.querySelector("main")!;
   guardPresses(window);
   guardScreenClicks(main);
   trackVisibility();
   // WebKit can match :focus-visible on the first button after a pointer opens a dialog (247416).
+  let keyTarget: WeakRef<EventTarget> | undefined;
+  const keyboardFocus = () => {
+    keyTarget = undefined;
+    document.body.removeAttribute("data-pointer");
+  };
   document.addEventListener(
     "pointerdown",
-    () => document.body.toggleAttribute("data-pointer", true),
+    () => {
+      keyTarget = undefined;
+      document.body.toggleAttribute("data-pointer", true);
+    },
     true,
   );
   document.addEventListener(
     "keydown",
     (event) => {
-      if (!event.metaKey && !event.ctrlKey && !event.altKey && event.key !== "Shift")
-        document.body.removeAttribute("data-pointer");
+      if (
+        !document.body.hasAttribute("data-pointer") ||
+        event.isComposing ||
+        event.getModifierState(event.key)
+      )
+        return;
+      const { target } = event;
+      // Editing or copying can keep focus, even if the field is mounted again.
+      if (
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        (target instanceof HTMLElement && target.matches(":read-write"))
+      ) {
+        if (target) keyTarget ??= new WeakRef(target);
+      } else keyboardFocus();
+    },
+    true,
+  );
+  document.addEventListener(
+    "focusin",
+    (event) => {
+      if (keyTarget && keyTarget.deref() !== event.target) keyboardFocus();
     },
     true,
   );
   const updates = updater(screen(main, version));
   const drafts = feedback(main, version);
   const conversations = new Map<string, Draft>();
+  const notes = correctionDrafts();
   const title = document.querySelector("header")!;
   let selected = profiles[0]?.profileId;
   const { numbers, refresh: numberSessions } = sessionNumbers();
   let roster: Roster & Snapshot = { agents: [], lost: [], ready: [], reviews: [] };
   let active: ReturnType<typeof inbox> | undefined;
+  let drawRail: (() => void) | undefined;
   let updateSettings: ReturnType<typeof preferences> | undefined;
+  let refreshEditor: ReturnType<typeof editProfile> | undefined;
   function load(panel: HTMLElement, profile?: Profile) {
     drafts.bind(panel);
     panel.querySelector<HTMLButtonElement>(".ver-dock")!.onclick = () => showSettings();
@@ -97,7 +132,9 @@ function mount(version: string, profiles: Profile[]) {
         .catch(() => console.warn("Could not open GitHub."));
     };
     active?.destroy();
-    active = profile ? inbox(panel, profile, () => void refresh(), conversations) : undefined;
+    active = profile
+      ? inbox(panel, profile, () => void refresh(), conversations, notes)
+      : undefined;
     if (profile)
       updateSettings = preferences(
         panel,
@@ -117,38 +154,79 @@ function mount(version: string, profiles: Profile[]) {
     if (!main.querySelector(".gk")) return;
     const state = (await window.__TAURI__.core.invoke("shell", {
       action: "accesses",
+      // The host works more for a window someone can see.
+      ...(document.hidden && { hidden: true }),
     })) as Roster & Snapshot & { drafts?: number };
+    // A reply can be lost after the host commits a switch. Follow the
+    // authoritative directory even when another panel is now open.
+    const changed = state.modes?.filter(
+      (m) =>
+        m.activation &&
+        profiles.some((p) => p.profileId === m.profileId && p.activation !== m.activation),
+    );
+    if (changed?.length) {
+      const before = profiles;
+      const next = labeled(
+        (await window.__TAURI__.core.invoke("shell", { action: "profiles" })) as Profile[],
+      );
+      if (
+        before !== profiles ||
+        changed.some(
+          (m) => !next.some((p) => p.profileId === m.profileId && p.activation === m.activation),
+        )
+      )
+        return;
+      // A deferred Disconnect can finish while someone is editing a connection or model.
+      if (main.querySelector(".sheet-host[open] :is(.profile, .model)")) {
+        refreshEditor?.(next);
+        return;
+      }
+      roster = state;
+      for (const row of next) {
+        const index = profiles.findIndex((p) => p.profileId === row.profileId);
+        if (index >= 0 && profiles[index].activation !== row.activation) profiles[index] = row;
+      }
+      if (changed.some((m) => m.profileId === selected)) {
+        const tab = main.querySelector<HTMLElement>('.pane-tab[aria-selected="true"]');
+        const menu = main.querySelector<HTMLElement>("#details:not([hidden])");
+        const restore =
+          menu?.contains(document.activeElement) || document.activeElement?.matches(".inspect");
+        const tabFocused = document.activeElement === tab;
+        profiles = next;
+        showQueue(false);
+        const destination = tab && main.querySelector<HTMLButtonElement>(`#${tab.id}`);
+        destination?.click();
+        if (tabFocused) destination?.focus();
+        if (restore || menu) {
+          const trigger = main.querySelector<HTMLButtonElement>(".bar .inspect");
+          trigger?.focus();
+          if (menu) trigger?.click();
+        }
+      }
+    }
     drafts.count(state.drafts ?? 0);
     numberSessions(state.agents, state.reviews);
     roster = state;
     updateSettings?.(state);
     renderPresence();
-    const list = main.querySelector<HTMLElement>(".cells");
-    if (list) {
-      const links = cells(
-        profiles.map((p) => {
-          const current = state.modes?.find((m) => m.profileId === p.profileId);
-          return {
-            ...p,
-            connected: state.ready.includes(p.profileId) && !current?.rejected,
-            mode: current?.mode,
-            auto: state.automatic?.includes(p.profileId),
-            pending: localReviews(state.reviews, p).filter((r) => !r.startedAt).length,
-          };
-        }),
-        selected,
-      );
-      if (list.dataset.links !== links) {
-        const index = Array.from(list.querySelectorAll("button")).indexOf(
-          document.activeElement as HTMLButtonElement,
-        );
-        list.dataset.links = links;
-        list.innerHTML = links;
-        list.querySelectorAll("button")[index]?.focus({ preventScroll: true });
-      }
-      await active?.update(state, numbers);
-    }
+    drawRail?.();
+    await active?.update(state, numbers);
   });
+  function links() {
+    return cells(
+      profiles.map((p) => {
+        const current = roster.modes?.find((m) => m.profileId === p.profileId);
+        return {
+          ...p,
+          connected: roster.ready.includes(p.profileId) && !current?.rejected,
+          mode: current?.mode,
+          auto: roster.automatic?.includes(p.profileId),
+          pending: localReviews(roster.reviews, p).filter((r) => !r.startedAt).length,
+        };
+      }),
+      selected,
+    );
+  }
   main.addEventListener("tagschanged", () => {
     const current = profiles.find((p) => p.profileId === selected);
     // Keep the open grid and folds. Decisions for a previous destination have no mention.
@@ -159,9 +237,7 @@ function mount(version: string, profiles: Profile[]) {
     void refresh();
   });
   follow(() => void refresh());
-  void window.__TAURI__.event.listen("ask", () => {
-    if (!document.hidden) void active?.ask();
-  });
+  void window.__TAURI__.event.listen("ask", () => void active?.ask());
   function showQueue(focus = true) {
     if (!profiles.length) return showConnection(focus);
     delete main.dataset.welcome;
@@ -171,7 +247,10 @@ function mount(version: string, profiles: Profile[]) {
     const panel = main.querySelector<HTMLElement>(".gk")!;
     const current = profiles.find((p) => p.profileId === selected) ?? profiles[0];
     selected = current?.profileId;
-    list.innerHTML = cells(profiles, selected);
+    drawRail = rail(list, profiles, links, () =>
+      confirmChange("Changes couldn’t be saved. Try again.", "", "OK", ""),
+    );
+    drawRail();
     panel.innerHTML = queue(current);
     load(panel, current);
     list.onclick = (event) => {
@@ -181,15 +260,15 @@ function mount(version: string, profiles: Profile[]) {
       const profile = profiles.find((p) => p.profileId === id);
       if (!button || !profile) return;
       if (button.matches(".plain")) return edit(profile);
+      if (profile.profileId === selected) return;
       void revealTogether(panel, async () => {
         const content = queue(profile);
         return () => {
-          const changed = selected !== profile.profileId;
           panel.innerHTML = content;
           selected = profile.profileId;
           load(panel, profile);
           renderPresence();
-          if (changed) signal(panel.querySelector(".bar .mini-cell"), "destination-light");
+          signal(panel.querySelector(".bar .mini-cell"), "destination-light");
           list.querySelector("[aria-current]")?.removeAttribute("aria-current");
           button.setAttribute("aria-current", "true");
         };
@@ -197,7 +276,10 @@ function mount(version: string, profiles: Profile[]) {
     };
     title.insertAdjacentHTML(
       "beforeend",
-      `<div class="title-actions"><button class="plain setup-link" type="button" disabled></button><button type="button" class="plain app-settings" aria-label="Settings" title="Settings">${gearIcon}</button></div>`,
+      `<div class="title-actions">
+        <button class="plain setup-link" type="button" disabled>${botIcon}Connect an agent</button>
+        <button type="button" class="plain app-settings" aria-label="Settings" title="Settings">${gearIcon}<span>Settings</span></button>
+      </div>`,
     );
     const settings = title.querySelector<HTMLButtonElement>(".app-settings")!;
     settings.onclick = () => {
@@ -208,12 +290,18 @@ function mount(version: string, profiles: Profile[]) {
     opener.onclick = async () => {
       if (!(await allowSetup())) return;
       const { state } = await serviceStatus();
-      if (!opener.isConnected || menuBlocked() || main.querySelector(".sheet-host[open]")) return;
+      if (
+        !opener.isConnected ||
+        opener.disabled ||
+        menuBlocked() ||
+        main.querySelector(".sheet-host[open]")
+      )
+        return;
+      opener.focus({ preventScroll: true });
+      if (!canManageAgents(state)) return showSettings();
       const profile = profiles.find((p) => p.profileId === selected);
-      const connected = roster.agents.some((a) => !a.ask);
-      if (!connected && profile?.settings.setupStep && canManageAgents(state))
-        return startWelcome(profile, profile.settings.setupStep);
-      showSettings(!canManageAgents(state) ? "settings" : connected ? "agents" : "connect");
+      if (profile?.settings.setupStep) return startWelcome(profile, profile.settings.setupStep);
+      showSettings("connect");
     };
     renderPresence();
     const add = main.querySelector<HTMLButtonElement>(".add button")!;
@@ -261,7 +349,7 @@ function mount(version: string, profiles: Profile[]) {
     dialog?.close();
     dialog?.remove();
     if (document.activeElement === document.body)
-      title.querySelector<HTMLElement>(".setup-link")?.focus();
+      title.querySelector<HTMLElement>(".setup-link:enabled, .app-settings")?.focus();
   }
   function routes(
     main: HTMLElement,
@@ -328,6 +416,7 @@ function mount(version: string, profiles: Profile[]) {
     const back = () => {
       closePage();
       updateSettings?.();
+      void refresh();
     };
     const { connect, agents, decision, permissions, showPermissions } = routes(
       host,
@@ -349,16 +438,35 @@ function mount(version: string, profiles: Profile[]) {
   }
   function edit(profile?: Profile, retest = false) {
     const close = (saved?: Directory) => finishEdit(saved, !!profile);
-    editProfile(page(), profile, close, profiles, undefined, undefined, retest);
+    refreshEditor = editProfile(page(), profile, close, profiles, undefined, undefined, retest);
   }
   function finishEdit(saved?: Directory, editing = false) {
-    if (!saved) return closePage();
-    const before = profiles.length;
+    refreshEditor = undefined;
+    if (!saved) {
+      closePage();
+      void refresh();
+      return;
+    }
+    const before = profiles;
     profiles = labeled(saved.profiles);
     selected = saved.profileId ?? selected;
-    const created = profiles.find((p) => p.profileId === saved.profileId);
     showQueue(false);
-    if (created && firstConnection(before, editing, saved)) startWelcome(created, 1);
+    notes.prune(profiles.flatMap((p) => localReviews(roster.reviews, p)));
+    if (editing) return;
+    const additions = newConnections(before, profiles);
+    const created = additions.find((p) => p.profileId === saved.profileId);
+    if (!created) return;
+    // Keep the first connection's four screens together after individual import choices.
+    const first = firstConnection(before.length, editing, saved);
+    const pending = additions.filter((p) => !first || p !== created);
+    const next = () => {
+      const profile = pending.shift();
+      if (profile) return chooseSchema(page(), profile, closePage, next);
+      if (first) return startWelcome(created, 1);
+      void refresh();
+      closePage();
+    };
+    next();
   }
   function startWelcome(profile: Profile, step: 1 | 2 | 3) {
     const host = page();
@@ -371,12 +479,14 @@ function mount(version: string, profiles: Profile[]) {
       () => !!roster.automatic?.includes(profile.profileId),
       settings,
       step,
+      () => void refresh(),
     );
   }
   function showConnection(focus = false) {
     if (!profiles.length) {
       active?.destroy();
       active = undefined;
+      drawRail = undefined;
       title.querySelector(".title-actions")?.remove();
     }
     const main = page();
@@ -426,14 +536,21 @@ function mount(version: string, profiles: Profile[]) {
     const leave = menuExit(main);
     if (!leave) return;
     if ((payload === "connect" || payload === "agents") && !(await allowSetup())) return;
-    if (payload === "queue") {
+    // A notification adds the request it is about.
+    const [name, request] = payload.split(" ");
+    if (name === "queue") {
       const state = (await window.__TAURI__.core.invoke("shell", {
         action: "accesses",
       })) as Snapshot;
-      if (!leave() || main.querySelector(".flow")) return;
-      selected = state.reviews.find((r) => !r.startedAt)?.profileId ?? selected;
-      showQueue(false);
-      main.querySelector<HTMLElement>("#listQueue")?.focus();
+      const next = state.reviews.find((r) => !r.startedAt && (!request || r.id === request));
+      if ((request && !next) || !leave() || main.querySelector(".flow")) return;
+      const profileId = next?.profileId ?? selected;
+      if (!active || profileId !== selected) {
+        if (active?.hasDraft()) return;
+        selected = profileId;
+        showQueue(false);
+      }
+      active?.queue(request);
       return;
     }
     if (
@@ -464,20 +581,23 @@ function mount(version: string, profiles: Profile[]) {
     )
       return;
     if (main.querySelector(".sheet")) dismiss(main);
-    else if (main.querySelector("aside:focus-within"))
-      main.querySelector<HTMLElement>("#listQueue")?.focus();
-    else active?.escape();
+    else if (main.querySelector("aside")?.contains(document.activeElement)) {
+      const back = main.querySelector<HTMLElement>(".pane-back");
+      if (back?.offsetWidth) back.focus();
+      else main.querySelector<HTMLElement>('.pane-tab[aria-selected="true"]')?.focus();
+    } else active?.escape();
   });
 }
 
 async function start() {
   registerEngines({ postgresql: pgEngine });
   await revealTogether(document.body, async () => {
-    const [{ version }, profiles] = await Promise.all([
+    const [{ version }, profiles, status] = await Promise.all([
       window.__TAURI__.core.invoke("shell", { action: "version" }) as Promise<{
         version: string;
       }>,
       window.__TAURI__.core.invoke("shell", { action: "profiles" }) as Promise<Profile[]>,
+      serviceStatus().catch(() => undefined),
       controls(),
       loadPgParser(wasmBytes),
       Promise.allSettled([
@@ -489,6 +609,7 @@ async function start() {
         : undefined,
     ]);
     if (typeof version !== "string") throw Error("missing build version");
+    setFirstTab(!!status?.askFirst, status?.tabOrder);
     return () => mount(version, labeled(profiles));
   });
   if (import.meta.env.MODE === "proof") await (await import("./proof")).prove();

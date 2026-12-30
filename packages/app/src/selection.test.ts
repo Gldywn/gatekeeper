@@ -361,6 +361,59 @@ const configured = {
 const activated = { ...cloud, selected: { ...configured.saved[0], inUse: true } };
 
 it.each([true, false])(
+  "keeps the key and cutoffs when turning off the model (Auto mode enabled: %s)",
+  async (automatic) => {
+    const confirm = vi.spyOn(profile, "confirmChange").mockResolvedValue(false);
+    const thresholds = { ...kev.defaults!, money: 0.73 };
+    const selected = { ...activated.selected, thresholds };
+    const writes: object[] = [];
+    const page = await open((action, args) => {
+      if (action === "models")
+        return { ...cloud, selected, automatic: automatic ? ["second"] : [] };
+      writes.push(args);
+      if (writes.length === 2) return { ...cloud, selected };
+      return { ...cloud, selected: { ...selected, revision: "off", inUse: false } };
+    }, providers);
+    if (automatic) {
+      await page.click(".off");
+      expect(writes).toHaveLength(0);
+      confirm.mockClear().mockResolvedValue(true);
+    }
+    await page.click(".off");
+    expect(confirm).toHaveBeenCalledTimes(automatic ? 1 : 0);
+    expect(writes).toEqual([
+      {
+        action: "saveModel",
+        model: providers[0],
+        policy: "test",
+        revision: "saved",
+        activate: false,
+        thresholds,
+      },
+    ]);
+    expect(page.main.rendered).toContain("Saved in Keychain");
+    expect(page.main.rendered).toContain("73%");
+    expect(page.main.rendered).toContain(`Use ${providers[0]}`);
+    await page.click(".use");
+    expect(page.main.rendered).toContain("In use");
+    expect(writes[1]).toMatchObject({ activate: true, revision: "off", thresholds });
+    expect(confirm).toHaveBeenCalledTimes(automatic ? 1 : 0);
+  },
+);
+
+it("ignores a late Auto mode check after leaving the model page", async () => {
+  const pending = later();
+  let catalog: Catalog | Promise<Catalog> = activated;
+  const page = await open(() => catalog, providers);
+  catalog = pending.promise;
+  const off = page.click(".off");
+  await page.click(".back");
+  pending.resolve(activated);
+  await off;
+  expect(page.saves()).toBe(0);
+});
+
+it.each([true, false])(
   "warns about Auto mode on key deletion only when in use (%s)",
   async (inUse) => {
     const confirm = vi.spyOn(profile, "confirmChange").mockResolvedValue(false);

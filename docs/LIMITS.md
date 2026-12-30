@@ -9,7 +9,22 @@ New connections start in `verify-full` by default. The certificate checks below 
 
 | Case | What happens today |
 | --- | --- |
+| You have a registered agent and the Gatekeeper service is stopped or unavailable | The title bar shows **Connect an agent**. It opens **Settings > General** so you can restart the service. |
+| Several connections have similar names and the distinguishing mark has three wide letters | The letters can be hard to read in a sentence. The full name appears beside the mark. |
+| Two long names start alike and their tags do not distinguish them | The shortened names in **Connections** can look identical. Check the full name in **Edit connection**. |
+| A long connection name does not fit in **Ask** or a confirmation | The end of the name is cut off. |
+| You narrow the window until the connection name no longer fits in the header | With no tag and **Read-only connection** off, the status menu may omit the full name until the status changes. |
+| You replace the saved destination of a connection or change its **Before connecting** steps | Earlier decisions, saved rows and Ask conversations stay separate, even if you enter the previous settings again. Audit Trail and future exports omit those decisions. Files already saved are unchanged. Message text stays encrypted locally and titles remain readable in the store. You cannot open or delete those conversations individually from the new destination. To keep access to the history, keep the connection and add another one. A temporary database switch restores the history when you return. |
+| Two database names have the same shortened ASCII form | Audit Trail can suggest the same file name for both exports. Choose distinct names when saving. The file contents do not identify the database. |
+| You open Settings while the active database is changing | The page can close when the change finishes. Unsaved permission choices are lost. Connection and decision model forms stay open. |
+| A temporary database disappears or you lose permission to connect to it | If the menu only offers **Edit connection**, reopen the app to return to the default database. |
+| The service stops during a database switch | A restart closes the route. The next connection can require the usual **Before connecting** steps again. |
+| PostgreSQL reports a different database name in `current_database()` | Gatekeeper refuses the connection. This also applies to existing connections without a tunnel. |
+| You switch to another database and a pooler changes your login or a default role changes your identity | Gatekeeper refuses writes unless both `session_user` and `current_user` match **User**. The identity tested for the default database applies only there. |
 | A connection pooler refuses the startup options the app sends | The connection fails. [Use a direct connection](APP-READS.md#what-enforces-it). |
+| You disconnect a direct connection while **Schema** is open | The map clears. Reconnect or reopen the tab to reload the map. |
+| The service restarts while **Schema** is open without an active connection | The previous map can stay on screen. Reopen the tab to refresh it. |
+| Your server lacks the `jit` setting or `pg_constraint.conparentid` | **Schema** cannot load the catalog. |
 | A connection pooler drops those options, as Supabase's shared pooler does | After a lost connection, a transaction can [stay open on the server](EXECUTOR.md#stop-and-timeouts). Auto-stop still works. |
 | A pooler signs in under another user, as Supabase's shared pooler does for `postgres.abcdefgh` | Keep the full login in **User**. Choose **Test connection**, check the name beside **Connected** (for example, `postgres`) and choose **Save**. Repeat after changing the password, destination or setup commands. If **Save** fails and the name disappears, test again before retrying. |
 | PostgreSQL reports different session and current users at login, or a pooler alternates between users | Gatekeeper refuses each change unless both names match the one saved for changes. Use a connection with one consistent user. |
@@ -34,8 +49,14 @@ New connections start in `verify-full` by default. The certificate checks below 
 | **Host** is a loopback IP address and the certificate gives it only as a common name or a DNS name | The app reports a wrong name. Enter the same address in **Server name**. |
 | You already trusted a signer for the local address and the certificate now needs a different name | Enter **Server name** yourself and test again. Trust stays with the old address. |
 | You trust a signer, then change the **Before connecting** commands so that they lead to another server with the same address and name | The signer stays, like a CA file. The other server must hold a certificate from that signer for the same name. |
-| You go back to an older version, use it, then update again | A signer you trusted shows as a chosen file. |
+| You go back to an older version, use it, then update again | A signer you trusted shows as a chosen file. If you save connections in a version without database switching, you lose access to the history and Ask conversations of temporary databases. Their permissions and agent access are reset. The default database is unaffected. |
 | Your login shell is neither zsh nor bash | A connection with **Before connecting** commands does not open. |
+| A connection test fails after its **Before connecting** commands, you open their output, then scroll it partly out of view | The text closes and leaves an empty frame. Choose **Show output** again. |
+| You paste several **Before connecting** commands above a list that already fills the form | The form shows the end of the list. Scroll back to the pasted commands. |
+| You type immediately after adding a **Before connecting** command or pasting several | Your text can go into the command you were editing. Wait for the cursor to move to the new field. |
+| You start selecting a **Before connecting** command on its icon or in the margin | This only moves the cursor. Start the selection on the text. |
+| You switch between a **Before connecting** command and the rest of the form using both mouse and keyboard | The focus ring can stay visible or hidden until the next click or key press in the form. |
+| You copy a part of a **Before connecting** command that cuts a mark such as `[U+0009]` in two | The clipboard is empty. Select the whole mark. |
 | The database stops answering while nobody looks at Gatekeeper | For the first few seconds after you come back, the countdown beside the connection is too long. |
 | You restore Keychain without the matching Gatekeeper history | A saved Ask agent can no longer get access. Choose **Revoke access…** for that agent before asking again. |
 
@@ -77,8 +98,12 @@ New connections start in `verify-full` by default. The certificate checks below 
 
 | Case | What happens today |
 | --- | --- |
-| Your login can read more than 64,000 tables and views | **Permissions** shows Unavailable instead of the list. |
-| Your login can read more than 5,000 tables and views, or their structure including enum labels and `CHECK` constraints exceeds 8 MiB | With **Schema access** on, the agent gets an incomplete list and is told so. |
+| Your login can read more than 64,000 tables and views | **Permissions** and **Schema** cannot show the list. |
+| The extra type and key information takes the catalog past 16 MiB or the query past five seconds | **Schema** cannot load even if **Permissions** can show the list. |
+| Your login can read more than 5,000 tables and views, or their structure including enum labels and `CHECK` constraints exceeds 8 MiB | With **Schema access** on, `get_schema` returns an incomplete list and says so. Ask reads names separately and can suggest a question about a readable table outside that list. |
+| A partition inherits a foreign key | Schema shows the relationship only on the parent table. If the parent is hidden, the partition does not show the link or mark it as missing. |
+| The shortest path between two tables crosses many others | **Trace path** draws the entire path and can be slow. |
+| You want to zoom the map with a trackpad | Native pinch to zoom is unverified. Use the zoom buttons, press `+` or `-` with the map focused, or scroll while holding Control or Command. |
 | An enum is wrapped more than once, as in an array of domains over an enum | `get_schema` returns the column type without its labels. |
 | A `CHECK` lists values in another form, such as `status IS NULL OR status IN ('new', 'paid')`, or a column has two lists | `get_schema` returns the column type without the values. |
 | A `CHECK` list is on a partition or a table that inherits from another, on the elements of an array, on a domain under another domain or on the table behind a view | `get_schema` returns the column type without the values. |
@@ -96,20 +121,49 @@ New connections start in `verify-full` by default. The certificate checks below 
 | An agent has 32 open requests in one session | Gatekeeper refuses the next one until another is settled. |
 | A label with a tag or read-only protection matches another saved name or label | Gatekeeper refuses that target. Change the name or tag of the connection whose label includes the suffix. Give the new labels to your agents. |
 | You reuse a label for a different connection | New requests with that `target` go to the connection that now has the label. Access stays with each connection. |
+| A connection ends or you switch databases after approving a request but before Gatekeeper sends it | If the request is then declined, an Audit Trail export can show both your earlier approval and the final rejection. The statement did not run. |
 | Ask has sharing off and the connection fails between the final check and sending SQL | The agent learns only that the request settled. The Audit Trail can say “query failed” even if the statement never reached PostgreSQL. |
 | Another window covers Gatekeeper completely while you turn on Write or Destructive | The dialog can close. Open it again. |
 | Auto mode hands a read back to you, or the next read appears late, just as you click | **Approve** can be active at once, so that click approves the read. Changes are not affected. |
 | You change the decision model while the local one is still loading, with a request open | The app uses slightly more processor time until that request is settled. |
+| A check redraws a request while you type in **Request changes** after a click | The focus ring can reappear. Your text and selection stay in place. |
+| You click a notification for another connection while a **Request changes** draft is on a different tab | The connection stays the same. You can switch connections yourself. The draft stays in this window while the same request is pending. |
+| You click, use a shortcut such as Copy, then a list refreshes or a request closes on its own | The focus ring can reappear. |
+| After a click, an assistive tool moves focus without a key press or the app moves focus while you compose text with an input method | The focus ring can stay hidden until you navigate with the keyboard. |
+| In a narrow window, you scroll down a pending request, move focus to the sidebar and press Escape | The request can scroll back to the top to show **Back to the list**. |
+| You double-click a cell in enlarged results while another app is active | The first click can bring Gatekeeper forward and the row may stay closed. Click the cell again. |
+| The pointer moves while you click selected text in enlarged results | The text can stay selected and the row may stay closed. Use **Open row**. |
 
 ## Asking an agent
 
 | Case | What happens today |
 | --- | --- |
 | Your login shell is neither zsh nor bash, or its startup files take more than ten seconds | Ask finds no agent. |
-| Your `codex` is only inside another app, not in the `PATH` of your terminal | Ask finds no agent. |
+| Your `codex` or `claude` is only inside another app, or is an alias, not in the `PATH` of your terminal | Ask does not find it. |
 | You install an agent, or change what your terminal gives it, while Gatekeeper is open | Restart Gatekeeper. |
-| Your organization adds its own hooks to Codex, or you turned on its tracing or telemetry | They run in Ask as in your terminal, and can see what you write and what the agent answers. |
+| Your organization adds its own hooks to Codex or Claude Code, or you turned on their tracing or telemetry | They run in Ask as in your terminal, and can see what you write, the results you share, what the agent answers, and the table and column names used to suggest questions before you send a message. |
+| Your organization installs a plugin in Claude Code, or allows only the MCP servers it approved | Ask says that Claude couldn’t run safely. Use another agent. |
+| You use a Claude Code older than 2.1.326 | Ask says that Claude couldn’t start. Update it. |
+| Your sign-in or your gateway is written only in your own Claude Code settings file | Ask does not see it. Export it in your shell instead. |
+| Another of your Claude sessions writes to the one of Ask | The reply ends. Ask again. |
+| Claude reads six or more very large shared results at once | It can keep them in files of its own, in its folder on this Mac, as in your terminal. |
+| You choose another agent while a new question is written but not sent | The question stays written, for the agent you chose. It does not leave before you click **Send**. |
+| A saved **Before connecting** command is needed to read the catalog | Open the connection before using **Schema** or suggestions in **Ask**. Neither starts the command. |
+| Your table and column names take more than 40,000 characters in the prompt | Only whole tables that fit are considered. If the names exceed 900 KiB on the private channel, Ask skips suggestions. |
+| Table names repeat in different schemas, or a name looks like an instruction | The agent can misinterpret a name or suggest a question the data cannot answer. Read it before sending. |
+| New readable tables or partitions appear regularly | Each change of names can use quota on the next visit to Ask. |
+| An agent fails to prepare questions | Both agents wait 24 hours before trying again for the same table and column names on this connection. You can still send a message. |
 | You restore the history without the matching Keychain | Earlier questions and replies no longer open. Their requests stay in the Audit Trail. |
 | You remove a connection | Its conversations are no longer reachable. Their text stays sealed on this Mac. |
+| You hide or cover Gatekeeper just as a minute without mouse or keyboard ends in Ask | A waiting request may open in Queue only when you come back. |
+| Ask cannot confirm delivery of your first question and you try again or edit it | A refused retry can clear the warning. It can also return on text you have not sent. Check your conversations before sending again. |
 | You leave a very long conversation while reading its earlier messages | You can come back at another place. Choose **Show earlier messages** again. Requests waiting there stay in Queue. |
-| Your agent stops, or reaches its usage limit, while it replies about a decision | The reply says so. The result stays in its card. Ask again to have it explained. |
+| You fold SQL before seeing the end of the statement | **Approve** stays disabled. Open **SQL** to see how far to scroll. |
+| A check redraws the request while the **SQL** control has keyboard focus | The statement stays open or folded, but the control loses focus. |
+| You leave the conversation or the agent revises the paragraph with new text | **New text below** can disappear. The reply stays in the conversation. |
+| You jump to new text, leave with the last line just in view and get more text while away | You can return at the end of the reply. Scroll up to find the first new line. |
+| You select text as the agent finishes or extends the formatting marks around it | Those marks can appear in the selection or disappear from it. Wait for the reply to finish before copying. |
+| Your agent stops or reaches its usage limit while it replies about a decision | The result stays in its card. If the agent can no longer read it, asking again may not help. |
+| You share one result and the agent cannot start, needs sign-in, reaches its limit or misses its ten minutes, or the service restarts | The card still says Shared. The result was available to the agent, even if it never read it. You can still see the result but cannot share it again. |
+| You withdraw access and later grant it again | Results from the earlier grant stay private. |
+| A saved failure has no separate primary database message | You can read the note, but cannot share it with the agent. |

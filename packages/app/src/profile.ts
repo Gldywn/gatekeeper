@@ -45,9 +45,12 @@ type Fields = {
   tls: "verify-full" | "require" | "disable";
 };
 export type Profile = Fields & {
+  activation?: string;
+  defaultDatabase?: string;
   tag?: Tag | null;
   settings: Settings;
   profileId: string;
+  railPosition?: number;
   destinationRevision: string;
   editId: string;
   readOnly: boolean;
@@ -129,7 +132,7 @@ export function sheet(profile?: Profile, imported?: Imported, back?: string) {
       ${notes.length ? `<div class="warning">${alertTriangleIcon}<span>${notes.join("<br>")}</span></div>` : ""}
       <div class="formrow port">${input("name", "Name", "Connection name", fields?.name)}${input("host", "Host", "db.example.com", fields?.host)}${input("port", "Port", "", fields ? String(fields.port ?? "") : "5432")}</div>
       <section class="before"><div class="toolrow"><div><b>Before connecting</b><div class="set-desc">Run setup commands automatically.</div></div><button type="button" class="plain" data-control="add"><span aria-hidden="true">＋</span>Add command</button></div><div class="commands"></div></section>
-      <div class="formrow">${input("database", "Database", "Database name", fields?.database)}${input("user", "User", "User name", fields?.user)}</div>
+      <div class="formrow">${input("database", "Default database", "Database name", fields?.database)}${input("user", "User", "User name", fields?.user)}</div>
       <div class="credentials">${credentials(profile?.hasPassword ? "saved" : url?.token ? "url" : candidate ? "import" : "empty")}</div>
       <div class="formrow transport">
         <div class="field"><span>TLS mode</span><div class="choice">${lock}<select aria-label="TLS mode">${modes.join("")}</select>${chevronDown}</div></div>
@@ -179,7 +182,7 @@ export function confirmChange(
   const question = `question-${++nextQuestion}`;
   dialog.setAttribute("aria-labelledby", question);
   dialog.innerHTML = `<img alt="" src="${logo}"><h2 id="${question}">${messageHtml(heading)}</h2>
-    ${body && !(body instanceof DocumentFragment) ? `<p>${messageHtml(body)}</p>` : ""}<form method="dialog">${cancel ? `<button autofocus>${cancel}</button>` : ""}<button value="yes" class="${!cancel || action === "Restart" || action === "Save cutoffs" || action === "Install and restart" || action === "Try again" || action.startsWith("Use ") ? "" : cancel === "Cancel" || action === "Quit" ? "danger" : "risk"}">${action}</button></form>`;
+    ${body && !(body instanceof DocumentFragment) ? `<p>${messageHtml(body)}</p>` : ""}<form method="dialog">${cancel ? `<button autofocus>${cancel}</button>` : ""}<button value="yes" class="${!cancel || action === "Restart" || action === "Save cutoffs" || action === "Turn off" || action === "Install and restart" || action === "Try again" || action.startsWith("Use ") ? "" : cancel === "Cancel" || action === "Quit" ? "danger" : "risk"}">${action}</button></form>`;
   if (body instanceof DocumentFragment) dialog.querySelector("form")!.before(body);
   if (gesture) dialog.querySelector<HTMLButtonElement>("[value=yes]")!.dataset.gesture = gesture;
   document.body.append(dialog);
@@ -254,6 +257,7 @@ export function editProfile(
   retest = false,
   previous?: { tag: Tag | null; readOnly: boolean },
 ) {
+  if (profile) profile = { ...profile, database: profile.defaultDatabase ?? profile.database };
   main.innerHTML = sheet(profile, imported, back?.label);
   const form = main.querySelector<HTMLElement>(".profile")!;
   const find = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
@@ -273,11 +277,11 @@ export function editProfile(
     (saved) => {
       if (saved) {
         const rows = labeled(saved.profiles);
-        for (const row of profiles)
-          Object.assign(
-            row,
-            rows.find((p) => p.profileId === row.profileId),
-          );
+        // A tag reply can include a database change that the underlying panel hasn't seen.
+        for (const row of profiles) {
+          const updated = rows.find((p) => p.profileId === row.profileId);
+          if (updated) Object.assign(row, { tag: updated.tag, label: updated.label });
+        }
         main.dispatchEvent(new Event("tagschanged", { bubbles: true }));
       }
       update(true);
@@ -298,6 +302,7 @@ export function editProfile(
   let testing: string | undefined;
   let testId: string | undefined;
   let failedAttempt: string | undefined;
+  let forgotten: Promise<unknown> | undefined;
   let focusMode = false;
   const trust = authority({
     form,
@@ -336,6 +341,18 @@ export function editProfile(
     body.inert = false;
     update();
   };
+  // The host keeps what a failed test printed only as long as its Show output is there.
+  function forget() {
+    if (failedAttempt && !forgotten)
+      forgotten = invoke("shell", { action: "cancelOpening", attempt: failedAttempt })
+        .then(() => {
+          failedAttempt = undefined;
+        })
+        .finally(() => {
+          forgotten = undefined;
+        });
+    return forgotten;
+  }
   async function stop() {
     if (!testing) return;
     const attempt = testing;
@@ -356,7 +373,12 @@ export function editProfile(
     if (mode.value === "require") mode.setAttribute("aria-describedby", "tls-note");
     else mode.removeAttribute("aria-describedby");
     result.replaceChildren();
-    form.querySelector(".before .opening")?.remove();
+    const printed = form.querySelector(".before .opening");
+    if (printed) {
+      printed.remove();
+      // The next read asks again if the host refused.
+      forget()?.catch(() => {});
+    }
     const source = profile?.hasPassword ? profile : token ? url : undefined;
     if (
       source &&
@@ -571,11 +593,18 @@ export function editProfile(
         if ("running" in state) return running;
         return () => {
           if (action === "remove") return close(state);
-          Object.assign(
-            profile,
-            state.profiles.find((row) => row.profileId === profile.profileId),
-          );
-          session.editId = profile.editId;
+          const saved = state.profiles.find((row) => row.profileId === profile.profileId)!;
+          const panel = profiles.find((row) => row.profileId === profile.profileId);
+          const credentials = { editId: saved.editId, hasPassword: saved.hasPassword };
+          // Cancel still leaves the password deleted. Never rebind an old Settings panel.
+          if (
+            panel &&
+            panel.activation === saved.activation &&
+            panel.destinationRevision === saved.destinationRevision
+          )
+            Object.assign(panel, credentials);
+          Object.assign(profile, credentials, { activation: saved.activation });
+          session.editId = saved.editId;
           void startEditor(session);
           trust.withdraw();
           replace();
@@ -619,10 +648,7 @@ export function editProfile(
     focusMode = tls === "require";
   }
   async function read(retry?: RetryMode, proving = false) {
-    if (failedAttempt) {
-      await invoke("shell", { action: "cancelOpening", attempt: failedAttempt });
-      failedAttempt = undefined;
-    }
+    await forget();
     if (retry) switchMode(retry);
     const chosen = mode.value === "require" ? undefined : file.files?.[0];
     const ca = chosen ? await readCertificate(chosen) : undefined;
@@ -801,4 +827,21 @@ export function editProfile(
       ? test
       : field(profile || imported ? "name" : "url")
     ).focus();
+  return (rows: Profile[]) => {
+    if (!profile || !form.isConnected || form.inert) return;
+    const saved = rows.find((p) => p.profileId === profile.profileId);
+    if (
+      !saved ||
+      saved.defaultDatabase !== profile.defaultDatabase ||
+      saved.activation === profile.activation ||
+      saved.editId === session.editId
+    )
+      return;
+    // The form edits the saved default. Keep its fields and native command rows.
+    profile.activation = saved.activation;
+    profile.editId = saved.editId;
+    session.editId = saved.editId;
+    gesture();
+    void startEditor(session);
+  };
 }

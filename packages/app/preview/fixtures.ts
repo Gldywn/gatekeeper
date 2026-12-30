@@ -2,13 +2,14 @@ import clouds from "../../service/src/cloud-models.json";
 import type { Proposal } from "../../service/src/marks";
 import type { FeedbackDraft } from "../../shared/src/feedback";
 import type { Agent } from "../src/access";
+import { askAgents, clients } from "../src/agents";
+import type { Table } from "../src/diagram";
 import type { Entry } from "../src/history";
 import type { ImportList } from "../src/imports";
 import type { Catalog, Model } from "../src/models";
 import type { Candidate, Profile } from "../src/profile";
 import type { Result } from "../src/result-row";
 import type { Review } from "../src/review";
-import { clients } from "../src/setup";
 import type { Tag } from "../src/tags";
 import type { Signer } from "../src/trust";
 
@@ -23,6 +24,146 @@ const params = new URLSearchParams(
 );
 const invoices = params.get("story") === "invoices";
 const flags = params.get("story") === "flags";
+
+export function schemaCatalog(): Table[] {
+  const shape = params.get("catalog");
+  if (shape === "empty") return [];
+  if (shape === "unavailable") throw Error("Catalog unavailable");
+  const table = (
+    schema: string,
+    table: string,
+    cols: [string, string][],
+    refs: number[] = [],
+  ): Table => ({
+    schema,
+    table,
+    columns: [["id", "uuid"], ...cols],
+    primaryKey: [0],
+    partial: false,
+    foreignKeys: refs.map((target, i) => ({ target, pairs: [[i + 1, 0]] })),
+  });
+  const tables = [
+    table(
+      "billing",
+      "payments",
+      [
+        ["order_id", "uuid"],
+        ["amount", "numeric"],
+        ["paid_on", "date"],
+      ],
+      [4],
+    ),
+    table(
+      "billing",
+      "refunds",
+      [
+        ["payment_id", "uuid"],
+        ["amount", "numeric"],
+        ["reason", "text"],
+      ],
+      [0],
+    ),
+    table(
+      "shop",
+      "addresses",
+      [
+        ["customer_id", "uuid"],
+        ["city", "text"],
+        ["postcode", "text"],
+      ],
+      [3],
+    ),
+    table("shop", "customers", [
+      ["email", "text"],
+      ["country", "text"],
+      ["joined_on", "date"],
+    ]),
+    table(
+      "shop",
+      "orders",
+      [
+        ["customer_id", "uuid"],
+        ["ship_to_id", "uuid"],
+        ["placed_on", "date"],
+        ["total", "numeric"],
+      ],
+      [3, 2],
+    ),
+  ];
+  if (shape === "composite") {
+    const rows = ["accounts", "subscriptions", "invoices", "refunds"].map(
+      (name, i): Table => ({
+        schema: "monthly_billing",
+        table: name,
+        columns: [
+          ["tenant_id", "uuid"],
+          ["account_id", "uuid"],
+          ["created_on", "date"],
+        ],
+        primaryKey: [0, 1],
+        partial: false,
+        foreignKeys:
+          i === 0
+            ? []
+            : [
+                {
+                  target: i === 1 ? 0 : 1,
+                  pairs: [
+                    [0, 0],
+                    [1, 1],
+                  ],
+                },
+              ],
+      }),
+    );
+    rows[3].table = "refunded_business_subscriptions";
+    rows[3].columns[1][0] = "customer_account_reference";
+    return rows;
+  }
+  if (shape === "parallel") {
+    tables[4].columns.push(["bill_to_id", "uuid"]);
+    tables[4].foreignKeys.push({ target: 2, pairs: [[5, 0]] });
+  }
+  if (shape === "chain")
+    return Array.from({ length: 48 }, (_, i) =>
+      table(
+        i === 47 ? "archive" : "shop",
+        i === 1 || i === 47 ? "orders" : `batch_${i}`,
+        [["parent_id", "uuid"]],
+        i ? [i - 1] : [],
+      ),
+    );
+  if (shape === "partial") {
+    tables[1].columns.splice(1, 1);
+    tables[1].foreignKeys = [];
+    tables[0].partial = tables[1].partial = true;
+  }
+  if (shape === "cycle") {
+    tables[3].columns.push(["last_order", "uuid"]);
+    tables[3].foreignKeys.push({ target: 4, pairs: [[4, 0]] });
+    tables.push(table("warehouse", "orders", [["note", "text"]]));
+  }
+  if (shape === "crowded" || shape === "paged") {
+    for (let i = 0; i < (shape === "paged" ? 280 : 80); i++)
+      tables.push(
+        table(
+          "warehouse",
+          `batch_${100 + i}`,
+          [
+            ["order_id", "uuid"],
+            ["amount", "numeric"],
+          ],
+          [4],
+        ),
+      );
+  }
+  if (shape === "paged") {
+    tables[4].columns.push(["batch_id", "uuid"]);
+    tables[4].foreignKeys.push({ target: tables.length - 1, pairs: [[5, 0]] });
+  }
+  if (shape === "names") tables.push(table('test.".schema', "<orders>", [['item&"part', "text"]]));
+  return tables;
+}
 const company = {
   schema: "public",
   table: "customers",
@@ -54,15 +195,25 @@ const num = (key: string, fallback: number) => {
 const automaticRead = num("judging", 0) > 0 && num("auto", 0) === 1;
 export const scenario = {
   ask: params.get("ask"),
+  // A second agent for Ask, "two" with Codex in the conversation, "claude" with Claude.
+  agent: params.get("agent"),
   manual: params.has("manual"),
   view: params.get("view") ?? (automaticRead ? "pending" : null),
   model: params.get("model"),
   stage: params.get("stage"),
+  // With ask=place, how many answered questions stand above the request, and what is played there.
+  turns: num("turns", 6),
+  play: params.get("play"),
+  // With ask=wide, the size of the result.
+  columns: num("columns", 8),
+  rows: num("rows", 1),
   local: params.get("local") === "1",
   imports: params.get("imports") ?? (params.get("view") === "import" ? "standard" : null),
   invoices,
   // 0 opens on the first connection screen.
   bank: params.get("bank"),
+  databases: num("databases", 3),
+  switchFailure: params.get("switchFailure"),
   profiles: params.has("bank") ? 4 : Math.min(num("profiles", 2), 3),
   agents: num("agents", 2),
   sessions: num("sessions", 1),
@@ -110,6 +261,7 @@ export const scenario = {
   commands: Math.max(0, Math.min(20, num("commands", 0))),
   changes: params.get("changes"),
   sharing: num("sharing", 1),
+  settings: params.get("settings"),
   service: params.get("service") ?? "running",
   update: params.get("update") ?? "current",
   judging: num("judging", 0),
@@ -119,6 +271,9 @@ export const scenario = {
   usage: params.get("usage"),
   sound: params.get("sound"),
   soundBlocked: params.get("sound") === "muted" || params.get("soundBlocked") === "1",
+  first: params.get("first"),
+  // With view=ask, plays an absence of a minute: return, stays, reply, hidden, next, own or notification. `order` changes the first tab instead.
+  away: params.get("away"),
   drafts: num("drafts", 0),
   feedback: params.get("feedback"),
   kev: params.get("kev") ?? "unavailable",
@@ -265,8 +420,8 @@ export function tagBank(): Tag[] {
     ];
   }
   const names = [
-    "Prod",
-    "Dev",
+    scenario.bank === "marks" ? "Lab" : "Prod",
+    scenario.bank === "marks" ? "Mirror" : scenario.bank === "pairs" ? "West" : "Dev",
     "Recette",
     "Archives",
     "Formation",
@@ -304,19 +459,43 @@ export function tagBank(): Tag[] {
 
 export function profiles(): Profile[] {
   const tags = tagBank();
-  const connections = scenario.bank
-    ? [0, 1, 2, 3].map((i) => ({
-        name:
-          i >= 2
-            ? "Atlas"
-            : i === 1 && !tags.length
-              ? "Billing (Dev)"
-              : scenario.longNames
-                ? "Billing International Europe"
-                : "Billing",
-        database: i >= 2 ? "atlas" : "billing",
-      }))
-    : CONNECTIONS.slice(0, scenario.profiles);
+  const connections =
+    scenario.bank === "marks"
+      ? [
+          "Harbor",
+          "Willow",
+          "Harbor North",
+          "Willow North",
+          "Island II",
+          "Island IN",
+          "Élan",
+          "Étoile",
+          "7",
+          "Atlas",
+        ].map((name) => ({ name, database: "demo" }))
+      : scenario.bank === "pairs"
+        ? ["Harbor", "Mill", "Élan", "Harbor North", "Mill North"].map((name) => ({
+            name,
+            database: "demo",
+          }))
+        : scenario.bank
+          ? [0, 1, 2, 3].map((i) => ({
+              name:
+                i >= 2
+                  ? "Atlas"
+                  : i === 1 && !tags.length
+                    ? "Billing (Dev)"
+                    : scenario.longNames
+                      ? "Billing International Europe"
+                      : "Billing",
+              database: i >= 2 ? "atlas" : "billing",
+            }))
+          : scenario.view === "order"
+            ? ["Billing", "Production", "Dev"].map((name) => ({
+                name,
+                database: name.toLowerCase(),
+              }))
+            : CONNECTIONS.slice(0, scenario.profiles);
   return connections.map((c, i) => ({
     tag: i < 2 ? tags[i] : i === 2 && scenario.bank === "shared" ? tags[0] : undefined,
     name:
@@ -326,6 +505,8 @@ export function profiles(): Profile[] {
     host: `${c.database}.db.example.com`,
     port: 5432,
     database: c.database,
+    defaultDatabase: c.database,
+    activation: crypto.randomUUID(),
     user: "gatekeeper_test",
     tls: scenario.requireTls ? "require" : "verify-full",
     settings: {
@@ -377,7 +558,38 @@ export function session(i: number) {
   };
 }
 
+export const askName = (client: string) => `${askAgents[client]} in Ask`;
+
 export function agents(list: Profile[]): Agent[] {
+  if (params.has("askAgents")) {
+    const claude: Agent = {
+      id: "ask-claude",
+      name: askName("claude"),
+      client: "claude",
+      ask: true,
+      sessions: [],
+      allowed: [],
+    };
+    if (list.length) {
+      const [{ profileId, destinationRevision }] = list;
+      const generation = "grant-ask-claude";
+      claude.allowed.push({ profileId, destinationRevision, generation });
+      claude.sessions.push({
+        sessionId: "chat-9",
+        label: "Shipping backlog",
+        version: "0.1.0",
+        active: NOW,
+        seen: NOW,
+        targets: [generation],
+      });
+    }
+    return [
+      { id: "ask-codex", name: askName("codex-cli"), client: "codex-cli", ask: true },
+      { id: "codex", name: clients["codex-cli"], client: "codex-cli", ask: false },
+      claude,
+      { id: "claude", name: clients["claude-code"], client: "claude-code", ask: false },
+    ].map((agent) => ({ sessions: [], allowed: [], ...agent }));
+  }
   return Array.from({ length: scenario.agents }, (_, i) => {
     const start = i * Math.max(1, scenario.sessions);
     const s = session(start);
@@ -395,13 +607,24 @@ export function agents(list: Profile[]): Agent[] {
         return {
           sessionId,
           label: sessionLabel,
-          version: null,
+          version: params.get("clientVersion"),
           active: (i + j) % 3 === 0 ? Date.now() - 10_000 : NOW - (4 + (i + j) * 3) * MIN,
           seen: Date.now() - 5_000,
           targets: allowed.map((g) => g.generation),
         };
       }),
       allowed,
+      ...(params.has("retained") &&
+        list.length && {
+          inactive: [
+            {
+              profileId: list[0].profileId,
+              destinationRevision: "previous",
+              generation: "other",
+              database: "analytics",
+            },
+          ],
+        }),
     };
   });
 }
@@ -1078,7 +1301,6 @@ export function catalog(): Catalog {
         ...kevStates[scenario.kev],
       },
     ],
-    automatic: scenario.auto ? ["profile-1"] : [],
     saved: [],
   };
 }

@@ -69,7 +69,12 @@ declare module "tabulator-tables" {
     getPage(): number | false;
     getPageSize(): number | boolean;
     setPage(page: number): Promise<void>;
-    getColumns(): { getField(): string | undefined }[];
+    getColumns(): {
+      getField(): string | undefined;
+      getElement(): HTMLElement;
+      getWidth(): number;
+      setWidth(width: number): void;
+    }[];
     getRows(range: "visible" | "display"): RowComponent[];
     redraw(force?: boolean): void;
     on(
@@ -77,7 +82,10 @@ declare module "tabulator-tables" {
       callback: () => void,
     ): void;
     on(event: "dataSorted", callback: (sorters: unknown, rows: RowComponent[]) => void): void;
-    on(event: "cellDblClick", callback: (event: MouseEvent, cell: CellComponent) => void): void;
+    on(
+      event: "cellClick" | "cellDblClick",
+      callback: (event: MouseEvent, cell: CellComponent) => void,
+    ): void;
   }
 
   export class TabulatorFull extends Tabulator {}

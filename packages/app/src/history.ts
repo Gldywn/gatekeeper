@@ -13,6 +13,7 @@ import { vignette } from "./queue";
 
 export type Entry = ActivityEntry & {
   shared?: false;
+  sharedAt?: number;
   sentCount: number | null;
   truncated: boolean;
   previousDestination?: true;
@@ -20,6 +21,7 @@ export type Entry = ActivityEntry & {
 type Page = { page: Entry[]; more: boolean; labelRevision?: string };
 
 export function historyList(audit: HTMLElement, profile: Profile, selected: () => string) {
+  const { activation } = profile;
   let entries: Entry[] = [];
   let labelRevision: string | undefined;
   let numbers = new Map<string, number>();
@@ -33,6 +35,7 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
     window.__TAURI__.core.invoke("shell", {
       action: "history",
       id: profile.profileId,
+      activation,
       before,
     }) as Promise<Page>;
   function fold(button: HTMLElement, open: boolean) {
@@ -59,7 +62,7 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
       ? '<div class="act-tail-row act-tail-err" role="status">Unavailable</div>'
       : entries.length
         ? activityDaysHtml(entries.map(display), selected(), "postgresql")
-        : emptyListHtml("audit", vignette, profile);
+        : emptyListHtml("audit", vignette);
     const tail = unavailable ? "" : failed ? activityTailError() : more ? activityTailMore() : "";
     audit.innerHTML = `<div class="act-body">${content}</div><div class="act-tail" aria-live="polite">${tail}</div>`;
     for (const button of audit.querySelectorAll<HTMLElement>("[data-day],[data-month]")) {
@@ -103,6 +106,13 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
   });
   return {
     paint,
+    shared(id: string, at: number) {
+      const entry = entries.find((e) => e.id === id);
+      if (entry) {
+        delete entry.shared;
+        entry.sharedAt = at;
+      }
+    },
     find(id: string) {
       const entry = entries.find((e) => e.id === id);
       return entry && display(entry);
@@ -149,6 +159,7 @@ export function historyList(audit: HTMLElement, profile: Profile, selected: () =
               .invoke("shell", {
                 action: "history",
                 id: profile.profileId,
+                activation,
                 labelsFor: ids.slice(i, i + 256),
               })
               .catch(() => null)) as { sessionId: string; label: string }[] | null;

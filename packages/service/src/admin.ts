@@ -19,12 +19,14 @@ import {
   currentMode,
   decide,
   drain,
+  forgetPreparation,
   grantAsk,
   interruptOpenings,
   lastCovered,
   listGrants,
   opening,
   setProfiles,
+  switchDatabase,
 } from "./queue.js";
 import { decideReview, maintain, maintainLeases, review } from "./review.js";
 import type { ServiceSessions } from "./sessions.js";
@@ -50,6 +52,8 @@ const profiles = z.array(
     .object({
       ...destination,
       name: value,
+      activation: id.optional(),
+      revisions: z.array(value).optional(),
       tag: valueOfLength(32).nullish(),
       schemaAccess: z.boolean().optional(),
       readOnly: z.boolean().optional(),
@@ -92,12 +96,22 @@ const command = z.discriminatedUnion("command", [
     })
     .strict(),
   z.object({ command: z.literal("setProfiles"), profiles }).strict(),
-  z.object({ command: z.literal("grants"), after: id.optional() }).strict(),
+  z.object({ command: z.literal("renewPreparation"), ...destination }).strict(),
+  z
+    .object({ command: z.literal("switchDatabase"), expected: id, profile: profiles.element })
+    .strict(),
+  z
+    .object({
+      command: z.literal("grants"),
+      after: id.optional(),
+      retained: z.literal(true).optional(),
+    })
+    .strict(),
   z
     .object({
       command: z.literal("decide"),
       generation: id,
-      decision: z.enum(["allow", "decline", "withdraw"]),
+      decision: z.enum(["allow", "decline", "withdraw", "ensureWithdrawn"]),
     })
     .strict(),
   z
@@ -122,7 +136,12 @@ const command = z.discriminatedUnion("command", [
   review,
   z.object({ command: z.literal("audit"), ...destination, input: auditInput }).strict(),
   z
-    .object({ command: z.literal("archive"), ...destination, requestId: z.string().max(200) })
+    .object({
+      command: z.literal("archive"),
+      ...destination,
+      requestId: value,
+      conversationId: id.optional(),
+    })
     .strict(),
   z
     .object({
@@ -349,19 +368,39 @@ export async function serveAdmin(
         return host.update(() => {
           if (!hasProfile.get(input.profileId, input.destinationRevision)) return null;
           ctx.db
-            .prepare("INSERT OR IGNORE INTO schema_hint_closed VALUES (?)")
-            .run(input.profileId);
+            .prepare("INSERT OR IGNORE INTO schema_hints VALUES (?,?)")
+            .run(input.profileId, input.destinationRevision);
           return {};
         });
+      case "renewPreparation":
+        return host.update(() => {
+          if (!currentMode(ctx, input)) return null;
+          forgetPreparation(ctx, input.profileId);
+          return {};
+        });
+      case "switchDatabase": {
+        const result = host.update(() =>
+          switchDatabase(ctx, identity.installationId, input.expected, input.profile),
+        );
+        if (result && !("busy" in result)) {
+          models.clear(input.profile.profileId);
+          ask.retire(input.profile.profileId);
+        }
+        return result;
+      }
       case "setProfiles":
         return host.update(() => {
           setProfiles(ctx, identity.installationId, input.profiles);
           return {};
         });
       case "grants":
-        return host.update(() => listGrants(ctx, input.after));
+        return host.update(() => listGrants(ctx, input.after, input.retained));
       case "decide":
-        return host.update(() => decide(ctx, input.generation, input.decision));
+        return host.update(() =>
+          input.decision === "ensureWithdrawn"
+            ? (decide(ctx, input.generation, "withdraw") ?? {})
+            : decide(ctx, input.generation, input.decision),
+        );
       case "claim":
         return host.update(() => {
           const row = claim(ctx, host.reviewer(), input, host.parser ? models : undefined);
@@ -390,8 +429,13 @@ export async function serveAdmin(
         return audit(input, input.input);
       case "archive": {
         if (
+          input.conversationId &&
+          !ask.shareTarget({ ...input, conversationId: input.conversationId })
+        )
+          return null;
+        if (
           !ctx.db
-            .prepare(`SELECT 1 FROM profiles p JOIN requests r ON r.profile_id=p.profile_id
+            .prepare(`SELECT 1 FROM profiles p JOIN requests r USING(profile_id,destination_revision)
           JOIN results k ON k.request_id=r.id
           WHERE p.profile_id=? AND p.destination_revision=? AND r.id=? AND length(k.payload)<=?`)
             .get(input.profileId, input.destinationRevision, input.requestId, 9 * 1024 * 1024)
@@ -406,9 +450,9 @@ export async function serveAdmin(
           return ctx.db
             .prepare(`SELECT r.session_id AS sessionId, s.session_label AS label
               FROM requests r JOIN sessions s USING(session_id)
-              WHERE r.id IN (SELECT value FROM json_each(?)) AND r.profile_id=?
+              WHERE r.id IN (SELECT value FROM json_each(?)) AND r.profile_id=? AND r.destination_revision=?
               AND r.released=1 AND r.decided_at IS NOT NULL`)
-            .all(JSON.stringify(input.labelsFor), input.profileId);
+            .all(JSON.stringify(input.labelsFor), input.profileId, input.destinationRevision);
         }
         const entries = listActivity(ctx, input, 21, input.before);
         let remaining = MAX_INPUT - 256;
@@ -475,7 +519,7 @@ export async function serveAdmin(
         return {
           modes: ctx.db
             .prepare(`SELECT profile_id AS profileId, destination_revision AS destinationRevision,
-            mode, generation, profile_id NOT IN (SELECT profile_id FROM schema_hint_closed) AS offer FROM modes`)
+            mode, generation, NOT EXISTS (SELECT 1 FROM schema_hints h WHERE h.profile_id=modes.profile_id AND h.destination_revision=modes.destination_revision) AS offer FROM modes`)
             .all(),
           drafts: ctx.db.prepare("SELECT count(*) FROM feedback_drafts").pluck().get(),
           sessions: rows.flatMap(({ session_id, ...row }) => {

@@ -67,7 +67,7 @@ function findings({
     ...(check && { check: { ...check, name: modelName(check.model), policy: modelPolicy } }),
   };
 }
-const result = z
+export const result = z
   .object({
     status: z.literal("approved"),
     rows: z.array(z.array(z.string().nullable())).max(10000),
