@@ -133,6 +133,7 @@ New connections start in `verify-full` by default. The certificate checks below 
 | In a narrow window, you scroll down a pending request, move focus to the sidebar and press Escape | The request can scroll back to the top to show **Back to the list**. |
 | You double-click a cell in enlarged results while another app is active | The first click can bring Gatekeeper forward and the row may stay closed. Click the cell again. |
 | The pointer moves while you click selected text in enlarged results | The text can stay selected and the row may stay closed. Use **Open row**. |
+| You resize a result column and release outside the window, or press a column heading and release elsewhere within a quarter of a second | The column can keep resizing or moving with no button held. Click in the window to stop it. Only the display of this result changes. Exports keep the original order. |
 
 ## Asking an agent
 
