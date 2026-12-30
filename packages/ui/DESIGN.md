@@ -446,7 +446,8 @@ Show Auto-stop off in place of the countdown for an unlimited run.
 Only an explicit exception gets the note in Audit Trail.
 
 Center risk on the first intent line. Keep the decision bar aligned with the SQL
-and reachable at the foot of the pane. Scroll through the statement before any
+and reachable at the foot of the pane. In Queue, keep it opaque through the bottom
+inset (`--detail-pad`), even without More below. Scroll through the statement before any
 approval. Keep the SQL corner brackets and the operation tones. Writes and
 destructive operations name the action on the button.
 

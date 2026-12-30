@@ -3206,8 +3206,8 @@ code.name {
 }
 .lg-hint svg {
   display: block;
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
 }
 .lg.pii:is(:hover, :focus-visible) .lg-hint {
   color: var(--danger);

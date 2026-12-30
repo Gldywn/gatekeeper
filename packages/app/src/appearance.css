@@ -2514,11 +2514,14 @@ code.name strong {
 .mac #queue .dbar {
   margin: 16px 0 0;
   bottom: 0;
-  box-shadow: none;
+  /* The pane's bottom padding stays visible below the sticky bar, even without a scroll cue. */
+  box-shadow:
+    0 var(--detail-pad) #1b1c21,
+    0 -1px 5px #0001;
   border: 0;
   padding: 12px 0 0;
   border-top: 1px solid #ffffff14;
-  background: linear-gradient(180deg, transparent, #1b1c21 10px);
+  background: #1b1c21;
 }
 .mac .parts > span {
   font-family: var(--font-ui);

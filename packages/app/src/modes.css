@@ -164,12 +164,6 @@
     align-self: center;
   }
 }
-.mac #queue:not(.messages) .dbar:has(.sql-frame.more) {
-  background: #1b1c21;
-  box-shadow:
-    0 24px #1b1c21,
-    0 -1px 5px #0001;
-}
 .mac .proposal-modal .typed input::placeholder {
   color: #9699a4;
 }

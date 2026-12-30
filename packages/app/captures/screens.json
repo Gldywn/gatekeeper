@@ -1727,6 +1727,32 @@
   ],
   "conn-settings-limit": ["autoStopMinutes=5", "click .bar .gear", "see .settings-card"],
   "main-running": ["view=pending&running=12&autoStopMinutes=5", "see [data-stop]"],
+  "running-long": [
+    "story=flags&long&view=pending&queue=1&running=12&autoStopMinutes=5",
+    "in-view [data-stop]",
+    "in-view .autostop-clock"
+  ],
+  "running-scroll": [
+    "story=flags&long&view=pending&queue=1&running=60&autoStopMinutes=5",
+    "scroll #queue .sql",
+    "in-view [data-stop]",
+    "in-view .autostop-clock"
+  ],
+  "running-end": [
+    "story=flags&long&view=pending&queue=1&running=12&autoStopMinutes=5",
+    "scroll #queue .sql-body > :last-child",
+    "in-view [data-stop]",
+    "in-view #queue .sql-body > :last-child"
+  ],
+  "pending-long": [
+    "story=flags&long&view=pending&queue=1&autoStopMinutes=5",
+    "see [data-approve]:disabled"
+  ],
+  "blocked-long": ["view=pending&changes=1&long&queue=1", "see [data-approve]:disabled"],
+  "running-short": [
+    "view=pending&story=count&queue=1&running=8&autoStopMinutes=5",
+    "in-view [data-stop]"
+  ],
   "main-result": ["view=recent", "see .res-zoom"],
   "result-export": [
     "view=recent",
