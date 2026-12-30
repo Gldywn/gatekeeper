@@ -94,6 +94,14 @@ impl Host {
     }
 
     pub fn permissions(host: &Mutex<Self>, input: &Value) -> Result<Value, ()> {
+        Self::check_permissions(host, input, Probes::probe)
+    }
+
+    pub(in crate::service) fn check_permissions(
+        host: &Mutex<Self>,
+        input: &Value,
+        probe: impl FnOnce(&Probes, crate::connection::Connection, Value) -> Result<Value, ()>,
+    ) -> Result<Value, ()> {
         let mut state = Self::for_form(host, false)?;
         if input == &json!({"kind":"pending"}) {
             return state.proposals();
@@ -148,10 +156,15 @@ impl Host {
         };
         let count = input["kind"] == "count";
         let key = (profile, state.profiles.edit_id(profile).ok_or(())?);
+        let window = state.window_access(profile)?;
+        // A correction belongs to an already admitted Queue card and its lease.
+        if correction.is_none() && (input["window"] != window || !window["needs"].is_null()) {
+            return Err(());
+        }
         if state.access.catalog_rejected(key, revision) {
             return catalog_result(&mut state.access, key, revision, count, Value::Null);
         }
-        state.service()?;
+        let owner = state.service()?.authority().ok_or(())?.0;
         // A settings visit must not start a saved command or block lease renewal.
         let connection = state
             .access
@@ -165,7 +178,7 @@ impl Host {
         if schema
             && input
                 != &json!({"kind":"schema","profileId":profile,
-            "destinationRevision":revision,"editId":key.1,"attempt":route})
+            "destinationRevision":revision,"window":window})
         {
             return Err(());
         }
@@ -176,11 +189,13 @@ impl Host {
         } else {
             json!({"count":count,"targets":changes})
         };
-        let tables = probes.probe(connection, json!({"catalog":query}))?;
+        let tables = probe(&probes, connection, json!({"catalog":query}))?;
         let mut state = Self::for_form(host, false)?;
         if state.profiles.revision(profile) != Some(revision)
+            || state.service()?.authority().ok_or(())?.0 != owner
             || state.profiles.edit_id(profile) != Some(key.1)
             || state.access.route_id(profile, revision) != route
+            || (correction.is_none() && state.window_access(profile)? != window)
         {
             return Err(());
         }
@@ -215,8 +230,12 @@ impl Host {
         if !registry.revoking.is_empty() || !registry.withdrawing.is_empty() {
             return Err(());
         }
-        let next =
-            state.permission_call(correction.as_ref().map_or(input, |(_, change)| change))?;
+        let mut change = correction
+            .as_ref()
+            .map_or(input, |(_, change)| change)
+            .clone();
+        change.as_object_mut().ok_or(())?.remove("window");
+        let next = state.permission_call(&change)?;
         state.reviews.refresh_permissions(
             profile,
             &next,

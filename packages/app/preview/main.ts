@@ -378,6 +378,21 @@ async function play(name: string) {
 }
 
 const { view } = scenario;
+if (scenario.stage === "draft-offline" || scenario.stage === "dropped") {
+  document.addEventListener("change", (event) => {
+    if (!(event.target instanceof HTMLInputElement && event.target.matches(".draft input"))) return;
+    void window.__TAURI__.core.invoke("shell", { action: "profiles" }).then((profiles) => {
+      const [profile] = profiles as { profileId: string; destinationRevision: string }[];
+      later(() => {
+        void window.__TAURI__.core.invoke("shell", {
+          action: "disconnect",
+          profileId: profile.profileId,
+          destinationRevision: profile.destinationRevision,
+        });
+      }, 0);
+    });
+  });
+}
 if (view) {
   const show = async () => {
     async function find<T extends HTMLElement = HTMLButtonElement>(selector: string) {
@@ -644,6 +659,14 @@ if (view) {
             pane.dataset.resumed = "";
         }
         if (scenario.ask === "stopped") await click("[data-edit]");
+      }
+      if (scenario.stage === "prompt" || scenario.stage === "denied") {
+        const field = await find<HTMLTextAreaElement>(".compose textarea");
+        const send = await find("[data-ask-send]:enabled");
+        field.value = scenario.ask === "chat" ? "What about order 64?" : "Which invoices are late?";
+        field.dispatchEvent(new Event("input"));
+        send.click();
+        await find(".ask-prompt");
       }
       if (
         scenario.stage === "status" ||
@@ -994,8 +1017,9 @@ if (view) {
           throw Error("Lost selection on connect");
         await click(".bar .inspect");
         await click("#details .probe-foot button");
-        await find("#listSchema .pane-empty");
-        if (map.isConnected) throw Error("Old map on disconnect");
+        await find("#details[data-mark=off]");
+        if (!map.isConnected || !document.querySelector(".map-column[aria-pressed=true]"))
+          throw Error("Lost selection on disconnect");
         await click(".bar .inspect");
         await click("#details[data-mark=off] .probe-foot button");
         (await find(".map-view")).dataset.reconnected = "";

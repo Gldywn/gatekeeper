@@ -70,7 +70,18 @@ if (!window.bound) {
     if (retry && !enabled(source)) return;
     const text = suggested ? target.textContent : retry ? source.textContent : field.value;
     if (!text?.trim()) return;
-    const input = { action: "send", conversationId, profileId, destinationRevision, agent, text };
+    if (!composer.dataset.window) return;
+    const access = JSON.parse(composer.dataset.window);
+    if (access.needs) return;
+    const input = {
+      action: "send",
+      conversationId,
+      profileId,
+      destinationRevision,
+      agent,
+      text,
+      window: access,
+    };
     if (composer.hasAttribute("data-new")) input.share = toggle.checked;
     if (enableSchema) input.enableSchema = true;
     post({ action: "ask", input });

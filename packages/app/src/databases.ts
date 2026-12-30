@@ -19,6 +19,7 @@ export function databases(pop: HTMLElement, profile: Profile, refresh: () => voi
     action: database ? "switchDatabase" : "databases",
     profileId: profile.profileId,
     editId: profile.editId,
+    window: profile.window,
     ...(database && { database }),
   });
   let pending: string | undefined;
@@ -30,7 +31,9 @@ export function databases(pop: HTMLElement, profile: Profile, refresh: () => voi
     const group = pop.querySelector<HTMLElement>(".db-group");
     if (!group || pop.hidden || pending) return;
     const turn = ++generation;
-    const current = () => turn === generation && group.isConnected && !pop.hidden;
+    const access = profile.window;
+    const current = () =>
+      turn === generation && group.isConnected && !pop.hidden && profile.window === access;
     const heading = `<div class="db-heading ct-heading">${dbCylinderIcon}Databases</div>`;
     group.innerHTML = heading + notice("Loading databases…");
     const result = (await window.__TAURI__.core.invoke("shell", request()).catch(() => null)) as {

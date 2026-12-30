@@ -35,6 +35,7 @@ import { feedback } from "./feedback";
 import { offerImport } from "./imports";
 import { Initials } from "./initials";
 import { models } from "./models";
+import { updateWindowAccess } from "./modes";
 import { observePages, signal, trackVisibility } from "./motion";
 import { setFirstTab } from "./navigation";
 import { permissionSettings } from "./permissions";
@@ -121,6 +122,7 @@ function mount(version: string, profiles: Profile[]) {
   let roster: Roster & Snapshot = { agents: [], lost: [], ready: [], reviews: [] };
   let active: ReturnType<typeof inbox> | undefined;
   let drawRail: (() => void) | undefined;
+  let updatePermissions: (() => void) | undefined;
   let updateSettings: ReturnType<typeof preferences> | undefined;
   let refreshEditor: ReturnType<typeof editProfile> | undefined;
   function load(panel: HTMLElement, profile?: Profile) {
@@ -184,7 +186,10 @@ function mount(version: string, profiles: Profile[]) {
       roster = state;
       for (const row of next) {
         const index = profiles.findIndex((p) => p.profileId === row.profileId);
-        if (index >= 0 && profiles[index].activation !== row.activation) profiles[index] = row;
+        if (index >= 0 && profiles[index].activation !== row.activation) {
+          profiles[index].window = undefined;
+          profiles[index] = row;
+        }
       }
       if (changed.some((m) => m.profileId === selected)) {
         const tab = main.querySelector<HTMLElement>('.pane-tab[aria-selected="true"]');
@@ -204,6 +209,8 @@ function mount(version: string, profiles: Profile[]) {
         }
       }
     }
+    for (const profile of profiles) updateWindowAccess(profile, state.modes);
+    updatePermissions?.();
     drafts.count(state.drafts ?? 0);
     numberSessions(state.agents, state.reviews);
     roster = state;
@@ -393,7 +400,7 @@ function mount(version: string, profiles: Profile[]) {
     const decision = () => void models(main, settings, agents, back, permissions, returnTo);
     const permissions = () => showPermissions(false);
     const showPermissions = (direct: boolean, origin = returnTo, next?: () => void) =>
-      permissionSettings(
+      (updatePermissions = permissionSettings(
         main,
         profiles,
         settings,
@@ -405,7 +412,7 @@ function mount(version: string, profiles: Profile[]) {
         origin,
         direct,
         next,
-      );
+      ));
     return { connect, agents, settings, decision, permissions, askConnect, showPermissions };
   }
   function showSettings(tab = "settings", restore?: () => void) {
@@ -436,6 +443,37 @@ function mount(version: string, profiles: Profile[]) {
     else if (tab === "tables" && current) showPermissions(true);
     else service(host, version, agents, back, decision, permissions, tab === "restart");
   }
+  main.addEventListener("editconnection", (event) => {
+    const profile = (event as CustomEvent<Profile>).detail;
+    if (!profiles.includes(profile)) return;
+    const tab = main.querySelector<HTMLElement>('.pane-tab[aria-selected="true"]')?.id;
+    const host = page();
+    const previous = host.querySelector(".catalog");
+    refreshEditor = editProfile(
+      host,
+      profile,
+      (saved) => {
+        refreshEditor = undefined;
+        const updated = saved?.profiles.find(
+          (p) =>
+            p.profileId === profile.profileId &&
+            p.activation === profile.activation &&
+            p.destinationRevision === profile.destinationRevision,
+        );
+        if (previous && (!saved || updated)) {
+          if (updated) Object.assign(profile, updated, { window: undefined });
+          host.replaceChildren(previous);
+          host.querySelector<HTMLElement>(".connect")?.focus();
+          void refresh();
+          return;
+        }
+        finishEdit(saved, true);
+        if (saved && tab && saved.profileId === profile.profileId)
+          main.querySelector<HTMLButtonElement>(`#${tab}`)?.click();
+      },
+      profiles,
+    );
+  });
   function edit(profile?: Profile, retest = false) {
     const close = (saved?: Directory) => finishEdit(saved, !!profile);
     refreshEditor = editProfile(page(), profile, close, profiles, undefined, undefined, retest);

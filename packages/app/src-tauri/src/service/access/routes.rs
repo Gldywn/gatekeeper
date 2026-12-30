@@ -254,6 +254,8 @@ impl Access {
     }
 
     pub(in crate::service) fn reject_catalog(&mut self, key: (Uuid, Uuid), revision: Uuid) {
+        self.manual.remove(&(key.0, revision));
+        self.pause_window(key.0);
         match self.routes.get_mut(&(key.0, revision)) {
             Some(route) => route.catalog_rejection = Some(key.1),
             None => self.reject(key),
@@ -419,12 +421,66 @@ impl Host {
         }
     }
 
+    pub(in crate::service) fn window_access(&self, id: Uuid) -> Result<Value, ()> {
+        let revision = self.profiles.revision(id).ok_or(())?;
+        let edit = self.profiles.edit_id(id).ok_or(())?;
+        let access = &self.access;
+        let key = (id, revision);
+        let route = access.routes.get(&key);
+        let attempt = access.route_id(id, revision);
+        let intent = access.window.get(&id);
+        let needs = if access.catalog_rejected((id, edit), revision)
+            || route.is_some_and(|r| {
+                matches!(
+                    r.attempt.state.lock().unwrap().stage,
+                    Stage::Failed(Failure::Probe(Cause::Login, _))
+                )
+            }) {
+            Some("edit")
+        } else if access.closing().any(|blocked| blocked == id) {
+            Some("closing")
+        } else if access.watches.get(&id).is_some_and(health::Watch::lost)
+            || (access.pending.contains(&(id, edit))
+                && matches!(access.openings.get(&(id, edit)), Some(Opening::Lost(..))))
+        {
+            Some("retry")
+        } else if route.is_some_and(Route::moving)
+            || matches!(
+                access.openings.get(&(id, edit)),
+                Some(Opening::Checking(..))
+            )
+            || (access.manual.contains(&key) && !access.connected().any(|p| p == id))
+        {
+            Some("opening")
+        } else if intent.is_some_and(|(_, paused)| *paused)
+            || (attempt.is_none() && self.profiles.setup(id).is_some())
+        {
+            Some("connect")
+        } else {
+            None
+        };
+        let mut window = json!({"editId":edit,"activation":self.profiles.activation(id),
+            "attempt":attempt,"intent":intent.map(|(token, _)|token),"needs":needs});
+        if needs == Some("retry") {
+            window["cause"] = match access.openings.get(&(id, edit)) {
+                Some(Opening::Lost(_, cause)) => json!(cause),
+                _ => json!(access.watches.get(&id).and_then(|watch| watch.cause)),
+            };
+        }
+        Ok(window)
+    }
+
     pub(super) fn connect_route(&mut self, key: (Uuid, Uuid)) -> Result<(), ()> {
         if self.access.closing().any(|id| id == key.0) {
             return Err(());
         }
-        if let Some(route) = self.access.routes.get(&key) {
-            return self.route_action("retry", route.attempt.id).map(|_| ());
+        if let Some(route) = self.access.routes.get_mut(&key) {
+            if route.admission == Admission::Waiting {
+                route.admission = Admission::Manual;
+                return Ok(());
+            }
+            let attempt = route.attempt.id;
+            return self.route_action("retry", attempt).map(|_| ());
         }
         self.launch_route(key, Admission::Manual, vec![], BTreeMap::new())
     }
@@ -562,9 +618,11 @@ impl Host {
         match action {
             "output" => return Ok(json!(route.attempt.state.lock().unwrap().output())),
             "retry" if route.admission == Admission::Failed => {
-                self.launch_route(key, Admission::Manual, vec![], BTreeMap::new())?
+                self.launch_route(key, Admission::Manual, vec![], BTreeMap::new())?;
+                self.access.resume_window(key.0);
             }
             "cancel" if route.admission == Admission::Failed => {
+                self.access.pause_window(key.0);
                 self.access.routes.remove(&key);
             }
             "cancel" | "disconnect"
@@ -578,6 +636,7 @@ impl Host {
                 if !self.reviews.running_on(key.0) {
                     route.attempt.cancel();
                 }
+                self.access.pause_window(key.0);
                 self.end_waiters(key, "cancelled")?;
                 self.access.reap(&self.reviews);
             }

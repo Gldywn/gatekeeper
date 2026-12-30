@@ -7,8 +7,10 @@ import {
   byTable,
   catalogReader,
   countTables,
+  invalidTargets,
   permissionFinding,
   ruleSummary,
+  savedRules,
   tableHeading,
 } from "./permissions";
 import type { Profile } from "./profile";
@@ -59,6 +61,64 @@ it("shares active counts across visits and skips queued work after leaving", asy
 });
 
 const phone = { schema: "public", table: "contacts", column: "phone" };
+it("never delivers a delayed read to a later connection on the same destination", async () => {
+  const view = { isConnected: true } as HTMLElement;
+  const access = { editId: "e", activation: "a", intent: null, attempt: null, needs: null };
+  const profile = { profileId: "p", destinationRevision: "r", window: access } as Profile;
+  let complete!: (rows: string[]) => void;
+  const first = new Promise<string[]>((resolve) => {
+    complete = resolve;
+  });
+  const invoke = vi.fn().mockReturnValueOnce(first).mockResolvedValue(["new"]);
+  vi.stubGlobal("window", { __TAURI__: { core: { invoke } } });
+  try {
+    const read = catalogReader<string[]>("suggest");
+    const options = { agent: "codex-cli", checkOnly: false };
+    const old = read(profile, view, options);
+    for (const needs of ["opening", "edit", "connect"] as const) {
+      profile.window = { ...access, needs, intent: "paused" };
+      expect(await read(profile, view, options)).toBeUndefined();
+    }
+    profile.window = { ...access, intent: "paused" };
+    expect(await read(profile, view, options)).toEqual(["new"]);
+    complete(["old"]);
+    expect(await old).toBeUndefined();
+    expect(invoke).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("checks revisions and targets independently of connection availability", () => {
+  const catalog = {
+    revision: "new",
+    hasMemory: false,
+    marks: [],
+    tables: [{ ...phone, columns: ["phone"] }],
+  };
+  expect(invalidTargets(catalog, "new", [phone], true)).toBeUndefined();
+  expect(invalidTargets(catalog, "old", [phone], true)).toBe("This proposal is out of date.");
+  expect(invalidTargets(catalog, "new", [{ ...phone, column: "absent" }], false)).toBe(
+    "This column is no longer available.",
+  );
+  expect(invalidTargets(catalog, "new", [{ ...phone, schema: "other" }], false)).toBe(
+    "Unavailable",
+  );
+});
+
+it("displays saved table marks and explicit column exceptions without claiming a live table", () => {
+  const html = savedRules([
+    { schema: "public", table: "contacts", property: "always_ask", value: true },
+    { ...phone, property: "always_ask", value: false },
+    { ...phone, column: "<address>", property: "personal_data", value: true },
+  ]);
+  expect(html).toContain("Always ask");
+  expect(html).toContain("Standard checks");
+  expect(html).toContain("&lt;address&gt;");
+  expect(html).toContain("Personal data");
+  expect(html).not.toContain("<button");
+});
+
 const item: Proposal = {
   id: "one",
   profileId: "sandbox",

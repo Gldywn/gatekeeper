@@ -11,6 +11,7 @@ import {
 import { paneEmptyHtml } from "../../ui/src/render/inbox";
 import { graph, layout, type Table } from "./diagram";
 import { glyph } from "./models";
+import { connectionAction } from "./modes";
 import { catalogReader, quote, search } from "./permissions";
 import type { Profile } from "./profile";
 import { vignette } from "./queue";
@@ -35,17 +36,23 @@ export function viewer(panel: HTMLElement, profile: Profile) {
     panel.classList.remove("folded");
     panel.replaceChildren();
   }
-  function open(attempt: string | null | undefined) {
+  function open() {
     hide();
     request = new AbortController();
     const { signal } = request;
+    const access = profile.window;
     void revealTogether(panel, async () => {
+      if (access?.needs === "opening") {
+        // The next host snapshot replaces this view when the opening settles.
+        if (!map)
+          await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+        return () => {};
+      }
       const rows =
-        attempt === undefined
-          ? null
-          : await read(profile, panel, { attempt, editId: profile.editId }, signal);
+        !access || access.needs ? undefined : await read(profile, panel, undefined, signal);
       return () => {
-        if (signal.aborted || panel.hidden) return;
+        if (signal.aborted || panel.hidden || access !== profile.window) return;
+        if (!rows && map) return;
         const key = JSON.stringify(rows);
         if (map && key === previous) return;
         destroy();
@@ -54,11 +61,16 @@ export function viewer(panel: HTMLElement, profile: Profile) {
           map = mount(panel, rows);
         } else {
           panel.innerHTML = `<div class="pane-empty-host">${paneEmptyHtml(vignette(schemaIcon), rows ? "No visible tables" : "The schema did not load.")}</div>`;
-          if (!rows && attempt !== undefined) {
+          if (!access || access.needs) {
+            const label = panel.querySelector<HTMLElement>(".pe-title")!;
+            panel
+              .querySelector(".pane-empty")!
+              .append(connectionAction(profile, label, "Connect to view the schema."));
+          } else if (!rows) {
             const retry = document.createElement("button");
             retry.className = "plain";
             retry.textContent = "Retry";
-            retry.onclick = () => open(attempt);
+            retry.onclick = open;
             panel.querySelector(".pane-empty")!.append(retry);
           }
         }

@@ -72,6 +72,8 @@ pub(super) struct Access {
     prompt: Option<Prompt>,
     watches: BTreeMap<Uuid, health::Watch>,
     manual: BTreeSet<(Uuid, Uuid)>,
+    // The person's choice survives a service reset and a return to the default database.
+    window: BTreeMap<Uuid, (Uuid, bool)>,
     returning: BTreeSet<(Uuid, Uuid)>,
     // When the window last read the state while someone could see it.
     watched: Option<Instant>,
@@ -87,6 +89,18 @@ pub(super) struct Access {
 }
 
 impl Access {
+    // Direct connections have no route ID. Reconnecting to the same database
+    // must not make an old read or a pending change valid again.
+    fn pause_window(&mut self, id: Uuid) {
+        self.window.insert(id, (Uuid::new_v4(), true));
+    }
+
+    fn resume_window(&mut self, id: Uuid) {
+        if let Some((_, paused)) = self.window.get_mut(&id) {
+            *paused = false;
+        }
+    }
+
     // Lets host tests claim work without a database behind the profile.
     #[cfg(test)]
     pub(super) fn mark_ready(&mut self, key: (Uuid, Uuid)) {
@@ -525,6 +539,11 @@ impl Host {
                 self.profiles.edit_id(id),
                 self.profiles.current(id, revision),
             ) {
+                if self.access.rejected((id, edit)) {
+                    self.access.manual.remove(&(id, revision));
+                    self.access.pause_window(id);
+                    continue;
+                }
                 let probes = self.probes.clone();
                 self.access.open((id, edit), now, || {
                     let conn = conn.clone();

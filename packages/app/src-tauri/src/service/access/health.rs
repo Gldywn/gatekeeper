@@ -8,7 +8,7 @@ pub(super) struct Watch {
     route: Option<Uuid>,
     checked: Option<Instant>,
     failures: u8,
-    cause: Option<Cause>,
+    pub(super) cause: Option<Cause>,
     protected: Option<bool>,
     // Whether the last answer is recent enough to allow a change. A pause ends that, and so does
     // a lease that lapsed while the Mac slept.
@@ -106,7 +106,7 @@ impl Access {
         now: Instant,
         value: &mut Value,
     ) {
-        if self.catalog_rejected((id, edit), revision) {
+        if value["window"]["needs"] == "edit" || self.catalog_rejected((id, edit), revision) {
             value["rejected"] = json!(true);
             value["cause"] = json!(Cause::Login);
             return;
@@ -317,6 +317,7 @@ impl Host {
         for value in modes.as_array_mut().ok_or(())? {
             let id: Uuid = serde_json::from_value(value["profileId"].clone()).map_err(|_| ())?;
             value["activation"] = json!(self.profiles.activation(id));
+            value["window"] = self.window_access(id)?;
             self.access.arm(id, &value["mode"]);
             self.reviews
                 .refresh_mode(id, &value["mode"], &value["generation"]);
@@ -344,11 +345,13 @@ impl Host {
             profile_id: Uuid,
             edit_id: Uuid,
             database: Option<String>,
+            window: Value,
         }
         let Request {
             action,
             profile_id: id,
             edit_id: edit,
+            window,
             database,
         } = Request::deserialize(body).map_err(|_| ())?;
         if !matches!(
@@ -361,7 +364,9 @@ impl Host {
         let revision = state.profiles.revision(id).ok_or(())?;
         let route = state.access.route_id(id, revision);
         let valid = |state: &Self| {
-            state.profiles.edit_id(id) == Some(edit)
+            window["needs"].is_null()
+                && state.window_access(id).as_ref() == Ok(&window)
+                && state.profiles.edit_id(id) == Some(edit)
                 && state.profiles.revision(id) == Some(revision)
                 && state.access.route_id(id, revision) == route
                 && state.access.ready().any(|ready| ready == id)
@@ -389,6 +394,12 @@ impl Host {
         let checked = if let Some(name) = &database {
             if !names.contains(name) || name == &conn.fields.database {
                 return Err(());
+            }
+            {
+                let mut state = Self::for_form(host, false)?;
+                if state.service()?.authority().ok_or(())?.0 != owner || !valid(&state) {
+                    return Err(());
+                }
             }
             conn.fields.database.clone_from(name);
             conn.change_user = None;
@@ -493,6 +504,20 @@ impl Host {
         }
         let action = body["action"].as_str();
         let conn = self.profiles.current(id, revision).ok_or(())?;
+        if action == Some("connect") {
+            let window = self.window_access(id)?;
+            if body["window"] != window || window["needs"] == "edit" {
+                return Err(());
+            }
+            // An agent may already have opened the database. Leave its work intact.
+            if self.access.ready().any(|ready| ready == id) {
+                self.access.resume_window(id);
+                return Ok(Value::Null);
+            }
+            if self.access.closing().any(|blocked| blocked == id) {
+                return Err(());
+            }
+        }
         let revision = if matches!(action, Some("connect" | "disconnect")) {
             let default = self.profiles.default_database(id).ok_or(())?.to_owned();
             if default != conn.fields.database {
@@ -504,6 +529,7 @@ impl Host {
                 } else if reply["ok"] != true {
                     return Err(());
                 } else if action == Some("disconnect") {
+                    self.access.pause_window(id);
                     return Ok(Value::Null);
                 } else {
                     self.profiles.revision(id).ok_or(())?
@@ -526,6 +552,7 @@ impl Host {
                 }
                 let expected = serde_json::from_value(body["expected"].clone()).map_err(|_| ())?;
                 if !matches!(mode, "write" | "destructive")
+                    || !self.window_access(id)?["needs"].is_null()
                     || !self.can_write(id, revision)
                     || (mode == "destructive" && body["challenge"] != conn.fields.database)
                 {
@@ -548,6 +575,8 @@ impl Host {
                     }
                     self.access.manual.insert((id, revision));
                 }
+                self.access.resume_window(id);
+                self.wake();
             }
             Some("disconnect") => {
                 if let Some(route) = self.access.route_id(id, revision) {
@@ -556,6 +585,7 @@ impl Host {
                 if self.profiles.setup(id).is_some() {
                     return Err(());
                 }
+                self.access.pause_window(id);
                 self.access.manual.remove(&(id, revision));
                 self.access.watches.remove(&id);
                 self.access.openings.remove(&(id, edit));

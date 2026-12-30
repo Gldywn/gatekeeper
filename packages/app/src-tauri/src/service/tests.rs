@@ -2449,7 +2449,7 @@ fn connect_retries_a_failed_setup_once_it_has_settled() {
         .unwrap()
         .finish(|_| panic!());
     let profile = &saved["profiles"][0];
-    let connect = json!({"action":"connect","profileId":profile["profileId"],
+    let mut connect = json!({"action":"connect","profileId":profile["profileId"],
         "destinationRevision":profile["destinationRevision"]});
     let snapshot = |h: &mut Host| {
         h.handle(&json!({"action":"accesses"}))
@@ -2458,6 +2458,8 @@ fn connect_retries_a_failed_setup_once_it_has_settled() {
     };
     let mut previous = Value::Null;
     for _ in 0..2 {
+        connect["window"] = snapshot(&mut host)["modes"][0]["window"].clone();
+        assert_eq!(connect["window"]["needs"], "connect");
         host.handle(&connect).unwrap();
         assert!(host.handle(&connect).is_err());
         wait(|| {
@@ -2769,9 +2771,10 @@ fn a_verified_switch_keeps_access_separate_and_waits_for_dispatch() {
     let prior = host.reviews.waiting()[0].0;
     let history = json!({"action":"history","id":id,"activation":activation});
     assert!(host.handle(&history).is_ok());
+    let window = host.window_access(id).unwrap();
     let locked = Mutex::new(host);
-    let list = json!({"action":"databases","profileId":id,"editId":edit});
-    let action = |name: &str| json!({"action":"switchDatabase","profileId":id,"editId":edit,"database":name});
+    let list = json!({"action":"databases","profileId":id,"editId":edit,"window":window});
+    let action = |name: &str| json!({"action":"switchDatabase","profileId":id,"editId":edit,"database":name,"window":window});
     let probe = |body: &Value, healthy: bool| {
         Host::check_database(&locked, body, |_, conn, kind| {
             assert!(locked.try_lock().is_ok());
@@ -2847,11 +2850,13 @@ fn a_verified_switch_keeps_access_separate_and_waits_for_dispatch() {
     host.handle(&json!({"action":"disconnect","profileId":id,"destinationRevision":next}))
         .unwrap();
     assert_eq!(host.profiles.revision(id), Some(next));
+    assert_eq!(host.window_access(id).unwrap()["needs"], "closing");
     done.send(json!({"ok":true,"fields":[],"rows":[],"truncated":false}))
         .unwrap();
     host.update_reviews(true).unwrap();
     host.refresh().unwrap();
     assert_eq!(host.profiles.revision(id), Some(revision));
+    assert_eq!(host.window_access(id).unwrap()["needs"], "connect");
     assert!(host.handle(&history).is_err());
     assert!(host.grants().unwrap().is_empty());
     assert_eq!(host.retained_grants().unwrap()[0]["generation"], active);

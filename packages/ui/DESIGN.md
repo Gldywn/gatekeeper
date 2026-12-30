@@ -510,6 +510,9 @@ position. Preserve ambiguous labels and original fields in copy and export.
 
 ## Empty states
 
+When an action needs a connection, keep usable content in place and show
+Connect beside the action. Reserve Retry for a read that failed.
+
 Use the existing vignette and one short line in an empty list. Center the
 16 px icon with whole-pixel insets. Above Recently resolved, keep Nothing
 pending on one line. Center the 14 px clock (`--pending-size`) in its

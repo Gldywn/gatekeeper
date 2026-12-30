@@ -92,6 +92,7 @@ struct Send {
     destination_revision: Uuid,
     conversation_id: Uuid,
     text: String,
+    window: Value,
     // Only on the first one of a conversation.
     share: Option<bool>,
     #[serde(default)]
@@ -160,6 +161,13 @@ impl Host {
         if send.text.trim().is_empty()
             || send.text.contains('\0')
             || send.text.encode_utf16().count() > 40_000
+        {
+            return Err(());
+        }
+        let window = self.window_access(send.profile_id)?;
+        if window != send.window
+            || !window["needs"].is_null()
+            || self.profiles.revision(send.profile_id) != Some(send.destination_revision)
         {
             return Err(());
         }

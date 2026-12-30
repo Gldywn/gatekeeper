@@ -357,21 +357,6 @@ export function changeRequests() {
   };
 }
 
-export function schemaRoute(profile: Profile, snapshot: Snapshot & Roster) {
-  const attempt = snapshot.routes?.find((r) => r.id === profile.profileId);
-  const mode = snapshot.modes?.find((m) => m.profileId === profile.profileId);
-  if (
-    mode?.rejected ||
-    mode?.retry !== undefined ||
-    (mode && mode.destinationRevision !== profile.destinationRevision) ||
-    snapshot.lost?.some((item) => item.id === profile.profileId) ||
-    (attempt &&
-      (attempt.revision !== profile.destinationRevision || attempt.phase.state !== "ready"))
-  )
-    return;
-  return attempt?.attempt ?? null;
-}
-
 type Correction = Pick<
   HTMLInputElement,
   "value" | "selectionStart" | "selectionEnd" | "selectionDirection"
@@ -437,15 +422,14 @@ export function inbox(
   ] as const;
   let view = list;
   const selections = new Map<HTMLElement, string>();
-  let route: string | null | undefined;
-  let connected = false,
-    disconnected = false;
+  let access: Profile["window"];
   let viewer: ReturnType<typeof import("./schema").viewer> | undefined;
   async function showSchema() {
     const module = await import("./schema");
     if (!live || view !== schema || !schema.isConnected || !document.hasFocus()) return;
     viewer ??= module.viewer(schema, profile);
-    viewer.open(disconnected ? undefined : route);
+    access = profile.window;
+    viewer.open();
   }
   frame.onpointerover = (event) => {
     if (!(event.target instanceof Element)) return;
@@ -645,7 +629,6 @@ export function inbox(
       pane.before(back);
       void showAsk();
     } else if (view === schema) {
-      disconnected = false;
       void showSchema();
     }
     paint(positions.get(view));
@@ -1365,17 +1348,8 @@ export function inbox(
     },
     async update(snapshot: Snapshot & Roster, currentNumbers: Map<string, number>) {
       const mode = snapshot.modes?.find((m) => m.profileId === profile.profileId);
-      const next = schemaRoute(profile, snapshot);
-      const ready = snapshot.ready.includes(profile.profileId);
-      // An agent's first successful connection leaves an existing direct catalog valid.
-      if ((connected && !ready) || (disconnected && ready) || route !== next) {
-        disconnected = !ready && (connected || disconnected);
-        route = next;
-        viewer?.destroy();
-        viewer = undefined;
-      }
-      connected = ready;
-      if (view === schema && !viewer && document.hasFocus()) void showSchema();
+      if (view === schema && (!viewer || access !== profile.window) && document.hasFocus())
+        void showSchema();
       registered = hasAgent(snapshot);
       numbers = currentNumbers;
       const recent = await trail.refresh(numbers);

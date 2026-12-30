@@ -111,7 +111,7 @@ describe.each([agent, claude])(
       expect(starts()).toBe(3);
     });
 
-    it.each(["close", "disable", "replace"])(
+    it.each(["close", "disable", "replace", "disconnect"])(
       "stops a silent agent on %s and keeps no questions",
       async (why) => {
         const dir = folder();
@@ -121,6 +121,8 @@ describe.each([agent, claude])(
         await until(() => notes().some((n) => n.prompt));
         const pid = notes()[0].pid;
         if (why === "close") await app.close();
+        else if (why === "disconnect")
+          await app.send({ command: "opening", ...target, end: "cancelled" });
         else
           await app.send({
             command: "setProfiles",
@@ -138,6 +140,8 @@ describe.each([agent, claude])(
           const { starts } = await discover(again, "good", who);
           expect(await again.ask(input)).toEqual({ questions: [] });
           expect(starts()).toBe(0);
+        } else if (why === "disconnect") {
+          expect(await app.ask(input)).toEqual({ questions: [] });
         } else expect(await app.ask(input)).toBeNull();
       },
     );

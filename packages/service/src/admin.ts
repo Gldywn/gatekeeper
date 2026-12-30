@@ -418,6 +418,7 @@ export async function serveAdmin(
         });
       case "opening": {
         const reply = host.update(() => opening(ctx, input, input.end));
+        if (input.end === "cancelled") ask.retire(input.profileId);
         if (input.end) models.clear(input.profileId);
         return reply;
       }

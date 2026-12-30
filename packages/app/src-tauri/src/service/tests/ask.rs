@@ -77,13 +77,104 @@ fn chat(fake: &str) -> Chat {
     let profile: Uuid = serde_json::from_value(saved["profileId"].clone()).unwrap();
     let send = json!({"action":"send","agent":"codex-cli","profileId":profile,
         "destinationRevision":host.profiles.revision(profile).unwrap(),
-        "conversationId":Uuid::new_v4(),"text":"wait here","share":true});
+        "conversationId":Uuid::new_v4(),"text":"wait here","share":true,
+        "window":host.window_access(profile).unwrap()});
     Chat {
         root,
         log,
         host,
         send,
     }
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn disconnect_invalidates_window_work_even_after_an_agent_reconnects() {
+    let Chat {
+        root,
+        log,
+        mut host,
+        mut send,
+    } = chat("good");
+    let id = Uuid::deserialize(&send["profileId"]).unwrap();
+    let revision = host.profiles.revision(id).unwrap();
+    let disconnect = json!({"action":"disconnect","profileId":id,"destinationRevision":revision});
+    host.handle(&disconnect).unwrap();
+    host.access.reset();
+    send["enableSchema"] = json!(true);
+    assert!(host.ask_command(&send, true).is_err());
+    send["window"] = host.window_access(id).unwrap();
+    assert!(host.ask_command(&send, true).is_err());
+    assert!(host.grants().unwrap().is_empty() && !host.profiles.shares_schema(id));
+    share_schema(&mut host);
+    let edit = host.profiles.edit_id(id).unwrap();
+    let connection = |h: &Host| {
+        json!({"action":"connect","profileId":id,
+        "destinationRevision":revision,"window":h.window_access(id).unwrap()})
+    };
+    let connect = connection(&host);
+    host.handle(&connect).unwrap();
+    assert_eq!(host.window_access(id).unwrap()["needs"], "opening");
+    crate::opening::tests::wait(|| {
+        host.refresh().unwrap();
+        host.window_access(id).unwrap()["needs"] == "retry"
+    });
+    let failed = host.window_access(id).unwrap();
+    assert!(failed["cause"].is_string());
+    host.handle(&disconnect).unwrap();
+    let locked = Mutex::new(host);
+    let mut read = json!({"kind":"get","profileId":id,"destinationRevision":revision});
+    let rows = json!([{"schema":"public","table":"orders","columns":["total"]}]);
+    for kind in ["get", "count", "schema", "suggest", "save"] {
+        let mut state = locked.lock().unwrap();
+        state.access.mark_ready((id, edit));
+        let connect = connection(&state);
+        assert_eq!(connect["window"]["needs"], "connect");
+        read["window"] = connect["window"].clone();
+        drop(state);
+        assert!(Host::check_permissions(&locked, &read, |_, _, _| panic!()).is_err());
+        let mut state = locked.lock().unwrap();
+        state.handle(&connect).unwrap();
+        read["window"] = state.window_access(id).unwrap();
+        assert!(read["window"]["needs"].is_null());
+        let mut request = read.clone();
+        request["kind"] = json!(kind);
+        if kind == "save" {
+            request["changes"] = json!([{"schema":"public","table":"orders","column":"total",
+                "property":"personal_data","value":true}]);
+            request["revision"] = Value::Null;
+        }
+        if kind == "suggest" {
+            request["agent"] = json!("codex-cli");
+        }
+        drop(state);
+        assert!(
+            Host::check_permissions(&locked, &request, |_, conn, _| {
+                assert_eq!(conn.fields.database, "ledger");
+                let mut state = locked.lock().unwrap();
+                state.handle(&disconnect).unwrap();
+                assert!(state.handle(&connect).is_err());
+                state.access.mark_ready((id, edit));
+                let resume = connection(&state);
+                state.handle(&resume).unwrap();
+                Ok(if kind == "count" {
+                    json!(1)
+                } else {
+                    rows.clone()
+                })
+            })
+            .is_err()
+        );
+        assert!(Host::check_permissions(&locked, &read, |_, _, _| panic!()).is_err());
+        locked.lock().unwrap().handle(&disconnect).unwrap();
+    }
+    read["kind"] = json!("rules");
+    let rules = Host::permissions(&locked, &read).unwrap();
+    assert_eq!(rules["marks"], json!([]));
+    let host = locked.into_inner().unwrap();
+    assert!(notes(&log, "prompt").is_empty());
+    shutdown(host);
+    fs::remove_dir_all(root).unwrap();
 }
 
 fn share_schema(host: &mut Host) {
@@ -218,10 +309,7 @@ fn ask_needs_a_click_and_the_schema_then_finds_the_agent_and_replies() {
         true
     );
     let agents = host.ask_command(&list, false).unwrap()["agents"].clone();
-    assert_eq!(
-        agents,
-        json!({"codex-cli":"found","claude":"notFound"})
-    );
+    assert_eq!(agents, json!({"codex-cli":"found","claude":"notFound"}));
     assert_eq!(notes(&log, "pid").len(), 1);
     let pid = notes(&log, "pid")[0].as_i64().unwrap();
     // The service that starts next is told again, without another shell.
@@ -231,6 +319,9 @@ fn ask_needs_a_click_and_the_schema_then_finds_the_agent_and_replies() {
     let thread = host.ask_command(&open, false).unwrap();
     assert_eq!(thread["messages"][1]["parts"][0]["text"], "hello");
     let mut again = hello.clone();
+    again["window"] = host
+        .window_access(Uuid::deserialize(&send["profileId"]).unwrap())
+        .unwrap();
     again.as_object_mut().unwrap().remove("share");
     assert_eq!(host.ask_command(&again, true), Ok(json!({})));
     turn_until(&mut host, "no second reply", |host, _| {
@@ -255,6 +346,7 @@ fn share_opens_only_the_chosen_copy_and_sends_only_the_primary_error() {
     let profile = serde_json::from_value(send["profileId"].clone()).unwrap();
     host.access
         .mark_ready((profile, host.profiles.edit_id(profile).unwrap()));
+    send["window"] = host.window_access(profile).unwrap();
     send["share"] = json!(false);
     send["text"] = json!("select 1\nselect 2\nselect 3");
     host.ask_command(&send, true).unwrap();
@@ -353,9 +445,12 @@ fn no_agent_outlives_a_service_that_crashes() {
         root,
         log,
         mut host,
-        send,
+        mut send,
     } = chat("deaf");
     share_schema(&mut host);
+    send["window"] = host
+        .window_access(Uuid::deserialize(&send["profileId"]).unwrap())
+        .unwrap();
     assert_eq!(host.ask_command(&send, true), Ok(json!({})));
     turn_until(&mut host, "no question", |_, _| {
         !notes(&log, "prompt").is_empty()

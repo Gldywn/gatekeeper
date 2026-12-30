@@ -1360,3 +1360,50 @@ button.db-line code {
 .mac .mode-sheet[hidden] {
   display: none;
 }
+
+.mac .btn.connect {
+  flex: none;
+  white-space: nowrap;
+  margin: 0;
+}
+.mac .btn.connect > svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2.1;
+  flex: none;
+  color: inherit;
+  margin: 0;
+}
+.mac .btn.connect:hover {
+  filter: brightness(1.07);
+}
+.mac .btn.connect:active {
+  filter: brightness(0.92);
+}
+.mac .pane-empty .btn.connect {
+  margin-top: 8px;
+}
+.mac :is(.pane-empty, .catalog-action) .btn.connect {
+  min-width: 100px;
+  height: 33px;
+}
+.mac .execution .mode-connect {
+  display: flex;
+  flex: 0 0 100%;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+}
+.mac .execution:has(.mode-connect) {
+  row-gap: 9px;
+}
+.mac :is(.mode-connect, .ask-prompt) .btn.connect {
+  min-width: 0;
+  height: 30px;
+  padding: 0 12px;
+  gap: 6px;
+}
+.mac .btn.connect[hidden],
+.catalog .commit button[hidden] {
+  display: none;
+}

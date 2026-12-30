@@ -23,6 +23,7 @@ import type { Snapshot } from "./review";
 import { concernsCertificate, statusHtml } from "./trust";
 
 export type ConnectionMode = {
+  window?: Profile["window"];
   activation?: string;
   profileId: string;
   destinationRevision: string;
@@ -38,6 +39,15 @@ export type ConnectionMode = {
   cause?: ConnectionFailure["cause"];
   retry?: number;
 };
+export function updateWindowAccess(profile: Profile, modes?: ConnectionMode[]) {
+  const access = modes?.find(
+    (m) =>
+      m.profileId === profile.profileId && m.destinationRevision === profile.destinationRevision,
+  )?.window;
+  if (access && (access.activation !== profile.activation || access.editId !== profile.editId))
+    return;
+  if (JSON.stringify(profile.window) !== JSON.stringify(access)) profile.window = access;
+}
 export const modeDescription = "Which statements can run once you approve.";
 const modeNames = { read: "Read", write: "Write", destructive: "Destructive" };
 const icons = { read: shieldCheckIcon, write: pencilIcon, destructive: trashIcon };
@@ -191,15 +201,7 @@ export function connectionControls(
 ) {
   const { profileId, destinationRevision } = profile;
   const context = { profileId, destinationRevision };
-  const send = async (request: object) => {
-    try {
-      await window.__TAURI__.core.invoke("shell", request);
-    } catch {
-      console.warn("Connection or approval authority changed");
-    } finally {
-      refresh();
-    }
-  };
+  const send = (request: object) => command(request).finally(refresh);
   const status = connectionStatus(panel, profile, edit, send, refresh);
   let dialog: HTMLDialogElement | undefined;
   return (state: Snapshot) => {
@@ -215,9 +217,22 @@ export function connectionControls(
     );
     const mode = current?.mode ?? "read";
     const reason = protection(profile, current);
-    const disabled = !ready || current?.databaseReadOnly !== false;
+    const disabled = !ready || !!current?.window?.needs || current?.databaseReadOnly !== false;
+    const needsConnection =
+      current &&
+      !reason &&
+      (current.window?.needs === "connect" ||
+        (!current.window?.needs && connectionMark(current, ready) === "off"));
     const auto = !!state.automatic?.includes(profileId);
-    const key = JSON.stringify([mode, reason, disabled, current?.generation, auto]);
+    const key = JSON.stringify([
+      mode,
+      reason,
+      disabled,
+      current?.generation,
+      auto,
+      profile.window,
+      needsConnection,
+    ]);
     for (const group of panel.querySelectorAll<HTMLElement>(".quick")) {
       if (group.dataset.key === key) continue;
       const focused = group.contains(document.activeElement);
@@ -227,9 +242,22 @@ export function connectionControls(
       group.setAttribute("role", "group");
       group.setAttribute("aria-label", "Execution mode");
       const inline = group.classList.contains("inline");
-      if (inline)
-        group.closest(".execution")!.querySelector(".set-desc")!.textContent =
-          reason ?? modeDescription;
+      if (inline) {
+        const row = group.closest(".execution")!;
+        row.querySelector(".set-desc")!.textContent = reason ?? modeDescription;
+        row.querySelector(".mode-connect")?.remove();
+        if (needsConnection) {
+          const note = document.createElement("div");
+          note.className = "mode-connect";
+          const label = document.createElement("span");
+          label.className = "set-desc";
+          note.append(
+            label,
+            connectionAction(profile, label, "Connect to change the execution mode."),
+          );
+          row.append(note);
+        }
+      }
       if (reason) {
         group.innerHTML = `<button data-mode-trigger><span>Read</span>${lock}</button>`;
         const trigger = group.querySelector("button")!;
@@ -352,15 +380,64 @@ const titles = {
   off: "Disconnected",
   start: "Connecting…",
 };
+async function command(request: object) {
+  try {
+    await window.__TAURI__.core.invoke("shell", request);
+  } catch {
+    console.warn("Connection or approval authority changed");
+  }
+}
+const connectRequest = (profile: Profile) => ({
+  action: "connect",
+  profileId: profile.profileId,
+  destinationRevision: profile.destinationRevision,
+  window: profile.window,
+});
+
+export function connectionAction(profile: Profile, label: HTMLElement, message: string) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "btn connect";
+  const access = profile.window;
+  label.role = "status";
+  if (access?.needs === "edit" || access?.needs === "retry") {
+    label.textContent = connectionError(
+      access.needs === "edit" ? "login" : (access.cause ?? "unknown"),
+      profile,
+    );
+    button.innerHTML = `${pencilIcon}Edit connection`;
+    button.onclick = () =>
+      button.dispatchEvent(new CustomEvent("editconnection", { bubbles: true, detail: profile }));
+  } else if (access?.needs === "opening" || !access) {
+    label.textContent = access ? titles.start : "Unavailable";
+    button.hidden = true;
+  } else {
+    label.textContent = message;
+    button.disabled = access.needs === "closing";
+    const request = connectRequest(profile);
+    button.dataset.gesture = JSON.stringify(request);
+    button.innerHTML = `${power}Connect`;
+    button.onclick = async () => {
+      if (profile.window !== access || !button.isConnected) return;
+      button.disabled = true;
+      await command(request);
+      button.disabled = false;
+      window.dispatchEvent(new Event("changed"));
+    };
+  }
+  return button;
+}
+
 export function connectionMark(
   mode: ConnectionMode | undefined,
   ready: boolean,
   seconds?: number | null,
 ) {
-  if (mode?.rejected || seconds === null) return "lost";
+  if (mode?.rejected || mode?.window?.needs === "edit" || seconds === null) return "lost";
   if (mode?.retry !== undefined || seconds != null)
     return mode?.checking || mode?.retry === 0 || seconds === 0 ? "start" : "lost";
-  if (!ready || mode?.age == null) return mode?.checking ? "start" : "off";
+  if (!ready || mode?.age == null)
+    return mode?.checking || mode?.window?.needs === "opening" ? "start" : "off";
   return (["ok", "one", "two", "three"] as const)[mode?.failures ?? 0];
 }
 export function nextCheck(age: number) {
@@ -464,11 +541,15 @@ function connectionStatus(
       recovering = lost || (recovering && state === "start");
     }
     const attempt = mode?.opening ?? "";
+    const scope = JSON.stringify(p.window);
+    const paused = live && mode?.window?.needs === "connect";
     if (
       pop.dataset.mark !== state ||
+      pop.dataset.scope !== scope ||
       pop.dataset.attempt !== attempt ||
       pop.dataset.cause !== cause
     ) {
+      pop.dataset.scope = scope;
       pop.dataset.cause = cause;
       pop.dataset.attempt = attempt;
       if (pop.contains(document.activeElement)) trigger.focus({ preventScroll: true });
@@ -493,9 +574,18 @@ function connectionStatus(
       const name = `<div class="full-name ct-facts"><strong>${connectionName(p)}</strong><code>${escapeName(p.database)}</code>${pencil}</div>`;
       const reason = cause ? `<div class="check-line">${escapeName(cause)}</div>` : "";
       const own = lost ? "" : statusHtml(p);
-      pop.innerHTML = `${name}<div class="reading"><span class="large">${badge(state)}</span><div class="probe-facts">${result}${last}${reason}${timer}${own}</div></div>${live ? '<div class="db-group"></div>' : ""}<div class="probe-foot"><button class="link-command">${glyph}${action}</button></div>`;
+      pop.innerHTML = `${name}<div class="reading"><span class="large">${badge(state)}</span><div class="probe-facts">${result}${last}${reason}${timer}${own}</div></div>${live && !paused ? '<div class="db-group"></div>' : ""}<div class="probe-foot"><button class="link-command">${glyph}${action}</button></div>`;
       if (!pop.hidden) void picker.load(false);
       const command = pop.querySelector<HTMLButtonElement>(".probe-foot button")!;
+      if (paused) {
+        const resume = document.createElement("button");
+        resume.className = "link-command";
+        resume.innerHTML = `${power}Connect`;
+        const request = connectRequest(p);
+        resume.dataset.gesture = JSON.stringify(request);
+        resume.onclick = () => void send(request);
+        command.before(resume);
+      }
       const editing = pop.querySelector<HTMLButtonElement>(".edit-name");
       if (editing)
         editing.onclick = () => {
@@ -505,11 +595,13 @@ function connectionStatus(
       const request = attempt
         ? { action: "cancelOpening", attempt }
         : {
+            ...connectRequest(p),
             action: state === "off" ? "connect" : "disconnect",
-            profileId: p.profileId,
-            destinationRevision: p.destinationRevision,
           };
-      if (state === "off") command.dataset.gesture = JSON.stringify(request);
+      if (state === "off") {
+        command.disabled = !p.window || p.window.needs === "closing";
+        command.dataset.gesture = JSON.stringify(request);
+      }
       command.onclick = () => {
         close();
         trigger.focus({ preventScroll: true });

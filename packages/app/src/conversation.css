@@ -1060,3 +1060,34 @@
 .compose.looking .send-info {
   visibility: hidden;
 }
+
+.mac .ask-prompt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 470 13px / 1.4 var(--font-ui);
+  color: var(--ink);
+  margin: 0 0 9px;
+  padding: 2px 0;
+}
+.mac .ask-prompt > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mac .ask-prompt.refused > span {
+  color: var(--danger);
+}
+.mac .ask-prompt .plain {
+  height: 30px;
+  padding: 0 11px;
+  font: 530 13px / 1 var(--font-ui);
+  border-radius: 8px;
+}
+.mac .ask-prompt .plain:hover {
+  background: #ffffff19;
+  color: var(--ink);
+}
+.mac .ask-home .questions[hidden] {
+  display: none;
+}

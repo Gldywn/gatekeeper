@@ -104,9 +104,20 @@ Ambiguous labels, copies and exports keep the names returned by PostgreSQL.
 The same grants guard agent requests for connection information and schema.
 The local Schema tab uses the native Permissions catalog check independently
 of agent access. Its reply stays between the host and the window. The host
-checks the profile, edit, destination revision and route before and after the
-read. Only
-the native host reads the catalog. Review annotations use a fixed query
+checks the profile, edit, destination revision, activation, route and service
+owner on both sides of each catalog read. Disconnect changes a per-profile
+identifier even on a direct connection without a route. The host rejects
+a reply carrying the previous identifier even after reconnection.
+
+A first visit can read a direct database. A saved setup needs an open route.
+Disconnect pauses window reads across views and service restarts until the
+person chooses Connect. An authorized agent can still open the database.
+In that case Connect resumes window reads on the existing connection.
+A correction in Queue still depends on the live request and its lease.
+Saved rules and pending proposals remain available locally. The window
+checks the target and rules revision again before enabling Save or Accept.
+
+Only the native host reads the catalog. Review annotations use a fixed query
 with relation names bound separately. The service rechecks the grant
 and Schema access before returning structure. A destination change resets
 the settings and revokes existing grants.
@@ -281,6 +292,11 @@ is left out for the whole repository (`ignoredOptionalDependencies` in `pnpm-wor
     ▲                              ▲ 127.0.0.1, one key a session     │
     └────── mcp/message ───────────┴──────────── our tools ───────────┘
 ```
+
+**Sending.** When a connection is missing, Send keeps the question in the
+composer and opens the conversation. The first message creates no history
+entry until the person sends again. The host checks window access before
+enabling Schema access or granting a conversation.
 
 **Suggestions.** On a new conversation screen with Schema access, the host uses the
 permissions catalog to read visible table and column names without starting a saved

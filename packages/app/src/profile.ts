@@ -44,7 +44,16 @@ type Fields = {
   user: string;
   tls: "verify-full" | "require" | "disable";
 };
+export type WindowAccess = {
+  editId: string;
+  activation: string;
+  attempt: string | null;
+  intent: string | null;
+  needs: "connect" | "opening" | "closing" | "retry" | "edit" | null;
+  cause?: ConnectionFailure["cause"] | null;
+};
 export type Profile = Fields & {
+  window?: WindowAccess;
   activation?: string;
   defaultDatabase?: string;
   tag?: Tag | null;
