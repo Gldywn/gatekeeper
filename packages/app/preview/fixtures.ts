@@ -90,6 +90,60 @@ export function schemaCatalog(): Table[] {
       [3, 2],
     ),
   ];
+  if (shape === "columns") tables.push(table("shop", "tax_rates", [["rate", "numeric"]]));
+  if (shape === "large" || shape === "small") {
+    tables[3].columns.push(["last_order_id", "uuid"]);
+    tables[3].foreignKeys.push({ target: 4, pairs: [[4, 0]] });
+    for (const entity of ["discounts", "invoices", "items", "notes", "returns", "shipments"])
+      tables.push(
+        table(
+          "shop",
+          entity,
+          [
+            ["order_id", "uuid"],
+            ["created_at", "timestamp with time zone"],
+            ["description", "text"],
+          ],
+          [4],
+        ),
+      );
+    tables.push(table("shop", "tax_rates", [["rate", "numeric"]]));
+    if (shape === "large") {
+      for (let i = 0; i < 41; i++) {
+        const key = tables.length;
+        const prefix = `region_${i + 10}`;
+        tables.push(
+          table("shop", `${prefix}_depots`, [["name", "text"]]),
+          table("shop", `${prefix}_bins`, [["depot_id", "uuid"]], [key]),
+          table(
+            "shop",
+            `${prefix}_stock`,
+            [
+              ["bin_id", "uuid"],
+              ["quantity", "integer"],
+            ],
+            [key + 1],
+          ),
+          table("shop", `${prefix}_staff`, [["depot_id", "uuid"]], [key]),
+          table(
+            "shop",
+            `${prefix}_transfers`,
+            [
+              ["stock_id", "uuid"],
+              ["staff_id", "uuid"],
+            ],
+            [key + 2, key + 3],
+          ),
+          table("shop", `${prefix}_inventory_reconciliation_history`, [["summary", "text"]]),
+        );
+      }
+    }
+    const sorted = [...tables].sort((a, b) => a.table.localeCompare(b.table, "en"));
+    sorted.sort((a, b) => a.schema.localeCompare(b.schema, "en"));
+    for (const row of sorted)
+      for (const fk of row.foreignKeys) fk.target = sorted.indexOf(tables[fk.target]);
+    return sorted;
+  }
   if (shape === "composite") {
     const rows = ["accounts", "subscriptions", "invoices", "refunds"].map(
       (name, i): Table => ({

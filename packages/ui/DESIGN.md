@@ -309,7 +309,22 @@ Keep Audit Trail against the right edge, separated by a fine line and tinted for
 full height. Use gold for its selected state. Only the movable tabs have an underline.
 
 Schema shows the local connection's readable catalog. Group tables by schema. Search
-tables and columns together. Show types, PK and FK on the map. Draw links between
+tables and columns together. Selecting a schema name immediately maps all its readable
+tables. Double-clicking it also folds or unfolds its list. The chevron only folds or
+unfolds the list. Keep the name in place for the second click. In the narrow drawer,
+wait for that click before closing on a pointer selection. Close immediately for the
+keyboard. Group connected tables, keep isolated tables visible and count links to
+other schemas separately. Show all columns on first opening if they fit at reading
+size. Otherwise start with names only. Put a chevron in the top right of each group
+and each table, including isolated tables. Use `--s2` (8 px) above and to the right
+of the group button. A chevron changes only the columns it controls. Link to the actual
+field when visible and to the title when folded. Preserve disclosure and keep a
+nearby table visible when the map reflows. Fit to view shows the whole map. The percentage
+button and 0 restore readable names. Keep the standard loading shield outside the
+zoomed map.
+
+Selecting a table shows its columns. Keep large neighborhoods compact by showing only
+the linked columns on nearby tables. Show types, PK and FK on the map. Draw links between
 the actual columns. Gold points out from the selection and blue points in. Keep
 a single status line below the map. Prioritize the selected name and key role or
 direction. Label the gold arrow References and the blue arrow Referenced by.

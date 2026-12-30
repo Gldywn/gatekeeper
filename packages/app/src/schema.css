@@ -14,6 +14,9 @@
 #listSchema.folded {
   --tree: 0px;
 }
+#listSchema:has(> .loading-cover) > :not(.loading-cover) {
+  visibility: hidden;
+}
 #listSchema .pane-empty-host {
   grid-column: 1 / -1;
 }
@@ -37,6 +40,7 @@
   color: var(--text);
 }
 #listSchema [aria-pressed="true"]:not(.map-title),
+[data-namespace][aria-current="true"],
 .branch:has([aria-current="true"]) {
   color: var(--honey);
   background: linear-gradient(110deg, #ffbe4430, #ffbe4412);
@@ -56,7 +60,7 @@
 #tracePath {
   color: var(--text);
 }
-#listSchema :where(svg:not(.wires, .pane-empty-host *)) {
+#listSchema :where(.pane svg:not(.wires)) {
   width: 15px;
   height: 15px;
   flex: none;
@@ -67,7 +71,7 @@
 .map-tools,
 .zoom,
 .map-line,
-.diagram .missing,
+.diagram .missing:not([hidden]),
 .partial-row {
   display: flex;
   align-items: center;
@@ -106,10 +110,9 @@
   scrollbar-width: thin;
 }
 .namespace {
-  width: 100%;
+  display: flex;
   height: 34px;
   margin-top: 5px;
-  font-weight: 610;
 }
 .namespace small {
   margin-left: auto;
@@ -121,7 +124,7 @@
   padding-left: 11px;
   color: #e3e3ed;
 }
-.branch button {
+:is(.namespace, .branch) button {
   height: 100%;
   font-weight: 550;
   padding: 0 5px;
@@ -129,6 +132,14 @@
 .branch [data-table] {
   flex: 1;
   padding-left: 0;
+}
+.namespace [data-namespace] {
+  flex: 1;
+  padding: 0 8px;
+  font-weight: 610;
+}
+.namespace [data-group] {
+  padding: 0 7px;
 }
 #listSchema :is(.namespace, [data-expand]) svg {
   width: 11px;
@@ -334,6 +345,89 @@ button.map-title {
   width: 100%;
   padding: 0 10px;
   border-radius: 0;
+}
+.map-cluster {
+  position: absolute;
+  background: #b6c8ff08;
+  box-shadow: inset 0 0 0 1px #b6c8ff26;
+  border-radius: 14px;
+  padding: 0 14px;
+  font-size: 12px;
+  line-height: 44px;
+}
+.catalog-table {
+  padding-bottom: 0;
+  border-radius: 9px;
+}
+.catalog-table .map-title {
+  margin: 0;
+  padding-right: 33px;
+  border: none;
+  border-radius: 9px;
+  color: var(--text);
+  background: linear-gradient(#30313a, #25262d);
+  box-shadow: inset 0 0 0 1px var(--hair);
+}
+.catalog-table:has(.map-column) .map-title {
+  border-radius: 9px 9px 0 0;
+  background: #ffffff06;
+  margin-bottom: 4px;
+}
+.catalog-table .map-column {
+  padding: 0 9px;
+  gap: 3px;
+  color: #dedfe9;
+}
+button.map-fold {
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+  color: #cacbd6;
+}
+.map-cluster .map-fold {
+  right: var(--s2);
+  top: var(--s2);
+  background: #ffffff09;
+  box-shadow: inset 0 0 0 1px var(--hair);
+}
+.map-fold[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.catalog-table .map-title:hover,
+.map-fold:hover,
+.map-fold[aria-expanded="true"] {
+  color: var(--honey);
+}
+.catalog-table.narrow .map-title {
+  font-size: 11.5px;
+  height: 30px;
+  padding-left: 7px;
+  gap: 4px;
+  padding-right: 28px;
+}
+.catalog-table.narrow .map-fold {
+  width: 25px;
+  height: 24px;
+}
+.catalog-table.narrow .map-column {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 11px;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+}
+.catalog-table.narrow .map-column small {
+  font-size: 10px;
+}
+.catalog-table.narrow .keys {
+  font-size: 9px;
+}
+.catalog-table svg,
+.map-cluster svg {
+  overflow: visible;
 }
 .map-column.out {
   background: #ffb64710;

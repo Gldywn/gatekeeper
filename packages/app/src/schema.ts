@@ -25,6 +25,7 @@ export function viewer(panel: HTMLElement, profile: Profile) {
   let map: ReturnType<typeof mount> | undefined;
   function hide() {
     request?.abort();
+    map?.cancelClose();
   }
   function destroy() {
     hide();
@@ -89,8 +90,8 @@ function mount(panel: HTMLElement, tables: Table[]) {
   <section class="pane diagram" aria-label="Relationship map">
     <div class="map-tools">
       ${tool("showTables", "Show tables", `${treeIcon}Tables`)}
-      <span class="map-count">${count(tables.length, "table")}</span>
-      <span class="map-count">${count(g.links.length, "relationship")}</span>
+      <span class="map-count"></span>
+      <span class="map-count"></span>
       <div class="zoom">
         ${tool("zoomOut", "Zoom out", glyph("M5 12H19"))}
         ${tool("zoomReset", "Reset zoom", "100%")}
@@ -139,6 +140,7 @@ function mount(panel: HTMLElement, tables: Table[]) {
   hide.ariaExpanded = "true";
   show.ariaExpanded = "false";
   let selected = g.hub,
+    scope: number[] | undefined,
     column: number | undefined,
     route: number[] = [],
     tracing = false,
@@ -155,6 +157,7 @@ function mount(panel: HTMLElement, tables: Table[]) {
     const target = root.querySelector<HTMLElement>(selector) ?? view;
     focus(target);
     if (root === nodes) target.scrollIntoView({ block: "nearest" });
+    else revealCell(target);
   }
   const short = (i: number) =>
     tables.some((t, k) => k !== i && t.table === tables[i].table) ? full(i) : name(tables[i].table);
@@ -175,12 +178,16 @@ function mount(panel: HTMLElement, tables: Table[]) {
     folded = false,
     overview = false;
   let pending: Element | null = null;
+  let closing: number | undefined;
+  const cancelClose = () => window.clearTimeout(closing);
+  tree.onpointerdown = tree.onkeydown = tree.oninput = tree.onwheel = cancelClose;
   function revealSelection() {
     if (folded) return;
     pending?.scrollIntoView({ block: "nearest" });
     pending = null;
   }
   function drawer(close: boolean) {
+    cancelClose();
     const opening = document.activeElement === show;
     folded = close;
     panel.classList.toggle("folded", folded);
@@ -195,6 +202,7 @@ function mount(panel: HTMLElement, tables: Table[]) {
   }
   show.onclick = hide.onclick = toggle;
   const namespaces = new Map<string, number[]>();
+  const opened = new Map<number[], Set<number>>();
   tables.forEach((t, i) => {
     if (!namespaces.has(t.schema)) namespaces.set(t.schema, []);
     namespaces.get(t.schema)!.push(i);
@@ -216,14 +224,15 @@ function mount(panel: HTMLElement, tables: Table[]) {
         });
         if (!ids.length) continue;
         const expanded = !closed.has(namespace);
-        yield `<button class="namespace" data-group="${items[0]}" aria-expanded="${expanded}">${expanded ? chevronDown : chevronRight}<span>${name(namespace)}</span><small>${ids.length}</small></button>`;
+        yield `<div class="namespace"><button data-group="${items[0]}" aria-label="${expanded ? "Collapse" : "Expand"} tables · ${name(namespace)}" aria-expanded="${expanded}">${expanded ? chevronDown : chevronRight}</button>
+          <button data-namespace="${items[0]}" aria-current="${scope === items}" title="Show all tables in ${name(namespace)}"><span>${name(namespace)}</span><small>${q ? `${ids.length}/` : ""}${items.length}</small></button></div>`;
         if (!expanded) continue;
         for (const i of ids) {
           const t = tables[i],
             match = !matches(t, q);
           const expanded = match ? !foldedMatches.has(i) : open.has(i);
           yield `<div class="branch"><button data-expand="${i}" aria-label="${expanded ? "Collapse" : "Expand"} columns · ${full(i)}" aria-expanded="${expanded}">${expanded ? chevronDown : chevronRight}</button>
-            <button ${data(i)} aria-current="${selected === i}" title="${full(i)}">${tableIcon}<span>${name(t.table)}</span>${t.partial ? alertTriangleIcon : ""}</button></div>`;
+            <button ${data(i)} aria-current="${!scope && selected === i}" title="${full(i)}">${tableIcon}<span>${name(t.table)}</span>${t.partial ? alertTriangleIcon : ""}</button></div>`;
           if (expanded)
             for (const [j, [c]] of t.columns.entries())
               if (!match || matches(t, q, c)) yield fieldButton(i, j);
@@ -306,22 +315,30 @@ function mount(panel: HTMLElement, tables: Table[]) {
     world.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px) scale(${scale})`;
     reset.textContent = `${Math.round(scale * 100)}%`;
   }
-  function center(mode: "fit" | "reset" | "auto" = "auto") {
+  function center(mode: "fit" | "reset" | "auto" = "auto", anchor?: number) {
     const w = view.clientWidth,
       h = view.clientHeight;
     fit = mode === "fit";
     const room = Math.min(w / map.width, h / map.height);
     if (fit) scale = Math.min(1.6, room);
-    else if (mode === "reset") scale = 1;
+    else if (scope) {
+      if (anchor === undefined || (!overview && scale <= 1)) scale = Math.min(1, w / map.width);
+    } else if (mode === "reset") scale = 1;
     else if (scale <= 1) scale = Math.min(1, Math.max(0.8, room));
-    const box = map.items.find((c) => c.i === selected)!;
-    x = w / 2 - (fit || map.width * scale <= w ? map.width / 2 : box.x + box.width / 2) * scale;
+    if (fit || (scope && anchor === undefined)) {
+      x = (w - map.width * scale) / 2;
+      y = Math.max(0, (h - map.height * scale) / 2);
+      position();
+      return;
+    }
+    const box = map.items.find((c) => c.i === (anchor ?? selected))!;
+    x = w / 2 - (map.width * scale <= w ? map.width / 2 : box.x + box.width / 2) * scale;
     const row =
       column === undefined
         ? Math.min(box.height / 2, h / 2 / scale - 12)
         : 52 + 26 * box.rows.indexOf(column);
     y =
-      fit || map.height * scale <= h
+      map.height * scale <= h
         ? (h - map.height * scale) / 2
         : route.length && map.slim
           ? 0
@@ -340,9 +357,35 @@ function mount(panel: HTMLElement, tables: Table[]) {
   let inspection = "";
   function draw() {
     const t = tables[selected];
-    map = layout(g, selected, slim(), route, column);
-    if (tables.length > 9)
-      find(".map-count").innerHTML = `${map.items.length} of ${count(tables.length, "table")}`;
+    if (partial) find(".missing").hidden = !!scope && !scope.some((i) => tables[i].partial);
+    if (scope) {
+      const ids = scope,
+        width = view.clientWidth;
+      const saved = opened.get(ids);
+      const fields = saved ?? new Set(ids);
+      // Keep the grid stable when a table or a group changes height.
+      const columns = Math.max(
+        2,
+        Math.floor(width / 216),
+        overview ? Math.ceil(Math.sqrt((ids.length * width) / view.clientHeight / 2)) : 0,
+      );
+      const arrange = () =>
+        layout(g, selected, false, [], undefined, { ids, columns, width, open: fields });
+      map = arrange();
+      if (!saved) {
+        if (map.height * Math.min(1, width / map.width) > view.clientHeight) {
+          fields.clear();
+          map = arrange();
+        }
+        opened.set(ids, fields);
+      }
+    } else map = layout(g, selected, slim(), route, column);
+    const fields = scope && opened.get(scope);
+    const total = count((scope ?? tables).length, "table");
+    const relationships = count((scope ? map : g).links.length, "relationship");
+    find(".map-count").innerHTML =
+      (!scope && tables.length > 9 ? `${map.items.length} of ` : "") + total;
+    find(".map-count + .map-count").innerHTML = relationships;
     const marks = new Map<number, Map<number, string>>();
     const wires: string[] = [],
       lit: string[] = [];
@@ -351,18 +394,22 @@ function mount(panel: HTMLElement, tables: Table[]) {
       marks.get(i)!.set(j, tone);
     }
     for (const l of map.links)
-      for (const [a, b] of l.pairs) {
+      for (const [a, b] of fields && !fields.has(l.source) && !fields.has(l.target)
+        ? l.pairs.slice(0, 1)
+        : l.pairs) {
         const out = l.source === selected && (column === undefined || a === column);
         const incoming = l.target === selected && (column === undefined || b === column);
-        const tone = route.length
-          ? map.onPath(l)
-            ? "out"
-            : ""
-          : out
-            ? "out"
-            : incoming
-              ? "in"
-              : "";
+        const tone = scope
+          ? ""
+          : route.length
+            ? map.onPath(l)
+              ? "out"
+              : ""
+            : out
+              ? "out"
+              : incoming
+                ? "in"
+                : "";
         if (tone) {
           mark(l.source, a, tone);
           mark(l.target, b, tone);
@@ -371,10 +418,28 @@ function mount(panel: HTMLElement, tables: Table[]) {
         const line = `<g class="${tone}"><path d="${d}"/><circle cx="${x}" cy="${y}" r="2.4" fill="currentColor"/></g>`;
         (tone ? lit : wires).push(line);
       }
+    const fold = (id: number, all: boolean, expanded: boolean, label: string) =>
+      `<button class="map-fold" data-${all ? "cluster" : "fold"}="${id}" aria-expanded="${expanded}" aria-label="${expanded ? "Hide" : "Show"} columns · ${label}">${chevronDown}</button>`;
+    const boxes = [...map.groups, ...map.items];
+    if (scope) boxes.sort((a, b) => a.y - b.y || a.x - b.x);
+    let cluster = 0;
     world.innerHTML =
-      map.items
-        .map(({ i, rows }) => {
+      boxes
+        .map((box) => {
+          if ("ids" in box)
+            return `<section class="map-cluster">${count(box.ids.length, "table")}${fold(
+              cluster++,
+              true,
+              box.ids.every((i) => fields!.has(i)),
+              `Group with ${full(box.ids[0])}`,
+            )}</section>`;
+          const { i, rows } = box;
           const t = tables[i];
+          if (fields)
+            return `<article class="map-table catalog-table${map.compact ? " narrow" : ""}">
+              <button class="map-title" ${data(i)} title="${full(i)}">${tableIcon}<span>${name(t.table)}</span>${t.partial ? alertTriangleIcon : ""}</button>
+              ${fold(i, false, fields.has(i), full(i))}
+              ${rows.map((j) => fieldButton(i, j, "")).join("")}</article>`;
           const hot = route.length ? map.index.has(i) : i === selected;
           return `<article class="map-table ${hot ? "hot" : marks.has(i) ? "near" : ""}">
         <button class="map-title" ${data(i)} aria-pressed="${i === selected}" title="${full(i)}">${tableIcon}<span><small>${name(t.schema)}.</small>${name(t.table)}</span></button>
@@ -384,14 +449,15 @@ function mount(panel: HTMLElement, tables: Table[]) {
         })
         .join("") +
       `<svg class="wires" width="${map.width}" height="${map.height}" aria-hidden="true">${wires.join("")}${lit.join("")}</svg>`;
-    map.items.forEach((c, n) => {
+    boxes.forEach((c, n) => {
       const el = world.children[n] as HTMLElement;
       el.style.width = `${c.width}px`;
       el.style.left = `${c.x}px`;
       el.style.top = `${c.y}px`;
-      el.classList.toggle("small", c.width < 180);
+      if (scope) el.style.height = `${c.height}px`;
+      else el.classList.toggle("small", c.width < 180);
     });
-    const next = [selected, column, tracing, unlinked, ...route].join();
+    const next = [scope?.[0], selected, column, tracing, unlinked, ...route].join();
     if (inspection === next) return;
     inspection = next;
     expand(false);
@@ -403,7 +469,24 @@ function mount(panel: HTMLElement, tables: Table[]) {
     let summary = "";
     const qualified = (i: number, j?: number) => full(i, j).replace(/[._]/g, "$&<wbr>");
     let text = qualified(selected, col);
-    if (tracing) summary = (unlinked ? "No visible path. " : "") + chooseTable;
+    if (scope) {
+      const schema = tables[scope[0]].schema;
+      const external = g.links.filter(
+        (l) => (tables[l.source].schema === schema) !== (tables[l.target].schema === schema),
+      ).length;
+      selectedName = name(schema);
+      const outside = external ? `${count(external, "relationship")} with other schemas` : "";
+      summary = tracing
+        ? "Choose a table"
+        : `<span>${total}</span>${outside ? `<span>${outside}</span>` : ""}`;
+      text = `Schema <b>${selectedName}</b><br>${total} · ${relationships}`;
+      if (outside) text += `<br>${outside}`;
+      for (const i of scope)
+        lines.push(
+          () =>
+            `<button ${data(i)}>${tableIcon}<bdi>${qualified(i)}</bdi><small>${count(tables[i].columns.length, "column")}</small></button>`,
+        );
+    } else if (tracing) summary = (unlinked ? "No visible path. " : "") + chooseTable;
     else if (route.length) {
       summary = `${traceIcon}${route.length} tables <b>${selectedName}</b> to <b>${short(route.at(-1)!)}</b>`;
       selectedName = text = "";
@@ -485,7 +568,7 @@ function mount(panel: HTMLElement, tables: Table[]) {
     info.innerHTML = text + more();
     trace.innerHTML = traceIcon + (tracing ? "Cancel" : route.length ? "Clear path" : "Trace path");
     trace.ariaPressed = String(tracing || !!route.length);
-    trace.title = tracing ? chooseTable : trace.textContent!;
+    trace.title = tracing ? (scope ? "Choose a table" : chooseTable) : trace.textContent!;
   }
   function escapeMap() {
     if (!info.hidden) {
@@ -495,8 +578,13 @@ function mount(panel: HTMLElement, tables: Table[]) {
     else if (document.activeElement === input && input.value) {
       input.value = "";
       input.dispatchEvent(new Event("input"));
+    } else if (scope && tracing) {
+      tracing = false;
+      draw();
+      focus(view);
     } else {
-      const reset = !!route.length || overview;
+      const reset = !!route.length || overview || !!scope;
+      scope = undefined;
       overview = false;
       column = undefined;
       route = [];
@@ -509,16 +597,18 @@ function mount(panel: HTMLElement, tables: Table[]) {
     return true;
   }
   function select(button: HTMLElement, keyboard: boolean) {
+    const wasSchema = !!scope;
+    scope = undefined;
     const i = Number(button.dataset.table),
       fromTree = tree.contains(button);
-    if (tracing) {
+    if (tracing && !wasSchema) {
       if (i === selected) return;
       route = g.path(selected, i);
       tracing = unlinked = !route.length;
     } else {
       route = [];
       selected = i;
-      column = button.dataset.col === undefined ? undefined : Number(button.dataset.col);
+      column = tracing || button.dataset.col === undefined ? undefined : Number(button.dataset.col);
     }
     if (!fromTree) input.value = "";
     open.add(selected);
@@ -531,7 +621,10 @@ function mount(panel: HTMLElement, tables: Table[]) {
     draw();
     const tall = route.length && map.slim && map.height > view.clientHeight;
     if (route.length) center(slim() || tall ? "reset" : "fit");
-    else if (!fromMap || slim() || fit || tables.length > 9) center(fit ? "reset" : "auto");
+    else if (wasSchema || !fromMap || slim() || fit || tables.length > 9) {
+      if (wasSchema) scale = 1;
+      center(fit && !wasSchema ? "reset" : "auto");
+    }
     if (keyboard)
       focusCell(
         fromTree && !folded ? nodes : world,
@@ -542,9 +635,54 @@ function mount(panel: HTMLElement, tables: Table[]) {
   function click(e: MouseEvent) {
     const b = (e.target as Element).closest("button");
     if (!b) return;
-    const { table, expand, group } = b.dataset;
+    const { table, expand, namespace } = b.dataset;
+    if (scope && b.matches(".map-fold")) {
+      const { cluster, fold } = b.dataset;
+      const ids = cluster === undefined ? [Number(fold)] : map.groups[Number(cluster)].ids;
+      const fields = opened.get(scope)!;
+      for (const i of ids) {
+        if (b.ariaExpanded === "true") fields.delete(i);
+        else fields.add(i);
+      }
+      const rect = b.getBoundingClientRect();
+      const restore = !e.detail || document.activeElement === b;
+      fit = false;
+      draw();
+      const button = mapToggle(b.dataset);
+      const next = button.getBoundingClientRect();
+      x += rect.left - next.left;
+      y += rect.top - next.top;
+      if (map.height * scale <= view.clientHeight)
+        y = Math.max(0, Math.min(y, view.clientHeight - map.height * scale));
+      position();
+      if (restore) focus(button);
+      return;
+    }
+    const group =
+      b.dataset.group ?? (e.detail === 2 && b.ariaCurrent === "true" ? namespace : undefined);
     if (table !== undefined) select(b, !e.detail);
-    else if (expand !== undefined || group !== undefined) {
+    else if (namespace !== undefined && (e.detail < 2 || b.ariaCurrent !== "true")) {
+      scope = namespaces.get(tables[Number(namespace)].schema);
+      route = [];
+      column = undefined;
+      tracing = unlinked = overview = false;
+      // Both presses need the same live button. Only closing the drawer can wait.
+      for (const attr of ["aria-current", "aria-pressed"])
+        nodes.querySelector(`[${attr}=true]`)?.setAttribute(attr, "false");
+      b.ariaCurrent = "true";
+      if (compact) {
+        if (e.detail)
+          closing = window.setTimeout(() => {
+            drawer(true);
+            focus(view);
+          }, 500);
+        else drawer(true);
+      }
+      draw();
+      center();
+      if (!e.detail) focus(folded ? view : b);
+    } else if (expand !== undefined || group !== undefined) {
+      cancelClose();
       const i = Number(expand ?? group);
       const t = tables[i];
       if (group !== undefined) {
@@ -553,8 +691,13 @@ function mount(panel: HTMLElement, tables: Table[]) {
         const set = matches(t, needle()) ? open : foldedMatches;
         if (!set.delete(i)) set.add(i);
       }
+      const restore = !e.detail || document.activeElement === b;
       branches();
-      if (!e.detail) find(`[data-${group !== undefined ? "group" : "expand"}="${i}"]`).focus();
+      if (restore) {
+        const key =
+          namespace !== undefined ? "namespace" : group !== undefined ? "group" : "expand";
+        find(`[data-${key}="${i}"]`).focus();
+      }
     }
   }
   nodes.onclick = info.onclick = world.onclick = click;
@@ -563,20 +706,49 @@ function mount(panel: HTMLElement, tables: Table[]) {
     closed.clear();
     foldedMatches.clear();
     tracing = !tracing && !route.length;
-    unlinked = overview = false;
+    unlinked = false;
+    if (!scope) overview = false;
     route = [];
     column = undefined;
     branches(true);
     draw();
-    center("reset");
-    if (tracing && compact && folded) toggle();
+    if (!scope) center("reset");
+    if (!scope && tracing && compact && folded) toggle();
   };
   find("#zoomIn").onclick = () => zoom(scale + 0.15);
   find("#zoomOut").onclick = () => zoom(scale - 0.15);
+  function mapToggle({ fold, cluster }: DOMStringMap) {
+    return find(cluster === undefined ? `[data-fold="${fold}"]` : `[data-cluster="${cluster}"]`);
+  }
+  function redraw(mode: "fit" | "reset" | "auto") {
+    const active = document.activeElement as HTMLElement;
+    const cell = world.contains(active) && active.dataset;
+    // Reflow changes the number of columns. Keep the table nearest the old center.
+    const distance = (c: (typeof map.items)[number]) =>
+      Math.hypot(
+        Math.max(0, Math.abs((width / 2 - x) / scale - c.x - c.width / 2) - c.width / 2),
+        Math.max(0, Math.abs((height / 2 - y) / scale - c.y - c.height / 2) - c.height / 2),
+      );
+    const anchor =
+      scope && mode === "auto"
+        ? cell && cell.table !== undefined
+          ? Number(cell.table)
+          : map.items.reduce((a, b) => (distance(a) < distance(b) ? a : b)).i
+        : undefined;
+    draw();
+    center(mode, anchor);
+    if (cell) {
+      if (cell.table !== undefined) focusCell(world, cell.table, cell.col);
+      else {
+        const toggle = mapToggle(cell);
+        focus(toggle);
+        revealCell(toggle);
+      }
+    }
+  }
   function frame(all: boolean) {
     overview = all;
-    draw();
-    center(all ? "fit" : "reset");
+    redraw(all ? "fit" : "reset");
   }
   reset.onclick = () => frame(false);
   find("#zoomFit").onclick = () => frame(true);
@@ -630,16 +802,17 @@ function mount(panel: HTMLElement, tables: Table[]) {
   };
   view.addEventListener("focusin", (e) => {
     expand(false);
-    if (!(e.target instanceof HTMLButtonElement) || !e.target.matches(":focus-visible")) return;
-    view.scrollLeft = view.scrollTop = 0;
-    const r = e.target.getBoundingClientRect(),
-      box = view.getBoundingClientRect();
-    if (r.left < box.left || r.right > box.right || r.top < box.top || r.bottom > box.bottom) {
-      x += box.x + box.width / 2 - r.x - r.width / 2;
-      y += box.y + box.height / 2 - r.y - r.height / 2;
-      position();
-    }
+    const target = e.target as HTMLElement;
+    if (target.matches("button:focus-visible")) revealCell(target);
   });
+  function revealCell(target: HTMLElement) {
+    view.scrollLeft = view.scrollTop = 0;
+    const r = target.getBoundingClientRect(),
+      box = view.getBoundingClientRect();
+    if (r.left < box.left || r.right > box.right) x += box.x + box.width / 2 - r.x - r.width / 2;
+    if (r.top < box.top || r.bottom > box.bottom) y += box.y + box.height / 2 - r.y - r.height / 2;
+    position();
+  }
   let width = 0,
     height = 0;
   function resize() {
@@ -652,22 +825,15 @@ function mount(panel: HTMLElement, tables: Table[]) {
     }
     const sameWidth = width === view.clientWidth;
     if (sameWidth && height === view.clientHeight) return;
+    if (sameWidth && !fit) position();
+    else redraw(fit ? "fit" : "auto");
     width = view.clientWidth;
     height = view.clientHeight;
-    if (sameWidth && !fit) {
-      position();
-      return;
-    }
-    const active = document.activeElement as HTMLElement;
-    const cell = world.contains(active) && active.dataset;
-    draw();
-    center(fit ? "fit" : "auto");
-    if (cell) focusCell(world, cell.table!, cell.col);
   }
   const observer = new ResizeObserver(resize);
   observer.observe(panel);
   observer.observe(view);
   resize();
   branches(true);
-  return { escape: escapeMap, disconnect: () => observer.disconnect() };
+  return { escape: escapeMap, cancelClose, disconnect: () => observer.disconnect() };
 }

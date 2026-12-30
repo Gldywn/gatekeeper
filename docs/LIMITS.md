@@ -23,6 +23,8 @@ New connections start in `verify-full` by default. The certificate checks below 
 | You switch to another database and a pooler changes your login or a default role changes your identity | Gatekeeper refuses writes unless both `session_user` and `current_user` match **User**. The identity tested for the default database applies only there. |
 | A connection pooler refuses the startup options the app sends | The connection fails. [Use a direct connection](APP-READS.md#what-enforces-it). |
 | You disconnect a direct connection while **Schema** is open | The map clears. Reconnect or reopen the tab to reload the map. |
+| You click a schema name twice more than 500 ms apart in a narrow window | The drawer closes before the second click. Use the chevron to fold or unfold the list immediately. |
+| You select a schema with many tables | Drawing the whole map can take time. Select a table to see just its neighbors. |
 | The service restarts while **Schema** is open without an active connection | The previous map can stay on screen. Reopen the tab to refresh it. |
 | Your server lacks the `jit` setting or `pg_constraint.conparentid` | **Schema** cannot load the catalog. |
 | A connection pooler drops those options, as Supabase's shared pooler does | After a lost connection, a transaction can [stay open on the server](EXECUTOR.md#stop-and-timeouts). Auto-stop still works. |
