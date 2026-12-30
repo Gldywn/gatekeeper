@@ -172,40 +172,51 @@ function sidebar() {
     scrollHeight: 222,
     parentElement: { querySelector: () => ({}) },
     getBoundingClientRect: () => ({ left: 0, right: 100, top: 0, bottom: 222 }),
-    hasPointerCapture: () => false,
+    captured: false,
+    hasPointerCapture() {
+      return this.captured;
+    },
+    releasePointerCapture(this: EventTarget & { captured: boolean }) {
+      this.captured = false;
+      this.dispatchEvent(new Event("lostpointercapture"));
+    },
     querySelector: (selector: string) =>
       nodes.find((n) =>
         selector === ".moving" || selector === "[data-insert]"
           ? n.marks.has(selector.replace(/[.[\]]/g, ""))
           : selector.includes(`"${n.dataset.profile}"`),
       ) ?? null,
-  }) as unknown as HTMLElement;
+  });
   const profiles = nodes.map((n) => ({ profileId: n.dataset.profile, name: n.dataset.profile }));
-  rail(list, profiles, () => "", vi.fn());
+  const element = list as unknown as HTMLElement;
+  rail(element, profiles, () => "", vi.fn());
   const send = (type: string, y: number, buttons: number, outside = false) => {
     const event = { pointerId: 1, isPrimary: true, button: 0, buttons, clientX: 50, clientY: y };
     page.dispatchEvent(Object.assign(new Event(type), event));
     if (type === "pointerdown" && !outside)
-      list.onpointerdown!({ ...event, target: nodes[Math.floor(y / 74)] } as never);
+      element.onpointerdown!({ ...event, target: nodes[Math.floor(y / 74)] } as never);
+    // Only a trusted move takes the capture. A scripted one cannot be trusted.
+    if (type === "pointermove" && dragging()) list.captured = true;
   };
   const click = () => {
     const event = Object.assign(new Event("click", { cancelable: true }), { detail: 1 });
     return list.dispatchEvent(event);
   };
   const dragging = () => nodes.some((n) => n.marks.size > 0);
-  return { send, click, dragging, invoke };
+  const captured = () => list.captured;
+  return { send, click, dragging, captured, invoke };
 }
 
 it("never moves a connection with no button held, nor on the release that follows", () => {
-  const { send, click, dragging, invoke } = sidebar();
+  const { send, click, dragging, captured, invoke } = sidebar();
   for (const held of [0, 1])
     for (const press of ["inside", "outside", "hidden"]) {
       send("pointerdown", 185, 1);
       send("pointermove", 20, held);
-      expect(dragging()).toBe(!!held);
+      expect([dragging(), captured()]).toEqual([!!held, !!held]);
       // The release was lost. The pointer moves on with nothing pressed.
       send("pointermove", 30, 0);
-      expect(dragging()).toBe(false);
+      expect([dragging(), captured()]).toEqual([false, false]);
       // After a lost release, WebKit reports the next press as a held move.
       if (press === "hidden") send("pointermove", 35, 1);
       else send("pointerdown", 35, 1, press === "outside");

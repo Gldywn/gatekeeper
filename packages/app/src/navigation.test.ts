@@ -43,7 +43,7 @@ async function tabs(saved?: string[]) {
       hasPointerCapture() {
         return this.captured;
       },
-      releasePointerCapture() {
+      releasePointerCapture(this: EventTarget & { captured: boolean }) {
         this.captured = false;
         this.dispatchEvent(new Event("lostpointercapture"));
       },
