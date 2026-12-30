@@ -564,6 +564,14 @@ function focusRings(): Broken[] {
     }
     if (count !== 1)
       issues.push({ what: name(node), by: 1, detail: `${count} visible honey focus rings` });
+    if (
+      node.matches(".map-title") &&
+      getComputedStyle(node.parentElement!).overflow !== "visible"
+    ) {
+      const style = getComputedStyle(node);
+      const by = px(style.outlineOffset) + px(style.outlineWidth);
+      if (by > 0) issues.push({ what: name(node), by, detail: "card clips the focus ring" });
+    }
     if (node.matches(".bunch > button.lined")) {
       const row = getComputedStyle(node);
       const card = getComputedStyle(node.parentElement!);
@@ -692,6 +700,36 @@ function editorButtons(): Broken[] {
 }
 
 const rules: Record<string, () => Broken[] | Promise<Broken[]>> = {
+  schemaInset: () =>
+    visible(".map-cluster .map-fold").flatMap((button) => {
+      const frame = button.parentElement!.getBoundingClientRect();
+      const box = button.getBoundingClientRect();
+      const top = box.top - frame.top,
+        right = frame.right - box.right;
+      const expected = (8 * box.width) / 28;
+      const by = Math.max(
+        Math.abs(top - expected),
+        Math.abs(right - expected),
+        Math.abs(top - right),
+      );
+      return by > 0.01
+        ? [{ what: name(button), by, detail: `group inset ${top} top, ${right} right` }]
+        : [];
+    }),
+  loader: () => [
+    ...visible("#listSchema:has(> .loading-cover) > :not(.loading-cover)").map((el) => ({
+      what: name(el),
+      by: 1,
+      detail: "still visible behind the panel loader",
+    })),
+    ...visible(":not(body) > .loading-cover > svg").flatMap((svg) => {
+      const { width, height } = svg.getBoundingClientRect();
+      const by = Math.max(Math.abs(width - 220 * 0.74), Math.abs(height - 180 * 0.74));
+      return by > 1
+        ? [{ what: name(svg), by, detail: `panel loader is ${round(width)} × ${round(height)}` }]
+        : [];
+    }),
+  ],
   policy: () => blocked.map((directive) => ({ what: directive, by: 1, detail: "an inline style" })),
   motion: () => {
     if (!document.querySelector(":is(.app-sheet, .results-overlay)[open]")) return [];

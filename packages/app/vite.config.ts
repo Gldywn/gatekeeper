@@ -36,7 +36,7 @@ export default defineConfig({
             main: 410_000,
             results: 480_000,
             conversation: 51_000,
-            schema: 25_000,
+            schema: 33_000,
             styles: 245_000,
           };
           for (const key of ["main", "results", "conversation", "schema", "styles"] as const) {

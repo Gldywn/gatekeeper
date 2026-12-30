@@ -719,7 +719,14 @@ function shell(body: Body): unknown {
         agent: string;
         changes: Change[];
       };
-      if (input.kind === "schema") return schemaCatalog();
+      if (input.kind === "schema") {
+        if (
+          scenario.play === "loading" ||
+          (scenario.play?.startsWith("reload-") && document.querySelector(".map-world"))
+        )
+          return new Promise(() => {});
+        return schemaCatalog();
+      }
       if (input.kind === "suggest") return chat.suggestions(input.profileId, input.agent);
       if (input.kind === "save" || input.kind === "correct") {
         for (const c of input.changes) savedMarks.set(key(c, c.property), c);

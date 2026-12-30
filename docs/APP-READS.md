@@ -222,8 +222,11 @@ The Schema tab uses the same catalog limits and login as Permissions. Opening
 it reads metadata in one snapshot. It never samples table rows. The driver
 pairs foreign key columns with their referenced columns in constraint order.
 If an endpoint is hidden, the map omits the whole relationship and marks
-the readable side as partial. On large catalogs the map shows a neighborhood
-of up to nine tables. Search and Trace path still use the full readable catalog.
+the readable side as partial. On large catalogs a table selection shows up to
+nine tables. Selecting a schema name shows every readable table in that schema,
+including tables without relationships. The map opens with columns if they fit.
+Use a chevron on the map to show or hide columns for a table or a group. Search
+filters the list only. Trace path can follow visible relationships across schemas.
 
 The app checks references in each query, including filters, joins, grouping,
 windows and sorting. For example, in

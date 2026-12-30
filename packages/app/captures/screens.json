@@ -1,4 +1,151 @@
 {
+  "schema-columns": [
+    "view=schema&catalog=columns&play=overview",
+    "see [data-cluster='0'][aria-expanded=true]",
+    "see [data-fold='5'][aria-expanded=true]",
+    "in-view .catalog-table [data-table='5'][data-col='1']"
+  ],
+  "schema-columns-group": [
+    "view=schema&catalog=columns&play=overview",
+    "click [data-fold='5']",
+    "see [data-fold='5'][aria-expanded=false]",
+    "active [data-fold='5']",
+    "in-view .catalog-table [data-table='4'][data-col='4']"
+  ],
+  "schema-columns-isolated": [
+    "view=schema&catalog=columns&play=overview",
+    "click [data-cluster='0']",
+    "see [data-cluster='0'][aria-expanded=false]",
+    "active [data-cluster='0']",
+    "in-view .catalog-table [data-table='5'][data-col='1']"
+  ],
+  "schema-columns-headers": [
+    "view=schema&catalog=columns&play=overview",
+    "click [data-cluster='0']",
+    "click [data-fold='5']",
+    "see .map-world:not(:has(.map-column))"
+  ],
+  "schema-columns-orders": [
+    "view=schema&catalog=columns&play=overview",
+    "click [data-cluster='0']",
+    "click [data-fold='5']",
+    "click [data-fold='4']",
+    "see [data-fold='4'][aria-expanded=true]",
+    "active [data-fold='4']",
+    "in-view .catalog-table [data-table='4'][data-col='4']"
+  ],
+  "schema-columns-select": [
+    "view=schema&catalog=columns&play=overview",
+    "click [data-cluster='0']",
+    "click [data-cluster='0']",
+    "see [data-cluster='0'][aria-expanded=true]",
+    "click .catalog-table [data-table='4'][data-col='1']",
+    "see .hot [data-table='4'][data-col='1'][aria-pressed=true]",
+    "active .hot [data-table='4'][data-col='1'][aria-pressed=true]",
+    "in-view .hot [data-table='4'][data-col='1']"
+  ],
+  "schema-loading": ["view=schema&play=loading", "loading #listSchema"],
+  "schema-reload-min": ["view=schema&play=reload-20", "loading #listSchema"],
+  "schema-reload": ["view=schema&play=reload-100", "loading #listSchema"],
+  "schema-reload-max": ["view=schema&play=reload-220", "loading #listSchema"],
+  "schema-large": ["view=schema&catalog=large", "see .map-table.hot"],
+  "schema-small": ["view=schema&catalog=small", "see .map-table.hot"],
+  "schema-name": [
+    "view=schema&catalog=small&play=tables",
+    "pointer-click [data-namespace='2']",
+    "see .catalog-table .map-title[data-table='11']",
+    "in-view .catalog-table .map-title[data-table='8']"
+  ],
+  "schema-fold": [
+    "view=schema&catalog=large&play=tables",
+    "dblclick [data-namespace='2']",
+    "see [data-group='2'][aria-expanded=false]",
+    "see [data-namespace='2'][aria-current=true]",
+    "click [data-group='0']",
+    "see [data-namespace='2'][aria-current=true]"
+  ],
+  "schema-unfold": [
+    "view=schema&catalog=large&play=tables",
+    "click [data-group='2']",
+    "see [data-group='2'][aria-expanded=false]",
+    "dblclick [data-namespace='2']",
+    "see [data-group='2'][aria-expanded=true]",
+    "see [data-namespace='2'][aria-current=true]",
+    "see .branch [data-table='8'][aria-current=false]"
+  ],
+  "schema-drawer": [
+    "view=schema&catalog=large&play=tables",
+    "pointer-click [data-namespace='2']",
+    "pointer-click [data-group='0']",
+    "see [data-group='0'][aria-expanded=false]",
+    "see [data-namespace='2'][aria-current=true]",
+    "pointer-click [data-namespace='2']",
+    "click #tabQueue",
+    "click #tabSchema",
+    "see [data-namespace='2'][aria-current=true]"
+  ],
+  "schema-all": [
+    "view=schema&catalog=large&play=overview",
+    "see .map-world:not(:has(.map-column))",
+    "see .catalog-table .map-title[data-table='257']"
+  ],
+  "schema-group": [
+    "view=schema&catalog=small&play=overview",
+    "see .catalog-table .map-title[data-table='11']"
+  ],
+  "schema-fit": [
+    "view=schema&catalog=large&play=overview",
+    "click #zoomFit",
+    "see .catalog-table .map-title[data-table='257']"
+  ],
+  "schema-fit-fold": [
+    "view=schema&catalog=large&play=fit-fold",
+    "see [data-cluster='0'][aria-expanded=true]",
+    "in-view [data-cluster='0']"
+  ],
+  "schema-all-details": [
+    "view=schema&catalog=large&play=overview",
+    "click #mapDetails",
+    "see .map-info:not([hidden])"
+  ],
+  "schema-fit-back": [
+    "view=schema&catalog=large&play=overview",
+    "click #zoomFit",
+    "click #zoomReset",
+    "in-view .catalog-table .map-title[data-table='8']",
+    "see .catalog-table .map-title[data-table='257']"
+  ],
+  "schema-reset-table": [
+    "view=schema&catalog=large&play=reset-table",
+    "active .catalog-table .map-title[data-table='257']",
+    "in-view .catalog-table .map-title[data-table='257']",
+    "focus .catalog-table .map-title[data-table='257']"
+  ],
+  "schema-hide-tree": [
+    "view=schema&catalog=large&play=hide-tree",
+    "click #hideTables",
+    "see #showTables",
+    "active #showTables",
+    "see [data-fold='257'][aria-expanded=true]",
+    "in-view .catalog-table .map-title[data-table='257']"
+  ],
+  "schema-trace-search": [
+    "view=schema&catalog=large&play=trace-search",
+    "click #mapDetails",
+    "see .map-info .step:first-child[data-table='8']",
+    "see .map-info .step:last-child[data-table='1']"
+  ],
+  "schema-fit-trace": [
+    "view=schema&catalog=large&play=overview",
+    "click #zoomFit",
+    "in-view .catalog-table .map-title[data-table='257']",
+    "click #tracePath",
+    "see #tracePath[aria-pressed=true]",
+    "in-view .catalog-table .map-title[data-table='257']",
+    "click .catalog-table .map-title[data-table='257']",
+    "see .map-table.hot .map-title[data-table='257']",
+    "active .map-table.hot .map-title[data-table='257']"
+  ],
   "schema-map": ["view=schema", "see .map-table.hot"],
   "schema-details-hover": [
     "view=schema",

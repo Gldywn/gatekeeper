@@ -39,6 +39,18 @@ function enableSimulation() {
 
 // Each step names an action and a selector.
 async function show(steps: string[]) {
+  if (steps.length === 1 && steps[0].startsWith("loading ")) {
+    const target = steps[0].slice("loading ".length);
+    for (let i = 0; i < 100; i++) {
+      if (document.querySelector(`${target}[inert] > .loading-cover`)?.checkVisibility()) {
+        enableSimulation();
+        await document.fonts.ready;
+        return;
+      }
+      await sleep(50);
+    }
+    throw Error(`Missing loader in ${target}`);
+  }
   // A click that opens nothing would leave the previous screen to pass in place of this one.
   const actions = steps.map((step) => step.split(" ")[0]);
   const last = actions.slice(actions.lastIndexOf("see") + 1);
@@ -65,6 +77,8 @@ async function show(steps: string[]) {
       // The first click tells guardScreenClicks which screen the gesture started on.
       const count = action === "dblclick" ? 2 : 1;
       for (let detail = 1; detail <= count; detail++) {
+        if (detail === 2 && control(selector) !== node)
+          throw Error(`The second press missed ${selector}`);
         const init = { bubbles: true, cancelable: true, detail };
         node.dispatchEvent(new PointerEvent("pointerdown", init));
         node.dispatchEvent(new MouseEvent("mousedown", init));

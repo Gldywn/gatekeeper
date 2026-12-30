@@ -896,6 +896,75 @@ if (view) {
     } else if (view === "schema") {
       document.hasFocus = () => true;
       await click('[aria-controls="listSchema"]');
+      if (
+        ["overview", "tables", "trace-search", "reset-table", "hide-tree", "fit-fold"].includes(
+          scenario.play ?? "",
+        )
+      ) {
+        if ((await find("#showTables")).offsetWidth) await click("#showTables");
+        if (scenario.play !== "tables") await click('[data-namespace="2"]');
+      }
+      if (scenario.play === "fit-fold") {
+        await click("#zoomFit");
+        const grid = () =>
+          [...document.querySelectorAll<HTMLElement>(".catalog-table")]
+            .map((card) => `${card.querySelector("button")!.dataset.table}:${card.offsetLeft}`)
+            .sort()
+            .join();
+        const before = grid();
+        await click('[data-cluster="0"]');
+        if (grid() !== before) throw Error("Expanding a group moved other tables sideways");
+      }
+      if (scenario.play === "reset-table" || scenario.play === "hide-tree") {
+        await click("#zoomFit");
+        if (scenario.play === "hide-tree" && !(await find("#showTables")).offsetWidth) {
+          await click("#zoomIn");
+          await click("#zoomIn");
+          const reset = await find("#zoomReset");
+          const zoom = reset.textContent;
+          for (const selector of ["#hideTables", "#showTables"]) {
+            await click(selector);
+            await new Promise(requestAnimationFrame);
+            await new Promise(requestAnimationFrame);
+            if (reset.textContent !== zoom) throw Error("Resizing lost the chosen zoom");
+          }
+          await click("#zoomFit");
+        }
+        const last = await find(".catalog-table:last-of-type .map-title");
+        last.focus();
+        last.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "0" }));
+        if (scenario.play === "hide-tree") {
+          await click('[data-fold="257"]');
+          if ((await find("#showTables")).offsetWidth) await click("#showTables");
+        }
+      }
+      if (scenario.play === "trace-search") {
+        await click("#tracePath");
+        for (const [query, id] of [
+          ["total", "8"],
+          ["refunds", "1"],
+        ]) {
+          if ((await find("#showTables")).offsetWidth) await click("#showTables");
+          const input = await find<HTMLInputElement>(".schema-tree input");
+          input.focus();
+          input.value = query;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }));
+          if (!document.activeElement?.matches(`[data-table="${id}"]:not([data-col])`))
+            throw Error("Trace path lost the selected table");
+        }
+        if ((await find(".map-line b")).textContent !== "orders")
+          throw Error("Trace path did not start at the table");
+      }
+      if (scenario.play?.startsWith("reload-")) {
+        const zoom = scenario.play.slice("reload-".length);
+        const button = await find(zoom === "20" ? "#zoomOut" : "#zoomIn");
+        for (let i = 0; i < 10 && zoom !== "100"; i++) button.click();
+        if (zoom === "100") await click("#zoomReset");
+        if ((await find("#zoomReset")).textContent !== `${zoom}%`) throw Error("Unexpected zoom");
+        await click("#tabQueue");
+        await click("#tabSchema");
+      }
       if (scenario.play === "details") {
         await click("#tracePath");
         await click(".schema-tree [data-table='1']");
