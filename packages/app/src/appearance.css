@@ -232,6 +232,7 @@ body:has(main > .flow) {
 }
 .flow .plain:not(.close, .back),
 .flow .btn,
+.mac .btn.connect,
 dialog.confirm-change form[method] button {
   padding: 0 13px;
   height: 31px;
@@ -251,6 +252,7 @@ dialog.confirm-change form[method] button {
     0 0 0 1px #0003;
 }
 .sheet.flow .btn,
+.mac .btn.connect,
 dialog.confirm-change form[method] button[value]:not(.danger) {
   background: linear-gradient(#ffda90, #f2b95b);
   color: #281c0b;

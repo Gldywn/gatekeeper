@@ -1403,22 +1403,34 @@ export const TABLES = [
   })),
 ].slice(0, scenario.tables);
 
-export const tableMarks = flags
-  ? [{ ...company, value: true }]
-  : scenario.tables > 4
+export const tableMarks =
+  scenario.stage === "saved" || scenario.stage === "catalog-error"
     ? [
-        { schema: "public", table: "customers", property: "personal_data", value: true },
-        { schema: "public", table: "invoices", property: "always_ask", value: true },
-        { schema: "public", table: "payments", property: "client_data", value: true },
+        { schema: "public", table: "accounts", property: "always_ask", value: true },
         {
           schema: "public",
-          table: "accounts",
-          column: "company_name",
-          property: "client_data",
+          table: "customers",
+          column: "email",
+          property: "personal_data",
           value: true,
         },
       ]
-    : [];
+    : flags
+      ? [{ ...company, value: true }]
+      : scenario.tables > 4
+        ? [
+            { schema: "public", table: "customers", property: "personal_data", value: true },
+            { schema: "public", table: "invoices", property: "always_ask", value: true },
+            { schema: "public", table: "payments", property: "client_data", value: true },
+            {
+              schema: "public",
+              table: "accounts",
+              column: "company_name",
+              property: "client_data",
+              value: true,
+            },
+          ]
+        : [];
 
 export function proposals([profile]: Profile[]): Proposal[] {
   if (!scenario.marks || !profile) return [];

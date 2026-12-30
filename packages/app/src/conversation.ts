@@ -12,12 +12,13 @@ import {
   terminalIcon,
 } from "../../ui/src/icons";
 import { switchInput } from "../../ui/src/render/controls";
-import { emptyListHtml, groupHeadHtml } from "../../ui/src/render/inbox";
+import { emptyListHtml, groupHeadHtml, paneEmptyHtml } from "../../ui/src/render/inbox";
 import { absence, needsPerson } from "./absence";
 import { askAgents } from "./agents";
 import { setText } from "./appearance";
 import type { Entry } from "./history";
 import { glyph } from "./models";
+import { connectionAction } from "./modes";
 import { catalogReader } from "./permissions";
 import { confirmChange, type Profile } from "./profile";
 import { askMark, sharing as resultLabel, vignette } from "./queue";
@@ -70,6 +71,8 @@ type Page = {
 type Open = { conversation: Conversation; messages: Message[]; more: boolean };
 export type Draft = {
   text: string;
+  thread?: boolean;
+  prompt?: boolean;
   top?: number;
   original?: string;
   /** Who a question not yet sent was written to, in a new conversation. */
@@ -134,6 +137,10 @@ export function openDraft(drafts: Map<string, Draft>, fresh: string, id?: string
   }
   // A first question in flight belongs to the conversation it will create.
   const draft = saved && (id || !saved.sending) ? saved : { text: "" };
+  if (!id && !draft.text.trim()) {
+    delete draft.thread;
+    delete draft.prompt;
+  }
   drafts.set(key, draft);
   return draft;
 }
@@ -584,9 +591,63 @@ export function conversations(
       jump.innerHTML = clockIcon + pending(wait.count) + chevronLeft;
     }
   }
+  const prompt = document.createElement("div");
+  prompt.className = "ask-prompt";
+  prompt.innerHTML = '<span></span><button type="button" class="plain">Cancel</button>';
+  prompt.querySelector("button")!.onclick = cancelConnection;
+  const empty = document.createElement("div");
+  empty.className = "pane-empty-host";
+  empty.innerHTML = paneEmptyHtml(vignette(messageIcon), "New conversation");
+  function emptyThread() {
+    root.className = "messages";
+    root.replaceChildren();
+    root.setAttribute("role", "log");
+    root.setAttribute("aria-label", "New conversation");
+    root.before(empty);
+    pane.after(foot);
+    foot.replaceChildren(composer);
+    resize();
+  }
+  function cancelConnection() {
+    delete draft.prompt;
+    prompt.remove();
+    focus();
+  }
+  function requestConnection() {
+    if (!active && !draft.thread) {
+      draft.thread = true;
+      emptyThread();
+    }
+    draft.prompt = true;
+    controls();
+    focus();
+  }
+  let access: Profile["window"];
   function controls() {
+    const changed = access !== profile.window;
+    access = profile.window;
+    const blocked = !access || !!access.needs;
+    if (access) composer.dataset.window = JSON.stringify(access);
+    else delete composer.dataset.window;
+    if (!blocked && draft.prompt) {
+      delete draft.prompt;
+      if (prompt.contains(document.activeElement) || document.activeElement === document.body)
+        focus();
+    }
+    if (!draft.prompt) prompt.remove();
+    else if (changed || !prompt.isConnected) {
+      const focused = prompt.contains(document.activeElement);
+      prompt.querySelector(".connect")?.remove();
+      prompt.append(
+        connectionAction(profile, prompt.querySelector("span")!, "Connect to send this message."),
+      );
+      prompt.classList.toggle("refused", access?.needs === "edit");
+      field.parentElement!.before(prompt);
+      if (focused) focus();
+    }
+    questions.hidden = blocked || !!draft.thread;
     schema.hidden = !!active || profile.settings.schemaAccess || missing() || looking();
-    if (!profile.settings.schemaAccess || missing()) {
+    if (changed || questions.hidden || !profile.settings.schemaAccess || missing()) {
       suggestions = undefined;
       offers.replaceChildren();
     }
@@ -649,6 +710,8 @@ export function conversations(
     root.removeAttribute("tabindex");
     root.removeAttribute("aria-busy");
     composer.remove();
+    empty.remove();
+    prompt.remove();
     bar.remove();
     foot.remove();
     questions.remove();
@@ -682,6 +745,8 @@ export function conversations(
       layout.observe(root);
       layout.observe(pane);
       foot.replaceChildren(jump, composer);
+    } else if (draft.thread && !missing()) {
+      emptyThread();
     } else {
       root.innerHTML = `${vignette(missing() ? terminalIcon : messageIcon)}<h1>Ask about ${esc(profile.name)}</h1>`;
       if (missing())
@@ -754,7 +819,17 @@ export function conversations(
     controls();
   }
   async function suggest() {
-    if (active || !profile.settings.schemaAccess || looking() || missing() || !document.hasFocus())
+    const windowAccess = profile.window;
+    if (
+      active ||
+      draft.thread ||
+      !windowAccess ||
+      windowAccess.needs ||
+      !profile.settings.schemaAccess ||
+      looking() ||
+      missing() ||
+      !document.hasFocus()
+    )
       return;
     const checkOnly = suggestions === "preparing";
     if (suggestions && !(checkOnly && !preparing)) return;
@@ -762,7 +837,13 @@ export function conversations(
     suggestions = "reading";
     // The catalog can be slow. Never make the composer or conversation refresh wait for it.
     const reply = await readSuggestions(profile, questions, { agent: agent(), checkOnly });
-    if (version !== epoch || !profile.settings.schemaAccess || suggestions !== "reading") return;
+    if (
+      version !== epoch ||
+      windowAccess !== profile.window ||
+      !profile.settings.schemaAccess ||
+      suggestions !== "reading"
+    )
+      return;
     suggestions = reply?.preparing ? "preparing" : "done";
     offers.innerHTML = reply?.preparing
       ? `<p role="status">${honeycomb}${askAgents[reply.preparing]} is preparing questions…</p>`
@@ -810,6 +891,7 @@ export function conversations(
         )
           return open(active, document.activeElement === field);
         preparing = !!page.preparing;
+        controls();
         void suggest();
         break;
       }
@@ -923,13 +1005,15 @@ export function conversations(
     if (suggested && !profile.settings.schemaAccess) return;
     if (!text?.trim() || send.disabled || composing || sharing || (retry && !view?.retry))
       return focus();
+    const windowAccess = profile.window;
+    if (!windowAccess || windowAccess.needs) return requestConnection();
     const version = epoch,
       sent = draft;
     const conversationId = composer.dataset.conversationId!;
     const starting = !active;
     const enableSchema = starting && !profile.settings.schemaAccess;
     if (enableSchema && !(await enable(true))) return focus();
-    if (version !== epoch || sent.sending) return;
+    if (version !== epoch || sent.sending || profile.window !== windowAccess) return;
     const share = toggle.checked;
     sent.sending = true;
     let outcome: "lost" | "refused" | "accepted" = "lost";
@@ -937,6 +1021,7 @@ export function conversations(
     controls();
     try {
       const reply = await ask<{ busy?: boolean; schemaAccess?: false }>("send", {
+        window: windowAccess,
         profileId,
         destinationRevision,
         conversationId,
@@ -963,6 +1048,8 @@ export function conversations(
         return;
       }
       delete sent.unconfirmed;
+      delete sent.thread;
+      delete sent.prompt;
       if (!retry) sentDraft(sent, text);
       delete sent.top;
       if (starting) startConversation(drafts, fresh, conversationId, sent);
@@ -1090,7 +1177,7 @@ export function conversations(
     };
   };
   send.onclick = (e) => {
-    if (e.isTrusted) void submit();
+    if (e.isTrusted || profile.window?.needs) void submit();
   };
   const cancel = () => {
     view?.refused();
@@ -1281,11 +1368,18 @@ export function conversations(
     hide,
     paint,
     // After a snapshot of the host.
-    refresh: () => refresh().then(offer),
+    refresh: () => {
+      if (visible() && profile.window !== access) controls();
+      return refresh().then(offer);
+    },
     // After a notice about a reply.
     notice: () => (document.hidden ? clock?.prepare() : stream()),
     back,
     escape() {
+      if (draft.prompt) {
+        cancelConnection();
+        return true;
+      }
       if (!edit.hidden) {
         cancel();
         return true;

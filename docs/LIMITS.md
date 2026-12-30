@@ -18,11 +18,14 @@ New connections start in `verify-full` by default. The certificate checks below 
 | Two database names have the same shortened ASCII form | Audit Trail can suggest the same file name for both exports. Choose distinct names when saving. The file contents do not identify the database. |
 | You open Settings while the active database is changing | The page can close when the change finishes. Unsaved permission choices are lost. Connection and decision model forms stay open. |
 | A temporary database disappears or you lose permission to connect to it | If the menu only offers **Edit connection**, reopen the app to return to the default database. |
+| A setup command stops while a temporary database is open | **Connect** opens the default database. Return to the temporary database to find its Ask draft. Unsaved permission choices do not carry over. |
+| A **Before connecting** command fails while a settings sheet is open | Close the sheet to see why the command failed in the main window. |
 | The service stops during a database switch | A restart closes the route. The next connection can require the usual **Before connecting** steps again. |
 | PostgreSQL reports a different database name in `current_database()` | Gatekeeper refuses the connection. This also applies to existing connections without a tunnel. |
 | You switch to another database and a pooler changes your login or a default role changes your identity | Gatekeeper refuses writes unless both `session_user` and `current_user` match **User**. The identity tested for the default database applies only there. |
 | A connection pooler refuses the startup options the app sends | The connection fails. [Use a direct connection](APP-READS.md#what-enforces-it). |
-| You disconnect a direct connection while **Schema** is open | The map clears. Reconnect or reopen the tab to reload the map. |
+| You disconnect while a statement is running on a direct connection | The app may check the connection again while the statement finishes. It does not repeat the statement. |
+| An agent could not open a direct connection and its request ended | When you choose **Connect**, the earlier error can reappear until the new check finishes. |
 | You click a schema name twice more than 500 ms apart in a narrow window | The drawer closes before the second click. Use the chevron to fold or unfold the list immediately. |
 | You select a schema with many tables | Drawing the whole map can take time. Select a table to see just its neighbors. |
 | The service restarts while **Schema** is open without an active connection | The previous map can stay on screen. Reopen the tab to refresh it. |
@@ -152,12 +155,13 @@ New connections start in `verify-full` by default. The certificate checks below 
 | Your sign-in or your gateway is written only in your own Claude Code settings file | Ask does not see it. Export it in your shell instead. |
 | Another of your Claude sessions writes to the one of Ask | The reply ends. Ask again. |
 | Claude reads six or more very large shared results at once | It can keep them in files of its own, in its folder on this Mac, as in your terminal. |
+| A connection drops just as you send a message | Ask can show a delivery warning even when the message never left. Check the conversation before sending again. |
 | You choose another agent while a new question is written but not sent | The question stays written, for the agent you chose. It does not leave before you click **Send**. |
-| A saved **Before connecting** command is needed to read the catalog | Open the connection before using **Schema** or suggestions in **Ask**. Neither starts the command. |
+| A saved **Before connecting** command is needed | Choose **Connect** before sending a question or loading the catalog. Browsing alone never starts the command. |
 | Your table and column names take more than 40,000 characters in the prompt | Only whole tables that fit are considered. If the names exceed 900 KiB on the private channel, Ask skips suggestions. |
 | Table names repeat in different schemas, or a name looks like an instruction | The agent can misinterpret a name or suggest a question the data cannot answer. Read it before sending. |
 | New readable tables or partitions appear regularly | Each change of names can use quota on the next visit to Ask. |
-| An agent fails to prepare questions | Both agents wait 24 hours before trying again for the same table and column names on this connection. You can still send a message. |
+| An agent fails to prepare questions or you disconnect while it prepares them | Both agents wait 24 hours before trying again for the same table and column names on this connection. You can still send a message. |
 | You restore the history without the matching Keychain | Earlier questions and replies no longer open. Their requests stay in the Audit Trail. |
 | You remove a connection | Its conversations are no longer reachable. Their text stays sealed on this Mac. |
 | You hide or cover Gatekeeper just as a minute without mouse or keyboard ends in Ask | A waiting request may open in Queue only when you come back. |

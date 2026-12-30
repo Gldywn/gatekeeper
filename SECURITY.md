@@ -166,7 +166,10 @@ secrets in command lines. Other local processes may see arguments. Only a
 local action reveals the bounded in-memory output. The app never sends
 that output to the service, renderer, agents, logs or history.
 
-Disconnect blocks new work and waits for a sent read to settle. The app
+Disconnect ends pending work and lets a sent read settle. It also pauses
+new catalog reads by the window until you choose Connect or quit Gatekeeper,
+even if a granted agent opens the connection again. The host discards outstanding catalog
+replies and stops Ask from preparing suggestions. The app
 stops retained groups in reverse order. A separate process in each group
 watches a private socket for owner loss. Detached children, external
 browsers and provider logins can outlive the group. A loopback listener

@@ -803,10 +803,14 @@ async function proveRead(mode: unknown) {
       const [{ profileId, editId, destinationRevision }] = (await invoke(
         "profiles",
       )) as import("./profile").Profile[];
-      const current = { kind: "schema", profileId, editId, destinationRevision, attempt: null };
+      const snapshot = (await invoke("accesses")) as import("./review").Snapshot;
+      const access = snapshot.modes?.find((m) => m.profileId === profileId)?.window;
+      if (!access || access.editId !== editId) throw Error("missing catalog access");
+      const current = { kind: "schema", profileId, destinationRevision, window: access };
       for (const invalid of [
-        { attempt: crypto.randomUUID() },
-        { editId: crypto.randomUUID() },
+        { window: { ...access, attempt: crypto.randomUUID() } },
+        { window: { ...access, editId: crypto.randomUUID() } },
+        { window: { ...access, intent: crypto.randomUUID() } },
         { destinationRevision: crypto.randomUUID() },
         { extra: true },
       ]) {

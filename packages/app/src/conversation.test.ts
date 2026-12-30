@@ -30,6 +30,20 @@ it("restores a draft after editing an earlier question, without losing new input
   expect(draft).toEqual({ text: "Which orders?" });
 });
 
+it("returns to Ask home only after clearing the unsent first question", () => {
+  const key = "profile/billing";
+  const draft: Draft = {
+    text: "Which invoices are late?",
+    thread: true,
+    prompt: true,
+    share: false,
+  };
+  const drafts = new Map([[key, draft]]);
+  expect(openDraft(drafts, key)).toMatchObject({ thread: true, prompt: true, share: false });
+  draft.text = "";
+  expect(openDraft(drafts, key)).toEqual({ text: "", share: false });
+});
+
 it("keeps New conversation separate while the first answer is pending", async () => {
   const drafts = new Map<string, Draft>();
   const fresh = "profile/billing";

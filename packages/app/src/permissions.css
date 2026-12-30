@@ -512,3 +512,73 @@
     font-size: 11.5px;
   }
 }
+
+.catalog .connection-note,
+.saved .catalog-action {
+  color: var(--sub);
+  font: 485 13px / 1.45 var(--font-ui);
+  text-align: left;
+}
+.catalog .connection-note {
+  flex: 1 1 152px;
+}
+.catalog .commit:has(.connection-note) {
+  flex-wrap: wrap;
+}
+.catalog .review .connection-note {
+  flex-basis: 100%;
+}
+.catalog .commit .connection-note + button {
+  margin-left: auto;
+}
+.catalog .saved .catalog-action {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  justify-content: space-between;
+  padding: 3px 15px 14px;
+  border-bottom: 1px solid var(--hair);
+  margin-bottom: 16px;
+}
+.catalog .saved .database-table {
+  cursor: default;
+}
+.catalog .saved .database-table > code {
+  margin-right: auto;
+}
+.catalog .saved .database-table small {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.catalog .saved .database-table .meaning {
+  margin-left: auto;
+}
+.catalog-action.empty {
+  margin-block: auto;
+  padding-block: 20px;
+  gap: 11px;
+}
+@media (max-width: 600px) {
+  .catalog .commit .connection-note {
+    flex-basis: 100%;
+  }
+  .catalog .draft .commit:has(.connection-note) {
+    padding-block: 10px;
+  }
+  .catalog .saved .bunch .database-table {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 7px;
+    min-height: 48px;
+  }
+  .catalog .saved .database-table small {
+    gap: 8px;
+    max-width: 100%;
+  }
+  .catalog.tables .flowbody:has(.saved) {
+    gap: 13px;
+  }
+}

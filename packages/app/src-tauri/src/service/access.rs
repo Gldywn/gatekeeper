@@ -39,16 +39,29 @@ struct Collection {
     input: Value,
     worker: std::thread::JoinHandle<Result<Value, ()>>,
 }
+#[derive(Debug, PartialEq)]
+enum ProbeKind {
+    First,
+    Retry(Cause),
+    // Keep the worker joinable without letting it override a concurrent rejection.
+    Rejected,
+}
 enum Opening {
-    // Keep a superseded worker joinable. None means a concurrent catalog
-    // probe rejected this edit and the worker cannot make it ready again.
-    Checking(Probe, Option<u64>),
+    Checking(Probe, ProbeKind),
     Ready,
     Lost(Instant, Cause),
     Rejected,
 }
 
 impl Opening {
+    // A background retry must not replace the error with a loading screen.
+    fn retry_cause(&self) -> Option<Cause> {
+        match self {
+            Self::Lost(_, cause) | Self::Checking(_, ProbeKind::Retry(cause)) => Some(*cause),
+            _ => None,
+        }
+    }
+
     fn metadata(now: Instant, data: Result<Value, ()>) -> (Self, Value) {
         match data {
             Ok(value @ Value::Object(_)) => (Self::Ready, value),
@@ -72,6 +85,8 @@ pub(super) struct Access {
     prompt: Option<Prompt>,
     watches: BTreeMap<Uuid, health::Watch>,
     manual: BTreeSet<(Uuid, Uuid)>,
+    // The person's choice survives a service reset and a return to the default database.
+    window: BTreeMap<Uuid, (Uuid, bool)>,
     returning: BTreeSet<(Uuid, Uuid)>,
     // When the window last read the state while someone could see it.
     watched: Option<Instant>,
@@ -87,6 +102,18 @@ pub(super) struct Access {
 }
 
 impl Access {
+    // Direct connections have no route ID. Reconnecting to the same database
+    // must not make an old read or a pending change valid again.
+    fn pause_window(&mut self, id: Uuid) {
+        self.window.insert(id, (Uuid::new_v4(), true));
+    }
+
+    fn resume_window(&mut self, id: Uuid) {
+        if let Some((_, paused)) = self.window.get_mut(&id) {
+            *paused = false;
+        }
+    }
+
     // Lets host tests claim work without a database behind the profile.
     #[cfg(test)]
     pub(super) fn mark_ready(&mut self, key: (Uuid, Uuid)) {
@@ -96,13 +123,13 @@ impl Access {
     pub(super) fn rejected(&self, key: (Uuid, Uuid)) -> bool {
         matches!(
             self.openings.get(&key),
-            Some(Opening::Rejected | Opening::Checking(_, None))
+            Some(Opening::Rejected | Opening::Checking(_, ProbeKind::Rejected))
         )
     }
 
     pub(super) fn reject(&mut self, key: (Uuid, Uuid)) {
-        if let Some(Opening::Checking(_, delay)) = self.openings.get_mut(&key) {
-            *delay = None;
+        if let Some(Opening::Checking(_, kind)) = self.openings.get_mut(&key) {
+            *kind = ProbeKind::Rejected;
         } else {
             self.openings.insert(key, Opening::Rejected);
         }
@@ -205,26 +232,26 @@ impl Access {
         self.pending.clear();
         for state in self.openings.values_mut() {
             if matches!(state, Opening::Checking(worker, _) if worker.is_finished()) {
-                let Opening::Checking(worker, delay) = std::mem::replace(state, Opening::Ready)
+                let Opening::Checking(worker, kind) = std::mem::replace(state, Opening::Ready)
                 else {
                     unreachable!()
                 };
                 let result = worker.join().unwrap_or(Err(Cause::Unknown));
-                *state = match delay {
-                    Some(_) => Opening::after_probe(now, result),
-                    None => Opening::Rejected,
+                *state = match kind {
+                    ProbeKind::Rejected => Opening::Rejected,
+                    _ => Opening::after_probe(now, result),
                 };
             }
         }
     }
 
-    fn probe_delay(&self, key: (Uuid, Uuid), now: Instant) -> Option<u64> {
+    fn next_probe(&self, key: (Uuid, Uuid), now: Instant) -> Option<ProbeKind> {
         if self.collections.iter().any(|job| job.key == key) {
             return None;
         }
         match self.openings.get(&key) {
-            Some(Opening::Lost(at, _)) if now >= *at => Some(health::RETRY.as_secs()),
-            None | Some(Opening::Ready) => Some(0),
+            Some(Opening::Lost(at, cause)) if now >= *at => Some(ProbeKind::Retry(*cause)),
+            None | Some(Opening::Ready) => Some(ProbeKind::First),
             _ => None,
         }
     }
@@ -233,7 +260,7 @@ impl Access {
         if !self.pending.insert(key) || matches!(self.openings.get(&key), Some(Opening::Ready)) {
             return;
         }
-        let Some(delay) = self.probe_delay(key, now) else {
+        let Some(kind) = self.next_probe(key, now) else {
             return;
         };
         // A cancelled ticket can come back before its probe exits. Count actual workers.
@@ -244,8 +271,7 @@ impl Access {
             .count()
             < 4
         {
-            self.openings
-                .insert(key, Opening::Checking(start(), Some(delay)));
+            self.openings.insert(key, Opening::Checking(start(), kind));
         }
     }
 }
@@ -458,7 +484,7 @@ impl Host {
             return Ok(());
         };
         let key = (profile, self.profiles.edit_id(profile).ok_or(())?);
-        if self.access.probe_delay(key, now).is_none() {
+        if self.access.next_probe(key, now).is_none() {
             self.service()?.call(input)?;
             return Ok(());
         };
@@ -525,6 +551,11 @@ impl Host {
                 self.profiles.edit_id(id),
                 self.profiles.current(id, revision),
             ) {
+                if self.access.rejected((id, edit)) {
+                    self.access.manual.remove(&(id, revision));
+                    self.access.pause_window(id);
+                    continue;
+                }
                 let probes = self.probes.clone();
                 self.access.open((id, edit), now, || {
                     let conn = conn.clone();
@@ -609,8 +640,8 @@ impl Host {
                         .saturating_duration_since(Instant::now())
                         .as_secs_f64()
                         .ceil() as u64,
-                    Opening::Checking(_, Some(delay)) if *delay > 0 => 0,
-                    Opening::Rejected | Opening::Checking(_, None) => {
+                    Opening::Checking(_, ProbeKind::Retry(_)) => 0,
+                    Opening::Rejected | Opening::Checking(_, ProbeKind::Rejected) => {
                         return Some(json!({"id":id,"seconds":null}));
                     }
                     _ => return None,
@@ -705,10 +736,7 @@ fn probes_survive_ticket_churn_and_stop_on_rejected_credentials() {
         }
     }
     assert!(matches!(access.openings.get(&key), Some(Opening::Rejected)));
-    assert_eq!(
-        access.probe_delay(key, now + Duration::from_secs(600)),
-        None
-    );
+    assert_eq!(access.next_probe(key, now + Duration::from_secs(600)), None);
     access.reset();
     access.open(key, now + Duration::from_secs(600), || {
         panic!("credential retry")
@@ -735,7 +763,7 @@ fn a_catalog_rejection_survives_a_concurrent_readiness_result() {
         std::thread::yield_now();
     }
     assert!(access.rejected(key));
-    assert_eq!(access.probe_delay(key, now), None);
+    assert_eq!(access.next_probe(key, now), None);
     assert_eq!(access.ready().count(), 0);
 }
 
@@ -750,11 +778,16 @@ fn metadata_and_readiness_share_rejections_and_three_second_retries_per_edit() {
     access
         .openings
         .insert(key, Opening::metadata(now, Err(())).0);
-    assert_eq!(access.probe_delay(key, now), None);
+    assert_eq!(access.next_probe(key, now), None);
+    let retry = now + Duration::from_secs(3);
     assert_eq!(
-        access.probe_delay(key, now + Duration::from_secs(3)),
-        Some(3)
+        access.next_probe(key, retry),
+        Some(ProbeKind::Retry(Cause::Unknown))
     );
+    let before = access.openings[&key].retry_cause();
+    access.open(key, retry, || std::thread::spawn(|| Ok(())));
+    assert_eq!(access.openings[&key].retry_cause(), before);
+    access.shutdown();
     access
         .openings
         .insert(key, Opening::metadata(now, Ok(Value::Null)).0);
@@ -762,8 +795,11 @@ fn metadata_and_readiness_share_rejections_and_three_second_retries_per_edit() {
     access.open(key, now + Duration::from_secs(600), || {
         panic!("retried rejected login")
     });
-    assert_eq!(access.probe_delay(key, now), None);
-    assert_eq!(access.probe_delay((key.0, Uuid::new_v4()), now), Some(0));
+    assert_eq!(access.next_probe(key, now), None);
+    assert_eq!(
+        access.next_probe((key.0, Uuid::new_v4()), now),
+        Some(ProbeKind::First)
+    );
 }
 
 #[test]

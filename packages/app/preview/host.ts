@@ -63,6 +63,7 @@ let followUp: Review | undefined;
 const automatic = new Set(scenario.auto && directory[0] ? [directory[0].profileId] : []);
 const opening = scenario.health === "opening";
 const rejected = scenario.health === "rejected";
+let denied = scenario.stage === "denied";
 const failedAttempt = crypto.randomUUID();
 const connectionMode = (
   { profileId, destinationRevision, readOnly, activation }: Profile,
@@ -75,10 +76,12 @@ const connectionMode = (
   generation: "g",
   offer: 1,
   checking: scenario.health === "start" || opening,
+  paused: scenario.health === "paused" || scenario.health === "agent",
+  intent: crypto.randomUUID(),
   opening: opening ? crypto.randomUUID() : undefined,
   rejected,
   cause: scenario.cause,
-  connected: !["off", "lost", "start", "opening"].includes(scenario.health ?? ""),
+  connected: !["off", "lost", "start", "opening", "paused"].includes(scenario.health ?? ""),
   failures: Number(scenario.health) || 0,
   age: rejected ? undefined : scenario.health === "due" ? 15 : 4,
   databaseReadOnly: rejected ? undefined : scenario.lock === "database",
@@ -200,6 +203,7 @@ export const chat = conversations(
   later,
   () => {
     modes[0].connected = false;
+    modes[0].paused = true;
   },
 );
 // What the native host says after a change nobody in the window asked for.
@@ -493,7 +497,29 @@ function shell(body: Body): unknown {
           ...row,
           mode: modes.find((m) => m.profileId === row.profileId)?.mode,
         })),
-        modes,
+        modes: modes.map((m) => {
+          const profile = directory.find((p) => p.profileId === m.profileId)!;
+          const needs = m.rejected
+            ? "edit"
+            : m.retry !== undefined
+              ? "retry"
+              : m.checking
+                ? "opening"
+                : m.paused || scenario.health === "failed"
+                  ? "connect"
+                  : null;
+          return {
+            ...m,
+            window: {
+              editId: profile.editId,
+              activation: profile.activation,
+              attempt: null,
+              intent: m.intent,
+              needs,
+              cause: m.retry !== undefined ? m.cause : undefined,
+            },
+          };
+        }),
         ready: modes.filter((m) => m.connected).map((m) => m.profileId),
         automatic: [...automatic],
       };
@@ -617,6 +643,13 @@ function shell(body: Body): unknown {
       if (body.action === "mode") m.mode = body.mode as typeof m.mode;
       else {
         m.connected = body.action === "connect";
+        m.paused = !m.connected;
+        if (!m.connected) m.intent = crypto.randomUUID();
+        if (m.connected && denied) {
+          m.connected = false;
+          m.rejected = true;
+          m.cause = "login";
+        }
         const profile = directory.find((p) => p.profileId === m.profileId);
         if (
           !m.connected &&
@@ -718,7 +751,19 @@ function shell(body: Body): unknown {
         profileId: string;
         agent: string;
         changes: Change[];
+        targets?: Change[];
       };
+      if (
+        ["get", "count", "schema", "suggest", "save", "accept"].includes(input.kind) &&
+        modes.find((m) => m.profileId === input.profileId)?.paused
+      )
+        throw Error("disconnected");
+      if (input.kind === "get" && scenario.stage === "catalog-error")
+        throw Error("catalog read failed");
+      if (input.kind === "accept" || input.kind === "reject") {
+        suggestions.splice(0, 1);
+        return {};
+      }
       if (input.kind === "schema") {
         if (
           scenario.play === "loading" ||
@@ -735,10 +780,13 @@ function shell(body: Body): unknown {
         return { revision: "r", marks: [...savedMarks.values()], hasMemory: false };
       if (input.kind === "get")
         return {
-          revision: null,
+          revision: scenario.stage === "stale" ? "new" : null,
           marks: [...savedMarks.values()],
           hasMemory: scenario.stage === "memory",
-          tables: TABLES,
+          tables:
+            scenario.stage === "dropped" && input.targets
+              ? TABLES.map((t) => ({ ...t, columns: [] }))
+              : TABLES,
         };
       if (input.kind === "count") return TABLES.length;
       if (input.kind === "pending") return suggestions;
@@ -921,11 +969,14 @@ function shell(body: Body): unknown {
         ? directory.map((p) => (p === current ? profile : p))
         : [...directory, profile];
       if (!current) modes.push({ ...connectionMode(profile, directory.length), connected: false });
-      else if (!same)
-        Object.assign(modes.find((m) => m.profileId === profileId)!, {
-          ...connectionMode(profile, 0),
-          connected: false,
-        });
+      else {
+        const mode = modes.find((m) => m.profileId === profileId)!;
+        if (!same) Object.assign(mode, connectionMode(profile, 0), { connected: false });
+        else if (mode.rejected) {
+          denied = mode.rejected = mode.connected = false;
+          mode.paused = true;
+        }
+      }
       return { profiles: directory, profileId };
     }
     case "layout":

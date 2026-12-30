@@ -39,8 +39,9 @@ async function windowEvents() {
     toggle = control("ask-share");
   field.value = " How many?\n";
   const ids = { conversationId: "a", profileId: "p", destinationRevision: "v" };
+  const access = { editId: "e", activation: "a", attempt: null, intent: null, needs: null };
   const composer = {
-    dataset: ids,
+    dataset: { ...ids, window: JSON.stringify(access) },
     first: true,
     hasAttribute() {
       return this.first;
@@ -85,7 +86,19 @@ async function windowEvents() {
     notes.set(button, group);
     return { input, button, body };
   }
-  return { emit, send, field, toggle, dom, composer, posted, ids, control, source, note };
+  return {
+    emit,
+    send,
+    field,
+    toggle,
+    dom,
+    composer,
+    posted,
+    ids: { ...ids, window: access },
+    control,
+    source,
+    note,
+  };
 }
 
 it("binds click and Enter to the live question, agent and first sharing choice", async () => {
@@ -104,6 +117,16 @@ it("binds click and Enter to the live question, agent and first sharing choice",
     action: "ask",
     input: { ...ids, action: "send", text: "another", agent: "codex-cli" },
   });
+});
+
+it("keeps disconnected drafts out of the native send gesture", async () => {
+  const { emit, send, field, composer, posted, ids } = await windowEvents();
+  for (const needs of ["connect", "opening", "edit"]) {
+    composer.dataset.window = JSON.stringify({ ...ids.window, needs });
+    emit("keydown", field);
+    emit("click", send);
+  }
+  expect(posted).toEqual([]);
 });
 
 it("ignores composition, shortcuts, repeats, disabled controls and scripted actions", async () => {
@@ -160,7 +183,10 @@ it("binds a trusted menu activation to one result of the open conversation", asy
   emit("click", button, { detail: 2 });
   emit("click", button, { detail: 0 });
   expect(posted).toEqual([
-    { action: "ask", input: { ...ids, action: "shareResult", requestId: "second" } },
+    {
+      action: "ask",
+      input: { ...ids, window: undefined, action: "shareResult", requestId: "second" },
+    },
   ]);
 });
 

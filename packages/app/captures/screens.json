@@ -1,4 +1,149 @@
 {
+  "schema-disconnected": ["view=schema&health=paused&queue=0", "see #listSchema .connect"],
+  "schema-connecting": ["view=schema&health=start", "loading #listSchema"],
+  "schema-lost": ["view=schema&health=lost&cause=unreachable", "see #listSchema .connect"],
+  "schema-resumed": [
+    "view=schema&health=agent&catalog=small",
+    "click #listSchema .connect",
+    "see .map-view"
+  ],
+  "ask-disconnected": ["view=ask&ask=ready&health=paused", "see .ask-home .compose"],
+  "ask-draft": [
+    "view=ask&ask=ready&health=paused&stage=prompt",
+    "see .foot .ask-prompt .connect",
+    "see .messages"
+  ],
+  "ask-existing-draft": [
+    "view=ask&ask=chat&health=paused&stage=prompt",
+    "see .foot .ask-prompt .connect",
+    "see .messages",
+    "see .grid-slot .tabulator"
+  ],
+  "ask-denied": [
+    "view=ask&ask=ready&health=paused&stage=denied",
+    "click .ask-prompt .connect",
+    "see .ask-prompt.refused"
+  ],
+  "ask-reconnected": [
+    "view=ask&ask=ready&health=paused&stage=prompt",
+    "click .ask-prompt .connect",
+    "see .foot .compose:not(:has(.ask-prompt))"
+  ],
+  "mode-disconnected": ["view=settings&health=off", "see .execution .connect"],
+  "mode-reconnected": [
+    "view=settings&health=paused",
+    "click .execution .connect",
+    "see .execution [data-choose=write]:enabled"
+  ],
+  "status-agent-reopened": ["view=status&health=agent", "see .probe-foot button + button"],
+  "counts-disconnected": [
+    "open=settings&health=paused&marks=1",
+    "click .tabs .permissions",
+    "see .catalog .count"
+  ],
+  "tables-saved": [
+    "open=settings&health=paused&stage=saved",
+    "click .tabs .permissions",
+    "click section section .bunch .lined",
+    "see .saved .database-table"
+  ],
+  "tables-error": [
+    "open=settings&stage=catalog-error",
+    "click .tabs .permissions",
+    "click section section .bunch .lined",
+    "see .catalog-action .retry"
+  ],
+  "tables-disconnected": [
+    "open=settings&health=paused",
+    "click .tabs .permissions",
+    "click section section .bunch .lined",
+    "see .catalog-action.empty .connect"
+  ],
+  "tables-lost": [
+    "open=settings&health=lost&cause=unreachable",
+    "click .tabs .permissions",
+    "click section section .bunch .lined",
+    "see .catalog-action.empty .plain.connect"
+  ],
+  "tables-saved-lost": [
+    "open=settings&health=lost&cause=unreachable&stage=saved",
+    "click .tabs .permissions",
+    "click section section .bunch .lined",
+    "see .saved .catalog-action .plain.connect"
+  ],
+  "draft-offline": [
+    "open=settings&stage=draft-offline",
+    "click .tabs .permissions",
+    "click section section .bunch .lined",
+    "click .flow.tables .lined:not(.ask-row)",
+    "click .columns .column-grid .adjust",
+    "click .draft label:first-child input",
+    "see .draft .connect:not([hidden])"
+  ],
+  "draft-reconnected": [
+    "open=settings&stage=draft-offline",
+    "click .tabs .permissions",
+    "click section section .bunch .lined",
+    "click .flow.tables .lined:not(.ask-row)",
+    "click .columns .column-grid .adjust",
+    "click .draft label:first-child input",
+    "see .draft .connect:not([hidden])",
+    "click .draft .connect",
+    "see .draft .approve:enabled"
+  ],
+  "draft-dropped": [
+    "open=settings&stage=dropped",
+    "click .tabs .permissions",
+    "click section section .bunch .lined",
+    "click .flow.tables .lined:not(.ask-row)",
+    "click .columns .column-grid .adjust",
+    "click .draft label:first-child input",
+    "see .draft .connect:not([hidden])",
+    "click .draft .connect",
+    "see .connection-note[role=alert]"
+  ],
+  "pending-offline": [
+    "open=settings&health=paused&marks=1",
+    "click .tabs .permissions",
+    "click .mailbox button",
+    "click .suggestion",
+    "see .commit .connect"
+  ],
+  "pending-stale": [
+    "open=settings&health=paused&marks=1&stage=stale",
+    "click .tabs .permissions",
+    "click .mailbox button",
+    "click .suggestion",
+    "click .commit .connect",
+    "see .connection-note[role=alert]"
+  ],
+  "first-disconnected": [
+    "profiles=0&view=test&agents=0&health=paused",
+    "see .testresult",
+    "click .profile footer .btn",
+    "click .schema-step [value=off]",
+    "click .schema-step .keep",
+    "see .permissions-step",
+    "click .manual",
+    "see .catalog-action.empty .connect"
+  ],
+  "first-offline-draft": [
+    "profiles=0&view=test&agents=0&stage=draft-offline",
+    "see .testresult",
+    "click .profile footer .btn",
+    "click .schema-step [value=off]",
+    "click .schema-step .keep",
+    "see .permissions-step",
+    "click .manual",
+    "see .database-table",
+    "click .database-table",
+    "see .columns",
+    "click .column-grid .adjust",
+    "see .draft",
+    "click .draft label:nth-child(2) input",
+    "see .draft .connect",
+    "see .welcome footer .keep:disabled"
+  ],
   "schema-columns": [
     "view=schema&catalog=columns&play=overview",
     "see [data-cluster='0'][aria-expanded=true]",

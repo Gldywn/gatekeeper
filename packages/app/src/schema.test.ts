@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { graph, layout, type Table } from "./diagram";
+import { updateWindowAccess } from "./modes";
 import type { Profile } from "./profile";
-import { schemaRoute } from "./review";
 import { viewer } from "./schema";
 
 function table(i: number, targets: number[] = []): Table {
@@ -164,26 +164,31 @@ it("routes each part of a key to its visible column or the folded title", () => 
   }
 });
 
-it("only reads a direct login or the current ready route and stops on health loss", () => {
-  const profile = { profileId: "p", destinationRevision: "r" } as Profile;
-  const snapshot = { reviews: [], agents: [], lost: [], ready: ["p"] };
-  const mode = { ...profile, mode: "read" as const, generation: "g", offer: 1 };
-  const attempt = {
-    id: "p",
-    revision: "r",
-    attempt: "a",
-    hasOutput: false,
-    phase: { state: "ready", number: 1, total: 1 },
+const windowAccess = { editId: "e", activation: "a", attempt: null, intent: null, needs: null };
+it("updates the catalog only for the current edit, activation and destination", () => {
+  const profile = {
+    profileId: "p",
+    destinationRevision: "r",
+    activation: "a",
+    editId: "e",
+  } as Profile;
+  const mode = {
+    ...profile,
+    mode: "read" as const,
+    generation: "g",
+    offer: 1,
+    window: windowAccess,
   };
-  const current = (route: typeof attempt) => schemaRoute(profile, { ...snapshot, routes: [route] });
-  expect(schemaRoute(profile, snapshot)).toBeNull();
-  expect(schemaRoute(profile, { ...snapshot, lost: [{ id: "p", seconds: null }] })).toBeUndefined();
-  for (const error of [{ rejected: true }, { retry: 0 }, { destinationRevision: "stale" }])
-    expect(schemaRoute(profile, { ...snapshot, modes: [{ ...mode, ...error }] })).toBeUndefined();
-  expect(current(attempt)).toBe("a");
-  expect(current({ ...attempt, attempt: "b" })).toBe("b");
-  expect(current({ ...attempt, revision: "stale" })).toBeUndefined();
-  expect(current({ ...attempt, phase: { ...attempt.phase, state: "opening" } })).toBeUndefined();
+  updateWindowAccess(profile, [mode]);
+  expect(profile.window).toBe(windowAccess);
+  for (const other of [{ editId: "old" }, { activation: "old" }]) {
+    updateWindowAccess(profile, [{ ...mode, window: { ...windowAccess, ...other } }]);
+    expect(profile.window).toBe(windowAccess);
+  }
+  updateWindowAccess(profile, [{ ...mode, window: { ...windowAccess, needs: "connect" } }]);
+  expect(profile.window?.needs).toBe("connect");
+  updateWindowAccess(profile, [{ ...mode, destinationRevision: "old" }]);
+  expect(profile.window).toBeUndefined();
 });
 
 it("asks only for local metadata and discards late replies after changing route, profile or revision", async () => {
@@ -203,12 +208,22 @@ it("asks only for local metadata and discards late replies after changing route,
   const mount = (p: Profile) => viewer(panel as unknown as HTMLElement, p);
   const first = mount(profile);
   expect(invoke).not.toHaveBeenCalled();
-  first.open("one");
-  first.open("two");
+  profile.window = { ...windowAccess, attempt: "one" };
+  first.open();
+  profile.window = { ...windowAccess, attempt: "two" };
+  first.open();
   expect(invoke.mock.calls).toEqual(
     ["one", "two"].map((attempt) => [
       "shell",
-      { action: "permissions", input: { ...profile, kind: "schema", attempt } },
+      {
+        action: "permissions",
+        input: {
+          profileId: "a",
+          destinationRevision: "r",
+          kind: "schema",
+          window: { ...windowAccess, attempt },
+        },
+      },
     ]),
   );
   pending[1]([]);
@@ -217,18 +232,19 @@ it("asks only for local metadata and discards late replies after changing route,
   pending[0]([table(1)]);
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(panel.innerHTML).toBe(current);
-  first.open(null);
+  profile.window = windowAccess;
+  first.open();
   first.destroy();
   expect(panel.innerHTML).toBe("");
   const restored = mount(profile);
-  restored.open(null);
+  restored.open();
   expect(pending).toHaveLength(4);
   pending[2]([table(2)]);
   pending[3]([]);
   await vi.waitFor(() => expect(panel.innerHTML).toContain("No visible tables"));
   restored.destroy();
   const next = mount({ ...profile, profileId: "b", destinationRevision: "r2" });
-  next.open(null);
+  next.open();
   next.hide();
   panel.hidden = true;
   pending[4]([table(3)]);
@@ -239,9 +255,8 @@ it("asks only for local metadata and discards late replies after changing route,
     input: {
       kind: "schema",
       profileId: "b",
-      editId: "e",
       destinationRevision: "r2",
-      attempt: null,
+      window: windowAccess,
     },
   });
 });

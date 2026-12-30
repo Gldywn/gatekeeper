@@ -25,8 +25,9 @@ import {
 } from "./appearance";
 import { askButton, askRow, askWindow, type Connect, proposalHint } from "./ask";
 import { glyph, tableGrid, tabs } from "./models";
+import { connectionAction } from "./modes";
 import type { Profile } from "./profile";
-import { tray } from "./queue";
+import { tray, vignette } from "./queue";
 import { connectionContext, identity } from "./rail";
 import { revealTogether } from "./readiness";
 
@@ -80,20 +81,25 @@ export function catalogReader<T>(kind: "get" | "count" | "suggest" | "schema") {
   return async (
     profile: Profile,
     view: HTMLElement,
-    options?:
-      | { targets: Change[] }
-      | { agent: string; checkOnly: boolean }
-      | { editId: string; attempt: string | null },
+    options?: { targets: Change[] } | { agent: string; checkOnly: boolean },
     signal?: AbortSignal,
   ) => {
-    const input = { kind, ...destination(profile), ...options };
+    const access = profile.window;
+    if (access?.needs) return;
+    const input = { kind, ...destination(profile), window: access, ...options };
     // Direct connections can disconnect and reconnect with the same revision and no route.
     const key = signal ?? JSON.stringify([profile.activation, profile.editId, input]);
-    while (view.isConnected && !signal?.aborted && (kind !== "schema" || !view.hidden)) {
+    while (
+      access === profile.window &&
+      view.isConnected &&
+      !signal?.aborted &&
+      (kind !== "schema" || !view.hidden)
+    ) {
       const active = loading.get(key);
       if (active) return active;
       if (loading.size < 2) {
         const request = invoke<T | null>(input)
+          .then((result) => (profile.window === access ? result : undefined))
           .catch(() => undefined)
           .finally(() => loading.delete(key));
         loading.set(key, request);
@@ -256,7 +262,7 @@ export function batch(p: Proposal) {
     const reason = c.value
       ? `You rejected 3 reads of ${name}. This column has no marks.`
       : `You approved 3 reads held because ${name} was marked as ${labels[c.property].toLowerCase()}.`;
-    return `<div class="bunch review"><div class="resource">${badge(p)}${stack("Remember mode", "1 change")}</div><p>${reason}</p><div class="delta">${qualified(c)}<div class="diff">${direction(c, false)}${shift(c)}</div></div><p class="missing" hidden>Unavailable</p>${actions("Reject proposal", "Accept change", true)}</div>`;
+    return `<div class="bunch review"><div class="resource">${badge(p)}${stack("Remember mode", "1 change")}</div><p>${reason}</p><div class="delta">${qualified(c)}<div class="diff">${direction(c, false)}${shift(c)}</div></div>${actions("Reject proposal", "Accept change", true)}</div>`;
   }
   const tables = [...byTable(p.changes).values()];
   const n = p.changes.length;
@@ -272,7 +278,48 @@ export function batch(p: Proposal) {
           .join("")}</div>`,
     )
     .join("");
-  return `<div class="bunch review"><div class="resource">${badge(p)}${stack(escapeName(p.agent), `${count(n, "change")} across ${count(tables.length, "table")}`)}</div><figure class="agent-quote">${quoteMark}<figcaption>Your agent says</figcaption><blockquote><p>${quoted(p.reason)}</p></blockquote></figure>${rows}<p class="missing" hidden>Unavailable</p>${actions("Reject proposal", n === 1 ? "Accept change" : `Accept all ${n} changes`)}</div>`;
+  return `<div class="bunch review"><div class="resource">${badge(p)}${stack(escapeName(p.agent), `${count(n, "change")} across ${count(tables.length, "table")}`)}</div><figure class="agent-quote">${quoteMark}<figcaption>Your agent says</figcaption><blockquote><p>${quoted(p.reason)}</p></blockquote></figure>${rows}${actions("Reject proposal", n === 1 ? "Accept change" : `Accept all ${n} changes`)}</div>`;
+}
+
+function retryTables(label: HTMLElement, retry: Action) {
+  label.role = "alert";
+  label.textContent = "Tables and columns did not load.";
+  const button = document.createElement("button");
+  button.className = "plain retry";
+  button.textContent = "Retry";
+  button.onclick = retry;
+  return button;
+}
+
+export function invalidTargets(
+  catalog: Catalog,
+  revision: Rules["revision"],
+  targets: Target[],
+  proposal: boolean,
+) {
+  const stale = proposal ? "This proposal is out of date." : "Unavailable";
+  if (revision !== catalog.revision) return stale;
+  for (const target of targets) {
+    const table = catalog.tables.find(
+      (t) => t.schema === target.schema && t.table === target.table,
+    );
+    if (!table) return stale;
+    if (target.column && !table.columns.includes(target.column))
+      return "This column is no longer available.";
+  }
+}
+
+export function savedRules(marks: Change[]) {
+  const targets = new Map(
+    marks.map((mark) => [JSON.stringify([mark.schema, mark.table, mark.column]), mark]),
+  );
+  const read = permissions(marks);
+  return [...targets.values()]
+    .map((target) => {
+      const summary = properties.map((p, i) => (read(target, p) ? meaning(i + 1) : "")).join("");
+      return `<div class="lined database-table">${tableGrid}${qualified({ ...target, column: undefined })}<small>${target.column ? code(target.column) : ""}${summary || meaning(0)}</small></div>`;
+    })
+    .join("");
 }
 
 export function permissionSettings(
@@ -290,20 +337,95 @@ export function permissionSettings(
 ) {
   const find = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
     main.querySelector<T>(selector)!;
+  let sync: Action | undefined;
   function sheet(style: string, title: string, content: string, back?: Action) {
+    sync = undefined;
     main.innerHTML = `<section class="sheet flow catalog ${style}" aria-labelledby="heading">${title}<div class="flowbody">${content}</div></section>`;
+    find(".catalog").addEventListener("accesses", () => sync?.());
     find(".close").onclick = close;
     if (back) find(".back").onclick = back;
     if (next) setupStep(main, 2, next);
     find(back ? ".back" : ".close").focus();
   }
+  function protect(
+    profile: Profile,
+    revision: Rules["revision"],
+    changes: () => Change[],
+    checked?: Profile["window"],
+  ) {
+    const button = find(".commit .approve");
+    const commit = button.parentElement!;
+    const forward = next && find("footer .keep");
+    const proposal = !!find(".proposal-detail");
+    let last = "";
+    function update() {
+      if (!button.isConnected) return;
+      const targets = changes();
+      const access = profile.window;
+      // Changing a mark leaves the table or column being checked intact.
+      const key = JSON.stringify([!!targets.length, access]);
+      if (key === last) return;
+      last = key;
+      const message = document.createElement("span");
+      message.className = "connection-note";
+      for (const el of commit.querySelectorAll(".connection-note, .connect, .retry")) el.remove();
+      const disable = (disabled: boolean) => {
+        button.disabled = disabled;
+        if (forward) forward.disabled = disabled;
+      };
+      button.hidden = false;
+      disable(false);
+      if (!targets.length || (checked && checked === access)) return;
+      disable(true);
+      commit.prepend(message);
+      if (!access || access.needs) {
+        button.hidden = true;
+        commit.append(
+          connectionAction(
+            profile,
+            message,
+            proposal ? "Connect to accept these changes." : "Connect to save changes.",
+          ),
+        );
+        return;
+      }
+      message.innerHTML = lateSpinner;
+      void load(profile, button, { targets }).then((catalog) => {
+        if (!message.isConnected || profile.window !== access) return;
+        if (!catalog) {
+          button.hidden = true;
+          commit.append(
+            retryTables(message, () => {
+              last = "";
+              update();
+            }),
+          );
+          return;
+        }
+        const reason = invalidTargets(catalog, revision, targets, proposal);
+        if (reason) {
+          message.role = "alert";
+          message.textContent = reason;
+          return;
+        }
+        checked = access;
+        message.remove();
+        disable(false);
+      });
+    }
+    sync = update;
+    update();
+    return update;
+  }
   function commit(cancel: Action, save: () => Promise<Action>) {
     find(".commit .plain").onclick = cancel;
     const button = find(".commit .btn");
     const run = async (after?: Action) => {
+      if (button.disabled || !button.isConnected) return;
       try {
         if (await revealTogether(main, save)) after?.();
       } catch {
+        if (!button.isConnected || button.disabled) return;
         find("[role=alert]").hidden = false;
         button.focus();
       }
@@ -330,35 +452,13 @@ export function permissionSettings(
       batch(p),
       pending,
     );
-    const accept = find(".commit .btn");
-    const missing = find(".missing");
-    accept.disabled = true;
-    missing.hidden = true;
-    accept.insertAdjacentHTML("afterend", lateSpinner);
-    // Rejecting a proposal never needs a database connection.
-    void load(profile, accept, { targets: p.changes }).then((catalog) => {
-      if (!accept.isConnected) return;
-      find(".commit .spin").remove();
-      const valid =
-        catalog?.revision === p.revision &&
-        p.changes.every((c) =>
-          catalog.tables.some(
-            (t) =>
-              t.schema === c.schema &&
-              t.table === c.table &&
-              (!c.column || t.columns.includes(c.column)),
-          ),
-        );
-      missing.hidden = valid;
-      accept.disabled = !valid;
-    });
     const decide = async (approve: boolean, mute?: boolean) => {
       await invoke({
         kind: approve ? "accept" : "reject",
         ...destination(profile),
         id: p.id,
         mute,
-        ...(approve ? { revision: p.revision } : {}),
+        ...(approve ? { revision: p.revision, window: profile.window } : {}),
       });
       return pending;
     };
@@ -371,6 +471,7 @@ export function permissionSettings(
       () => reject(),
       () => decide(true),
     );
+    protect(profile, p.revision, () => p.changes);
     if (p.remember) {
       const panel = flyout(
         find(".reject-more"),
@@ -475,21 +576,33 @@ export function permissionSettings(
     (selectedProfile ? buttons[profiles.indexOf(selectedProfile)] : mailbox).focus({
       preventScroll: true,
     });
-    // Bound simultaneous logins, including when many profiles use the same server.
-    let index = 0;
-    async function counts() {
-      while (mailbox.isConnected && index < buttons.length) {
-        const i = index++;
+    const seen = new Map<Profile, Profile["window"]>();
+    sync = () => {
+      if (!mailbox.isConnected) return;
+      buttons.forEach((button, i) => {
         const profile = profiles[i];
-        const n = totals.has(profile) ? totals.get(profile) : await countTables(profile, mailbox);
-        // A rejected login is null. A transient failure can retry on return.
-        if (n !== undefined && !totals.has(profile)) totals.set(profile, n);
-        buttons[i].querySelector(".count")!.textContent =
-          typeof n === "number" ? count(n, "table") : "Unavailable";
-      }
-    }
-    void counts();
-    void counts();
+        const access = profile.window;
+        if (!access || seen.get(profile) === access) return;
+        seen.set(profile, access);
+        const label = button.querySelector(".count")!;
+        const known = totals.get(profile);
+        if (typeof known === "number") label.textContent = count(known, "table");
+        else if (access.needs === "connect" || access.needs === "closing")
+          label.textContent = "Disconnected";
+        else if (access.needs === "edit" || access.needs === "retry" || known === null)
+          label.textContent = "Unavailable";
+        else {
+          label.innerHTML = lateSpinner;
+          if (!access.needs)
+            void countTables(profile, mailbox).then((n) => {
+              if (!mailbox.isConnected || profile.window !== access) return;
+              if (n !== undefined) totals.set(profile, n);
+              label.textContent = typeof n === "number" ? count(n, "table") : "Unavailable";
+            });
+        }
+      });
+    };
+    sync();
   }
   function memory(profile: Profile, back: (hasMemory: boolean) => void) {
     void revealTogether(main, async () => {
@@ -552,6 +665,32 @@ export function permissionSettings(
       };
     });
   }
+  function local(profile: Profile, top: string, rules: Settings, back: Action, retry: Action) {
+    const rows = savedRules(rules.marks);
+    const memoryLink = rules.hasMemory
+      ? `<button class="memory-link">${historyIcon}Remember mode${chevronRight}</button>`
+      : "";
+    const content =
+      rows || memoryLink
+        ? `<section class="table-list saved"><div class="catalog-action"><span></span></div><h2><span>Saved rules</span>${memoryLink}</h2><div class="bunch">${rows}</div></section>`
+        : `<div class="catalog-action empty pane-empty">${vignette(tableGrid)}<span class="pe-title"></span></div>`;
+    sheet("tables", top, (next ? "" : askRow(proposalHint)) + content + legend, back);
+    const ask = find(".ask-row");
+    if (ask) ask.onclick = () => askWindow(ask, { kind: "permissions", profile, connect });
+    const action = find<HTMLElement>(".catalog-action");
+    const label = action.querySelector<HTMLElement>(":scope > span:last-child")!;
+    const access = profile.window;
+    action.append(
+      !access || access.needs
+        ? connectionAction(profile, label, "Connect to load tables and columns.")
+        : retryTables(label, retry),
+    );
+    const memoryButton = find(".memory-link");
+    if (memoryButton) memoryButton.onclick = () => memory(profile, retry);
+    sync = () => {
+      if (action.isConnected && access !== profile.window) retry();
+    };
+  }
   function open(profile: Profile, back: Action, label = "Permissions") {
     const top = heading(identity(profile), {
       back: label,
@@ -559,11 +698,21 @@ export function permissionSettings(
     });
     sheet("tables", top, "", back);
     const body = find<HTMLElement>(".flowbody");
+    const retry = () => open(profile, back, label);
+    const access = profile.window;
+    sync = () => {
+      if (body.isConnected && access !== profile.window) retry();
+    };
     void revealTogether(body, async () => {
-      const catalog = await load(profile, body);
+      const catalog = access && (await load(profile, body));
+      const rules =
+        catalog ||
+        (await invoke<Settings>({ kind: "rules", ...destination(profile) }).catch(() => null));
       return () => {
-        if (catalog) totals.set(profile, catalog.tables.length);
-        if (!catalog) return sheet("tables", top, "<p>Unavailable</p>", back);
+        if (profile.window !== access) return retry();
+        if (!rules) return sheet("tables", top, "<p>Unavailable</p>", back);
+        if (!catalog) return local(profile, top, rules, back, retry);
+        totals.set(profile, catalog.tables.length);
         let read = permissions(catalog.marks);
         let marks = byTable(catalog.marks);
         const ordered = [...catalog.tables].sort(
@@ -733,8 +882,10 @@ export function permissionSettings(
                 if (active) find(".draft").scrollIntoView({ block: "nearest" });
               };
             });
+            sync = undefined;
             const forward = next && find("footer .keep");
             if (forward) {
+              forward.disabled = false;
               forward.textContent = "Continue";
               forward.onclick = next;
               delete forward.dataset.gesture;
@@ -761,6 +912,7 @@ export function permissionSettings(
                 const rules = await invoke<Settings>({
                   kind: "save",
                   ...destination(profile),
+                  window: profile.window,
                   revision: catalog!.revision,
                   changes: draft,
                 });
@@ -771,16 +923,17 @@ export function permissionSettings(
               }
               return collapse;
             });
-            if (forward) {
-              const sync = () => {
-                const dirty = changes().length > 0;
-                forward.dataset.gesture = dirty ? "save" : "continue";
-                forward.textContent = dirty ? "Save and continue" : "Continue";
-                forward.onclick = dirty ? () => void persist(next) : next;
-              };
-              find(".draft").onchange = sync;
-              sync();
-            }
+            const check = protect(profile, catalog!.revision, changes, access);
+            const update = () => {
+              check();
+              if (!forward) return;
+              const dirty = changes().length > 0;
+              forward.dataset.gesture = dirty ? "save" : "continue";
+              forward.textContent = dirty ? "Save and continue" : "Continue";
+              forward.onclick = dirty ? () => void persist(next) : next;
+            };
+            find(".draft").onchange = update;
+            update();
           }
           input.oninput = () => {
             const draft = Array.from(
