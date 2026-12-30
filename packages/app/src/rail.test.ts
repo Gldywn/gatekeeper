@@ -195,8 +195,13 @@ function sidebar() {
     page.dispatchEvent(Object.assign(new Event(type), event));
     if (type === "pointerdown" && !outside)
       element.onpointerdown!({ ...event, target: nodes[Math.floor(y / 74)] } as never);
+    if (type === "mousedown" && !outside) list.dispatchEvent(Object.assign(new Event(type), event));
     // Only a trusted move takes the capture. A scripted one cannot be trusted.
     if (type === "pointermove" && dragging()) list.captured = true;
+  };
+  const press = (y: number, outside = false) => {
+    send("pointerdown", y, 1, outside);
+    send("mousedown", y, 1, outside);
   };
   const click = () => {
     const event = Object.assign(new Event("click", { cancelable: true }), { detail: 1 });
@@ -204,37 +209,54 @@ function sidebar() {
   };
   const dragging = () => nodes.some((n) => n.marks.size > 0);
   const captured = () => list.captured;
-  return { send, click, dragging, captured, invoke };
+  return { send, press, click, dragging, captured, invoke };
 }
 
 it("never moves a connection with no button held, nor on the release that follows", () => {
-  const { send, click, dragging, captured, invoke } = sidebar();
+  const { send, press, click, dragging, captured, invoke } = sidebar();
   for (const held of [0, 1])
-    for (const press of ["inside", "outside", "hidden"]) {
-      send("pointerdown", 185, 1);
+    for (const next of ["inside", "outside", "hidden", "fast", "fast outside"]) {
+      press(185);
       send("pointermove", 20, held);
       expect([dragging(), captured()]).toEqual([!!held, !!held]);
       // The release was lost. The pointer moves on with nothing pressed.
       send("pointermove", 30, 0);
       expect([dragging(), captured()]).toEqual([false, false]);
-      // After a lost release, WebKit reports the next press as a held move.
-      if (press === "hidden") send("pointermove", 35, 1);
-      else send("pointerdown", 35, 1, press === "outside");
+      const outside = next.endsWith("outside");
+      if (next === "hidden" || next.startsWith("fast")) {
+        // WebKit then reports the next press as a move, already released if the click was fast.
+        send("pointermove", 35, next === "hidden" ? 1 : 0);
+        send("mousedown", 35, 1, outside);
+      } else press(35, outside);
       send("pointerup", 35, 0);
       expect(dragging()).toBe(false);
-      if (press !== "outside") expect(click()).toBe(true);
+      if (!outside) expect(click()).toBe(true);
     }
   expect(invoke).not.toHaveBeenCalled();
 });
 
+it("keeps the click after a drag that ended with the window losing focus", () => {
+  const { send, press, click, dragging, invoke } = sidebar();
+  press(185);
+  send("pointermove", 20, 1);
+  send("blur", 20, 0);
+  expect(dragging()).toBe(false);
+  expect(click()).toBe(false);
+  send("pointermove", 35, 1);
+  send("mousedown", 35, 1);
+  send("pointerup", 35, 0);
+  expect(click()).toBe(true);
+  expect(invoke).not.toHaveBeenCalled();
+});
+
 it("keeps a real drag and a real click when the last move arrives after the release", () => {
-  const { send, click, dragging, invoke } = sidebar();
-  send("pointerdown", 185, 1);
+  const { send, press, click, dragging, invoke } = sidebar();
+  press(185);
   send("pointermove", 100, 0);
   send("pointerup", 185, 0);
   expect(click()).toBe(true);
   expect(invoke).not.toHaveBeenCalled();
-  send("pointerdown", 185, 1);
+  press(185);
   send("pointermove", 100, 1);
   send("pointermove", 20, 0);
   send("pointerup", 20, 0);
@@ -243,5 +265,17 @@ it("keeps a real drag and a real click when the last move arrives after the rele
   expect(invoke).toHaveBeenCalledExactlyOnceWith("shell", {
     action: "orderConnections",
     profileIds: ["third", "first", "second"],
+  });
+});
+
+it("moves only the connection pressed last when an earlier release was lost", () => {
+  const { send, press, invoke } = sidebar();
+  press(185);
+  press(100);
+  send("pointermove", 20, 1);
+  send("pointerup", 20, 0);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("shell", {
+    action: "orderConnections",
+    profileIds: ["second", "first", "third"],
   });
 });

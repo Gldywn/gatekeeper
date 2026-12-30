@@ -79,7 +79,7 @@ async function tabs(saved?: string[]) {
       preventDefault: vi.fn(),
     } as unknown as KeyboardEvent);
   };
-  function press(i: number) {
+  function press(i: number, hidden = false) {
     const target = buttons[i];
     const down = {
       button: 0,
@@ -89,8 +89,16 @@ async function tabs(saved?: string[]) {
       clientX: i * 100 + 50,
       clientY: 20,
     };
-    app.dispatchEvent(new Event("pointerdown"));
-    bar.onpointerdown!(down as unknown as PointerEvent);
+    const mouse = () => {
+      app.dispatchEvent(new Event("mousedown"));
+      bar.onmousedown!({ button: 0, preventDefault: vi.fn() } as unknown as MouseEvent);
+    };
+    // After a lost release, WebKit reports the next press as a move and its mousedown.
+    if (!hidden) {
+      app.dispatchEvent(new Event("pointerdown"));
+      bar.onpointerdown!(down as unknown as PointerEvent);
+      mouse();
+    }
     const click = () => bar.onclick!({ target, detail: 1 } as unknown as PointerEvent);
     const send = (type: string, dx = 0, held = 1) =>
       (type === "pointercancel" || type === "lostpointercapture" ? target : app).dispatchEvent(
@@ -101,7 +109,7 @@ async function tabs(saved?: string[]) {
           clientY: 20,
         }),
       );
-    return { send, click };
+    return { send, mouse, click };
   }
   function pointer(i: number, dx: number, cancel?: string) {
     const { send, click } = press(i);
@@ -190,8 +198,8 @@ it("never moves a tab with no button held, nor on the release that follows", asy
   const { order, press, moving, invoke, select, buttons } = await tabs();
   const before = order();
   for (const held of [0, 1])
-    for (const hidden of [false, true]) {
-      const { send, click } = press(0);
+    for (const next of ["seen", "hidden", "fast"]) {
+      const { send } = press(0);
       send("pointermove", 200, held);
       expect(moving()).toBe(!!held);
       // The release was lost. The pointer moves on with nothing pressed.
@@ -199,15 +207,30 @@ it("never moves a tab with no button held, nor on the release that follows", asy
       expect(moving()).toBe(false);
       expect(buttons[0].hasPointerCapture()).toBe(false);
       select.mockClear();
-      // After a lost release, WebKit reports the next press as a held move.
-      if (hidden) send("pointermove", 100, 1);
-      const next = hidden ? click : press(1).click;
-      send("pointerup", 100, 0);
-      next();
-      expect(select).toHaveBeenCalledExactlyOnceWith(buttons[hidden ? 0 : 1], true);
+      const { send: then, mouse, click } = press(1, next !== "seen");
+      if (next !== "seen") {
+        // A fast click is already released when its press is reported.
+        then("pointermove", 0, next === "fast" ? 0 : 1);
+        mouse();
+      }
+      then("pointerup", 0, 0);
+      click();
+      expect(select).toHaveBeenCalledExactlyOnceWith(buttons[1], true);
       expect(order()).toEqual(before);
     }
   expect(invoke).not.toHaveBeenCalled();
+});
+
+it("keeps the click after a drag that ended with the window losing focus", async () => {
+  const { order, press, pointer, select, buttons } = await tabs();
+  const before = order();
+  pointer(0, 200, "blur");
+  expect(select).not.toHaveBeenCalled();
+  const { mouse, click } = press(1, true);
+  mouse();
+  click();
+  expect(select).toHaveBeenCalledExactlyOnceWith(buttons[1], true);
+  expect(order()).toEqual(before);
 });
 
 it("keeps a real drag and a real click when the last move arrives after the release", async () => {
@@ -226,4 +249,14 @@ it("keeps a real drag and a real click when the last move arrives after the rele
   expect(moving()).toBe(false);
   expect(select).toHaveBeenCalledOnce();
   expect(order()).toEqual([second, third, first, "Audit"]);
+});
+
+it("moves only the tab pressed last when an earlier release was lost", async () => {
+  const { order, press } = await tabs();
+  const [first, second, third] = order();
+  press(0);
+  const { send } = press(1);
+  send("pointermove", 100);
+  send("pointerup", 100, 0);
+  expect(order()).toEqual([first, third, second, "Audit"]);
 });

@@ -441,8 +441,8 @@ if (view) {
       pointer("pointermove", above);
       if (scenario.stage === "lost") {
         pointer("pointermove", above, 0);
-        // After a lost release, WebKit reports the next press as a held move.
-        pointer("pointermove", above);
+        // After a lost release, WebKit reports a fast click as a move and its mousedown.
+        source.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
       }
       if (scenario.stage !== "drag") pointer("pointerup", above, 0);
     } else if (view === "ask") {

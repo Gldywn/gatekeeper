@@ -193,9 +193,16 @@ export function rail(
     },
     true,
   );
+  // After a lost release, WebKit sends the next press as a mousedown without a pointerdown.
+  list.addEventListener(
+    "mousedown",
+    (event) => {
+      if (event.button === 0) dragged = false;
+    },
+    true,
+  );
   list.onpointerdown = (down) => {
     if (!down.isPrimary || down.button !== 0) return;
-    dragged = false;
     if (down.ctrlKey || profiles.length < 2 || !(down.target instanceof Element)) return;
     const id = down.target.closest(".select")?.closest<HTMLElement>(".cell")?.dataset.profile;
     if (!id) return;
@@ -248,15 +255,16 @@ export function rail(
     // A second press proves that this one's release was lost.
     window.addEventListener("pointerdown", cancel, { ...options, capture: true });
     window.addEventListener(
+      "mousedown",
+      () => {
+        if (released) cancel();
+      },
+      { ...options, capture: true },
+    );
+    window.addEventListener(
       "pointermove",
       (event) => {
         if (event.pointerId !== down.pointerId) return;
-        if (released && event.buttons) {
-          // After a lost release, WebKit reports the next press as a held move. Keep its click.
-          cancel();
-          dragged = false;
-          return;
-        }
         // With no button held, the release is lost, or only late. A late one can still drop.
         released ||= !event.buttons;
         if (released) return clear();
