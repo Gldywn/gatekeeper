@@ -105,7 +105,8 @@ fn key_page(body: &Value) -> Result<tauri::Url, ()> {
     tauri::Url::parse(model["keyPage"].as_str().ok_or(())?).map_err(|_| ())
 }
 
-// What only the person can start. Everything else reads, or follows a run already under way.
+// A notification can select a connection before the window regains focus.
+// Remembering that selection authorizes nothing and must not wake the supervisor.
 fn decides(body: &Value) -> bool {
     if body["action"] == "ask" {
         return !matches!(
@@ -588,8 +589,8 @@ fn a_hidden_or_unfocused_window_decides_nothing() {
         assert!(attended(&body, unknown, || Ok(true)).is_err(), "{body}");
         assert!(attended(&body, || Ok(true), unknown).is_err(), "{body}");
     }
-    // The Queue keeps reading behind another window.
-    for action in ["accesses", "history", "service"] {
+    assert!(!decides(&json!({"action":"setLastConnection"})));
+    for action in ["accesses", "history", "service", "setLastConnection"] {
         assert!(allowed(&json!({"action":action}), false, false), "{action}");
     }
 }

@@ -91,7 +91,11 @@ impl Host {
                 _ => "login",
             }
         };
+        let last = Uuid::deserialize(&self.profiles.registry().last_connection)
+            .ok()
+            .filter(|id| self.profiles.revision(*id).is_some());
         json!({"state":state,"downloading":self.download.as_ref().is_some_and(models::Download::running),
+            "lastConnection":last,
             "askFirst":self.profiles.registry().ask_first,
             "tabOrder":tab_order(&self.profiles.registry().tab_order)})
     }

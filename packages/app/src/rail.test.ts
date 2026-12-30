@@ -1,7 +1,37 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cells, labeled, moved, rail } from "./rail";
+import { cells, currentConnection, labeled, moved, rail, rememberConnection } from "./rail";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("restores the last selection by ID without writing on startup or racing a slow save", async () => {
+  const first = { profileId: crypto.randomUUID(), name: "Billing", railPosition: 1 };
+  const second = { profileId: crypto.randomUUID(), name: "Stock", railPosition: 0 };
+  const rows = [first, second];
+  expect(currentConnection([])).toBeUndefined();
+  expect(currentConnection(rows)).toBe(first);
+  expect(currentConnection(rows, crypto.randomUUID())).toBe(first);
+  const saved = currentConnection(rows, second.profileId);
+  const remember = rememberConnection(saved.profileId);
+  let release!: () => void;
+  const slow = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const invoke = vi.fn().mockReturnValueOnce(slow).mockResolvedValue(null);
+  vi.stubGlobal("window", { __TAURI__: { core: { invoke } } });
+  second.name = "Warehouse";
+  remember(second.profileId);
+  expect(invoke).not.toHaveBeenCalled();
+  expect(cells(rows, saved.profileId)).toMatch(/aria-current="true".*?Warehouse/s);
+  remember(first.profileId);
+  remember(second.profileId);
+  expect(invoke).toHaveBeenCalledTimes(1);
+  release();
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
+  expect(invoke.mock.calls).toEqual(
+    rows.map(({ profileId }) => ["shell", { action: "setLastConnection", profileId }]),
+  );
+  expect(currentConnection([first], second.profileId)).toBe(first);
+});
 
 it("inserts on either edge without activating a neighbour or changing colliding marks", () => {
   const ids = ["first", "second", "third"];

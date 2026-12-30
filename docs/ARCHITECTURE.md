@@ -23,6 +23,11 @@ separate driver process.
 supports drag and double-click zoom. Navigation away, new windows and downloads
 are disabled. On first launch it shows Add connection. The chooser stays available until a connection is saved. The app capitalizes the first letter of the saved name and of each tag without changing database identifiers. Profiles refer to one optional shared tag by ID. The app saves the tags and their assignments together. A label combines the name, tag and read-only protection. The native shell handles profile changes and connection tests.
 The webview receives profile summaries and opaque edit identifiers.
+The registry remembers the last profile shown in the sidebar by ID. On launch,
+the window selects that profile if it still exists, otherwise the first in the
+directory. This changes neither the order nor access. If Ask opens first and
+the selected connection has Schema access, suggestions can read its catalog
+and send table and column names to an agent.
 The saved database stays the default. The native host checks the active
 account's database list, opens the selection on the same route and verifies
 the exact database before publishing it. A switch reuses the running setup.

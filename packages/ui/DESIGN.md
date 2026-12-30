@@ -244,7 +244,8 @@ even when it is the only row. Omit the first group when Ask has no registrations
   After 6 px, raise the row and show a rounded 3 px honey line at the insertion
   edge. Escape or dropping outside the list cancels. Shift with Up or Down
   moves the focused connection one place. Keep focus on the same connection
-  through updates. Moving a row changes only the sidebar order.
+  through updates. Moving a row changes only the sidebar order. On launch,
+  select the last connection shown, even if it moved or was renamed.
 - Offer import below Database type only for an available source. Keep imported
   read-only protection. Focus the first detail to fix, otherwise the
   password. After Save, mark the row Added and focus the next one.

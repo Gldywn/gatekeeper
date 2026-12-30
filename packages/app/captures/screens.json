@@ -1747,6 +1747,11 @@
     "see .tabs button.focus-visible"
   ],
   "rail-open": ["profiles=3", "hover aside"],
+  "rail-restored": [
+    "profiles=2&lastConnection=2&health=off&agents=0&queue=0&history=0",
+    "see .cell:nth-child(2) .select[aria-current]",
+    "see .bar code[title=analytics]"
+  ],
   "rail-compact": ["view=order", "see .cell:nth-child(3) .select"],
   "rail-order": ["view=order", "hover aside"],
   "rail-drag": [
