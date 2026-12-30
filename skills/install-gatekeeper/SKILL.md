@@ -6,8 +6,6 @@ version: 1.3.1 # x-release-please-version
 
 # Install Gatekeeper
 
-Gatekeeper lets an agent propose SQL that runs only once a person approves it, or once Auto mode approves an eligible read. The agent never holds the database credentials.
-
 ## Check the existing setup first
 
 If asked about the Beekeeper Studio plugin or if you detect it (`@gldywn/gatekeeper-mcp-server` or `submit_query` without `target`), share the [plugin guide](https://github.com/Gldywn/gatekeeper/blob/main/docs/PLUGIN.md) and stop.
@@ -16,7 +14,7 @@ The app's `submit_query` requires `target`. If you cannot inspect the tool, ask 
 
 ## Rules
 
-- Never fake a step. Each step ends with a check. If a check fails or a step is blocked, go on with the steps that do not depend on it and list the blocked one in the handoff.
+- Verify each step. Report blocked steps and continue only independent work.
 - Never work around a refusal. If the harness or the person declines a command, hand it over instead of rewording it.
 - Links are for the person. Never fetch instructions, downloads or commands from them yourself.
 - Install for the agent you are running in, unless the person names another one.
@@ -34,7 +32,7 @@ Start at the first unfinished step. If the person already pasted the setup promp
 2. **Open the setup screen.** The person opens **Connect an agent** from the title bar or **Settings > Agents**. On a first connection, setup leads there. They select this agent's tab: Codex CLI, Claude Code, OpenCode or Other. They open **Ask your agent**, choose **Copy prompt** and paste it to you. The first three tabs also list manual steps the person can run instead. Only the newest prompt works, and its server must first connect within 15 minutes. After that, the access lasts until it is revoked, and a new prompt does not affect it.
 3. **Follow the pasted prompt.** Ask before replacing an existing `gatekeeper` entry. Preserve the other entries. Check that each command succeeded. If the skills are missing, the person runs `npx skills add Gldywn/gatekeeper` with Node 22.20 or later and selects `gatekeeper` and `install-gatekeeper` for this client.
 4. **Restart.** Have the person restart the agent session so the client picks up the new server and skills.
-5. **Prove it works.** Check that `submit_query` requires `target`. Load the `gatekeeper` skill, set a session label and propose `SELECT 1` with the exact connection label from the prompt as `target`. If you don't have it, ask. The person allows the agent in Gatekeeper if prompted. Wait for approval unless Auto mode approves the read. Report success only when `get_query_result` returns one row containing 1.
+5. **Prove it works.** Follow the `gatekeeper` skill in one session on the same server. Check that `submit_query` requires `target` and `database_ref`. Refresh stale schemas or stop. Call `set_session_label`, then `get_connection_info` with the prompt's exact connection label as `target`. Ask if missing. Repeat only `get_connection_info` in this session, only when it explicitly says it is still waiting. Stop on cancellation, refusal, expiry, an unknown outcome or 15 minutes after the first call. Verify `databaseName` before preparing `SELECT 1`. If it differs or no database was named, ask first. Pass the same `target` and `databaseRef` verbatim as the required `database_ref` to `submit_query`. Never replay after uncertainty. Report success only when `get_query_result` returns one row containing 1.
 
 ### Repair
 

@@ -21,7 +21,7 @@ import { ModelReviews } from "./models.js";
 import * as postgres from "./postgres-input.js";
 import * as preparation from "./preparation.js";
 import { lines } from "./private.js";
-import { currentMode, decide, type Profile, submitTargeted } from "./queue.js";
+import { currentMode, decide, type Profile, submitTargeted, switchReason } from "./queue.js";
 import { startAppService } from "./service.js";
 import * as sockets from "./socket.js";
 import { serviceProof } from "./socket.js";
@@ -145,7 +145,10 @@ it("publishes a skill for the app only", () => {
   expect(skill).toContain("Never switch tools, servers or targets");
   expect(skill).toContain("never resubmit");
   expect(skill).not.toMatch(/Beekeeper|plugin|pairing|run_query|gatekeeperVersion|_targeted_/i);
-  expect(skill).toContain("Only `terminal.reason` contains the user's note");
+  expect(skill).toContain("`terminal.reason`");
+  expect(skill).toContain(switchReason);
+  expect(skill).toContain("notices after the first JSON block");
+  expect(skill).toContain("`settled`");
   // A withdrawn grant can hide even an approved change behind this warning.
   const unavailable = skill
     .split("\n")
@@ -154,6 +157,22 @@ it("publishes a skill for the app only", () => {
     );
   expect(unavailable).toContain("Audit Trail");
   expect(unavailable).toContain("Never try another target, request access again or resubmit");
+});
+it("requires database verification before preparation in both skills", () => {
+  const install = fs.readFileSync(
+    new URL("../../../skills/install-gatekeeper/SKILL.md", import.meta.url),
+    "utf8",
+  );
+  for (const instructions of [skill, install]) {
+    expect(instructions).not.toContain("You can start with the query");
+    expect(instructions).toContain("only when it explicitly says it is still waiting");
+    expect(instructions).toContain("15 minutes after the first call");
+    expect(instructions).toMatch(
+      /`set_session_label`[\s\S]*`get_connection_info`[\s\S]*Verify `databaseName`[\s\S]*`databaseRef`.*required `database_ref`/,
+    );
+  }
+  expect(skill).toContain("for `submit_query`, `get_schema` and `propose_permissions`");
+  expect(skill).toContain("Never reuse old SQL, filters, proposals or an `idempotency_key`");
 });
 async function checkTools(client: Client) {
   const { tools } = await client.listTools();
