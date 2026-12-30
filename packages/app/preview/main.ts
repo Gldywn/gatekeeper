@@ -426,18 +426,27 @@ if (view) {
         return;
       }
       const { left, top, height } = source.getBoundingClientRect();
-      const pointer = (type: string, y: number) =>
+      const pointer = (type: string, y: number, buttons = 1) =>
         source.dispatchEvent(
           new PointerEvent(type, {
             bubbles: true,
             isPrimary: true,
+            buttons,
             clientX: left + 30,
             clientY: y,
           }),
         );
+      const mousedown = () => source.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
       pointer("pointerdown", top + height / 2);
-      pointer("pointermove", top - height * 0.75);
-      if (scenario.stage === "drop") pointer("pointerup", top - height * 0.75);
+      mousedown();
+      const above = top - height * 0.75;
+      pointer("pointermove", above);
+      if (scenario.stage === "lost") {
+        pointer("pointermove", above, 0);
+        // After a lost release, WebKit reports a fast click as a move and its mousedown.
+        mousedown();
+      }
+      if (scenario.stage !== "drag") pointer("pointerup", above, 0);
     } else if (view === "ask") {
       document.hasFocus = () => true;
       if (scenario.away === "recipient") return (await import("./absence")).recipient();

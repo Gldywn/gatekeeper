@@ -95,10 +95,14 @@ export function bindTabs(
     if (button && (!e.detail || !suppressClick)) select(button, true);
   };
   // guardPresses must see mousedown. Cancel its focus change, not the pointerdown that generates it.
-  bar.onmousedown = (e) => e.preventDefault();
+  bar.onmousedown = (e) => {
+    e.preventDefault();
+    // After a lost release, WebKit sends the next press as a mousedown without a pointerdown.
+    if (e.button === 0) suppressClick = false;
+  };
   bar.onpointerdown = (down) => {
-    if (!down.isPrimary || down.button !== 0 || cancel) return;
-    suppressClick = false;
+    if (!down.isPrimary || down.button !== 0) return;
+    cancel?.();
     const button = (down.target as Element).closest("button");
     if (!button) return;
     const order = buttons();
@@ -109,6 +113,8 @@ export function bindTabs(
     const controller = new AbortController();
     const { signal } = controller;
     let to = from;
+    let pressed = false;
+    let released = false;
     function track(e: PointerEvent) {
       if (
         e.pointerId !== id ||
@@ -144,21 +150,43 @@ export function bindTabs(
       bar.classList.toggle("outside", !valid);
       button!.classList.add("moving");
     }
-    function finish(commit = false) {
-      controller.abort();
-      cancel = undefined;
-      if (!commit) suppressClick = true;
+    function clear() {
       if (button!.hasPointerCapture(id)) button!.releasePointerCapture(id);
       for (const b of order) b.style.removeProperty("transform");
       bar.style.removeProperty("--slot");
       bar.classList.remove("outside");
       button!.classList.remove("moving");
+    }
+    function finish(commit = false) {
+      controller.abort();
+      cancel = undefined;
+      if (!commit) suppressClick = true;
+      clear();
       if (commit && to !== from) move(button!, to);
     }
     cancel = () => finish();
     button.setPointerCapture(id);
-    button.addEventListener("pointermove", track, { signal });
-    button.addEventListener(
+    window.addEventListener(
+      "mousedown",
+      (e) => {
+        // The first belongs to this press. After a lost release, WebKit may send no pointerdown.
+        if (released || (pressed && e.button === 0)) finish();
+        pressed = true;
+      },
+      { signal, capture: true },
+    );
+    window.addEventListener(
+      "pointermove",
+      (e) => {
+        if (e.pointerId !== id) return;
+        // With no button held, the release is lost, or only late. A late one can still drop.
+        released ||= !e.buttons;
+        if (released) clear();
+        else track(e);
+      },
+      { signal },
+    );
+    window.addEventListener(
       "pointerup",
       (e) => {
         if (e.pointerId === id) {
@@ -169,7 +197,13 @@ export function bindTabs(
       { signal },
     );
     for (const event of ["pointercancel", "lostpointercapture"])
-      button.addEventListener(event, cancel, { signal });
+      button.addEventListener(
+        event,
+        () => {
+          if (!released) finish();
+        },
+        { signal },
+      );
     window.addEventListener("blur", cancel, { signal });
     window.addEventListener("resize", cancel, { signal });
     window.addEventListener(

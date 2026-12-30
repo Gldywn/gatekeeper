@@ -1455,6 +1455,12 @@
     "see .cell:nth-child(2)[data-profile=profile-3]",
     "see .cell[data-profile=profile-1] [aria-current]"
   ],
+  "rail-lost-release": [
+    "view=order&stage=lost",
+    "hover aside",
+    "see .cells:not(:has(.moving)) > .cell:nth-child(3)[data-profile=profile-3]",
+    "see .cell[data-profile=profile-1] [aria-current]"
+  ],
   "rail-moved-focus": [
     "view=order&stage=keyboard&arrive=450",
     "active .cell:nth-child(2)[data-profile=profile-3] .select",
