@@ -358,11 +358,12 @@ could turn three rejections into a recommendation for every partition.
 An indirect mark is available in Adjust and counts towards a recommendation
 only if that mark held the read in Auto mode. Three manual approvals of separate
 reads that a Yes held in Auto mode suggest Ask the model instead, for that column
-and that kind of data. No model checked those reads, so the count says nothing
-about what one would find. If you accept, the usual checks apply to the column
-again. Under a marked table, that is an exception for this column. No suggestion
-ever answers No. Only columns available in Permissions qualify. A view can still
-require approval because of a mark on a base table you cannot open directly.
+and that kind of data. The count is about your approvals alone. It does not say
+whether a model checked those reads, or what one would find. If you accept, the
+usual checks apply to the column again. Under a marked table, that is an exception
+for this column. No suggestion ever answers No. Only columns available in
+Permissions qualify. A view can still require approval because of a mark on a base
+table you cannot open directly.
 
 A correction excludes the entire request, even after Undo. Automatic
 decisions, Request changes and unresolved references add nothing. The

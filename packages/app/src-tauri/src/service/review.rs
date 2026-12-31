@@ -251,14 +251,15 @@ impl Card {
         Some(json!({"revision":self.view["permissionRevision"],"places":places}))
     }
 
-    // What held this read for a person. Adjust and Remember mode start from it.
-    fn keep_hold(&mut self, check: &Value) {
+    // What held this read for a person. Its warnings stay on the card whatever changes next.
+    // Remember mode and the indirect marks of Adjust start from the columns, in Auto mode only.
+    fn keep_hold(&mut self, check: &Value, covered: bool) {
         if check["unresolved"] == false
             && let Some(columns) = check["columns"].as_array()
         {
             self.held = Some(Held {
                 revision: self.view["permissionRevision"].clone(),
-                columns: columns.iter().cloned().collect(),
+                columns: columns.iter().filter(|_| covered).cloned().collect(),
                 hits: check["hits"].as_array().cloned().unwrap_or_default(),
             });
         }
@@ -455,7 +456,7 @@ impl Card {
         }
         if self.current_permissions(result) {
             self.inspection["refresh"] = json!(false);
-            self.keep_hold(&result["permissions"]);
+            self.keep_hold(&result["permissions"], true);
         }
         Ok(())
     }
@@ -1516,9 +1517,8 @@ impl Host {
         if let Some(card) = self.reviews.cards.get_mut(&reference) {
             card.waiting = None;
             card.clear_model();
-            if covered && reply["held"] == true {
-                card.keep_hold(&card.checked.clone());
-            }
+            // No model speaks for this read any more, so the card must keep what settled it.
+            card.keep_hold(&card.checked.clone(), covered && reply["held"] == true);
         }
         if reply.is_null() {
             self.clear_evaluations(Some(vec![lease]));
@@ -2587,12 +2587,17 @@ fn a_hold_before_the_model_is_evidence_like_one_from_a_run() {
     card.inspected(
         json!({"permissions":{"unresolved":false,"hits":[hit],"columns":[direct,indirect]}}),
     );
-    // Without Auto mode an inspection holds nothing.
+    // Without Auto mode the warnings stay, and the approval teaches nothing.
     let mut approve = json!({});
+    card.keep_hold(&card.checked.clone(), false);
+    card.view["permissions"]["refreshing"] = json!(true);
+    let found = card.checked.clone();
+    card.inspected(json!({"permissions":{"unresolved":false,"hits":[],"columns":[direct]}}));
+    assert_eq!(card.view["permissions"]["hits"], json!([hit]));
     card.observe(&mut approve, true);
     assert_eq!(approve, json!({}));
     assert_eq!(card.view["permissions"]["columns"], json!([direct]));
-    card.keep_hold(&card.checked.clone());
+    card.keep_hold(&found, true);
     assert_eq!(
         card.view["permissions"]["columns"],
         json!([direct, indirect])

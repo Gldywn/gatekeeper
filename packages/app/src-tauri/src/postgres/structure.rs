@@ -229,6 +229,7 @@ fn only_a_certain_name_of_an_excluded_column_is_exempt() {
     };
     // An exception saved before No existed still sends its column to the model.
     let marks = json!([no("members"), no("flags"), mark("teams")]);
+    let mut unbound = vec![];
     for line in include_str!("plans.jsonl").lines() {
         let case: Value = serde_json::from_str(line).unwrap();
         let (sql, plan) = (case["sql"].as_str().unwrap(), &case["plan"]);
@@ -242,6 +243,10 @@ fn only_a_certain_name_of_an_excluded_column_is_exempt() {
         references::resolve(plan, &mut resolved, &marks).unwrap();
         let check = evaluate_permissions(&resolved, plan, &marks).unwrap();
         assert_eq!(check["unresolved"], false, "{sql}");
+        // A read the driver cannot bind is just as quiet as one without a No.
+        if !resolved["used"].is_array() {
+            unbound.push(sql.to_owned());
+        }
         let mut places: Vec<_> = check["exempt"]
             .as_array()
             .into_iter()
@@ -254,6 +259,15 @@ fn only_a_certain_name_of_an_excluded_column_is_exempt() {
         places.sort();
         assert_eq!(json!(places), case["places"], "{sql}");
     }
+    // A name of two tables, one a function can give too, and one no table has.
+    assert_eq!(
+        unbound,
+        [
+            "SELECT company_left FROM members JOIN teams ON true",
+            "SELECT company_left FROM flags, generate_series(1, 2) g",
+            r#"SELECT "Company_left" FROM members"#,
+        ]
+    );
 }
 
 #[test]

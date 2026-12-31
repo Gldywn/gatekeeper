@@ -614,14 +614,12 @@ fn a_saved_mark_holds_a_read_before_any_model_is_asked() {
     let mut mark = hit.clone();
     mark["value"] = json!(true);
     cold.choose(&mark);
+    let check = json!({"unresolved":false,"hits":[hit],"columns":[column]});
     let sql = "SELECT company_left FROM members";
     let read = cold.submit(sql);
     assert_eq!(cold.judging(sql), Cold::judge(true));
     cold.host.service.as_mut().unwrap().calls.clear();
-    cold.host.reviews.mock_check(
-        read,
-        json!({"unresolved":false,"hits":[hit],"columns":[column]}),
-    );
+    cold.host.reviews.mock_check(read, check.clone());
     // The model still loads. The mark does not wait for it.
     cold.step();
     assert!(cold.judging(sql).is_null());
@@ -639,6 +637,36 @@ fn a_saved_mark_holds_a_read_before_any_model_is_asked() {
     let memory = cold.permissions(json!({"kind":"memory"}));
     assert_eq!(memory[0]["count"], 1);
     assert_eq!(memory[0]["change"]["value"], false);
+    // Without Auto mode such an approval teaches nothing.
+    let revision = cold.host.profiles.revision(cold.profile).unwrap();
+    let selection = cold.host.profiles.registry().selection.as_ref();
+    let model = selection.unwrap().revision;
+    let off = json!({"action":"autoMode","profileId":cold.profile,"enabled":false,
+        "destinationRevision":revision,"revision":model});
+    cold.host.handle(&off).unwrap();
+    let hold = |cold: &mut Cold, sql: &str| {
+        let read = cold.submit(sql);
+        assert_eq!(cold.judging(sql), Cold::judge(false));
+        cold.host.reviews.mock_check(read, check.clone());
+        cold.step();
+        assert!(cold.judging(sql).is_null());
+        read
+    };
+    let second = hold(&mut cold, "SELECT company_left FROM members LIMIT 2");
+    cold.decide(second, "approve").unwrap();
+    assert_eq!(cold.permissions(json!({"kind":"memory"})), memory);
+    // The mark spared this read its check. Its warning stays once the mark is gone.
+    let sql = "SELECT company_left FROM members LIMIT 3";
+    let third = hold(&mut cold, sql);
+    mark["value"] = json!(false);
+    cold.choose(&mark);
+    let clear = json!({"unresolved":false,"hits":[],"columns":[column]});
+    cold.host.reviews.mock_check(third, clear);
+    let view = cold.view(sql).unwrap();
+    assert!(view["decision"].is_null());
+    assert_eq!(view["permissions"]["hits"], json!([hit]));
+    let calls = &cold.host.service.as_ref().unwrap().calls;
+    assert!(!calls.iter().any(|c| c == "evaluate"));
     cold.end();
 }
 
