@@ -1,11 +1,11 @@
 import {
-  all,
   copy,
   cut,
   hiddenRelation,
   insertedRows,
   join,
   jsonObjectKeys,
+  kept,
   merge,
   NOTHING,
   named,
@@ -214,10 +214,13 @@ class Resolver extends OutputModel {
   // there, a correlated column included.
   private values(lists: unknown[], scope: Scope): Slot[] {
     const rows = lists.map((row) => list(only(row)?.[1].items)).filter((row) => row.length > 0);
+    // `t.*` in a cell stands for every column of t.
+    const moves = rows.some((row) => row.some((cell) => starOf(cell) !== undefined));
     return (rows[0] ?? []).map(
       (_, i): Slot => ({
         label: `column${i + 1}`,
         ...whole(...rows.map((row) => this.value(row[i], scope))),
+        moves,
       }),
     );
   }
@@ -230,7 +233,6 @@ class Resolver extends OutputModel {
     if (recursive) inner.later = list(clause.ctes).map((item) => only(item)?.[1].ctename);
     for (const item of list(clause.ctes)) {
       const cte = only(item)?.[1];
-      inner.later?.shift();
       if (typeof cte?.ctename !== "string") continue;
       if (recursive) inner.ctes.set(cte.ctename, [rest("opaque")]);
       let slots = rename(this.statement(cte.ctequery, inner), strings(cte.aliascolnames));
@@ -370,8 +372,8 @@ class Resolver extends OutputModel {
         const written = strings(only(target.val)?.[1].fields);
         for (const s of this.star(star, scope, [])) {
           const trace = within(s, written, s.label);
-          // Another table answered: its columns are not the ones in the result.
-          const moves = s.moves || (written.length > 1 && !trace);
+          // Another relation may have answered, with more or fewer columns.
+          const moves = s.moves || written.length > 1;
           out.push({ ...s, trace, moves, renamed: otherNames(s.from) });
         }
         continue;
@@ -448,7 +450,7 @@ class Resolver extends OutputModel {
   }
 
   value(value: unknown, scope: Scope): Value {
-    if (Array.isArray(value)) return all(...value.map((v) => this.value(v, scope)));
+    if (Array.isArray(value)) return kept(...value.map((v) => this.value(v, scope)));
     const n = only(value);
     if (!n) return NOTHING;
     const [kind, body] = n;
@@ -473,10 +475,10 @@ class Resolver extends OutputModel {
         if (!/^(EXPR|ARRAY|MULTIEXPR)_SUBLINK$/.test(String(body.subLinkType))) return NOTHING;
         const slots = this.statement(body.subselect, scope).map(slotValue);
         // It returns one column: more of them were misread.
-        return slots.length === 1 ? all(...slots) : whole(...slots);
+        return slots.length === 1 ? kept(...slots) : whole(...slots);
       }
       case "CaseExpr":
-        return all(
+        return kept(
           ...list(body.args).map((arm) => this.value(only(arm)?.[1].result, scope)),
           this.value(body.defresult, scope),
         );
@@ -528,7 +530,7 @@ class Resolver extends OutputModel {
   }
 
   private expression(body: Node, scope: Scope): Value {
-    if (body.kind === "AEXPR_NULLIF") return all(this.value(body.lexpr, scope));
+    if (body.kind === "AEXPR_NULLIF") return kept(this.value(body.lexpr, scope));
     if (body.kind !== "AEXPR_OP") return NOTHING;
     const op = strings(body.name).at(-1) ?? "";
     if (JSON_OPERATORS.has(op)) {
@@ -542,8 +544,11 @@ class Resolver extends OutputModel {
     if (PREDICATES.has(op)) return NOTHING;
     const sides = [this.value(body.lexpr, scope), this.value(body.rexpr, scope)];
     // `profile - 'email'` and `#-` remove a key: the document is no longer the one returned.
-    const value = op === "-" || op === "#-" ? join(...sides) : whole(...sides);
-    return computed({ ...value, trace: traced(...sides) });
+    const removes = op === "-" || op === "#-";
+    const value = removes ? join(...sides) : whole(...sides);
+    // What was removed from a built document can be the column itself.
+    const left = sides.filter((s) => !removes || !s.unknown || s.trace?.one);
+    return computed({ ...value, trace: traced(...left) });
   }
 
   private call(body: Node, scope: Scope): Value {
@@ -559,12 +564,12 @@ class Resolver extends OutputModel {
     ];
     // Every argument may reach the result, documents included. A JSON function's literals may be
     // paths, keys or values, which only its semantics tell apart: its result is untraced.
-    const [input, ...others] = args.filter((a) => a.names.size || a.unknown);
     // Made from one column alone, the result still comes from it, an element of it included.
+    const [input, ...others] = args;
     if (!isJsonFunction(body))
       return computed(
         others.length || !input
-          ? all(...args)
+          ? kept(...args)
           : { ...whole(...args), trace: cut(input.trace) ?? input.trace },
       );
     // It may keep only a part of what it is given: sure for one column, never for a whole row.
@@ -577,11 +582,10 @@ class Resolver extends OutputModel {
   private indirection(body: Node, scope: Scope): Value {
     const base = this.value(body.arg, scope);
     const steps = list(body.indirection);
-    const trace = cut(base.trace);
-    if (starred(steps)) return { ...whole(base), trace, unknown: true };
+    if (starred(steps)) return { ...whole(base), unknown: true };
     const keys = stepKeys(steps);
     const value = keys ? join(base, named(keys)) : { ...whole(base), unknown: true };
-    return { ...value, trace };
+    return { ...value, trace: cut(base.trace) };
   }
 
   // The document a key is read from: through JSON operators, key tests, subscripts and casts down
@@ -840,7 +844,7 @@ export function outputPg(sql: string, columns?: Columns): QueryOutput | null {
   } catch {
     // The agent's SQL is untrusted: a shape that breaks the walker leaves the output untraced
     // instead of breaking the card, the decision or the trail.
-    return { names: [], sources: [], complete: false };
+    return { names: [], aliases: [], sources: [], complete: false };
   }
 }
 

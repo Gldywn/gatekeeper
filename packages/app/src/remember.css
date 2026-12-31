@@ -75,7 +75,7 @@
   font: 600 14px / 1.35 var(--font-ui);
   letter-spacing: -0.02em;
   gap: 7px;
-  margin: 0;
+  margin: 14px 16px 4px;
 }
 .memory-title svg {
   width: 16px;
@@ -83,7 +83,7 @@
   color: var(--honey);
 }
 .memory-menu p {
-  margin: 4px 0 0 23px;
+  margin: 0 16px 13px 39px;
   color: #c1c2cd;
   font: 12px / 1.45 var(--font-ui);
   text-wrap: pretty;
@@ -93,24 +93,9 @@
   width: 440px;
   padding: 0;
 }
-.memory-head {
-  padding: 14px 16px 13px;
-}
-.flagged {
+.feedback-target {
   border-top: 1px solid #ffffff1c;
   padding: 14px 16px 16px;
-  & code {
-    overflow-wrap: anywhere;
-  }
-  & .options {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-    margin-top: 12px;
-  }
-}
-.memory-menu p.flagged {
-  margin: 0;
 }
 .flagged-name {
   display: flex;
@@ -126,41 +111,23 @@
     height: 16px;
     stroke-width: 2;
   }
-  & code {
+  & b {
     min-width: 0;
     font: 620 14px / 20px var(--font-mono);
     letter-spacing: -0.014em;
-    color: var(--ink);
+    overflow-wrap: anywhere;
   }
 }
-.applies {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
+.feedback-target code {
+  display: block;
   margin: 4px 0 0 24px;
-  font: 440 12.5px / 1.48 var(--font-ui);
-  color: #c1c2cd;
-  & > span {
-    flex: none;
-  }
-  & code {
-    min-width: 0;
-    font: 410 12px / 1.5 var(--font-mono);
-    text-wrap: pretty;
-  }
-  & strong {
-    font-weight: 560;
-    color: #f3f2f7;
-  }
+  color: #b5b7c8;
+  font: 12px / 1.4 var(--font-mono);
+  overflow-wrap: anywhere;
 }
-@container (max-width: 426px) {
-  .flagged .options {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
-  }
-  .applies {
-    display: block;
-  }
+.feedback-target strong {
+  color: #f3f2f7;
+  font-weight: 600;
 }
 .memory-menu button {
   border-radius: 7px;
@@ -244,6 +211,18 @@
   }
 }
 
+.feedback-target .options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+@container (max-width: 426px) {
+  .feedback-target .options {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+}
 .memory-menu .options button {
   min-height: 38px;
   padding: 8px 10px;

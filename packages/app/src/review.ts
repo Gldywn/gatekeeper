@@ -28,7 +28,7 @@ import { setText } from "./appearance";
 import { assessment, type TableFacts } from "./assessment";
 import { openExport } from "./audit-export";
 import type { conversations, Draft } from "./conversation";
-import { adjustments, corrected, corrections, forgetClosed } from "./corrections";
+import { corrected, corrections, flagged, forgetClosed } from "./corrections";
 import { type Entry, historyList } from "./history";
 import {
   checkingRead,
@@ -960,16 +960,15 @@ export function inbox(
       }
       const note = find(".cs-auto");
       const legend = find(".cs-legend");
-      // Adjust answers a name the card flags, or a change just made from it. A warning that
-      // some columns may not be highlighted names none.
+      // Adjust corrects a column the card flags, or one just changed from it. A warning that some
+      // columns may not be highlighted names none.
       const found = row.permissions;
       const adjustable =
         row.verdict === "read" &&
         !row.startedAt &&
-        found?.columns &&
+        found?.columns?.length &&
         !found.unresolved &&
-        (adjustments(found, card.schema).length > 0 ||
-          (found.columns.length > 0 && corrected(row.reference)));
+        (flagged(found, card.schema).length > 0 || corrected(row.reference));
       if (legend.childElementCount || adjustable)
         legend.insertAdjacentHTML("afterbegin", columnSource);
       const correcting = adjustable

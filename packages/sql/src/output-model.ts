@@ -1,4 +1,4 @@
-import type { Columns, QueryOutput } from "./schema.js";
+import type { Columns, Origin, QueryOutput } from "./schema.js";
 
 // What a statement returns, traced back to what it reads, whichever grammar parsed it: each engine's
 // walker reads its own tree into these, and the resolution below never looks at a tree.
@@ -10,12 +10,6 @@ export interface Doc {
   row?: Doc;
   // A JSON function read it: it may hold keys nobody could name.
   opaque?: true;
-}
-// A column of a table as the statement writes that table. One object per column, so two compare.
-export interface Origin {
-  schema: string | null;
-  table: string;
-  column: string;
 }
 // The table columns a result is sure to come from. It is never deduced from names: a step that is
 // not known to keep its columns leaves a result without a trace, and so without a source.
@@ -112,7 +106,7 @@ export function traced(...values: Value[]): Trace | undefined {
   return columns.size ? { columns } : undefined;
 }
 // Every value is in the result, so all their columns are.
-export const all = (...values: Value[]): Value => ({
+export const kept = (...values: Value[]): Value => ({
   ...whole(...values),
   trace: traced(...values),
 });
@@ -139,7 +133,7 @@ export function slotValue(slot: Slot): Value {
 
 // One slot may stand for several columns: an untraced value (fields nobody listed, a function in
 // FROM, a NATURAL join on unknown columns) or another relation. What follows can be anywhere.
-const misplaced = (s: Slot) => s.rest !== undefined || s.unknown || s.moves === true;
+const misplaced = (s: Slot) => s.unknown || s.moves === true;
 
 // A positional rename (`AS f(a, b)`, `WITH x(a, b)`): each new label keeps what its column held.
 // Past an unexpanded star the positions are unknown, so those labels hold anything.
@@ -221,29 +215,23 @@ export function jsonObjectKeys(text: string): string[] {
   }
 }
 
-// A name has a column in two ways: it is the column's own name and the result holds that column, or
-// it labels a result that is one column, whole and unchanged.
 export function summary(slots: Slot[]): QueryOutput {
   const names = new Set<string>();
-  const sources = new Map<string, Set<Origin>>();
-  const add = (name: string, origin: Origin) =>
-    sources.set(name, (sources.get(name) ?? new Set()).add(origin));
-  const labels = new Map<string, Origin | undefined>();
+  const telling = new Set<string>();
+  const sources = new Set<Origin>();
   for (const slot of slots) {
-    for (const n of slotValue(slot).names) names.add(n);
-    for (const doc of slot.docs ?? []) for (const k of doc.keys) names.add(k);
-    for (const origin of slot.trace?.columns ?? []) add(origin.column, origin);
-    if (slot.label === null) continue;
-    // Two results under one label leave it without a column of its own.
-    const own = slot.trace?.cut ? undefined : slot.trace?.one;
-    const shared = labels.has(slot.label) && labels.get(slot.label) !== own;
-    labels.set(slot.label, shared ? undefined : own);
+    const keys = (slot.docs ?? []).flatMap((doc) => [...doc.keys]);
+    const all = [...slotValue(slot).names, ...keys];
+    const { one, cut, columns } = slot.trace ?? {};
+    for (const n of all) names.add(n);
+    for (const n of one && !cut ? [one.column, ...keys] : all) telling.add(n);
+    for (const origin of columns ?? []) sources.add(origin);
   }
-  for (const [label, origin] of labels) if (origin) add(label, origin);
   const opaque = (s: Slot) => s.docs?.some((d) => d.opaque) ?? false;
   return {
     names: [...names],
-    sources: [...sources].flatMap(([name, origins]) => [...origins].map((o) => ({ name, ...o }))),
+    aliases: [...names].filter((n) => !telling.has(n)),
+    sources: [...sources],
     complete: !slots.some((s) => s.unknown || opaque(s)),
   };
 }
@@ -256,6 +244,7 @@ export class OutputModel {
   // One per table column, so every reference to that column, from any relation or level, meets
   // the same keys.
   private readonly documents = new Map<string, Doc>();
+  // One object per table column, so two traces of it compare.
   private readonly origins = new Map<string, Origin>();
 
   constructor(columns: Columns | undefined, exact: boolean) {

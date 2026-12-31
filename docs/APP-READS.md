@@ -281,15 +281,14 @@ Older flags have no source. A blank row of flags is no guarantee about the data.
 
 ## Remember mode
 
-Adjust lists the names flagged on the card, each with the column a change
-applies to. A column keeps its own name through a calculation, so
-`upper(company_name)` leads to `company_name`. An alias leads to a column only
-if the result is that column, unchanged. The alias of a computed or converted
-value has none, nor has a JSON key, even if a column has the same name. When the
-source is not certain, Adjust shows the name without a column. It also lists the
-columns behind a Permissions warning, and any column you have just changed from
-the card. If the card only warns that some columns may not be highlighted, it
-offers no Adjust. Set those columns in Permissions.
+Column alerts go by the names of what the read returns. A column counts under its
+own name, even if the read renames it. An alias that only renames one column does
+not count. The alias of a computed or converted value does.
+
+Adjust lists only the columns behind these names, behind a Permissions warning,
+or changed from the card. It never guesses: if it cannot tell which column a name
+comes from, it leaves it out. It does not appear when there is nothing to list,
+such as for an alert of the decision model alone. Set the column in Permissions.
 
 Adjust changes Personal data or Company data immediately in Permissions.
 Undo restores the previous value, including a setting inherited from the

@@ -20,12 +20,9 @@ export function analyzeOutput(
 
 // The reviewer's annotation: the statement's tables, and the personal and company data among the
 // names of what it returns. Output that does not parse counts as untraced.
-function outputSchema(
-  tables: TableRef[],
-  output: QueryOutput | null,
-  listed: boolean,
-): SchemaContext {
-  const names = output?.names ?? [];
+function outputSchema(tables: TableRef[], output: QueryOutput | null): SchemaContext {
+  const aliases = new Set(output?.aliases);
+  const names = output?.names.filter((n) => !aliases.has(n)) ?? [];
   const pii = piiColumns(names);
   const client = clientColumns(names);
   const flagged = new Set([...pii, ...client]);
@@ -37,10 +34,7 @@ function outputSchema(
     tables: tables.map(formatRef),
     pii,
     client,
-    sources:
-      listed || !tables.length
-        ? output?.sources.filter((s) => flagged.has(s.name) && known(s.schema, s.table))
-        : undefined,
+    sources: output?.sources.filter((s) => flagged.has(s.column) && known(s.schema, s.table)),
     complete: output?.complete ?? false,
   };
 }
@@ -52,5 +46,5 @@ export function textSchema(
   columns?: Columns,
 ): SchemaContext | null {
   const tables = engineFor(databaseType).tables(sql);
-  return tables ? outputSchema(tables, analyzeOutput(sql, databaseType, columns), !!columns) : null;
+  return tables ? outputSchema(tables, analyzeOutput(sql, databaseType, columns)) : null;
 }

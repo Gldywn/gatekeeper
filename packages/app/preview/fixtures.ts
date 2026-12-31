@@ -241,30 +241,33 @@ type Adjusted = typeof memberships & {
 };
 // What Adjust can find behind a flagged name.
 const adjustCases: Record<string, Adjusted> = {
+  renamed: {
+    ...memberships,
+    select: "account_id, company_left AS status",
+    columns: ["account_id", "company_left"],
+  },
+  long: {
+    ...agreements,
+    select: "id, primary_billing_contact_email_address, company_membership_termination_date",
+    columns: ["id", "primary_billing_contact_email_address", "company_membership_termination_date"],
+    mark: {
+      ...agreements,
+      column: "primary_billing_contact_email_address",
+      property: "personal_data",
+      value: true,
+    },
+  },
   alias: {
     ...memberships,
     select: "account_id, left_at AS company_left",
     columns: ["account_id", "left_at"],
   },
-  long: {
-    ...agreements,
-    select:
-      "notification_destination AS primary_billing_contact_email_address, membership_ended_at AS company_membership_termination_date, id",
-    columns: ["notification_destination", "membership_ended_at", "id"],
-    mark: {
-      ...agreements,
-      column: "notification_destination",
-      property: "personal_data",
-      value: true,
-    },
-  },
-  mixed: {
+  computed: {
     ...memberships,
-    select: "left_at AS company_left, count(*) AS company_total",
-    columns: ["left_at"],
-    end: " GROUP BY left_at",
+    select: "status, count(*) AS company_total",
+    columns: ["status"],
+    end: " GROUP BY status",
   },
-  computed: { ...memberships, select: "count(*) AS company_left", columns: [] },
   warning: { ...memberships, select: "details->field", columns: ["details", "field"] },
 };
 const adjusted = adjustCases[(params.get("story") === "adjust" && params.get("case")) || ""];
