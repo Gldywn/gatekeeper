@@ -215,6 +215,11 @@ fn only_a_certain_name_of_an_excluded_column_is_exempt() {
         "members": ["id", "company_left", "company_name", "email", "api_token"],
         "teams": ["id", "company_left", "label"],
         "flags": ["company_left"],
+        // The tables of test-db, for the ordinary forms.
+        "users": ["id", "email", "full_name", "phone", "company_id", "created_at"],
+        "products": ["id", "sku", "product_name", "price"],
+        "orders": ["id", "user_id", "status", "total", "created_at"],
+        "order_items": ["id", "order_id", "product_id", "quantity", "unit_price"],
     });
     let mark = |table: &str| json!({"schema":"public","table":table,"column":"company_left","property":"client_data","value":false});
     let no = |table: &str| {
@@ -224,7 +229,7 @@ fn only_a_certain_name_of_an_excluded_column_is_exempt() {
     };
     // An exception saved before No existed still sends its column to the model.
     let marks = json!([no("members"), no("flags"), mark("teams")]);
-    for line in include_str!("exemptions.jsonl").lines() {
+    for line in include_str!("plans.jsonl").lines() {
         let case: Value = serde_json::from_str(line).unwrap();
         let (sql, plan) = (case["sql"].as_str().unwrap(), &case["plan"]);
         let (mut sources, mut targets) = (vec![], vec![]);

@@ -2527,7 +2527,7 @@ describe.skipIf(process.platform === "win32")("queue and delivery after preparat
     expect(await act({ ...second, source: "human", kind: "approve" })).toHaveProperty("bound");
   });
 
-  it("counts a read held before any model as one Auto mode gave back", async () => {
+  it("suggests Ask the model after three approvals of reads held before any model", async () => {
     const app = await labeled();
     const target = { profileId: "a", destinationRevision: "1" };
     const revision = randomUUID();
@@ -2543,15 +2543,21 @@ describe.skipIf(process.platform === "win32")("queue and delivery after preparat
     await app.answer("allow");
     await app.claim(billing);
     const mark = { ...column, property: "client_data", value: true };
-    const saved = await permission({ kind: "save", revision: null, changes: [mark] });
+    const off = { ...mark, value: false };
+    let saved = await permission({ kind: "save", revision: null, changes: [mark] });
     const auto = { command: "autoMode", ...target, revision };
+    const pending = () => app.send({ command: "permissions", input: { kind: "pending" } });
     const count = async () => (await permission({ kind: "memory" }))[0]?.count ?? 0;
     for (const [scenario, counted] of [
       ["manual", 0],
       ["stale", 0],
+      ["corrected", 0],
+      ["corrected after the hold", 0],
       ["held", 1],
-      ["corrected", 1],
+      ["held", 2],
+      ["held", 0],
     ] as const) {
+      expect(await pending()).toEqual([]);
       await app.send({ ...auto, activation: scenario === "manual" ? null : randomUUID() });
       await call(app.client, propose, { ...proposal, sql, idempotency_key: randomUUID() });
       const row = await app.send({ command: "claim", ...target, model });
@@ -2560,23 +2566,35 @@ describe.skipIf(process.platform === "win32")("queue and delivery after preparat
         ...{ requestId, leaseId, generation, registrationId, ...target, sql },
         source: "human",
       };
+      // The person changes the answer from the card, then takes it back.
+      const correct = async () => {
+        for (const change of [off, mark]) {
+          const correction = { kind: "correct", requestId, leaseId, changes: [change] };
+          saved = await permission({ ...correction, revision: saved.revision });
+        }
+        expect(saved.marks).toEqual([mark]);
+      };
+      if (scenario === "corrected") await correct();
       const hold = { ...human, kind: "hold", revision: saved.revision };
       expect(await act({ ...hold, revision: randomUUID() })).toBeNull();
-      if (scenario === "corrected")
-        app.ctx.db
-          .prepare(
-            "UPDATE requests SET policy_json=json_set(policy_json,'$.memory','corrected') WHERE id=?",
-          )
-          .run(requestId);
-      expect(await act(hold)).toEqual({ held: scenario === "stale" || scenario === "held" });
+      const held = scenario !== "manual" && scenario !== "corrected";
+      expect(await act(hold), scenario).toEqual({ held });
       // The check is over, so nothing keeps the person waiting for it.
       expect(await act({ ...human, kind: "evaluate" })).toBeNull();
       expect(await act({ ...human, kind: "auto", source: "automatic" })).toBeNull();
       const heldRevision = scenario === "stale" ? randomUUID() : saved.revision;
+      if (scenario === "corrected after the hold") await correct();
       const observation = { revision: saved.revision, heldRevision, columns: [column] };
       expect(await act({ ...human, kind: "approve", observation })).toHaveProperty("bound");
       expect(await count(), scenario).toBe(counted);
     }
+    // Only the person applies the suggestion. It gives the column back to the model.
+    const [item] = await pending();
+    expect(item).toMatchObject({ remember: true, changes: [off] });
+    expect(item.changes[0]).not.toHaveProperty("excluded");
+    expect((await permission({ kind: "get" })).marks).toEqual([mark]);
+    const accepted = await permission({ kind: "accept", id: item.id, revision: saved.revision });
+    expect(accepted.marks).toEqual([]);
     expect(fetched).not.toHaveBeenCalled();
   });
 

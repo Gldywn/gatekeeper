@@ -92,12 +92,14 @@ export function references(statement: Node, unbound: Set<Node>) {
       if (!parts.length || parts.length > 3 || names.length !== parts.length - Number(star))
         throw new Incomplete();
       positions.set(value.ColumnRef, fields.length);
+      // The star of `TABLE x` is written nowhere, and the parser says so with -1.
+      const at = Number(value.ColumnRef.location);
       fields.push({
         scope,
         name: names[parts.length - 1],
         qualifier: names[parts.length - 2],
         schema: names[parts.length - 3],
-        at: value.ColumnRef.location as number | undefined,
+        at: at > 0 ? at : undefined,
         ...(alias && { [alias]: true, copy: copy ?? undefined }),
       });
       return;

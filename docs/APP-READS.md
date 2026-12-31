@@ -210,10 +210,12 @@ For Personal data and Company data, each column has one of three answers.
 | No | The model stops judging this column for that kind of data. The answer stays whatever the table says. |
 
 Before asking a model, the app matches these answers with the columns the read
-uses. If a Yes certainly applies, it asks no model, with Auto mode on or off.
-The read already needs you. The card then shows no model alert at all, not even
-one about a secret in another column. The names in Columns still count. Always
-ask alone changes nothing here. The model still checks the read.
+uses. If it confirms a Yes, it asks no model, with Auto mode on or off. The read
+already needs you. The card then shows no model alert at all, not even one about a
+secret in another column. The names in Columns still count. If the database takes
+more than 15 seconds to describe the read, or cannot, the model gets the whole
+statement with its values masked. Always ask alone changes nothing here. The model
+still checks the read.
 
 A No is about one column of one table and one question. Personal data settles
 Identity. Company data settles Company data. Finances and ID, Secrets and Unknown
@@ -333,8 +335,9 @@ such as for an alert of the decision model alone. Set the column in Permissions.
 
 Adjust changes Personal data or Company data immediately in Permissions.
 Undo restores the previous value, including a setting inherited from the
-table. The read still needs a decision. While a held read waits, Gatekeeper
-keeps the warnings that held it and adds warnings from later checks.
+table. The read still needs a decision. A No never takes an alert off a read that
+already waits. While a held read waits, Gatekeeper keeps the warnings that held it
+and adds warnings from later checks.
 When a check is incomplete, the card lists settings that may apply. If it
 cannot name any, it warns that the tables or columns are unclear.
 It retains up to 64 previous warnings per category until a complete check
@@ -353,10 +356,13 @@ The driver checks every partition and view dependency described above.
 Those checks can cover columns the read never uses. Counting all of them
 could turn three rejections into a recommendation for every partition.
 An indirect mark is available in Adjust and counts towards a recommendation
-only if that mark held the read in Auto mode. Three manual approvals of
-reads held by the same data mark suggest turning it off for that column.
-Only columns available in Permissions qualify. A view can still require
-approval because of a mark on a base table you cannot open directly.
+only if that mark held the read in Auto mode. Three manual approvals of separate
+reads that a Yes held in Auto mode suggest Ask the model instead, for that column
+and that kind of data. No model checked those reads, so the count says nothing
+about what one would find. If you accept, the usual checks apply to the column
+again. Under a marked table, that is an exception for this column. No suggestion
+ever answers No. Only columns available in Permissions qualify. A view can still
+require approval because of a mark on a base table you cannot open directly.
 
 A correction excludes the entire request, even after Undo. Automatic
 decisions, Request changes and unresolved references add nothing. The

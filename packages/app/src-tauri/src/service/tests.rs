@@ -634,7 +634,7 @@ fn a_saved_mark_holds_a_read_before_any_model_is_asked() {
     let calls = &cold.host.service.as_ref().unwrap().calls;
     assert_eq!(calls.iter().filter(|c| *c == "hold").count(), 1);
     assert!(!calls.iter().any(|c| c == "evaluate"));
-    // Auto mode would have taken this read, so the approval counts for Remember mode.
+    // Auto mode covered this read, so the approval counts for Remember mode.
     cold.decide(read, "approve").unwrap();
     let memory = cold.permissions(json!({"kind":"memory"}));
     assert_eq!(memory[0]["count"], 1);

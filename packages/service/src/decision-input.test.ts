@@ -448,6 +448,9 @@ const excluded: [marked: string, left?: string | null][] = [
   ["SELECT email AS company_left FROM members ORDER BY company_left"],
   ["SELECT email AS company_left, count(*) FROM members GROUP BY company_left"],
   ['SELECT "Company_left" FROM members'],
+  // The statement has no place for the star that `TABLE` stands for.
+  ["TABLE flags"],
+  ["SELECT ^company_left FROM members UNION ALL TABLE flags"],
 ];
 
 const places = (marked: string) =>
@@ -457,15 +460,19 @@ const places = (marked: string) =>
     .map((_, i, parts) => Buffer.byteLength(parts.slice(0, i + 1).join("")));
 
 it("writes the plans the native tests read", async () => {
-  // The driver's own tests bind these plans and must find the same places.
-  const lines = excluded.map(([marked]) => {
-    const sql = marked.replaceAll("^", "");
+  // The driver's own tests bind these plans and must find the same places. The ordinary forms
+  // come along, so that a plan the driver cannot read fails without a database.
+  const cases = [
+    ...excluded.map(([marked]) => ({ sql: marked.replaceAll("^", ""), places: places(marked) })),
+    ...passes.map((sql) => ({ sql, places: [] })),
+  ];
+  const lines = cases.map(({ sql, places }) => {
     const plan = postgresPermissions(sql);
     expect(plan?.unresolved, sql).toBe(false);
-    return JSON.stringify({ sql, places: places(marked), plan });
+    return JSON.stringify({ sql, places, plan });
   });
   await expect(`${lines.join("\n")}\n`).toMatchFileSnapshot(
-    "../../app/src-tauri/src/postgres/exemptions.jsonl",
+    "../../app/src-tauri/src/postgres/plans.jsonl",
   );
 });
 

@@ -322,7 +322,9 @@ For a renamed output column, the provider can also receive a shorter SELECT
 using the same names. It makes the source of the renamed column clearer.
 If you answered No for a column in Permissions, the question about that kind of
 data gets the statement without the column's name, in up to two more requests.
-The other questions still name it. If a Yes certainly applies, nothing is sent.
+The other questions still name it. If the app confirms a Yes before the check
+starts, nothing is sent. If the database takes more than 15 seconds to describe the
+read, or cannot, the provider gets the whole statement, still without literals.
 All requests must fit before any is sent. They share a deadline and
 cancellation. Each question takes the higher score. Any failure requires review.
 If an identifier uses Unicode escape syntax, exceeds 63 bytes or contains

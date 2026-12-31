@@ -104,6 +104,8 @@ struct Card {
     held: Option<Held>,
     // The last check of the driver, with the marks behind a view or a partition.
     checked: Value,
+    // Each No saved after this read arrived and before its first check.
+    late: HashSet<Value>,
     // The model was asked less because of a No. Any edit to the settings ends such a check.
     narrowed: bool,
     corrected: bool,
@@ -126,6 +128,15 @@ struct Card {
     handed_off: bool,
     result: Option<Receiver<Value>>,
     stop: Option<Receiver<Value>>,
+}
+
+// The columns with a No, as the driver names them in a check.
+fn excluded(marks: &Value) -> HashSet<Value> {
+    let marks = marks.as_array().into_iter().flatten();
+    marks
+        .filter(|m| m["excluded"] == true)
+        .map(|m| json!({"schema":m["schema"],"table":m["table"],"column":m["column"],"property":m["property"]}))
+        .collect()
 }
 
 impl Card {
@@ -204,11 +215,17 @@ impl Card {
         self.update_permissions(self.checked.clone());
     }
 
-    // Whether a saved data choice can spare the model this read, or one of its questions.
+    // Whether a saved data choice can spare the model this read, or one of its questions. A view
+    // or a partition can lead to a Yes. A No only counts on a table the read names.
     fn has_choices(&self) -> bool {
+        let named = |table: &Value| {
+            let sources = self.inspection["plan"]["sources"].as_array();
+            sources.is_some_and(|list| list.iter().any(|s| s["name"] == *table))
+        };
         self.inspection["marks"].as_array().is_some_and(|marks| {
             marks.iter().any(|m| {
-                m["property"] != "always_ask" && (m["value"] == true || m["excluded"] == true)
+                m["property"] != "always_ask"
+                    && (m["value"] == true || (m["excluded"] == true && named(&m["table"])))
             })
         })
     }
@@ -290,6 +307,15 @@ impl Card {
                     hits.push(prior.clone());
                 }
             }
+        }
+        // A read keeps the alerts it waits with. A No can take a name off only on the first check,
+        // and only if it was saved before the read arrived.
+        if let Some(excluded) = next.get_mut("excluded").and_then(Value::as_array_mut) {
+            let shown = check.is_object().then(|| check["excluded"].as_array());
+            excluded.retain(|column| match shown {
+                Some(before) => before.is_some_and(|list| list.contains(column)),
+                None => !self.late.contains(column),
+            });
         }
         // Only the model check reads the places. The window names columns.
         if let Some(next) = next.as_object_mut() {
@@ -448,6 +474,7 @@ impl Reviews {
                 prior_hits: Vec::new(),
                 held: None,
                 checked: Value::Null,
+                late: HashSet::new(),
                 narrowed: false,
                 corrected: false,
                 #[cfg(feature = "proof")]
@@ -563,6 +590,11 @@ impl Reviews {
     ) -> Vec<Value> {
         let mut ended = Vec::new();
         for (reference, card) in self.cards.iter_mut().filter(|(_, c)| c.profile == id) {
+            if card.view["permissions"].is_null() {
+                let before = excluded(&card.inspection["marks"]);
+                card.late
+                    .extend(excluded(&rules["marks"]).difference(&before).cloned());
+            }
             card.inspection["marks"] = rules["marks"].clone();
             card.view["permissionRevision"] = rules["revision"].clone();
             ended.extend(card.end_narrowed());
@@ -1811,6 +1843,7 @@ impl Host {
                 prior_hits: Vec::new(),
                 held: None,
                 checked: Value::Null,
+                late: HashSet::new(),
                 narrowed: false,
                 corrected: false,
                 #[cfg(feature = "proof")]
@@ -2395,19 +2428,26 @@ fn only_a_certain_data_mark_spares_the_model_a_read() {
     let choices = |marks| {
         let mut card = Reviews::with_read(Uuid::new_v4());
         let card = card.cards.values_mut().next().unwrap();
-        card.inspection = json!({"marks":marks});
+        card.inspection = json!({"plan":{"sources":[{"name":"members"}]},"marks":marks});
         card.has_choices()
     };
-    let mark = |property: &str, value: bool| json!({"property":property,"value":value});
+    let mark =
+        |property: &str, value: bool| json!({"table":"members","property":property,"value":value});
     assert!(!choices(json!([])));
     assert!(!choices(json!([
         mark("always_ask", true),
         mark("client_data", false)
     ])));
-    assert!(choices(json!([mark("client_data", true)])));
-    assert!(choices(
-        json!([{"property":"personal_data","value":false,"excluded":true}])
-    ));
+    let elsewhere = |mut mark: Value| {
+        mark["table"] = json!("teams");
+        json!([mark])
+    };
+    // A view or a partition can lead to a Yes. A No only counts on a table the read names.
+    let yes = mark("client_data", true);
+    assert!(choices(json!([yes])) && choices(elsewhere(yes)));
+    let mut no = mark("personal_data", false);
+    no["excluded"] = json!(true);
+    assert!(choices(json!([no])) && !choices(elsewhere(no)));
     // Nothing is known before the driver answers, nor once an edit asks for a new answer.
     assert!(!card.resolved());
     for (unresolved, property, held) in [
@@ -2461,6 +2501,50 @@ fn an_edit_ends_a_check_that_skipped_a_question_but_keeps_its_alert() {
         assert_eq!(card.activation.is_none(), narrowed);
         // The old places are worth nothing under the new settings.
         assert!(card.exempt().is_none());
+    }
+}
+
+#[test]
+fn a_waiting_read_never_loses_an_alert_to_a_no_it_did_not_start_with() {
+    let profile = Uuid::new_v4();
+    let column = json!({"schema":"public","table":"members","column":"company_left","property":"client_data"});
+    let mut no = column.clone();
+    (no["value"], no["excluded"]) = (json!(false), json!(true));
+    let (before, after) = (json!([]), json!([no]));
+    let open = json!({"permissions":{"unresolved":false,"hits":[]}});
+    let settled = json!({"permissions":{"unresolved":false,"hits":[],"excluded":[column]}});
+    for (case, marks, first, excluded) in [
+        ("checked before the edit", &before, Some(&open), json!([])),
+        ("not checked yet", &before, None, json!([])),
+        // Another partition kept the question open, or the first check failed.
+        ("effective later", &after, Some(&open), json!([])),
+        ("failed first", &after, Some(&Value::Null), json!([])),
+        (
+            "sent after the edit",
+            &after,
+            Some(&settled),
+            json!([column]),
+        ),
+        ("sent after, not checked yet", &after, None, json!([column])),
+    ] {
+        let mut reviews = Reviews::with_read(profile);
+        let card = reviews.cards.values_mut().next().unwrap();
+        card.view = json!({});
+        card.inspection = json!({"marks":marks});
+        if let Some(first) = first {
+            card.inspected(first.clone());
+        }
+        let mut save = |marks: &Value, check: &Value| {
+            let rules = json!({"revision":Uuid::new_v4(),"marks":marks});
+            reviews.refresh_permissions(profile, &rules, &[], None);
+            let card = reviews.cards.values_mut().next().unwrap();
+            card.inspected(check.clone());
+            card.view["permissions"]["excluded"].clone()
+        };
+        assert_eq!(save(&after, &settled), excluded, "{case}");
+        // Taking the No away brings the alert back for good.
+        assert!(save(&before, &open).is_null(), "{case}");
+        assert_eq!(save(&after, &settled), json!([]), "{case}");
     }
 }
 

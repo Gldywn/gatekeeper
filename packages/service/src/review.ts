@@ -325,7 +325,7 @@ export function decideReview(
     }
     if (action.kind === "hold") {
       if (!read || action.revision !== rules(ctx, action).revision) throw Error();
-      // Remember mode learns only from a read that Auto mode would otherwise have taken.
+      // Remember mode learns only from a read Auto mode covers. What a model would say is unknown.
       const held = policy?.memory !== "corrected" && models.covers(leaseId);
       if (held) recordHold(ctx, id, leaseId, action.revision);
       return { held };

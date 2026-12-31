@@ -135,16 +135,16 @@ lease lock before saving. The driver resolves references for the review
 card and repeats the check for Auto mode on the execution connection.
 Only reference names go into the catalog query. The driver matches rules
 locally. See [Permissions](APP-READS.md#permissions).
-When a data mark or a No is saved, a check of the decision model waits up to 15
-seconds for the driver to match the saved settings with the read. A mark that
-certainly applies settles the read there. The service then asks no model and
-records the hold for Remember mode. Otherwise the host gives the service the
-places in the SQL that show only excluded columns, with the settings revision.
-`models.ts` turns them into one text per settled question, using only what
-`postgres-input.ts` can prove by parsing the result again. The approval keeps
-the places and the revision. The service compares the revision at the reservation
-and at dispatch, and the driver must find the same places in the execution
-session. After those 15 seconds the model gets the whole statement.
+When a data mark is saved, or a No on a table the read names, a check of the
+decision model waits up to 15 seconds for the driver to match the saved settings
+with the read. A mark that certainly applies settles the read there. The service
+then asks no model and records the hold for Remember mode. Otherwise the host
+gives the service the places in the SQL that show only excluded columns, with the
+settings revision. `models.ts` turns them into one text per settled question,
+using only what `postgres-input.ts` can prove by parsing the result again. The
+approval keeps the places and the revision. The service compares the revision at
+the reservation and at dispatch, and the driver must find the same places in the
+execution session. After those 15 seconds the model gets the whole statement.
 The script
 policy permits WebAssembly for the PostgreSQL grammar. The style policy allows local
 stylesheets and keeps Tauri's nonce protection.
