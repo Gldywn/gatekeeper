@@ -21,7 +21,7 @@ import { ModelReviews } from "./models.js";
 import * as postgres from "./postgres-input.js";
 import * as preparation from "./preparation.js";
 import { lines } from "./private.js";
-import { currentMode, decide, type Profile, submitTargeted } from "./queue.js";
+import { currentMode, decide, type Profile, submitTargeted, switchReason } from "./queue.js";
 import { startAppService } from "./service.js";
 import * as sockets from "./socket.js";
 import { serviceProof } from "./socket.js";
@@ -132,28 +132,51 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
   return JSON.parse(text);
 }
 
-const appSkill = fs.readFileSync(new URL("./AGENT.md", import.meta.url), "utf8");
-// Both routes name their tools alike. Only the app's submit_query requires a target.
-const route = (tools: { name: string; inputSchema: { required?: string[] } }[]) => {
-  const submit = tools.find((tool) => tool.name === "submit_query");
-  if (!submit) return null;
-  if (submit.inputSchema.required?.includes("target")) return appSkill;
-  return fs.readFileSync(new URL("../../../skills/gatekeeper/SKILL.md", import.meta.url), "utf8");
-};
-it("keeps the staged app instructions separate from the plugin route", () => {
-  const submit = (required: string[]) => [{ name: "submit_query", inputSchema: { required } }];
-  expect(route(submit(["sql"]))).toContain("Beekeeper");
-  expect(route(submit(["target", "sql"]))).toBe(appSkill);
-  expect(route([])).toBeNull();
-  expect(appSkill).toContain("Billing (Prod, read-only)");
-  expect(appSkill).toContain("Ask which connection to use before trying a suggested label.");
-  expect(appSkill).toContain("Never switch tools, servers or targets");
-  expect(appSkill).toContain("never resubmit");
-  expect(appSkill).not.toMatch(/Beekeeper|plugin|pairing|run_query|_targeted_/);
+const skill = fs.readFileSync(
+  new URL("../../../skills/gatekeeper/SKILL.md", import.meta.url),
+  "utf8",
+);
+// Both routes name their tools alike. Only the app's submit_query requires a target,
+// and the plugin keeps its own skill at the v1.3.1 tag.
+it("publishes a skill for the app only", () => {
+  expect(skill).toContain("`submit_query` requires `target`");
+  expect(skill).toContain("Billing (Prod, read-only)");
+  expect(skill).toContain("Ask which connection to use before trying a suggested label.");
+  expect(skill).toContain("Never switch tools, servers or targets");
+  expect(skill).toContain("never resubmit");
+  expect(skill).not.toMatch(/Beekeeper|plugin|pairing|run_query|gatekeeperVersion|_targeted_/i);
+  expect(skill).toContain("`terminal.reason`");
+  expect(skill).toContain(switchReason);
+  expect(skill).toContain("notices after the first JSON block");
+  expect(skill).toContain("`settled`");
+  // A withdrawn grant can hide even an approved change behind this warning.
+  const unavailable = skill
+    .split("\n")
+    .find((line) =>
+      line.includes("`terminal.gatekeeperWarnings` contains `Database unavailable.`"),
+    );
+  expect(unavailable).toContain("Audit Trail");
+  expect(unavailable).toContain("Never try another target, request access again or resubmit");
+});
+it("requires database verification before preparation in both skills", () => {
+  const install = fs.readFileSync(
+    new URL("../../../skills/install-gatekeeper/SKILL.md", import.meta.url),
+    "utf8",
+  );
+  for (const instructions of [skill, install]) {
+    expect(instructions).not.toContain("You can start with the query");
+    expect(instructions).toContain("only when it explicitly says it is still waiting");
+    expect(instructions).toContain("15 minutes after the first call");
+    expect(instructions).toMatch(
+      /`set_session_label`[\s\S]*`get_connection_info`[\s\S]*Verify `databaseName`[\s\S]*`databaseRef`.*required `database_ref`/,
+    );
+  }
+  expect(skill).toContain("for `submit_query`, `get_schema` and `propose_permissions`");
+  expect(skill).toContain("Never reuse old SQL, filters, proposals or an `idempotency_key`");
 });
 async function checkTools(client: Client) {
   const { tools } = await client.listTools();
-  expect(route(tools)).toBe(appSkill);
+  for (const { name } of tools) expect(skill).toContain(`\`${name}\``);
   expect(tools.map((tool) => tool.name)).toEqual([
     label.name,
     propose,

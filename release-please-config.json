@@ -21,7 +21,9 @@
           "type": "toml",
           "path": "packages/app/src-tauri/Cargo.lock",
           "jsonpath": "$.package[?(@.name.value == 'gatekeeper-app')].version"
-        }
+        },
+        { "type": "generic", "path": "skills/gatekeeper/SKILL.md" },
+        { "type": "generic", "path": "skills/install-gatekeeper/SKILL.md" }
       ]
     }
   }

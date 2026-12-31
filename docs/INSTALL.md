@@ -1,6 +1,8 @@
 # Install Gatekeeper
 
-Already using the Beekeeper Studio plugin? See the [plugin guide](PLUGIN.md).
+<!-- The skills at v1.3.1 still link to these four anchors on main. -->
+<a name="2-the-mcp-server"></a><a name="if-the-plugin-never-shows-up"></a><a name="updating"></a><a name="removing"></a>
+Already using the Beekeeper Studio plugin? See the [plugin guide](PLUGIN.md) for [MCP setup](PLUGIN.md#2-the-mcp-server), [troubleshooting](PLUGIN.md#if-the-plugin-never-shows-up), [updates](PLUGIN.md#updating) and [removal](PLUGIN.md#removing).
 
 ## Desktop app
 
