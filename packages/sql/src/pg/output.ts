@@ -1,13 +1,14 @@
 import {
+  bare,
   copy,
   hiddenRelation,
   insertedRows,
   join,
   jsonObjectKeys,
+  keep,
   merge,
   NOTHING,
   named,
-  type Origin,
   OutputModel,
   partOf,
   type Relation,
@@ -17,7 +18,7 @@ import {
   type Slot,
   slotValue,
   summary,
-  text,
+  titled,
   UNTRACED,
   type Value,
   type Written,
@@ -226,12 +227,18 @@ class Resolver extends OutputModel {
     if (!node(clause)) return scope;
     const recursive = clause.recursive === true;
     const inner: Scope = { relations: [], ctes: new Map(), parent: scope };
+    const later = list(clause.ctes).map((item) => only(item)?.[1].ctename);
     for (const item of list(clause.ctes)) {
       const cte = only(item)?.[1];
+      later.shift();
       if (typeof cte?.ctename !== "string") continue;
       if (recursive) inner.ctes.set(cte.ctename, [rest("opaque")]);
       const slots = rename(this.statement(cte.ctequery, inner), strings(cte.aliascolnames));
-      this.defineCte(inner, cte.ctename, slots, recursive);
+      // Under RECURSIVE a step can read one written after it: a table of that name is not its source.
+      const own = recursive
+        ? slots.map((s) => keep(s, (o) => o.schema !== null || !later.includes(o.table)))
+        : slots;
+      this.defineCte(inner, cte.ctename, own, recursive);
     }
     return inner;
   }
@@ -290,7 +297,7 @@ class Resolver extends OutputModel {
           body.docexpr,
           node(body.context_item) ? body.context_item.raw_expr : undefined,
         ];
-        const passed = partOf(whole(...args.map((a) => this.value(a, sees))));
+        const passed = bare(whole(...args.map((a) => this.value(a, sees))));
         // What it unpacks (`jsonb_array_elements(u.profile->'contacts')`) comes out of those
         // documents, so a key read through its columns is read from them.
         const unpacked = whole(
@@ -357,6 +364,8 @@ class Resolver extends OutputModel {
     const out: Slot[] = [];
     // Fields nobody listed move every position after them, which a positional alias would follow.
     let moved = false;
+    const put = (slot: Slot, from: Set<string>) =>
+      out.push({ ...(moved ? bare(slot) : titled(slot)), renamed: from });
     for (const item of targets) {
       const target = only(item)?.[1];
       if (!target) continue;
@@ -364,15 +373,13 @@ class Resolver extends OutputModel {
       if (star !== undefined) {
         const written = strings(only(target.val)?.[1].fields);
         for (const s of this.star(star, scope, []))
-          out.push({ ...within(s, written, s.label), renamed: otherNames(s.from) });
+          put(within(s, written, s.label), otherNames(s.from));
         continue;
       }
       const value = this.value(target.val, scope);
       const label = typeof target.name === "string" ? target.name : this.label(target.val, scope);
-      const renamed = otherNames(value.from, target.val);
+      put({ ...value, label, names: new Set(value.names) }, otherNames(value.from, target.val));
       moved ||= starred(list(only(target.val)?.[1].indirection));
-      const direct = moved ? undefined : value.direct;
-      out.push({ ...value, direct, label, names: new Set(value.names), renamed });
     }
     return out;
   }
@@ -448,9 +455,9 @@ class Resolver extends OutputModel {
     switch (kind) {
       case "ColumnRef":
         return this.reference(list(body.fields), scope);
-      // A conversion can round or cut what the column holds: no longer the column itself.
+      // A conversion can round or shorten what the column holds: no longer the column itself.
       case "TypeCast":
-        return { ...this.value(body.arg, scope), direct: undefined };
+        return { ...this.value(body.arg, scope), cut: true };
       case "CollateClause":
         return this.value(body.arg, scope);
       case "A_Expr":
@@ -526,9 +533,10 @@ class Resolver extends OutputModel {
       const left = partOf(this.value(body.lexpr, scope));
       // A key a column or a parameter supplies (`profile->>k.name`) may be any key.
       const keys = fixedKeys(body.rexpr, SEVERAL.has(op));
+      const { direct, cut } = left;
       const value = keys ? join(left, named(keys)) : { ...whole(left), unknown: true };
       const part = (key: string) => (key === UNTRACED || key.endsWith(PART) ? key : key + PART);
-      return { ...value, from: new Set([...(left.from ?? [])].map(part)) };
+      return { ...value, direct, cut, from: new Set([...(left.from ?? [])].map(part)) };
     }
     if (PREDICATES.has(op)) return NOTHING;
     const sides = [this.value(body.lexpr, scope), this.value(body.rexpr, scope)];
@@ -555,12 +563,14 @@ class Resolver extends OutputModel {
   // A subscript (`profile['email']`) or a field (`(p).email`) reads a key out of the value it hangs
   // on, which is then no longer returned whole. `(p).*` returns fields nobody listed.
   private indirection(body: Node, scope: Scope): Value {
-    const value = this.value(body.arg, scope);
+    const held = this.value(body.arg, scope);
     const steps = list(body.indirection);
-    if (starred(steps)) return { ...whole(value), unknown: true };
-    const base = partOf(value);
+    if (starred(steps)) return { ...whole(held), unknown: true };
+    const base = partOf(held);
     const keys = stepKeys(steps);
-    return keys ? join(base, named(keys)) : { ...whole(base), unknown: true };
+    const { direct, cut } = base;
+    const value = keys ? join(base, named(keys)) : { ...whole(base), unknown: true };
+    return { ...value, direct, cut };
   }
 
   // The document a key is read from: through JSON operators, key tests, subscripts and casts down
@@ -795,13 +805,10 @@ const starred = (steps: unknown[]) => steps.some((s) => only(s)?.[0] === "A_Star
 function within<T extends Slot | Value>(held: T, qualifier: string[], column: string | null): T {
   const [schema, table] = qualifier;
   if (table === undefined) return held;
-  const fits = (o: Origin) =>
-    o.table === table && (o.schema ?? schema) === schema && o.column === column;
-  return {
-    ...held,
-    names: new Set([...held.names].map((n) => (typeof n === "string" || fits(n) ? n : text(n)))),
-    direct: held.direct && fits(held.direct) ? held.direct : undefined,
-  };
+  return keep(
+    held,
+    (o) => o.table === table && (o.schema ?? schema) === schema && o.column === column,
+  );
 }
 
 // `*` or `t.*` as the relation it expands, null for a bare star; undefined when not a star.

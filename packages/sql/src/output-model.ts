@@ -27,8 +27,10 @@ export interface Slot {
   // A table column's own name is held as its Origin, so its table follows it through every step.
   // Any other name (a label, a JSON key) is plain text: the agent wrote it, so it never gives one.
   names: Set<Name>;
-  // The one table column it is, whatever its label. A calculation has none.
+  // The one table column it comes from, whatever its label. A calculation has none.
   direct?: Origin;
+  // Converted, or only a part of that column.
+  cut?: boolean;
   from?: Set<string>;
   // Among them, the columns that go by another name where the query hands them over.
   renamed?: Set<string>;
@@ -59,6 +61,8 @@ export interface Scope {
 export interface Value {
   names: Set<Name>;
   direct?: Origin;
+  // Converted, or only a part of that column.
+  cut?: boolean;
   // The table columns it hands over as they are, each a source() key. A calculation has none.
   from?: Set<string>;
   unknown: boolean;
@@ -98,11 +102,25 @@ export const whole = (...values: Value[]): Value => ({
   docs: [...new Set(values.flatMap((v) => v.docs ?? []))],
 });
 export const named = (names: Name[]): Value => ({ names: new Set(names), unknown: false });
-// A part of several columns could come from any of them: their names stay, without their tables.
-export function partOf(value: Value): Value {
-  const several = [...value.names].filter((n) => typeof n !== "string").length > 1;
-  return several ? { ...value, names: new Set([...value.names].map(text)) } : value;
+// Only the origins a test accepts. The other names stay, without their tables.
+export function keep<T extends Slot | Value>(held: T, fits: (o: Origin) => boolean): T {
+  return {
+    ...held,
+    names: new Set([...held.names].map((n) => (typeof n === "string" || fits(n) ? n : text(n)))),
+    direct: held.direct && fits(held.direct) ? held.direct : undefined,
+  };
 }
+export const bare = <T extends Slot | Value>(held: T): T => keep(held, () => false);
+// A part of one column still comes from it. A part of anything else could be any of its columns, or
+// a value that is none of them.
+export const partOf = (value: Value): Value => ({
+  ...(value.direct ? value : bare(value)),
+  cut: true,
+});
+// An untraced value could hold several columns: a label that repeats the name of one may stand for
+// another.
+export const titled = (slot: Slot): Slot =>
+  slot.unknown && !slot.direct ? keep(slot, (o) => o.column !== slot.label) : slot;
 export const copy = (slot: Slot): Slot => ({ ...slot, names: new Set(slot.names) });
 // A relation reached only by its name: an upsert's EXCLUDED, RETURNING's `old` and `new`.
 export const hiddenRelation = (alias: string, slots: Slot[]): Relation => ({
@@ -117,8 +135,8 @@ export const hiddenRelation = (alias: string, slots: Slot[]): Relation => ({
 export function slotValue(slot: Slot): Value {
   const names = new Set(slot.names);
   if (slot.label !== null) names.add(slot.label);
-  const { direct, from, unknown, docs } = slot;
-  return { names, direct, from, unknown, docs };
+  const { direct, cut, from, unknown, docs } = slot;
+  return { names, direct, cut, from, unknown, docs };
 }
 
 // A positional rename (`AS f(a, b)`, `WITH x(a, b)`): each new label keeps what its column held.
@@ -129,7 +147,9 @@ export function rename(slots: Slot[], labels: string[]): Slot[] {
   const out = labels.map((label, i): Slot => {
     if (at !== -1 && i >= at) return { label, names: new Set(), unknown: true };
     const from = slots[i];
-    return from ? { label, ...slotValue(from) } : { label, names: new Set(), unknown: false };
+    return from
+      ? titled({ label, ...slotValue(from) })
+      : { label, names: new Set(), unknown: false };
   });
   // Columns past the list keep their own names, an unexpanded star included.
   return [...out, ...slots.slice(at !== -1 && labels.length > at ? at : labels.length)];
@@ -153,6 +173,7 @@ export function merge(into: Slot[], next: Slot[]): void {
   next.forEach((slot, i) => {
     for (const n of slot.names) into[i].names.add(n);
     if (into[i].direct !== slot.direct) into[i].direct = undefined;
+    into[i].cut ||= slot.cut;
     into[i].from = union(into[i].from, slot.from);
     into[i].renamed = union(into[i].renamed, slot.renamed);
     into[i].unknown ||= slot.unknown;
@@ -204,8 +225,9 @@ export function summary(slots: Slot[]): QueryOutput {
     for (const doc of slot.docs ?? []) for (const k of doc.keys) add(k);
     if (slot.label === null) continue;
     // Two results under one label leave it without a column of its own.
-    const shared = labels.has(slot.label) && labels.get(slot.label) !== slot.direct;
-    labels.set(slot.label, shared ? undefined : slot.direct);
+    const own = slot.cut ? undefined : slot.direct;
+    const shared = labels.has(slot.label) && labels.get(slot.label) !== own;
+    labels.set(slot.label, shared ? undefined : own);
   }
   for (const [label, origin] of labels) add(label, origin);
   const opaque = (s: Slot) => s.docs?.some((d) => d.opaque) ?? false;
@@ -423,7 +445,7 @@ export class OutputModel {
       if (matches.length)
         return {
           ...whole(own, ...matches.map(slotValue)),
-          direct: matches.length === 1 ? matches[0].direct : undefined,
+          ...(matches.length === 1 && { direct: matches[0].direct, cut: matches[0].cut }),
         };
       // A table read without its column list passes the name through; a function or recursion
       // could have put anything under it, and so could an output this walker left unnamed.

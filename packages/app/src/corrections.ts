@@ -80,18 +80,16 @@ export function adjustments(
   const add = (mark: DataMark, names: string[] = []) => {
     // Without the columns of the tables or of the read, a name could still have one. The driver
     // sends an empty list when it cannot bind them.
-    const sources = schema?.sources;
-    if (!sources || (sources.length && !columns.length)) return;
+    const all = schema?.sources;
+    if (!all || (all.length && !columns.length)) return;
     for (const name of names) {
+      const sources = all.filter((s) => s.name === name);
       const own = columns.filter(
         (c) =>
           !c.indirect &&
           sources.some(
             (s) =>
-              s.name === name &&
-              s.column === c.column &&
-              s.table === c.table &&
-              (s.schema ?? c.schema) === c.schema,
+              s.column === c.column && s.table === c.table && (s.schema ?? c.schema) === c.schema,
           ),
       );
       for (const column of own.length ? own : [undefined])
@@ -304,7 +302,8 @@ export function corrections(
         choices.querySelectorAll("button").forEach((choice, i) => {
           choice.onclick = () => void save(options[i]);
         });
-        choices.querySelector("button")?.focus({ preventScroll: true });
+        // Names with no column can come first and push the first action out of view.
+        choices.querySelector("button")?.focus();
       })
       .catch(() => {
         choices.textContent = "Unavailable";
