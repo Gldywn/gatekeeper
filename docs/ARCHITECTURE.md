@@ -138,11 +138,11 @@ locally. See [Permissions](APP-READS.md#permissions).
 When a data mark is saved, or a No on a table the read names, a check of the
 decision model waits up to 15 seconds for the driver to match the saved settings
 with the read. A mark that certainly applies settles the read there. The service
-then asks no model and records the hold for Remember mode. Otherwise the host
-gives the service the places in the SQL that show only excluded columns, with the
-settings revision. `models.ts` turns them into one text per settled question,
-using only what `postgres-input.ts` can prove by parsing the result again. The
-approval keeps the places and the revision. The service compares the revision at
+then asks no model. It records the hold for Remember mode if Auto mode covers the
+read. Otherwise the host gives the service the places in the SQL that show only
+excluded columns, with the settings revision. `models.ts` turns them into one text
+per settled question, using only what `postgres-input.ts` can prove by parsing the
+result again. The approval keeps the places and the revision. The service compares the revision at
 the reservation and at dispatch, and the driver must find the same places in the
 execution session. After those 15 seconds the model gets the whole statement.
 The script

@@ -70,11 +70,11 @@ calculated fields by their inputs.
 When a read returns a column under another name, Gatekeeper
 can also send a shorter SELECT with the same names. It makes the source of the
 renamed column clearer. Gatekeeper builds it from the masked SQL alone.
-Both requests must fit before either leaves. They run together under one
-12-second deadline. If either fails, the read waits for approval. Otherwise
-Gatekeeper uses the higher score for each question.
+All requests must fit before any leaves. They run together under one
+12-second deadline. If one fails, the read waits for approval. Otherwise
+Gatekeeper uses the highest score for each question.
 
-If either masked statement exceeds 52,000 characters, Gatekeeper skips the model
+If any masked statement exceeds 52,000 characters, Gatekeeper skips the model
 and asks for approval. The selected model's own input limit can require
 approval sooner. Gatekeeper never truncates the statement to make it fit.
 The [long read measurements](../packages/service/evals/LONG-READS.md)
@@ -84,7 +84,7 @@ Gatekeeper sends no rows, agent intent or catalog metadata. If the rewrite
 cannot preserve the statement structure, the request stays manual. For example,
 a read with `varchar(10)` waits, because the grammar accepts only a literal there.
 The same applies if the model is unavailable,
-its answer is incomplete or any of its five questions raises a concern.
+its answer is incomplete or any of its questions raises a concern.
 Column alerts help human reviewers and have no vote in Auto mode.
 
 Each decision model has separate cutoffs and settings. Saving a key and
@@ -238,8 +238,8 @@ has another answer for the column, the question stays.
 
 A check that left something out counts only under the settings it started with.
 Any edit on the connection ends it, and the read waits for you. Before the read
-runs, the driver finds the same names again in the execution session. If one
-leads elsewhere, the read waits too.
+runs, the driver checks in the execution session that every name left out still
+shows only columns you answered No for. Otherwise the read waits too.
 
 Only you can answer No. An agent can propose to turn a mark on or off, and off
 means Ask the model. An exception saved before No existed stays Ask the model.
@@ -335,7 +335,7 @@ such as for an alert of the decision model alone. Set the column in Permissions.
 
 Adjust changes Personal data or Company data immediately in Permissions.
 Undo restores the previous value, including a setting inherited from the
-table. The read still needs a decision. A No never takes an alert off a read that
+table. The read still needs a decision. A new No takes no alert off a card that
 already waits. While a held read waits, Gatekeeper keeps the warnings that held it
 and adds warnings from later checks.
 When a check is incomplete, the card lists settings that may apply. If it

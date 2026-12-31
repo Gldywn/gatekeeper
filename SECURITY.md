@@ -243,11 +243,11 @@ before automatic dispatch. A matching permission, unknown relation or
 unsupported statement requires human review. If only column resolution
 fails, any mark on a referenced table or dependency requires review. The service
 rechecks the settings revision at dispatch. A model check that left out an
-excluded column counts only under the settings it started with, and only if the
-driver finds the same column again. Only the window can save such a No. The
-proposal tool refuses it. Both modes return at most 10,000 rows
-and 8 MiB and report truncation. Quitting or changing the destination ends
-the delegation. Each delegation is tied to the active model's revision.
+excluded column counts only under the settings it started with. In the session that
+runs the read, every name left out must still show only columns excluded from that
+question. Only the window can save such a No. The proposal tool refuses it. Both
+modes return at most 10,000 rows and 8 MiB and report truncation. Quitting or
+changing the destination ends the delegation. Each delegation is tied to the active model's revision.
 Turning off the model ends all delegations. So does switching models or
 changing the active model's key or cutoffs. Saving, replacing or deleting a key for another model leaves
 the revision, delegations and pending checks unchanged.
@@ -397,9 +397,9 @@ changed files need that choice again. Listing the models starts nothing. Only a 
 Use, a read to check or an agent that Auto mode covers does. A request made before the model is
 deselected or removed cannot start it afterwards.
 
-Scoring needs no network request. The service sends the five questions and the masked SQL
-through the app, which owns the helper process. The app counts the tokens first. A read longer
-than 2,048 tokens with its question goes to a person, because a longer one could outlast its
+Scoring needs no network request. The service sends the masked SQL and the questions that
+still need an answer through the app, which owns the helper process. The app counts the
+tokens first. A read longer than 2,048 tokens with its question goes to a person, because a longer one could outlast its
 review. The input is never truncated. A lost, slow or invalid answer also leaves the read to a
 person. The process ends after five idle minutes, under critical memory pressure, and when the
 model is deselected or removed.
