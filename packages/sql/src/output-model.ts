@@ -149,8 +149,10 @@ export function rename(slots: Slot[], labels: string[]): Slot[] {
     const trace = unsure !== -1 && i >= unsure ? undefined : value.trace;
     return { label, ...value, trace, moves: from.moves };
   });
-  // Columns past the list keep their own names, an unexpanded star included.
-  return [...out, ...slots.slice(at !== -1 && labels.length > at ? at : labels.length)];
+  // Columns past the list keep their own names, an unexpanded star included. If the count is not
+  // sure, one of them may have been renamed.
+  const past = slots.slice(at !== -1 && labels.length > at ? at : labels.length);
+  return [...out, ...(unsure === -1 ? past : past.map((s) => ({ ...s, trace: undefined })))];
 }
 
 // UNION and INTERSECT: the first branch names the columns, every branch supplies values.
@@ -228,11 +230,13 @@ export function summary(slots: Slot[]): QueryOutput {
     for (const origin of columns ?? []) sources.add(origin);
   }
   const opaque = (s: Slot) => s.docs?.some((d) => d.opaque) ?? false;
+  const complete = !slots.some((s) => s.unknown || opaque(s));
   return {
     names: [...names],
-    aliases: [...names].filter((n) => !telling.has(n)),
+    // A result nobody could trace may be a real column of that name.
+    aliases: complete ? [...names].filter((n) => !telling.has(n)) : [],
     sources: [...sources],
-    complete: !slots.some((s) => s.unknown || opaque(s)),
+    complete,
   };
 }
 
@@ -362,7 +366,7 @@ export class OutputModel {
   }
 
   // A CTE's columns as the statement after it sees them. Recursion can move a value from one
-  // column to another on every pass, so nothing returned through a recursive CTE has a known source.
+  // column to another on every pass, so none is one column of a table. Its trace keeps what it holds.
   protected defineCte(scope: Scope, name: string, slots: Slot[], recursive: boolean): void {
     // Any of its columns may end up holding any value it ever carried.
     const all = join(...slots.map(slotValue));
@@ -373,6 +377,8 @@ export class OutputModel {
             ...slots.map((s) => ({
               ...s,
               names: new Set(all.names),
+              // These names are not all its own: it is no longer one column under several names.
+              trace: traced(slotValue(s)),
               from: s.from?.has(UNTRACED) ? all.from : s.from,
               unknown: true,
             })),

@@ -178,7 +178,9 @@ class Resolver extends OutputModel {
     if (done) return done.map(copy);
     let out: Slot[];
     if (kind === "SelectStmt") out = this.select(body, scope);
-    else if (WRITES.has(kind)) out = this.modify(body, scope);
+    // A written column returns what was put in it, under its own name: it proves no source.
+    else if (WRITES.has(kind))
+      out = this.modify(body, scope).map((s) => ({ ...s, trace: undefined }));
     else out = NO_ROWS.test(kind) ? [] : [rest("opaque")];
     this.resolved.set(body, out.map(copy));
     return out;

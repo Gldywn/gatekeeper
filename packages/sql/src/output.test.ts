@@ -1321,7 +1321,6 @@ describe("textSchema, the column behind a flagged name", () => {
       "SELECT s.id, s.left_at AS company_left FROM staff s WHERE s.team_id = 4",
       "SELECT x.company_left FROM (SELECT left_at AS company_left FROM staff) x",
       "WITH x(company_left) AS (SELECT left_at FROM staff) SELECT * FROM x",
-      "SELECT (profile).*, left_at AS company_left FROM staff",
       "SELECT left_at AS company_left FROM staff UNION SELECT left_at FROM staff WHERE id > 1",
       "SELECT left_at AS company_left, status AS company_left FROM staff",
     ])
@@ -1333,6 +1332,39 @@ describe("textSchema, the column behind a flagged name", () => {
         "SELECT t.company_left AS x, s.left_at AS company_left FROM teams t, staff s",
         ["teams.company_left"],
       ],
+    ]);
+  });
+
+  it("keeps every other alert: only the alias of one whole column goes", () => {
+    const kept = (sql: string, names: string[]) =>
+      expect(new Set(read(sql).flagged), sql).toEqual(new Set(names));
+    // A write returns what was put in the column.
+    kept("UPDATE staff SET status = t.company_left FROM teams t RETURNING staff.status", [
+      "company_left",
+    ]);
+    kept("INSERT INTO staff (status) SELECT company_name FROM contacts RETURNING status", [
+      "company_name",
+    ]);
+    kept("UPDATE staff SET status = upper(status) RETURNING status AS company_left", [
+      "company_left",
+    ]);
+    kept(
+      "WITH w AS (UPDATE staff SET status = 'x' RETURNING status AS company_left) SELECT * FROM w",
+      ["company_left"],
+    );
+    // A recursive step may carry any of its values in any of its columns.
+    kept("WITH RECURSIVE r AS (SELECT id, company_name FROM contacts) SELECT id FROM r", [
+      "company_name",
+    ]);
+    kept("WITH RECURSIVE r AS (SELECT id, profile->>'email' AS x FROM staff) SELECT id FROM r", [
+      "email",
+    ]);
+    // Another result nobody could trace may have that very name.
+    kept("SELECT (profile).*, left_at AS company_left FROM staff", ["company_left"]);
+    kept("SELECT h.*, s.status AS phone FROM hidden h, staff s", ["phone"]);
+    // The keys read out of a document tell what it holds, under any alias.
+    kept("SELECT profile AS company_left FROM staff WHERE profile->>'email' IS NOT NULL", [
+      "email",
     ]);
   });
 
@@ -1472,6 +1504,15 @@ describe("textSchema, the column behind a flagged name", () => {
       ],
       [
         "SELECT x.company_total FROM (SELECT b.firms.*, s.* FROM a.firms, b.firms, staff s) x(p, q, r, u, v, company_total)",
+        [],
+      ],
+      [
+        "WITH f AS (SELECT 1 AS one), g AS (SELECT 1 AS one, 2 AS two) SELECT q.company_left FROM a.f, a.g, LATERAL (SELECT id, left_at AS company_left, id AS i, id AS j FROM staff UNION ALL SELECT a.f.*, s.left_at, a.g.* FROM f, g, staff s) q",
+        [],
+        { staff: ["id", "left_at"], "a.f": ["id", "status"], "a.g": ["id"] },
+      ],
+      [
+        "SELECT * FROM (VALUES (1, 'v')) q(id, company_left) LEFT JOIN (SELECT b.firms.*, t.company_left AS s FROM a.firms, b.firms, teams t) r(a, b, c, company_left) USING (company_left)",
         [],
       ],
       // The fields of a composite column do not answer to the name of the column.

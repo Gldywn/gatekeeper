@@ -81,6 +81,13 @@ it("never takes an alias or a namesake for the column", () => {
   const join = "FROM staff s JOIN teams t ON t.company_left = s.status";
   expect(listed(`SELECT s.left_at AS company_left ${join}`, columns)).toEqual([]);
   expect(listed(`SELECT count(*) AS company_left ${join}`, columns)).toEqual([]);
+  // The computed name is flagged, and the real column is only in the filter.
+  expect(
+    listed(
+      "SELECT company_name, count(*) AS company_left FROM contacts WHERE company_left IS NOT NULL GROUP BY 1",
+      ["public.contacts.company_name", "public.contacts.company_left"],
+    ),
+  ).toEqual(["public.contacts.company_name: client_data"]);
   const both = ["public.contacts.company_left", "public.teams.company_left"];
   expect(
     listed("SELECT c.company_left FROM contacts c JOIN teams t USING (id, company_left)", both),
@@ -128,6 +135,14 @@ it("lists what the Permissions line names, or what a table setting covers", () =
     listed(sql, columns, { hits, marks: [mark("public.staff.id", "personal_data", false)] }),
   ).toEqual(["public.staff.status: personal_data", "public.staff.team_id: personal_data"]);
   expect(listed(sql, columns, { hits: [mark("public.staff", "always_ask")] })).toEqual([]);
+});
+
+it("keeps a setting or a change on its own table", () => {
+  const sql = "SELECT s.status, t.status FROM staff s JOIN teams t USING (id)";
+  const columns = ["public.staff.status", "public.teams.status"];
+  const own = [mark("public.teams.status", "client_data")];
+  expect(listed(sql, columns, { hits: own })).toEqual(["public.teams.status: client_data"]);
+  expect(listed(sql, columns, { changes: own })).toEqual(["public.teams.status: client_data"]);
 });
 
 it("gives every reason a column is there for", () => {
