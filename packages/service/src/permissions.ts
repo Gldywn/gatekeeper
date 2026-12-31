@@ -2,9 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { toUSVString } from "node:util";
 import { z } from "zod";
 import {
+  answerOf,
+  answers,
   type Change,
   type Column,
   key,
+  type Proposed,
   permissions,
   properties,
   type Recommendation,
@@ -27,33 +30,43 @@ export const observation = z
       .max(32768),
   })
   .strict();
-const changes = z
-  .array(
-    z
-      .object({
-        schema: identifier,
-        table: identifier,
-        column: identifier.optional(),
-        property: z.enum(properties),
-        value: z.boolean(),
-      })
-      .strict(),
-  )
-  .min(1)
-  .max(50)
-  .refine((items) => {
-    const seen = new Set(items.map((item) => key(item, item.property)));
-    // A column exception needs one unambiguous table baseline.
-    return (
-      seen.size === items.length &&
-      items.every(
-        (item) =>
-          item.column === undefined ||
-          !seen.has(key({ ...item, column: undefined }, item.property)),
-      ) &&
-      Buffer.byteLength(JSON.stringify(items)) <= 16 * 1024
-    );
-  }, "Specify each setting once. Propose table defaults and column exceptions separately. Limit changes to 16 KiB.");
+const change = z
+  .object({
+    schema: identifier,
+    table: identifier,
+    column: identifier.optional(),
+    property: z.enum(properties),
+    value: z.boolean(),
+  })
+  .strict();
+const batch = <T extends z.ZodType<Change, z.ZodTypeDef, unknown>>(item: T) =>
+  z
+    .array(item)
+    .min(1)
+    .max(50)
+    .refine((items) => {
+      const seen = new Set(items.map((item) => key(item, item.property)));
+      // A column exception needs one unambiguous table baseline.
+      return (
+        seen.size === items.length &&
+        items.every(
+          (item) =>
+            item.column === undefined ||
+            !seen.has(key({ ...item, column: undefined }, item.property)),
+        ) &&
+        Buffer.byteLength(JSON.stringify(items)) <= 16 * 1024
+      );
+    }, "Specify each setting once. Propose table defaults and column exceptions separately. Limit changes to 16 KiB.");
+const changes = batch(change);
+// Only a person can say that a column holds none of a kind of data. This shape reaches the
+// service from their window alone, and an agent's proposal keeps the one above.
+const choices = batch(
+  change
+    .extend({ excluded: z.literal(true).optional() })
+    .refine(
+      (c) => !c.excluded || (c.column !== undefined && !c.value && c.property !== "always_ask"),
+    ),
+);
 
 export const proposalFields = {
   reason: z
@@ -80,13 +93,13 @@ export const permissionCommand = z
           kind: z.literal("correct"),
           ...destination,
           revision,
-          changes,
+          changes: choices,
           requestId: identifier,
           leaseId: identifier,
         })
         .strict(),
       z.object({ kind: z.literal("get"), ...destination }).strict(),
-      z.object({ kind: z.literal("save"), ...destination, revision, changes }).strict(),
+      z.object({ kind: z.literal("save"), ...destination, revision, changes: choices }).strict(),
       z.object({ kind: z.literal("accept"), ...destination, revision, id }).strict(),
       z
         .object({ kind: z.literal("reject"), ...destination, id, mute: z.boolean().optional() })
@@ -106,10 +119,16 @@ export function rules({ db }: StoreContext, destination: Destination): Rules {
     : { revision: null, marks: [] };
 }
 
+// A proposal only turns a mark on or off. Off asks nothing more of a column a person excluded.
 function differences(current: Rules, changes: Change[]) {
   const read = permissions(current.marks);
   return changes.filter((c) => read(c, c.property) !== c.value);
 }
+
+const proposed = <T extends Change>(current: Rules, change: T): T & Proposed => ({
+  ...change,
+  from: answers(current.marks)(change, change.property),
+});
 
 import { verifyReference } from "./preparation.js";
 
@@ -287,9 +306,20 @@ export function editPermissions(
   if (input.kind === "pending") {
     const agents = input.after
       ? []
-      : pending(ctx).map((row) => ({ ...row, revision: rules(ctx, row).revision }));
+      : pending(ctx).map((row) => {
+          const current = rules(ctx, row);
+          return {
+            ...row,
+            revision: current.revision,
+            changes: row.changes.map((c) => proposed(current, c)),
+          };
+        });
     const items = recommendations(ctx, true, undefined, input.after).map(
-      ({ change, count, ...row }) => ({ ...row, remember: true, changes: [change] }),
+      ({ change, count, ...row }) => ({
+        ...row,
+        remember: true,
+        changes: [proposed(rules(ctx, row), change)],
+      }),
     );
     return [...items, ...agents];
   }
@@ -305,7 +335,11 @@ export function editPermissions(
     return null;
   if (input.kind === "memory")
     return recommendations(ctx, false, destination, input.after).map(
-      ({ id, change, count }): Recommendation => ({ id, change, count }),
+      ({ id, change, count }): Recommendation => ({
+        id,
+        change: proposed(rules(ctx, destination), change),
+        count,
+      }),
     );
   if (input.kind === "forget" || input.kind === "resume" || input.kind === "undo")
     return dismiss(ctx, destination, input.id, input.kind);
@@ -353,11 +387,13 @@ export function editPermissions(
   }
   const marks = new Map(current.marks.map((m) => [key(m, m.property), m]));
   for (const change of changes) marks.set(key(change, change.property), change);
-  // A column shown as "Same as table" must follow future table edits too.
+  // A column shown as "Same as table" must follow future table edits too. A No is about the
+  // column itself, so it stays whatever its table says.
   const overrides = [...marks.values()].filter((m) =>
     m.column === undefined
       ? m.value
-      : m.value !== (marks.get(key({ ...m, column: undefined }, m.property))?.value ?? false),
+      : m.excluded ||
+        m.value !== (marks.get(key({ ...m, column: undefined }, m.property))?.value ?? false),
   );
   const next = { revision: randomUUID(), marks: overrides };
   const json = JSON.stringify(next.marks);
@@ -368,7 +404,7 @@ export function editPermissions(
       changes.length !== 1 ||
       !c.column ||
       c.property === "always_ask" ||
-      !differences(current, changes).length
+      answers(current.marks)(c, c.property) === answerOf(c)
     )
       return null;
     if (

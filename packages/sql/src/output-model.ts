@@ -221,20 +221,26 @@ export function summary(slots: Slot[]): QueryOutput {
   const names = new Set<string>();
   const telling = new Set<string>();
   const sources = new Set<Origin>();
+  const other = new Set<string>();
   for (const slot of slots) {
     const keys = (slot.docs ?? []).flatMap((doc) => [...doc.keys]);
     const all = [...slotValue(slot).names, ...keys];
     const { one, cut, columns } = slot.trace ?? {};
     for (const n of all) names.add(n);
-    for (const n of one && !cut ? [one.column, ...keys] : all) telling.add(n);
+    for (const n of one && !cut ? [one.column, ...keys] : all) {
+      telling.add(n);
+      if (n !== one?.column || keys.includes(n)) other.add(n);
+    }
     for (const origin of columns ?? []) sources.add(origin);
   }
   const opaque = (s: Slot) => s.docs?.some((d) => d.opaque) ?? false;
   const complete = !slots.some((s) => s.unknown || opaque(s));
+  const sure = complete && !slots.some(misplaced);
   return {
     names: [...names],
     // A result nobody could trace, or read from another relation, may be a real column of that name.
-    aliases: complete && !slots.some(misplaced) ? [...names].filter((n) => !telling.has(n)) : [],
+    aliases: sure ? [...names].filter((n) => !telling.has(n)) : [],
+    own: sure ? [...telling].filter((n) => !other.has(n)) : [],
     sources: [...sources],
     complete,
   };

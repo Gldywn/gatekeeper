@@ -33,11 +33,11 @@ export default defineConfig({
             }
           }
           const limits = {
-            main: 417_000,
+            main: 420_000,
             results: 480_000,
             conversation: 53_000,
             schema: 33_000,
-            styles: 248_000,
+            styles: 250_000,
           };
           for (const key of ["main", "results", "conversation", "schema", "styles"] as const) {
             if (sizes[key] > limits[key])

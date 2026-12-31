@@ -8,6 +8,7 @@ import { passes, waits } from "./forms-fixture.js";
 import {
   postgresInput,
   postgresPermissions,
+  postgresRemainder,
   postgresRoutines,
   postgresVerdict,
 } from "./postgres-input.js";
@@ -362,4 +363,139 @@ it("checks each complete model input in the adapter's own units", async () => {
   expect(await fits(budget, ["ok", "éé!"])).toBe(false);
   expect(await fits({ ...budget, measure: () => Number.NaN }, ["ok"])).toBe(false);
   expect(await fits({ ...budget, maxInput: Number.POSITIVE_INFINITY }, ["ok"])).toBe(false);
+});
+
+// `^` stands before each name the driver must prove to be an excluded column. The last item is
+// what the settled question still reads: null when nothing is left to ask about.
+const excluded: [marked: string, left?: string | null][] = [
+  ["SELECT ^company_left FROM members", null],
+  ["SELECT ^public.members.company_left FROM public.members", null],
+  ["SELECT ^company_left, api_token FROM members", "SELECT $1 , api_token FROM members"],
+  ["SELECT ^company_left FROM members WHERE id = 4", "SELECT $1 FROM members WHERE id = $2"],
+  ["SELECT ^company_left FROM members WHERE ^company_left > '2024' LIMIT 5", null],
+  ["SELECT ^m.company_left AS company FROM members m ORDER BY ^company DESC", null],
+  [
+    "SELECT ^company_left company, company_name FROM members WHERE ^company_left IS NOT NULL ORDER BY ^company",
+    "SELECT $1 , company_name FROM members WHERE $2 IS NOT NULL ORDER BY $3",
+  ],
+  // Inside parentheses the new name stays, and so does the question about it.
+  ["SELECT (^company_left) AS company FROM members", "SELECT ( $1 ) AS company FROM members"],
+  [
+    `SELECT /* é */ ^"company_left" AS "société", 'é', company_name FROM members`,
+    "SELECT $1 , $2 , company_name FROM members",
+  ],
+  // A computed value or a call can still hold anything.
+  [
+    "SELECT lower(^company_left) AS company, count(*) FROM members GROUP BY 1",
+    "SELECT lower ( $1 ) AS company , count ( * ) FROM members GROUP BY $2",
+  ],
+  ["SELECT ^company_left::text AS email FROM members", "SELECT $1 :: text AS email FROM members"],
+  ["SELECT ^company_left, current_user FROM members", "SELECT $1 , current_user FROM members"],
+  [
+    "SELECT CASE WHEN ^company_left IS NULL THEN 1 END FROM members",
+    "SELECT CASE WHEN $1 IS NULL THEN $2 END FROM members",
+  ],
+  // The choice stays on its own table.
+  [
+    "SELECT ^m.company_left, t.company_left FROM members m JOIN teams t ON t.id = m.id",
+    "SELECT $1 , t . company_left FROM members m JOIN teams t ON t . id = m . id",
+  ],
+  ["SELECT company_left FROM teams"],
+  ["SELECT company_left FROM members JOIN teams ON true"],
+  [
+    "SELECT ^company_left FROM members m WHERE EXISTS (SELECT 1 FROM flags WHERE ^company_left = ^m.company_left)",
+    null,
+  ],
+  // A merged key belongs to two columns.
+  ["SELECT company_left, api_token FROM members JOIN flags USING (company_left)"],
+  ["SELECT company_left FROM members NATURAL JOIN flags"],
+  ["SELECT k.company_left FROM members JOIN flags USING (company_left) AS k"],
+  [
+    "SELECT ^m.company_left FROM members m JOIN flags f USING (company_left)",
+    "SELECT $1 FROM members m JOIN flags f USING ( company_left )",
+  ],
+  // A star or a whole row is exempt only with every column behind it.
+  ["SELECT * FROM members"],
+  ["SELECT ^* FROM flags", null],
+  ["SELECT ^f FROM flags f", null],
+  ["SELECT m FROM members m"],
+  ["SELECT * FROM flags, (SELECT lower(email) AS x FROM members) q"],
+  ["SELECT * FROM flags, generate_series(1, 2) g"],
+  ["SELECT company_left FROM flags, generate_series(1, 2) g"],
+  [
+    "SELECT ^f.*, label FROM flags f JOIN teams t ON true",
+    "SELECT $1 , label FROM flags f JOIN teams t ON $2",
+  ],
+  // A bare copy carries the choice through a subquery, whatever name it gets.
+  ["WITH q(x) AS (SELECT ^company_left FROM members) SELECT ^q.x FROM q", null],
+  ["SELECT ^q.* FROM (SELECT ^company_left AS x FROM members) q", null],
+  ["SELECT ^s.v FROM members m, LATERAL (SELECT ^m.company_left AS v) s", null],
+  [
+    "WITH q AS (SELECT ^company_left AS x, company_name AS y FROM members) SELECT ^x, y FROM q",
+    "WITH q AS ( SELECT $1 , company_name AS y FROM members ) SELECT $2 , y FROM q",
+  ],
+  [
+    "SELECT ^q.x, u.x FROM (SELECT ^company_left AS x FROM members) q, (SELECT email AS x FROM members) u",
+    "SELECT $1 , u . x FROM ( SELECT $2 AS x FROM members ) q , ( SELECT email AS x FROM members ) u",
+  ],
+  [
+    "SELECT x FROM (SELECT ^company_left AS x FROM members UNION ALL SELECT company_name FROM members) q",
+    "SELECT x FROM ( SELECT $1 AS x FROM members UNION ALL SELECT company_name FROM members ) q",
+  ],
+  ["WITH members AS (SELECT label AS company_left FROM teams) SELECT company_left FROM members"],
+  ["SELECT lower(x) FROM (SELECT * FROM members) q(x)"],
+  // An alias never lends its column's choice, nor takes the one of a namesake.
+  ["SELECT email AS company_left FROM members ORDER BY company_left"],
+  ["SELECT email AS company_left, count(*) FROM members GROUP BY company_left"],
+  ['SELECT "Company_left" FROM members'],
+  // The statement has no place for the star that `TABLE` stands for.
+  ["TABLE flags"],
+  ["SELECT ^company_left FROM members UNION ALL TABLE flags"],
+];
+
+const places = (marked: string) =>
+  marked
+    .split("^")
+    .slice(0, -1)
+    .map((_, i, parts) => Buffer.byteLength(parts.slice(0, i + 1).join("")));
+
+it("writes the plans the native tests read", async () => {
+  // The driver's own tests bind these plans and must find the same places. The ordinary forms
+  // come along, so that a plan the driver cannot read fails without a database.
+  const cases = [
+    ...excluded.map(([marked]) => ({ sql: marked.replaceAll("^", ""), places: places(marked) })),
+    ...passes.map((sql) => ({ sql, places: [] })),
+  ];
+  const lines = cases.map(({ sql, places }) => {
+    const plan = postgresPermissions(sql);
+    expect(plan?.unresolved, sql).toBe(false);
+    return JSON.stringify({ sql, places, plan });
+  });
+  await expect(`${lines.join("\n")}\n`).toMatchFileSnapshot(
+    "../../app/src-tauri/src/postgres/plans.jsonl",
+  );
+});
+
+it.each(excluded.filter(([, left]) => left !== undefined))(
+  "leaves out of a question only the names a person settled (%s)",
+  (marked, left) => {
+    const sql = marked.replaceAll("^", "");
+    expect(postgresRemainder(sql, places(marked))).toBe(left);
+  },
+);
+
+it("keeps the whole statement when a place cannot be found again", () => {
+  const sql = "SELECT company_left, api_token FROM members";
+  for (const at of [[1], [7, 1], [21, 8], [sql.length]])
+    expect(postgresRemainder(sql, at)).toBeUndefined();
+  expect(postgresRemainder("SELECT $1 FROM members", [7])).toBeUndefined();
+  expect(postgresRemainder('SELECT "a\tb", company_left FROM t', [14])).toBeUndefined();
+});
+
+it("derives the second projection from what is left", () => {
+  const sql =
+    "WITH q AS (SELECT company_left AS x, company_name AS y FROM members) SELECT x, y FROM q";
+  expect(plainInput(postgresInput(sql)!)).toBe("SELECT company_left , company_name FROM members");
+  const left = postgresRemainder(sql, [18, sql.indexOf("x, y FROM q")]);
+  expect(plainInput(left!)).toBe("SELECT company_name FROM members");
 });

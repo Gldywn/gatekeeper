@@ -7,6 +7,9 @@ export interface SchemaContext {
   // The table columns that have these names. One with none (a computed value, a JSON key) is only
   // a name.
   sources?: Origin[];
+  // Among the flagged names, those that stand for nothing but the columns in `sources`: no
+  // computed value and no JSON key has the same name.
+  own?: string[];
   // False when part of what it returns could not be traced, so a flag may be missing.
   complete: boolean;
 }
@@ -181,6 +184,8 @@ export interface QueryOutput {
   names: string[];
   // Among them, those that only rename one whole column: its own name tells what it holds.
   aliases: string[];
+  // Those that only ever stand for a value of the table column they name.
+  own: string[];
   // The table columns the results are sure to come from.
   sources: Origin[];
   // False when some returned value could not be traced, so a sensitive one may be missing.

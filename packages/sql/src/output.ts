@@ -30,11 +30,14 @@ function outputSchema(tables: TableRef[], output: QueryOutput | null): SchemaCon
   // name written with a schema, it could be either.
   const known = (schema: string | null, table: string) =>
     schema !== null || !tables.some((t) => t.schema !== null && t.name === table);
+  const sources = output?.sources.filter((s) => flagged.has(s.column));
+  const unsure = sources?.filter((s) => !known(s.schema, s.table)).map((s) => s.column);
   return {
     tables: tables.map(formatRef),
     pii,
     client,
-    sources: output?.sources.filter((s) => flagged.has(s.column) && known(s.schema, s.table)),
+    sources: sources?.filter((s) => known(s.schema, s.table)),
+    own: output?.own.filter((n) => flagged.has(n) && !unsure?.includes(n)),
     complete: output?.complete ?? false,
   };
 }

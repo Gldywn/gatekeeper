@@ -95,7 +95,10 @@
 }
 .feedback-target {
   border-top: 1px solid #ffffff1c;
-  padding: 14px 16px 16px;
+  padding: 13px 0 4px;
+}
+.feedback-target > :is(.flagged-name, code) {
+  margin-inline: var(--rule-inset);
 }
 .flagged-name {
   display: flex;
@@ -120,14 +123,11 @@
 }
 .feedback-target code {
   display: block;
-  margin: 4px 0 0 24px;
+  margin-top: 2px;
+  padding-left: 24px;
   color: #b5b7c8;
   font: 12px / 1.4 var(--font-mono);
   overflow-wrap: anywhere;
-}
-.feedback-target strong {
-  color: #f3f2f7;
-  font-weight: 600;
 }
 .memory-menu button {
   border-radius: 7px;
@@ -211,37 +211,6 @@
   }
 }
 
-.feedback-target .options {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 12px;
-}
-@container (max-width: 426px) {
-  .feedback-target .options {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
-  }
-}
-.memory-menu .options button {
-  min-height: 38px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  gap: 7px;
-  font: 510 12.5px / 1.35 var(--font-ui);
-  color: var(--ink);
-  background: linear-gradient(#ffffff12, #ffffff08);
-  box-shadow:
-    inset 0 0 0 1px #ffffff17,
-    inset 0 1px #ffffff09,
-    0 1px 2px #0002;
-}
-.memory-menu .options button:hover {
-  background: #ffffff19;
-}
-.memory-menu .options button:focus-visible {
-  outline-offset: 1px;
-}
 .change-symbol {
   display: inline-flex;
   flex: none;
@@ -260,10 +229,40 @@
   font: 530 12.5px / 1.4 var(--font-ui);
   gap: 7px;
 }
-.proposal-mark .change-symbol,
-.receipt .change-symbol {
+.proposal-mark .change-symbol {
   width: 19px;
   height: 19px;
+}
+.memory-menu .question {
+  border: 0;
+  padding-top: 7px;
+}
+.memory-menu .answer-note button {
+  width: auto;
+  margin: -4px 0;
+  padding: 4px 0;
+  border-radius: 3px;
+  color: var(--honey);
+  font: 550 12px / 17px var(--font-ui);
+}
+.memory-menu .answer-note button[hidden] {
+  display: none;
+}
+.memory-menu .answer-note button:hover {
+  background: none;
+  color: #ffeac4;
+  text-decoration: underline;
+}
+/* Undo says as much as where the answer came from, and more. */
+.memory-menu .answer-note:has(button:not([hidden])) .origin {
+  display: none;
+}
+#queue .memory-menu .failure {
+  margin: 0 var(--s4) var(--s3) 39px;
+}
+.receipt .change-symbol {
+  width: 16px;
+  height: 16px;
 }
 .receipts:empty {
   display: none;
@@ -376,4 +375,13 @@ body:has(.memory-menu[open]) .feedback.inline > button {
 }
 #queue .feedback.inline {
   flex: none;
+}
+@media (max-width: 600px) {
+  /* The title keeps the edge of the rows below it. */
+  .memory-menu:has(.choices) > .memory-title {
+    margin-inline: 12px;
+  }
+  .memory-menu:has(.choices) > :is(p, .failure) {
+    margin-inline: 35px 12px;
+  }
 }

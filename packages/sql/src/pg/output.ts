@@ -846,7 +846,7 @@ export function outputPg(sql: string, columns?: Columns): QueryOutput | null {
   } catch {
     // The agent's SQL is untrusted: a shape that breaks the walker leaves the output untraced
     // instead of breaking the card, the decision or the trail.
-    return { names: [], aliases: [], sources: [], complete: false };
+    return { names: [], aliases: [], own: [], sources: [], complete: false };
   }
 }
 

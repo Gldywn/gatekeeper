@@ -219,6 +219,7 @@
 }
 .diff .shift b {
   min-width: 23px;
+  text-align: right;
   color: var(--honey);
   font-weight: 600;
 }
@@ -466,16 +467,6 @@
 .key-guide dt .meaning {
   font-weight: 560;
 }
-.catalog .rule-row .stack b {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  align-items: baseline;
-}
-.inherit {
-  font: italic 12px var(--font-ui);
-  color: #b9bbc6;
-}
 .catalog .suggestion .review-link {
   display: flex;
   align-items: center;
@@ -507,9 +498,6 @@
   }
   .catalog .rule-row .stack b {
     font-size: 13px;
-  }
-  .inherit {
-    font-size: 11.5px;
   }
 }
 
@@ -580,5 +568,170 @@
   }
   .catalog.tables .flowbody:has(.saved) {
     gap: 13px;
+  }
+}
+
+/* One question about one column, in Permissions and in Adjust. */
+.question {
+  border-top: 1px solid var(--hair);
+  padding: 11px var(--rule-inset) 0;
+  color: #c1c2cd;
+  font: 470 12px / 17px var(--font-ui);
+}
+.data-rule {
+  container-type: inline-size;
+  padding: 10px var(--rule-inset) 11px;
+  font: 13.5px / 1.4 var(--font-ui);
+  letter-spacing: -0.01em;
+}
+.draft,
+.feedback-target {
+  --rule-inset: 16px;
+  /* In Adjust, the text of every row starts under the name of the column. */
+  --rule-gap: 8px;
+}
+/* In the sheet, it starts under the one of the checkbox above. */
+.draft {
+  --rule-gap: 11px;
+}
+.question + .data-rule {
+  padding-top: 7px;
+}
+.data-rule + .data-rule {
+  border-top: 1px solid var(--hair);
+}
+.ask-line,
+.subject,
+.answers,
+.answer-note {
+  display: flex;
+  align-items: center;
+}
+.ask-line {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 7px;
+}
+.subject {
+  gap: var(--rule-gap);
+  color: var(--ink);
+  & > span {
+    display: flex;
+  }
+  & svg {
+    width: 16px;
+    height: 16px;
+  }
+  & b {
+    font-weight: 560;
+    letter-spacing: -0.015em;
+  }
+}
+.answers {
+  flex: none;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: #111217bd;
+  box-shadow:
+    inset 0 1px 3px #0003,
+    0 1px #ffffff0d;
+}
+.answers label {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 43px;
+  min-height: 26px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  color: #bfc0cc;
+  font: 530 12.5px / 17px var(--font-ui);
+  letter-spacing: -0.008em;
+  cursor: pointer;
+  user-select: none;
+  & input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  & small {
+    font: 450 10.5px / 14px var(--font-ui);
+    white-space: nowrap;
+  }
+}
+.answers label:hover {
+  background: #ffffff0b;
+  color: var(--ink);
+}
+.answers label:has(:checked) {
+  color: var(--honey);
+  background: linear-gradient(#ffca652b, #ffbf5517);
+  box-shadow:
+    inset 0 0 0 1px #ffcd724d,
+    inset 0 1px #fff1,
+    0 1px 2px #0003;
+  text-shadow: 0 0 0.4px;
+}
+.answer-note {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 5px 10px;
+  margin: 5px 0 0 calc(16px + var(--rule-gap));
+  color: #c1c2cd;
+  font-size: 12px;
+  line-height: 17px;
+}
+.effect {
+  flex: 1 1 152px;
+  text-wrap: pretty;
+}
+.origin {
+  color: #b5b6c4;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.origin:empty {
+  display: none;
+}
+.commit .changes {
+  margin-right: auto;
+  color: var(--honey);
+  font: 12px var(--font-ui);
+}
+/* Why the changes cannot be saved says more. */
+.commit:has(.connection-note) .changes {
+  display: none;
+}
+@container (max-width: 320px) {
+  .answers label {
+    min-width: 36px;
+    padding-inline: 7px;
+    font-size: 12px;
+  }
+  .answer-note {
+    margin-left: 0;
+  }
+}
+@media (max-width: 600px) {
+  .draft,
+  .feedback-target {
+    --rule-inset: 12px;
+  }
+  .subject b {
+    font-size: 13px;
+  }
+}
+@media (forced-colors: active) {
+  .answers label:has(:checked) {
+    border: 1px solid Highlight;
+    text-decoration: underline;
   }
 }

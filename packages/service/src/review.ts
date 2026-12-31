@@ -6,6 +6,7 @@ import { agentMessage, planLoad } from "../../sql/src/load.js";
 import { rank } from "../../sql/src/risk.js";
 import { LEASE_MS } from "./config.js";
 import { concerns, policy as modelPolicy } from "./decision.js";
+import { dataProperties } from "./marks.js";
 import { type ModelReviews, modelName } from "./models.js";
 import { learn, observation, rules } from "./permissions.js";
 import { postgresRoutines, postgresVerdict } from "./postgres-input.js";
@@ -38,10 +39,7 @@ const attempt = binding.extend({
 const humanDecision = binding.extend({
   heavy: z.boolean().optional(),
   observation: observation.optional(),
-  marks: z
-    .array(z.enum(["personal_data", "client_data"]))
-    .max(2)
-    .optional(),
+  marks: z.array(z.enum(dataProperties)).max(2).optional(),
   check: z
     .object({
       model: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/),
@@ -97,7 +95,28 @@ export const review = z
         // The mode the person approved a change, or confirmed an unknown statement, in.
         modeGeneration: z.string().uuid().optional(),
       }),
-      binding.extend({ kind: z.literal("evaluate") }),
+      binding.extend({
+        kind: z.literal("evaluate"),
+        // The names the driver proved to be excluded columns, under the settings it had.
+        exempt: z
+          .object({
+            revision: z.string().uuid().nullable(),
+            places: z
+              .array(
+                z
+                  .object({
+                    at: z.number().int().positive(),
+                    property: z.enum(dataProperties),
+                  })
+                  .strict(),
+              )
+              .max(512),
+          })
+          .strict()
+          .optional(),
+      }),
+      // A saved mark holds this read, so no model is asked about it.
+      binding.extend({ kind: z.literal("hold"), revision: z.string().uuid() }),
       binding.extend({ kind: z.literal("takeOver") }),
       binding.extend({
         kind: z.literal("auto"),
@@ -163,6 +182,14 @@ export function maintainLeases(
           | undefined
       )?.deadline ?? null,
   );
+}
+
+// The settings that held this read for a person, and the lease they held it under.
+function recordHold(ctx: StoreContext, id: string, leaseId: string, revision: string | null) {
+  ctx.db
+    .prepare(`UPDATE requests SET policy_json=json_set(coalesce(policy_json,'{}'),
+      '$.permissionHold',?,'$.heldRevision',?) WHERE id=?`)
+    .run(leaseId, revision, id);
 }
 
 export function decideReview(
@@ -231,6 +258,7 @@ export function decideReview(
     memory?: string;
     sensitivity?: ReviewFindings;
     permissionHold?: string;
+    heldRevision?: string | null;
     approval?: { source: string; decision?: { permissionRevision: string | null } };
   } | null;
   const automatic = () => {
@@ -243,14 +271,18 @@ export function decideReview(
         .get(profileId, destinationRevision, decision.activation, decision.revision)
     )
       throw Error();
-    return { ...decision, permissionRevision: rules(ctx, action).revision };
+    const permissionRevision = rules(ctx, action).revision;
+    // An edit since the check can bring back a question nobody asked.
+    if (decision.exempt && decision.exempt.revision !== permissionRevision) throw Error();
+    return { ...decision, permissionRevision };
   };
   if (
     action.kind === "approve" ||
     action.kind === "reject" ||
     action.kind === "auto" ||
     action.kind === "takeOver" ||
-    action.kind === "evaluate"
+    action.kind === "evaluate" ||
+    action.kind === "hold"
   ) {
     if (!live || row.state !== "leased" || row.expiresAt <= ctx.now()) throw Error();
     // Classified again here, never taken from the card: only a read can be evaluated,
@@ -288,7 +320,15 @@ export function decideReview(
     }
     if (action.kind === "evaluate") {
       if (!read) throw Error();
-      return models.inspect(leaseId);
+      if (action.exempt && action.exempt.revision !== rules(ctx, action).revision) throw Error();
+      return models.inspect(leaseId, action.exempt);
+    }
+    if (action.kind === "hold") {
+      if (!read || action.revision !== rules(ctx, action).revision) throw Error();
+      // Remember mode learns only from a read Auto mode covers. What a model would say is unknown.
+      const held = policy?.memory !== "corrected" && models.covers(leaseId);
+      if (held) recordHold(ctx, id, leaseId, action.revision);
+      return { held };
     }
     const armed = currentMode(ctx, action);
     const mode = armed?.mode ?? "read";
@@ -342,8 +382,7 @@ export function decideReview(
       read &&
       action.observation &&
       policy?.permissionHold === leaseId &&
-      policy.approval?.source === "automatic" &&
-      policy.approval.decision?.permissionRevision === action.observation.heldRevision
+      policy.heldRevision === action.observation.heldRevision
     )
       learn(ctx, action, id, "approve", action.observation);
     ctx.db
@@ -360,6 +399,7 @@ export function decideReview(
       bound: { ...bound, attemptId, verdict, access, ...(modeGeneration && { modeGeneration }) },
       routineCheck: action.kind === "auto" ? postgresRoutines(row.sql) : undefined,
       marks: action.kind === "auto" ? rules(ctx, action).marks : undefined,
+      exempt: action.kind === "auto" ? approval.decision?.exempt?.places : undefined,
       deadline: Math.min(row.leaseExpiresAt, row.expiresAt),
     };
   }
@@ -411,11 +451,7 @@ export function decideReview(
     // Without authority the request is refused below, as its agent already reads it.
     withdrawExecution(ctx, id, leaseId, !!live);
     if (source === "automatic" && action.permissionHold)
-      ctx.db
-        .prepare(
-          "UPDATE requests SET policy_json=json_set(policy_json,'$.permissionHold',?) WHERE id=?",
-        )
-        .run(leaseId, id);
+      recordHold(ctx, id, leaseId, policy?.approval?.decision?.permissionRevision ?? null);
     models.drop(leaseId);
     // Its access is already gone, so no sweep runs first: a lapsed lease must not turn this
     // refusal into an expiry.

@@ -10,6 +10,9 @@ use std::sync::{
 
 // The service refuses to approve a read whose review starts later than this.
 pub(super) const LOAD_WAIT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 60 });
+// How long a check waits for the saved choices to be matched with the columns of the read. The
+// whole statement goes to the model past that, early enough to answer within its own time.
+const MARK_WAIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 15 });
 // Requests taken before the host lets go of its lock.
 const SLICE: usize = 4;
 const SLICE_TIME: Duration = Duration::from_millis(4);
@@ -99,6 +102,12 @@ struct Card {
     reserved_revision: Option<Value>,
     prior_hits: Vec<Value>,
     held: Option<Held>,
+    // The last check of the driver, with the marks behind a view or a partition.
+    checked: Value,
+    // Each No saved after this read arrived and before its first check.
+    late: HashSet<Value>,
+    // The model was asked less because of a No. Any edit to the settings ends such a check.
+    narrowed: bool,
     corrected: bool,
     #[cfg(feature = "proof")]
     sent: bool,
@@ -110,7 +119,7 @@ struct Card {
     // The planned model's identifier and display name, as the claim gave them.
     judge: Value,
     activation: Option<Uuid>,
-    // Since when the read has waited for a model that is loading.
+    // Since when the check has waited for the saved choices, or for a model that is loading.
     waiting: Option<Instant>,
     deadline: u64,
     bound: Value,
@@ -119,6 +128,15 @@ struct Card {
     handed_off: bool,
     result: Option<Receiver<Value>>,
     stop: Option<Receiver<Value>>,
+}
+
+// The columns with a No, as the driver names them in a check.
+fn excluded(marks: &Value) -> HashSet<Value> {
+    let marks = marks.as_array().into_iter().flatten();
+    marks
+        .filter(|m| m["excluded"] == true)
+        .map(|m| json!({"schema":m["schema"],"table":m["table"],"column":m["column"],"property":m["property"]}))
+        .collect()
 }
 
 impl Card {
@@ -190,11 +208,76 @@ impl Card {
         if self.corrected || (!check.is_null() && check["refreshing"] != true) {
             return;
         }
-        self.update_permissions(
-            data.get("permissions")
-                .cloned()
-                .unwrap_or(json!({"unresolved":true,"hits":[]})),
-        );
+        self.checked = data
+            .get("permissions")
+            .cloned()
+            .unwrap_or(json!({"unresolved":true,"hits":[]}));
+        self.update_permissions(self.checked.clone());
+    }
+
+    // Whether a saved data choice can spare the model this read, or one of its questions. A view
+    // or a partition can lead to a Yes. A No only counts on a table the read names.
+    fn has_choices(&self) -> bool {
+        let named = |table: &Value| {
+            let sources = self.inspection["plan"]["sources"].as_array();
+            sources.is_some_and(|list| list.iter().any(|s| s["name"] == *table))
+        };
+        self.inspection["marks"].as_array().is_some_and(|marks| {
+            marks.iter().any(|m| {
+                m["property"] != "always_ask"
+                    && (m["value"] == true || (m["excluded"] == true && named(&m["table"])))
+            })
+        })
+    }
+
+    fn resolved(&self) -> bool {
+        let check = &self.view["permissions"];
+        check.is_object() && check["refreshing"] != true && self.inspection["refresh"] != true
+    }
+
+    // A data mark certainly applies, so a person decides whatever a model would say.
+    fn marked(&self) -> bool {
+        self.checked["unresolved"] == false
+            && self.checked["hits"]
+                .as_array()
+                .is_some_and(|hits| hits.iter().any(|h| h["property"] != "always_ask"))
+    }
+
+    // The names the model can be spared, with the settings that proved them.
+    fn exempt(&self) -> Option<Value> {
+        let places = self.checked["exempt"]
+            .as_array()
+            .filter(|_| self.resolved() && !self.corrected)?;
+        Some(json!({"revision":self.view["permissionRevision"],"places":places}))
+    }
+
+    // What held this read for a person. Its warnings stay on the card whatever changes next.
+    // Remember mode and the indirect marks of Adjust start from the columns, in Auto mode only.
+    fn keep_hold(&mut self, check: &Value, covered: bool) {
+        if check["unresolved"] == false
+            && let Some(columns) = check["columns"].as_array()
+        {
+            self.held = Some(Held {
+                revision: self.view["permissionRevision"].clone(),
+                columns: columns.iter().filter(|_| covered).cloned().collect(),
+                hits: check["hits"].as_array().cloned().unwrap_or_default(),
+            });
+        }
+        self.update_permissions(check.clone());
+    }
+
+    // An edit ends a check that skipped something: its silence no longer means anything. An alert
+    // it did raise stays on the card.
+    fn end_narrowed(&mut self) -> Option<Value> {
+        if self.result.is_some() || !std::mem::take(&mut self.narrowed) {
+            return None;
+        }
+        self.activation = None;
+        if !self.view["decision"].is_null() && !self.clear_verdict() {
+            return None;
+        }
+        self.clear_model();
+        Some(self.bound["leaseId"].clone())
     }
 
     fn update_permissions(&mut self, mut next: Value) {
@@ -225,6 +308,19 @@ impl Card {
                     hits.push(prior.clone());
                 }
             }
+        }
+        // A read keeps the alerts it waits with. A No can take a name off only on the first check,
+        // and only if it was saved before the read arrived.
+        if let Some(excluded) = next.get_mut("excluded").and_then(Value::as_array_mut) {
+            let shown = check.is_object().then(|| check["excluded"].as_array());
+            excluded.retain(|column| match shown {
+                Some(before) => before.is_some_and(|list| list.contains(column)),
+                None => !self.late.contains(column),
+            });
+        }
+        // Only the model check reads the places. The window names columns.
+        if let Some(next) = next.as_object_mut() {
+            next.remove("exempt");
         }
         *check = next;
         self.restrict_indirect_marks();
@@ -351,19 +447,16 @@ impl Card {
         if let Some(kind) = kind {
             self.view["hold"] = json!({"kind":kind,"name":result["name"].as_str()});
         }
+        // The run found the check out of date. A clear answer to fewer questions proves nothing now.
+        if self.narrowed
+            && (result["permissions"]["unresolved"] == true
+                || self.reserved_revision.as_ref() != self.view.get("permissionRevision"))
+        {
+            self.view["decision"] = Value::Null;
+        }
         if self.current_permissions(result) {
             self.inspection["refresh"] = json!(false);
-            let check = &result["permissions"];
-            if check["unresolved"] == false
-                && let Some(columns) = check["columns"].as_array()
-            {
-                self.held = Some(Held {
-                    revision: self.view["permissionRevision"].clone(),
-                    columns: columns.iter().cloned().collect(),
-                    hits: check["hits"].as_array().cloned().unwrap_or_default(),
-                });
-            }
-            self.update_permissions(check.clone());
+            self.keep_hold(&result["permissions"], true);
         }
         Ok(())
     }
@@ -381,6 +474,9 @@ impl Reviews {
                 reserved_revision: None,
                 prior_hits: Vec::new(),
                 held: None,
+                checked: Value::Null,
+                late: HashSet::new(),
+                narrowed: false,
                 corrected: false,
                 #[cfg(feature = "proof")]
                 sent: true,
@@ -417,6 +513,13 @@ impl Reviews {
         let (tx, rx) = mpsc::channel();
         self.cards.get_mut(&reference).unwrap().result = Some(rx);
         tx
+    }
+
+    // The driver's answer, ahead of the one from a database that does not exist.
+    #[cfg(test)]
+    pub(super) fn mock_check(&mut self, reference: Uuid, check: Value) {
+        let card = self.cards.get_mut(&reference).unwrap();
+        card.inspected(json!({"permissions":check}));
     }
 
     // Every request expires, or the Mac sleeps past every lease, before the next maintenance.
@@ -485,10 +588,17 @@ impl Reviews {
         rules: &Value,
         changes: &[Value],
         corrected: Option<Uuid>,
-    ) {
+    ) -> Vec<Value> {
+        let mut ended = Vec::new();
         for (reference, card) in self.cards.iter_mut().filter(|(_, c)| c.profile == id) {
+            if card.view["permissions"].is_null() {
+                let before = excluded(&card.inspection["marks"]);
+                card.late
+                    .extend(excluded(&rules["marks"]).difference(&before).cloned());
+            }
             card.inspection["marks"] = rules["marks"].clone();
             card.view["permissionRevision"] = rules["revision"].clone();
+            ended.extend(card.end_narrowed());
             if Some(*reference) == corrected {
                 card.activation = None;
                 card.corrected = true;
@@ -517,6 +627,7 @@ impl Reviews {
                 card.view["permissions"]["refreshing"] = json!(true);
             }
         }
+        ended
     }
 
     pub(super) fn refresh_mode(&mut self, profile: Uuid, mode: &Value, generation: &Value) {
@@ -1307,7 +1418,8 @@ impl Host {
                 .filter(|v| v.is_array())
                 .cloned()
                 .unwrap_or(json!(false));
-            job["permissionCheck"] = json!({"plan":card.inspection["plan"],"marks":reply["marks"]});
+            job["permissionCheck"] = json!({"plan":card.inspection["plan"],"marks":reply["marks"],
+                "exempt":reply["exempt"]});
         }
         let weak = self.reviews.host.clone();
         let bound = card.bound.clone();
@@ -1364,12 +1476,18 @@ impl Host {
         if card.model.is_none() || card.result.is_some() {
             return;
         }
-        let action = card.bound.clone();
+        let mut action = card.bound.clone();
+        let exempt = card.exempt();
+        let narrowed = exempt.is_some();
+        if let Some(exempt) = exempt {
+            action["exempt"] = exempt;
+        }
         let reply = self
             .check(card)
             .and_then(|_| self.review_call(action, "evaluate"))
             .unwrap_or(Value::Null);
         if let Some(card) = self.reviews.cards.get_mut(&reference) {
+            card.narrowed = narrowed;
             if reply["automatic"] != true {
                 card.activation = None;
             }
@@ -1383,31 +1501,62 @@ impl Host {
         }
     }
 
-    // The lease runs on while a local model loads. Start the review only once the model
-    // can answer, so a cold start costs it no time.
+    // A saved mark already holds this read, so no model is asked about it.
+    fn hold_marked(&mut self, reference: Uuid) {
+        let Some(card) = self.reviews.cards.get(&reference) else {
+            return;
+        };
+        let covered = self.delegated(card);
+        let mut action = card.bound.clone();
+        action["revision"] = card.view["permissionRevision"].clone();
+        let lease = card.bound["leaseId"].clone();
+        let reply = self
+            .check(card)
+            .and_then(|_| self.review_call(action, "hold"))
+            .unwrap_or(Value::Null);
+        if let Some(card) = self.reviews.cards.get_mut(&reference) {
+            card.waiting = None;
+            card.clear_model();
+            // No model speaks for this read any more, so the card must keep what settled it.
+            card.keep_hold(&card.checked.clone(), covered && reply["held"] == true);
+        }
+        if reply.is_null() {
+            self.clear_evaluations(Some(vec![lease]));
+        }
+    }
+
+    // The lease runs on while the driver matches the saved choices, and while a local model
+    // loads. A mark that applies settles the read at once. Otherwise start the review only when
+    // the model can answer, so a cold start costs it no time.
     fn evaluate_waiting(&mut self) {
         let waiting: Vec<_> = self
             .reviews
             .cards
             .iter()
             .filter(|(_, c)| c.model.is_some() && c.result.is_none())
-            .filter_map(|(&reference, c)| Some((reference, c.waiting?)))
+            .filter_map(|(&reference, c)| Some((reference, c.waiting?.elapsed())))
             .collect();
         if waiting.is_empty() {
             return;
         }
-        let settled = self.kev.settled();
-        for (reference, since) in waiting {
-            if !settled && since.elapsed() < LOAD_WAIT {
+        let loaded = self.kev.settled();
+        for (reference, waited) in waiting {
+            let Some(card) = self.reviews.cards.get_mut(&reference) else {
                 continue;
-            }
-            if let Some(card) = self.reviews.cards.get_mut(&reference) {
+            };
+            let ready = loaded || card.judge["model"] != KEV.id;
+            let resolved = !card.has_choices() || card.resolved();
+            if resolved && card.has_choices() && card.marked() {
+                self.hold_marked(reference);
+            } else if (ready || waited >= LOAD_WAIT) && (resolved || waited >= MARK_WAIT) {
                 card.waiting = None;
-                if !settled {
+                if !ready {
                     card.activation = None;
                 }
+                self.evaluate_card(reference);
+            } else {
+                continue;
             }
-            self.evaluate_card(reference);
             self.reviews.changed = true;
         }
     }
@@ -1693,6 +1842,9 @@ impl Host {
                 reserved_revision: None,
                 prior_hits: Vec::new(),
                 held: None,
+                checked: Value::Null,
+                late: HashSet::new(),
+                narrowed: false,
                 corrected: false,
                 #[cfg(feature = "proof")]
                 sent: false,
@@ -1702,7 +1854,7 @@ impl Host {
                 owner,
                 model,
                 judge: reply["planned"].clone(),
-                waiting: model.filter(|_| local).map(|_| Instant::now()),
+                waiting: None,
                 activation: model.and_then(|_| {
                     serde_json::from_value(reply["automatic"]["activation"].clone()).ok()
                 }),
@@ -1714,8 +1866,11 @@ impl Host {
                 stop: None,
             },
         );
-        // Only a local model has to load first.
-        if !local {
+        // A cloud model has nothing to wait for unless a saved choice can spare it the read.
+        let card = self.reviews.cards.get_mut(&reference).ok_or(())?;
+        if local || card.has_choices() {
+            card.waiting = card.model.map(|_| Instant::now());
+        } else {
             self.evaluate_card(reference);
         }
         Ok(true)
@@ -2263,4 +2418,193 @@ fn distinguishes_driver_and_wire_cuts() {
             if cut { Value::Null } else { json!(1) }
         );
     }
+}
+
+#[test]
+fn only_a_certain_data_mark_spares_the_model_a_read() {
+    let mut reviews = Reviews::with_read(Uuid::new_v4());
+    let card = reviews.cards.values_mut().next().unwrap();
+    card.view = json!({"permissionRevision":"now"});
+    let choices = |marks| {
+        let mut card = Reviews::with_read(Uuid::new_v4());
+        let card = card.cards.values_mut().next().unwrap();
+        card.inspection = json!({"plan":{"sources":[{"name":"members"}]},"marks":marks});
+        card.has_choices()
+    };
+    let mark =
+        |property: &str, value: bool| json!({"table":"members","property":property,"value":value});
+    assert!(!choices(json!([])));
+    assert!(!choices(json!([
+        mark("always_ask", true),
+        mark("client_data", false)
+    ])));
+    let elsewhere = |mut mark: Value| {
+        mark["table"] = json!("teams");
+        json!([mark])
+    };
+    // A view or a partition can lead to a Yes. A No only counts on a table the read names.
+    let yes = mark("client_data", true);
+    assert!(choices(json!([yes])) && choices(elsewhere(yes)));
+    let mut no = mark("personal_data", false);
+    no["excluded"] = json!(true);
+    assert!(choices(json!([no])) && !choices(elsewhere(no)));
+    // Nothing is known before the driver answers, nor once an edit asks for a new answer.
+    assert!(!card.resolved());
+    for (unresolved, property, held) in [
+        (false, "client_data", true),
+        (false, "personal_data", true),
+        (false, "always_ask", false),
+        (true, "client_data", false),
+    ] {
+        card.view["permissions"] = Value::Null;
+        let hits = json!([{"schema":"public","table":"members","property":property}]);
+        card.inspected(json!({"permissions":{"unresolved":unresolved,"hits":hits}}));
+        assert!(card.resolved());
+        assert_eq!(card.marked(), held, "{property} {unresolved}");
+    }
+    card.view["permissions"]["refreshing"] = json!(true);
+    assert!(!card.resolved());
+}
+
+#[test]
+fn an_edit_ends_a_check_that_skipped_a_question_but_keeps_its_alert() {
+    let profile = Uuid::new_v4();
+    let places = json!([{"at":7,"property":"client_data"}]);
+    let check = json!({"permissions":{"unresolved":false,"hits":[],"exempt":places}});
+    let clear = json!({"concerns":[]});
+    let alert = json!({"concerns":["secret"]});
+    for (decision, narrowed, ends, stays) in [
+        (Value::Null, true, true, Value::Null),
+        (clear.clone(), true, true, Value::Null),
+        (alert.clone(), true, false, alert),
+        (clear.clone(), false, false, clear),
+    ] {
+        let mut reviews = Reviews::with_read(profile);
+        let card = reviews.cards.values_mut().next().unwrap();
+        card.result = None;
+        card.bound = json!({"leaseId":"lease"});
+        card.view = json!({"permissionRevision":"before"});
+        card.inspected(check.clone());
+        // The window never needs the places.
+        assert!(card.view["permissions"]["exempt"].is_null());
+        assert_eq!(
+            card.exempt(),
+            Some(json!({"revision":"before","places":places}))
+        );
+        card.view["decision"] = decision;
+        (card.narrowed, card.activation) = (narrowed, Some(Uuid::new_v4()));
+        let rules = json!({"revision":"after","marks":[]});
+        let ended = reviews.refresh_permissions(profile, &rules, &[], None);
+        assert_eq!(ended, vec![json!("lease"); usize::from(ends)]);
+        let card = reviews.cards.values_mut().next().unwrap();
+        assert_eq!(card.view["decision"], stays);
+        assert_eq!(card.activation.is_none(), narrowed);
+        // The old places are worth nothing under the new settings.
+        assert!(card.exempt().is_none());
+    }
+}
+
+#[test]
+fn a_waiting_read_never_loses_an_alert_to_a_no_it_did_not_start_with() {
+    let profile = Uuid::new_v4();
+    let column = json!({"schema":"public","table":"members","column":"company_left","property":"client_data"});
+    let mut no = column.clone();
+    (no["value"], no["excluded"]) = (json!(false), json!(true));
+    let (before, after) = (json!([]), json!([no]));
+    let open = json!({"permissions":{"unresolved":false,"hits":[]}});
+    let settled = json!({"permissions":{"unresolved":false,"hits":[],"excluded":[column]}});
+    for (case, marks, first, excluded) in [
+        ("checked before the edit", &before, Some(&open), json!([])),
+        ("not checked yet", &before, None, json!([])),
+        // Another partition kept the question open, or the first check failed.
+        ("effective later", &after, Some(&open), json!([])),
+        ("failed first", &after, Some(&Value::Null), json!([])),
+        (
+            "sent after the edit",
+            &after,
+            Some(&settled),
+            json!([column]),
+        ),
+        ("sent after, not checked yet", &after, None, json!([column])),
+    ] {
+        let mut reviews = Reviews::with_read(profile);
+        let card = reviews.cards.values_mut().next().unwrap();
+        card.view = json!({});
+        card.inspection = json!({"marks":marks});
+        if let Some(first) = first {
+            card.inspected(first.clone());
+        }
+        let mut save = |marks: &Value, check: &Value| {
+            let rules = json!({"revision":Uuid::new_v4(),"marks":marks});
+            reviews.refresh_permissions(profile, &rules, &[], None);
+            let card = reviews.cards.values_mut().next().unwrap();
+            card.inspected(check.clone());
+            card.view["permissions"]["excluded"].clone()
+        };
+        assert_eq!(save(&after, &settled), excluded, "{case}");
+        // Taking the No away brings the alert back for good.
+        assert!(save(&before, &open).is_null(), "{case}");
+        assert_eq!(save(&after, &settled), json!([]), "{case}");
+    }
+}
+
+#[test]
+fn a_run_that_disproves_a_skipped_question_takes_its_clear_answer_back() {
+    for (kind, unresolved, edited, kept) in [
+        ("routines", false, false, true),
+        ("permissions", true, false, false),
+        ("refused", false, true, false),
+    ] {
+        let mut reviews = Reviews::with_read(Uuid::new_v4());
+        let card = reviews.cards.values_mut().next().unwrap();
+        card.bound = json!({});
+        card.view = json!({"permissionRevision":"before","decision":{"concerns":[]}});
+        card.narrowed = true;
+        card.reserve_automatic();
+        if edited {
+            card.view["permissionRevision"] = json!("after");
+        }
+        let mut result = json!({"kind":kind,"dispatched":false});
+        if unresolved {
+            result["permissions"] = json!({"unresolved":true,"hits":[],"columns":[]});
+        }
+        card.return_to_review(&result).unwrap();
+        assert_eq!(card.clear_verdict(), kept, "{kind}");
+    }
+}
+
+#[test]
+fn a_hold_before_the_model_is_evidence_like_one_from_a_run() {
+    let mut reviews = Reviews::with_read(Uuid::new_v4());
+    let card = reviews.cards.values_mut().next().unwrap();
+    card.view = json!({"permissionRevision":"now"});
+    let direct = json!({"schema":"public","table":"members","column":"email"});
+    let base = json!({"schema":"public","table":"contacts","column":"phone"});
+    let mut indirect = base.clone();
+    indirect["indirect"] = json!(["personal_data"]);
+    let hit =
+        json!({"schema":"public","table":"contacts","column":"phone","property":"personal_data"});
+    card.inspected(
+        json!({"permissions":{"unresolved":false,"hits":[hit],"columns":[direct,indirect]}}),
+    );
+    // Without Auto mode the warnings stay, and the approval teaches nothing.
+    let mut approve = json!({});
+    card.keep_hold(&card.checked.clone(), false);
+    card.view["permissions"]["refreshing"] = json!(true);
+    let found = card.checked.clone();
+    card.inspected(json!({"permissions":{"unresolved":false,"hits":[],"columns":[direct]}}));
+    assert_eq!(card.view["permissions"]["hits"], json!([hit]));
+    card.observe(&mut approve, true);
+    assert_eq!(approve, json!({}));
+    assert_eq!(card.view["permissions"]["columns"], json!([direct]));
+    card.keep_hold(&found, true);
+    assert_eq!(
+        card.view["permissions"]["columns"],
+        json!([direct, indirect])
+    );
+    card.observe(&mut approve, true);
+    assert_eq!(
+        approve["observation"],
+        json!({"revision":"now","heldRevision":"now","columns":[direct,base]})
+    );
 }

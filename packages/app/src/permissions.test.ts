@@ -1,12 +1,13 @@
 import { expect, it, vi } from "vitest";
-import { type Proposal, permissions } from "../../service/src/marks";
-import { currentReceipts, undoValue } from "./corrections";
+import { type Change, choose, type Proposal, permissions } from "../../service/src/marks";
+import { currentEdits, type Edit } from "./corrections";
 import { tableGrid, tabs } from "./models";
 import {
   batch,
   byTable,
   catalogReader,
   countTables,
+  dataRule,
   invalidTargets,
   permissionFinding,
   ruleSummary,
@@ -128,9 +129,9 @@ const item: Proposal = {
   harness: "codex-cli",
   reason: "<img> & text",
   changes: [
-    { ...phone, value: true, property: "personal_data" },
-    { ...phone, value: false, property: "always_ask" },
-    { ...phone, column: "a.<b>", property: "client_data", value: true },
+    { ...phone, value: true, property: "personal_data", from: "ask" },
+    { ...phone, value: false, property: "always_ask", from: "yes" },
+    { ...phone, column: "a.<b>", property: "client_data", value: true, from: "ask" },
   ],
 };
 it("finds column-only rules without merging names across schemas", () => {
@@ -183,42 +184,60 @@ it("labels data marks and separates unresolved reads", () => {
   );
   expect(permissionFinding({ unresolved: false, hits: [] })).toBe("");
 });
-it("keeps the direction and original setting for each receipt", () => {
-  const off = {
-    ...phone,
-    property: "personal_data" as const,
-    value: false,
-    prior: true,
-    tableDefault: true,
-  };
-  const on = {
-    ...phone,
-    property: "client_data" as const,
-    value: true,
-    prior: false,
-    tableDefault: false,
-  };
-  expect(undoValue([off, on], off)).toBe(true);
-  expect(undoValue([off, on], on)).toBe(false);
+it("keeps Undo only while the answer and the table's mark are still the same", () => {
+  const edit = (
+    column: string,
+    property: Edit["property"],
+    answer: Edit["answer"],
+    tableOn = false,
+  ) => ({ column: { ...phone, column }, property, answer, past: ["yes"], tableOn }) satisfies Edit;
+  const off = edit("phone", "personal_data", "ask", true);
+  const no = edit("phone", "client_data", "no");
   const table = { schema: phone.schema, table: phone.table, property: off.property, value: true };
-  const rules = { revision: "next", marks: [table, off, on, { ...on, column: "email" }] };
-  expect(currentReceipts([off, on], rules)).toEqual([off, on]);
-  expect(currentReceipts([off, on], { ...rules, marks: [table, on] })).toEqual([on]);
-  expect(currentReceipts([off, on], { ...rules, marks: [on] })).toEqual([on]);
-  const backOn = { ...off, value: true };
-  expect(undoValue([off, backOn], off)).toBe(true);
-  expect(undoValue([backOn], backOn)).toBe(true);
-  const item = {
-    id: "one",
-    profileId: "sandbox",
-    destinationRevision: "now",
-    revision: null,
-  };
+  const saved = (e: Edit) => choose(e.column, e.property, e.answer);
+  const kept = (marks: Change[]) => currentEdits([off, no], { revision: "next", marks });
+  const other = choose({ ...phone, column: "email" }, "client_data", "no");
+  expect(kept([table, saved(off), saved(no), other])).toEqual([off, no]);
+  // The exception went away: the column follows its table again.
+  expect(kept([table, saved(no)])).toEqual([no]);
+  // Off means nothing more than the usual checks, and that is not a No.
+  expect(kept([table, saved(off), { ...saved(no), excluded: undefined }])).toEqual([off]);
+  expect(kept([saved(no)])).toEqual([no]);
+});
+
+it("shows what each proposed change leads to, and never calls it a No", () => {
+  const item = { id: "one", profileId: "sandbox", destinationRevision: "now", revision: null };
+  const off = { ...phone, property: "personal_data", value: false, from: "yes" } as const;
   const html = batch({ ...item, remember: true, changes: [off] });
   expect(html).toContain("#ff646d");
   expect(html).toContain("You approved 3 reads held because");
   expect(html).toContain("More rejection options");
-  const ask = batch({ ...item, remember: true, changes: [{ ...on, property: "always_ask" }] });
+  expect(html).toMatch(/class="shift">Yes<svg.*<b>Ask the model<\/b>/);
+  const always = { ...off, property: "always_ask", value: true, from: "ask" } as const;
+  const ask = batch({ ...item, remember: true, changes: [always] });
   expect(ask).toContain("#6de5a4");
   expect(ask).toContain("You rejected 3 reads");
+  expect(ask).toMatch(/class="shift">No<svg.*<b>Yes<\/b>/);
+  const agent = { ...item, agent: "Codex CLI", harness: "codex-cli", reason: "Contacts" };
+  const on = (from: "no" | "ask") => ({ ...off, value: true, from });
+  expect(batch({ ...agent, changes: [on("no")] })).toMatch(/shift">No<svg.*<b>Yes<\/b>/);
+  expect(batch({ ...agent, changes: [on("ask")] })).toMatch(/shift">Ask the model<svg.*<b>Yes/);
+});
+
+it("asks the same question in Permissions and in Adjust", () => {
+  const html = dataRule("<phone>", "client_data", "no");
+  expect(html).toContain('aria-label="Does &lt;phone&gt; contain company data?"');
+  expect(html.match(/type="radio"/g)).toHaveLength(3);
+  expect(html.match(/checked/g)).toHaveLength(1);
+  expect(html).toMatch(/value="no" data-property="client_data" checked>No</);
+  const names = (rule: string) =>
+    new Set(Array.from(rule.matchAll(/ name="([^"]+)"/g), (m) => m[1]));
+  // Two rows on one screen never share a group, or one choice would clear the other.
+  expect(names(html).size).toBe(1);
+  expect(names(html + dataRule("phone", "client_data", "ask")).size).toBe(2);
+});
+
+it("names a No where only saved rules can be shown", () => {
+  expect(savedRules([choose(phone, "client_data", "no")])).toContain("Company data (No)");
+  expect(savedRules([choose(phone, "client_data", "ask")])).toContain("Standard checks");
 });

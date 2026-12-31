@@ -236,12 +236,13 @@ impl Host {
             .clone();
         change.as_object_mut().ok_or(())?.remove("window");
         let next = state.permission_call(&change)?;
-        state.reviews.refresh_permissions(
+        let ended = state.reviews.refresh_permissions(
             profile,
             &next,
             changes.as_array().ok_or(())?,
             correction.map(|(reference, _)| reference),
         );
+        state.clear_evaluations(Some(ended));
         Ok(next)
     }
 }

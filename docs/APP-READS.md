@@ -70,11 +70,11 @@ calculated fields by their inputs.
 When a read returns a column under another name, Gatekeeper
 can also send a shorter SELECT with the same names. It makes the source of the
 renamed column clearer. Gatekeeper builds it from the masked SQL alone.
-Both requests must fit before either leaves. They run together under one
-12-second deadline. If either fails, the read waits for approval. Otherwise
-Gatekeeper uses the higher score for each question.
+All requests must fit before any leaves. They run together under one
+12-second deadline. If one fails, the read waits for approval. Otherwise
+Gatekeeper uses the highest score for each question.
 
-If either masked statement exceeds 52,000 characters, Gatekeeper skips the model
+If any masked statement exceeds 52,000 characters, Gatekeeper skips the model
 and asks for approval. The selected model's own input limit can require
 approval sooner. Gatekeeper never truncates the statement to make it fit.
 The [long read measurements](../packages/service/evals/LONG-READS.md)
@@ -84,7 +84,7 @@ Gatekeeper sends no rows, agent intent or catalog metadata. If the rewrite
 cannot preserve the statement structure, the request stays manual. For example,
 a read with `varchar(10)` waits, because the grammar accepts only a literal there.
 The same applies if the model is unavailable,
-its answer is incomplete or any of its five questions raises a concern.
+its answer is incomplete or any of its questions raises a concern.
 Column alerts help human reviewers and have no vote in Auto mode.
 
 Each decision model has separate cutoffs and settings. Saving a key and
@@ -198,10 +198,52 @@ and 8 MiB, with `truncated` set when the app cuts the result.
 Each saved destination has independent settings. A table setting covers
 future columns too. A column can override each setting separately. For
 example, if a table has Always ask and Personal data, clearing Always ask
-on one column still leaves Personal data on. Either data mark requires
-approval in Auto mode. Clearing a mark never cancels a model finding.
-When a column setting matches its table again, it follows future changes
-to the table.
+on one column still leaves Personal data on. When a column setting matches
+its table again, it follows future changes to the table.
+
+For Personal data and Company data, each column has one of three answers.
+
+| Answer | What it does |
+| --- | --- |
+| Ask the model | The usual checks apply. Under a marked table this is an exception. |
+| Yes | Auto mode needs your approval. On a marked table, Yes is the table's own mark. |
+| No | The model stops judging this column for that kind of data. The answer stays whatever the table says. |
+
+Before asking a model, the app matches these answers with the columns the read
+uses. If it confirms a Yes, it asks no model, with Auto mode on or off. The read
+already needs you. The card then shows no model alert at all, not even one about a
+secret in another column. The names in Columns still count. If the database takes
+more than 15 seconds to describe the read, or cannot, the model gets the whole
+statement with its values masked. Always ask alone changes nothing here. The model
+still checks the read.
+
+A No is about one column of one table and one question. Personal data settles
+Identity. Company data settles Company data. Finances and ID, Secrets and Unknown
+content always read the whole statement. For the settled question only, the app
+puts a parameter in place of the column, also in the simplified version of the
+statement, and drops the new name of a result that is just that column. For
+example, with No for `company_left`, the Company data question about
+`SELECT company_left, api_token FROM memberships` reads
+`SELECT $1 , api_token FROM memberships`. When nothing else in the read can
+answer the question, nobody asks it. PostgreSQL always gets the original SQL.
+
+Only the driver can tell that a name is that column. It follows aliases and bare
+copies through a subquery or `WITH`. A star counts only if you answered No for every
+column behind it. The question keeps the column if it is the key of a `USING` or
+`NATURAL` join, if it comes through a set operation or a `SELECT *` in a subquery,
+or if a function in `FROM` makes names uncertain. A computed value keeps its
+question about the rest of the expression. A No on a table says nothing about its
+partitions, its parent or a view on it. If a partition or a parent of the table
+has another answer for the column, the question stays.
+
+A check that left something out counts only under the settings it started with.
+Any edit on the connection ends it, and the read waits for you. Before the read
+runs, the driver checks in the execution session that every name left out still
+shows only columns you answered No for. Otherwise the read waits too.
+
+Only you can answer No. An agent can propose to turn a mark on or off, and off
+means Ask the model. An exception saved before No existed stays Ask the model.
+An older version of the app reads a No as Ask the model.
 
 Permissions uses the saved login to count the readable tables and views
 on each connection, independently of Schema access. It reuses counts
@@ -293,8 +335,9 @@ such as for an alert of the decision model alone. Set the column in Permissions.
 
 Adjust changes Personal data or Company data immediately in Permissions.
 Undo restores the previous value, including a setting inherited from the
-table. The read still needs a decision. While a held read waits, Gatekeeper
-keeps the warnings that held it and adds warnings from later checks.
+table. The read still needs a decision. A new No takes no alert off a card that
+already waits. While a held read waits, Gatekeeper keeps the warnings that held it
+and adds warnings from later checks.
 When a check is incomplete, the card lists settings that may apply. If it
 cannot name any, it warns that the tables or columns are unclear.
 It retains up to 64 previous warnings per category until a complete check
@@ -313,10 +356,14 @@ The driver checks every partition and view dependency described above.
 Those checks can cover columns the read never uses. Counting all of them
 could turn three rejections into a recommendation for every partition.
 An indirect mark is available in Adjust and counts towards a recommendation
-only if that mark held the read in Auto mode. Three manual approvals of
-reads held by the same data mark suggest turning it off for that column.
-Only columns available in Permissions qualify. A view can still require
-approval because of a mark on a base table you cannot open directly.
+only if that mark held the read in Auto mode. Three manual approvals of separate
+reads that a Yes held in Auto mode suggest Ask the model instead, for that column
+and that kind of data. The count is about your approvals alone. It does not say
+whether a model checked those reads, or what one would find. If you accept, the
+usual checks apply to the column again. Under a marked table, that is an exception
+for this column. No suggestion ever answers No. Only columns available in
+Permissions qualify. A view can still require approval because of a mark on a base
+table you cannot open directly.
 
 A correction excludes the entire request, even after Undo. Automatic
 decisions, Request changes and unresolved references add nothing. The

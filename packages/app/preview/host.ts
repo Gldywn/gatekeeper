@@ -779,6 +779,7 @@ function shell(body: Body): unknown {
         return schemaCatalog();
       }
       if (input.kind === "suggest") return chat.suggestions(input.profileId, input.agent);
+      if (input.kind === "correct" && scenario.stage === "refuse") throw Error("refused");
       if (input.kind === "save" || input.kind === "correct") {
         for (const c of input.changes) savedMarks.set(key(c, c.property), c);
       }
