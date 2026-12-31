@@ -11,11 +11,24 @@ export interface Doc {
   // A JSON function read it: it may hold keys nobody could name.
   opaque?: true;
 }
+// A column of a table as the statement writes that table. One object per column, so two compare.
+export interface Origin {
+  schema: string | null;
+  table: string;
+  column: string;
+}
+export type Name = string | Origin;
+export const text = (name: Name) => (typeof name === "string" ? name : name.column);
+
 // One returned column. A `rest` slot stands for columns nobody could list: a table's own
 // ("pass", a column read through it keeps its name) or a function's or recursion's ("opaque").
 export interface Slot {
   label: string | null;
-  names: Set<string>;
+  // A table column's own name is held as its Origin, so its table follows it through every step.
+  // Any other name (a label, a JSON key) is plain text: the agent wrote it, so it never gives one.
+  names: Set<Name>;
+  // The one table column it is, whatever its label. A calculation has none.
+  direct?: Origin;
   from?: Set<string>;
   // Among them, the columns that go by another name where the query hands them over.
   renamed?: Set<string>;
@@ -44,7 +57,8 @@ export interface Scope {
   parent?: Scope;
 }
 export interface Value {
-  names: Set<string>;
+  names: Set<Name>;
+  direct?: Origin;
   // The table columns it hands over as they are, each a source() key. A calculation has none.
   from?: Set<string>;
   unknown: boolean;
@@ -63,8 +77,7 @@ export const UNTRACED = "";
 // empty column stands for a star on the table, an empty table for a column of one table or another.
 export const source = (schema: string | null, table: string, column: string) =>
   [schema ?? "", table, column].join("\0");
-const union = (...sets: (Set<string> | undefined)[]) =>
-  new Set(sets.flatMap((s) => [...(s ?? [])]));
+const union = <T>(...sets: (Set<T> | undefined)[]) => new Set(sets.flatMap((s) => [...(s ?? [])]));
 
 export const rest = (kind: "pass" | "opaque"): Slot => ({
   label: null,
@@ -84,7 +97,7 @@ export const whole = (...values: Value[]): Value => ({
   ...join(...values),
   docs: [...new Set(values.flatMap((v) => v.docs ?? []))],
 });
-export const named = (names: string[]): Value => ({ names: new Set(names), unknown: false });
+export const named = (names: Name[]): Value => ({ names: new Set(names), unknown: false });
 export const copy = (slot: Slot): Slot => ({ ...slot, names: new Set(slot.names) });
 // A relation reached only by its name: an upsert's EXCLUDED, RETURNING's `old` and `new`.
 export const hiddenRelation = (alias: string, slots: Slot[]): Relation => ({
@@ -99,7 +112,8 @@ export const hiddenRelation = (alias: string, slots: Slot[]): Relation => ({
 export function slotValue(slot: Slot): Value {
   const names = new Set(slot.names);
   if (slot.label !== null) names.add(slot.label);
-  return { names, from: slot.from, unknown: slot.unknown, docs: slot.docs };
+  const { direct, from, unknown, docs } = slot;
+  return { names, direct, from, unknown, docs };
 }
 
 // A positional rename (`AS f(a, b)`, `WITH x(a, b)`): each new label keeps what its column held.
@@ -123,6 +137,7 @@ export function merge(into: Slot[], next: Slot[]): void {
     const all = whole(...next.map(slotValue));
     for (const slot of into) {
       for (const n of all.names) slot.names.add(n);
+      slot.direct = undefined;
       slot.from = union(slot.from, all.from);
       slot.renamed = union(slot.renamed, ...next.map((s) => s.renamed));
       slot.unknown = true;
@@ -132,6 +147,7 @@ export function merge(into: Slot[], next: Slot[]): void {
   }
   next.forEach((slot, i) => {
     for (const n of slot.names) into[i].names.add(n);
+    if (into[i].direct !== slot.direct) into[i].direct = undefined;
     into[i].from = union(into[i].from, slot.from);
     into[i].renamed = union(into[i].renamed, slot.renamed);
     into[i].unknown ||= slot.unknown;
@@ -172,13 +188,27 @@ export function jsonObjectKeys(text: string): string[] {
 }
 
 export function summary(slots: Slot[]): QueryOutput {
-  const names = new Set<string>();
+  const names = new Map<string, Set<Origin>>();
+  const add = (name: string, origin?: Origin) => {
+    const origins = names.get(name) ?? new Set();
+    names.set(name, origin ? origins.add(origin) : origins);
+  };
+  const labels = new Map<string, Origin | undefined>();
   for (const slot of slots) {
-    for (const n of slotValue(slot).names) names.add(n);
-    for (const doc of slot.docs ?? []) for (const k of doc.keys) names.add(k);
+    for (const n of slotValue(slot).names) add(text(n), typeof n === "string" ? undefined : n);
+    for (const doc of slot.docs ?? []) for (const k of doc.keys) add(k);
+    if (slot.label === null) continue;
+    // Two results under one label leave it without a column of its own.
+    const shared = labels.has(slot.label) && labels.get(slot.label) !== slot.direct;
+    labels.set(slot.label, shared ? undefined : slot.direct);
   }
+  for (const [label, origin] of labels) add(label, origin);
   const opaque = (s: Slot) => s.docs?.some((d) => d.opaque) ?? false;
-  return { names: [...names], complete: !slots.some((s) => s.unknown || opaque(s)) };
+  return {
+    names: [...names.keys()],
+    sources: [...names].flatMap(([name, origins]) => [...origins].map((o) => ({ name, ...o }))),
+    complete: !slots.some((s) => s.unknown || opaque(s)),
+  };
 }
 
 export class OutputModel {
@@ -189,6 +219,7 @@ export class OutputModel {
   // One per table column, so every reference to that column, from any relation or level, meets
   // the same keys.
   private readonly documents = new Map<string, Doc>();
+  private readonly origins = new Map<string, Origin>();
 
   constructor(columns: Columns | undefined, exact: boolean) {
     this.columns = columns;
@@ -211,6 +242,13 @@ export class OutputModel {
       this.documents.set(id, doc);
     }
     return doc;
+  }
+
+  private origin(schema: string | null, table: string, column: string): Origin {
+    const id = source(schema, table, column);
+    const origin = this.origins.get(id) ?? { schema, table, column };
+    this.origins.set(id, origin);
+    return origin;
   }
 
   protected knows(alias: string, scope: Scope | undefined): boolean {
@@ -271,7 +309,8 @@ export class OutputModel {
       ? live.map(
           (c): Slot => ({
             label: c,
-            names: new Set([c]),
+            names: new Set([this.origin(schema, name, c)]),
+            direct: this.origin(schema, name, c),
             from: new Set([source(schema, name, c)]),
             unknown: false,
             docs: [this.doc(table, c)],
@@ -299,6 +338,7 @@ export class OutputModel {
             ...slots.map((s) => ({
               ...s,
               names: new Set(all.names),
+              direct: undefined,
               from: s.from?.has(UNTRACED) ? all.from : s.from,
               unknown: true,
             })),
@@ -372,7 +412,11 @@ export class OutputModel {
       );
       // A USING key matches on both sides and returns whichever has a row; names that differ only
       // by quoted case cannot be told apart outside PostgreSQL, so every match counts.
-      if (matches.length) return whole(own, ...matches.map(slotValue));
+      if (matches.length)
+        return {
+          ...whole(own, ...matches.map(slotValue)),
+          direct: matches.length === 1 ? matches[0].direct : undefined,
+        };
       // A table read without its column list passes the name through; a function or recursion
       // could have put anything under it, and so could an output this walker left unnamed.
       const unknowns = relations.flatMap((r) =>
@@ -440,7 +484,8 @@ export class OutputModel {
         ),
       });
     }
-    const all = whole(...matches.map(slotValue), ...tables);
+    const held = whole(...matches.map(slotValue), ...tables);
+    const all = { ...held, names: new Set([...held.names].map(text)) };
     return matches.length ? { ...all, unknown: true } : all;
   }
 

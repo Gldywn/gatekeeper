@@ -4,6 +4,9 @@ export interface SchemaContext {
   tables: string[];
   pii: string[];
   client: string[];
+  // The table columns behind these names, each as the statement writes its table. A name with none
+  // (a computed value, a JSON key) is only a name.
+  sources?: NamedSource[];
   // False when part of what it returns could not be traced, so a flag may be missing.
   complete: boolean;
 }
@@ -165,10 +168,19 @@ export function jsonKeyNames(path: string): string[] {
 /** A table's columns in their order, from the live connection; absent when reading text alone. */
 export type Columns = (ref: TableRef) => string[] | null;
 
+/** A name and the one table column it stands for: its own name, or an alias of that column. */
+export interface NamedSource {
+  name: string;
+  schema: string | null;
+  table: string;
+  column: string;
+}
+
 export interface QueryOutput {
   // Every name that describes a returned value: its label, the source columns and inner
   // labels it traces back to, the JSON keys read into it.
   names: string[];
+  sources: NamedSource[];
   // False when some returned value could not be traced, so a sensitive one may be missing.
   complete: boolean;
 }

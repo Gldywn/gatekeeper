@@ -7,6 +7,7 @@ import {
   merge,
   NOTHING,
   named,
+  type Origin,
   OutputModel,
   type Relation,
   rename,
@@ -357,7 +358,9 @@ class Resolver extends OutputModel {
       if (!target) continue;
       const star = starOf(target.val);
       if (star !== undefined) {
-        out.push(...this.star(star, scope, []).map((s) => ({ ...s, renamed: otherNames(s.from) })));
+        const written = strings(only(target.val)?.[1].fields);
+        for (const s of this.star(star, scope, []))
+          out.push({ ...within(s, written), renamed: otherNames(s.from) });
         continue;
       }
       const value = this.value(target.val, scope);
@@ -499,11 +502,11 @@ class Resolver extends OutputModel {
   private reference(fields: unknown[], scope: Scope): Value {
     const names = strings(fields);
     if (only(fields.at(-1))?.[0] === "A_Star") {
-      return whole(...this.star(names.at(-1) ?? null, scope, []).map(slotValue));
+      return within(whole(...this.star(names.at(-1) ?? null, scope, []).map(slotValue)), names);
     }
     const name = names.at(-1) ?? "";
     if (names.length === 1) return this.wholeRow(name, scope) ?? this.column(null, name, scope);
-    return this.column(names.at(-2) ?? null, name, scope);
+    return within(this.column(names.at(-2) ?? null, name, scope), names.slice(0, -1));
   }
 
   private expression(body: Node, scope: Scope): Value {
@@ -775,6 +778,19 @@ function creates(body: Node): boolean {
   return Boolean(body.intoClause) || (node(body.larg) && creates(body.larg));
 }
 
+// A relation answers to its table name alone, so what is written `a.t` can land on `b.t`. Keep only
+// the origins the written name allows: the names stay, without the table.
+function within<T extends Slot | Value>(held: T, qualifier: string[]): T {
+  const [schema, table] = qualifier;
+  if (table === undefined) return held;
+  const fits = (o: Origin) => o.table === table && (o.schema ?? schema) === schema;
+  return {
+    ...held,
+    names: new Set([...held.names].map((n) => (typeof n === "string" || fits(n) ? n : n.column))),
+    direct: held.direct && fits(held.direct) ? held.direct : undefined,
+  };
+}
+
 // `*` or `t.*` as the relation it expands, null for a bare star; undefined when not a star.
 function starOf(value: unknown): string | null | undefined {
   const ref = only(value);
@@ -794,7 +810,7 @@ export function outputPg(sql: string, columns?: Columns): QueryOutput | null {
   } catch {
     // The agent's SQL is untrusted: a shape that breaks the walker leaves the output untraced
     // instead of breaking the card, the decision or the trail.
-    return { names: [], complete: false };
+    return { names: [], sources: [], complete: false };
   }
 }
 

@@ -500,6 +500,7 @@ describe("textSchema", () => {
       tables: ["crm.people"],
       pii: [],
       client: [],
+      sources: [],
       complete: true,
     });
     expect(textSchema("SELECT id FROM t WHERE note = 'john@doe.com'", "postgresql")).toMatchObject({
@@ -595,11 +596,12 @@ describe("analyzeOutput, round 1 of the cross-review", () => {
     const ctes = ["c0 AS (SELECT 1 AS a, 2 AS b)"];
     for (let i = 1; i <= 24; i++) ctes.push(`c${i} AS (SELECT * FROM c${i - 1} x, c${i - 1} y)`);
     const sql = `WITH ${ctes.join(", ")} SELECT * FROM c24`;
-    expect(analyzeOutput(sql, "postgresql")).toEqual({ names: [], complete: false });
+    expect(analyzeOutput(sql, "postgresql")).toEqual({ names: [], sources: [], complete: false });
     expect(
       analyzeOutput(sql.replace("SELECT * FROM c24", "SELECT 1 FROM c24"), "postgresql"),
     ).toEqual({
       names: [],
+      sources: [],
       complete: true,
     });
   });
@@ -1266,5 +1268,143 @@ describe("analyzeOutput on PostgreSQL's own grammar", () => {
       ],
       ["SELECT s.text FROM (SELECT 'x'::text) s", null, ["text"], true],
     ]);
+  });
+});
+
+describe("textSchema, the column behind a flagged name", () => {
+  const live: Record<string, string[]> = {
+    staff: ["id", "team_id", "left_at", "status", "profile"],
+    teams: ["id", "status", "company_left"],
+    contacts: ["id", "team_id", "company_left", "company_name"],
+    "a.firms": ["id", "company_name"],
+    "b.firms": ["id", "company_name"],
+  };
+  const behind = (sql: string, columns: Live = live) =>
+    textSchema(sql, "postgresql", lookup(columns))?.sources?.map((s) => {
+      const column = [s.schema, s.table, s.column].filter((part) => part !== null).join(".");
+      return s.name === s.column ? column : `${s.name} = ${column}`;
+    });
+  const cases = (list: [sql: string, sources: string[], columns?: Live][]) => {
+    for (const [sql, sources, columns] of list) expect(behind(sql, columns), sql).toEqual(sources);
+  };
+
+  it("gives the column that has the name, wherever the read returns it from", () => {
+    cases([
+      ["SELECT id, company_left FROM contacts WHERE team_id = 4", ["contacts.company_left"]],
+      ["SELECT * FROM contacts", ["contacts.company_left", "contacts.company_name"]],
+      ["SELECT company_left AS x FROM contacts", ["contacts.company_left"]],
+      ["SELECT upper(company_name) FROM contacts", ["contacts.company_name"]],
+      ["SELECT max(company_name) AS company_name FROM contacts", ["contacts.company_name"]],
+      [
+        "WITH c AS (SELECT * FROM contacts) SELECT x.company_name FROM c x",
+        ["contacts.company_name"],
+      ],
+      [
+        "SELECT company_left FROM contacts JOIN teams USING (company_left)",
+        ["contacts.company_left", "teams.company_left"],
+      ],
+      ["SELECT c.company_name FROM a.firms c", ["a.firms.company_name"]],
+      // Without the columns, nothing proves that the table has one.
+      ["SELECT company_name FROM contacts", [], null],
+    ]);
+  });
+
+  it("gives the column an alias stands for only when the read returns that column itself", () => {
+    const left = ["company_left = staff.left_at"];
+    cases([
+      ["SELECT s.id, s.left_at AS company_left FROM staff s WHERE s.team_id = 4", left],
+      ["SELECT left_at::date AS company_left FROM staff", left],
+      ["SELECT x.company_left FROM (SELECT left_at AS company_left FROM staff) x", left],
+      ["WITH x(company_left) AS (SELECT left_at FROM staff) SELECT * FROM x", left],
+      ["SELECT left_at IS NOT NULL AS company_left FROM staff", []],
+      ["SELECT date(left_at) AS company_left FROM staff", []],
+      ["SELECT coalesce(left_at, now()) AS company_left FROM staff", []],
+      ["SELECT CASE WHEN id > 1 THEN left_at END AS company_left FROM staff", []],
+      ["SELECT (SELECT left_at FROM staff LIMIT 1) AS company_left", []],
+      ["SELECT count(*) AS company_left FROM staff", []],
+      ["SELECT profile->>'left' AS company_left FROM staff", []],
+      ["SELECT profile->>'company_left' FROM staff", []],
+      ["SELECT left_at AS company_left FROM staff UNION SELECT status FROM teams", []],
+      ["SELECT left_at AS company_left, status AS company_left FROM staff", []],
+      [
+        "WITH RECURSIVE r AS (SELECT left_at AS company_left FROM staff UNION SELECT * FROM r) SELECT * FROM r",
+        [],
+      ],
+    ]);
+  });
+
+  it("never gives a column that only shares the name", () => {
+    cases([
+      [
+        "SELECT s.status, count(*) AS company_left FROM staff s JOIN teams t ON t.company_left = s.status GROUP BY s.status",
+        [],
+      ],
+      [
+        "SELECT c.company_left FROM contacts c JOIN teams t ON t.company_left = c.company_left",
+        ["contacts.company_left"],
+      ],
+      [
+        "WITH contacts AS (SELECT count(*) AS company_left FROM staff) SELECT company_left FROM contacts",
+        [],
+      ],
+      ["SELECT a.firms.company_name FROM a.firms, b.firms", ["a.firms.company_name"]],
+      ["SELECT a.firms.* FROM a.firms, b.firms", ["a.firms.company_name"]],
+      [
+        "SELECT (SELECT a.firms.company_name FROM b.firms WHERE b.firms.company_name <> '' LIMIT 1) FROM a.firms",
+        [],
+      ],
+    ]);
+  });
+
+  // An unqualified name could be either table: only the connection's search path tells.
+  it("gives nothing for a table written both with and without its schema", () => {
+    const both = { ...live, firms: ["id", "company_name"] };
+    cases([
+      ["SELECT f.company_name FROM firms f JOIN b.firms g ON g.id = f.id", [], both],
+      [
+        "SELECT g.company_name FROM firms f JOIN b.firms g ON g.id = f.id",
+        ["b.firms.company_name"],
+        both,
+      ],
+    ]);
+  });
+
+  it("leaves the names, their order and their count as they were", () => {
+    const sql =
+      "SELECT s.left_at AS company_left, c.*, upper(c.company_name) FROM staff s, contacts c";
+    expect(analyzeOutput(sql, "postgresql", lookup(live))?.names).toEqual([
+      "left_at",
+      "company_left",
+      "id",
+      "team_id",
+      "company_name",
+      "upper",
+    ]);
+  });
+});
+
+// SECURITY: the agent writes the JSON keys, and one may hold any character once decoded. It never
+// stands for a table's column, and it reads as written.
+describe("textSchema, a JSON key made to look like a column", () => {
+  const live = lookup({ staff: ["id", "profile"], contacts: ["id", "company_left"] });
+  const forged = String.raw`{"\u0000contacts\u0000company_left": 1}`;
+  const hiding = String.raw`{"company_name\u0000x": 1}`;
+  const from = "FROM staff s JOIN contacts c ON c.company_left = s.id";
+
+  it("gives no column, whatever reads the key", () => {
+    for (const sql of [
+      `SELECT xmlforest(s.profile @> '${forged}' AS x) ${from}`,
+      `SELECT s.profile ${from} WHERE s.profile @> '${forged}'`,
+      `SELECT x.v ${from} JOIN LATERAL (SELECT xmlforest(s.profile @> '${forged}' AS x) AS v) x ON true`,
+    ]) {
+      const schema = textSchema(sql, "postgresql", live);
+      expect(schema?.client, sql).toEqual(["\0contacts\0company_left"]);
+      expect(schema?.sources, sql).toEqual([]);
+    }
+  });
+
+  it("keeps the flag on the whole key", () => {
+    const sql = `SELECT xmlforest(s.profile @> '${hiding}' AS x) FROM staff s`;
+    expect(textSchema(sql, "postgresql", live)?.client).toEqual(["company_name\0x"]);
   });
 });

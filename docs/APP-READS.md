@@ -281,6 +281,14 @@ Older flags have no source. A blank row of flags is no guarantee about the data.
 
 ## Remember mode
 
+Adjust lists the names flagged on the card, each with the column a change
+applies to. Under an alias, it shows the column the alias stands for. A
+computed value or a JSON key has no column to change, even if another column
+in the read has the same name. Adjust also lists the columns behind a
+Permissions warning, and any column you have just changed from the card. If the
+card only warns that some columns may not be highlighted, it offers no Adjust.
+Set those columns in Permissions.
+
 Adjust changes Personal data or Company data immediately in Permissions.
 Undo restores the previous value, including a setting inherited from the
 table. The read still needs a decision. While a held read waits, Gatekeeper
@@ -293,8 +301,9 @@ Once you make a correction, the findings stay on the card.
 
 Gatekeeper counts separate requests on each saved destination and column.
 Only a resolved read can offer corrections or contribute to a count.
-Adjust and rejection counts use the columns the read references directly
-in its select list, filters, joins, sorting and grouping. A star includes
+Rejection counts use the columns the read references directly
+in its select list, filters, joins, sorting and grouping, and Adjust offers a
+flagged column only among them. A star includes
 the columns of the referenced table. Three manual rejections on an
 unmarked column suggest Always ask.
 

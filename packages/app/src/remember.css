@@ -75,7 +75,7 @@
   font: 600 14px / 1.35 var(--font-ui);
   letter-spacing: -0.02em;
   gap: 7px;
-  margin: 8px 9px 5px;
+  margin: 0;
 }
 .memory-title svg {
   width: 16px;
@@ -83,28 +83,84 @@
   color: var(--honey);
 }
 .memory-menu p {
-  margin: 0 9px 11px;
+  margin: 4px 0 0 23px;
   color: #c1c2cd;
   font: 12px / 1.45 var(--font-ui);
   text-wrap: pretty;
 }
-.feedback-target {
-  border-top: 1px solid #ffffff18;
-  padding-top: 5px;
+.memory-menu:has(.choices) {
+  container-type: inline-size;
+  width: 440px;
+  padding: 0;
 }
-.feedback-target + .feedback-target {
-  margin-top: 5px;
+.memory-head {
+  padding: 14px 16px 13px;
 }
-.feedback-target code {
-  display: block;
-  margin: 6px 9px;
-  color: #b5b7c8;
-  font: 12px / 1.4 var(--font-mono);
-  overflow-wrap: anywhere;
+.flagged {
+  border-top: 1px solid #ffffff1c;
+  padding: 14px 16px 16px;
+  & code {
+    overflow-wrap: anywhere;
+  }
+  & .options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 12px;
+  }
 }
-.feedback-target strong {
-  color: #f3f2f7;
-  font-weight: 600;
+.memory-menu p.flagged {
+  margin: 0;
+}
+.flagged-name {
+  display: flex;
+  gap: 8px;
+  & > span {
+    display: flex;
+    flex: none;
+    height: 20px;
+    align-items: center;
+  }
+  & svg {
+    width: 16px;
+    height: 16px;
+    stroke-width: 2;
+  }
+  & code {
+    min-width: 0;
+    font: 620 14px / 20px var(--font-mono);
+    letter-spacing: -0.014em;
+    color: var(--ink);
+  }
+}
+.applies {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin: 4px 0 0 24px;
+  font: 440 12.5px / 1.48 var(--font-ui);
+  color: #c1c2cd;
+  & > span {
+    flex: none;
+  }
+  & code {
+    min-width: 0;
+    font: 410 12px / 1.5 var(--font-mono);
+    text-wrap: pretty;
+  }
+  & strong {
+    font-weight: 560;
+    color: #f3f2f7;
+  }
+}
+@container (max-width: 426px) {
+  .flagged .options {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .applies {
+    display: block;
+  }
 }
 .memory-menu button {
   border-radius: 7px;
@@ -188,12 +244,24 @@
   }
 }
 
-.memory-menu .feedback-target button {
-  padding: 8px 9px;
-  gap: 10px;
-  font-size: 13px;
-  font-weight: 500;
+.memory-menu .options button {
+  min-height: 38px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  gap: 7px;
+  font: 510 12.5px / 1.35 var(--font-ui);
   color: var(--ink);
+  background: linear-gradient(#ffffff12, #ffffff08);
+  box-shadow:
+    inset 0 0 0 1px #ffffff17,
+    inset 0 1px #ffffff09,
+    0 1px 2px #0002;
+}
+.memory-menu .options button:hover {
+  background: #ffffff19;
+}
+.memory-menu .options button:focus-visible {
+  outline-offset: 1px;
 }
 .change-symbol {
   display: inline-flex;
@@ -202,6 +270,8 @@
   height: 21px;
 }
 .change-symbol svg {
+  /* The sign reaches the edge of the drawing. A box between two pixels would cut it. */
+  overflow: visible;
   width: 100%;
   height: 100%;
   color: inherit;

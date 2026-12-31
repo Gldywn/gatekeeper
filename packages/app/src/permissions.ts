@@ -189,13 +189,14 @@ export function flyout(
   function position() {
     const box = anchor.getBoundingClientRect();
     const split = anchor.matches(".reject-more, .approve-more");
+    const width = split ? 288 : 440;
     const below = split
       ? (!anchor.matches(".approve-more") || innerWidth > 600) && innerHeight - box.bottom > 110
       : box.top < 245;
     const left = split
       ? anchor.previousElementSibling!.getBoundingClientRect().left
-      : box.right - 282;
-    panel.style.left = `${Math.max(8, Math.min(innerWidth - 296, left))}px`;
+      : box.right - width + 6;
+    panel.style.left = `${Math.max(8, Math.min(innerWidth - width - 8, left))}px`;
     panel.style.top = below ? `${box.bottom + 7}px` : "auto";
     panel.style.bottom = below ? "auto" : `${innerHeight - box.top + 7}px`;
     panel.style.maxHeight = `${(below ? innerHeight - box.bottom : box.top) - 18}px`;

@@ -1,6 +1,14 @@
-import { type Change, type Column, key, permissions, type Rules } from "../../service/src/marks";
+import {
+  type Change,
+  type Column,
+  key,
+  permissions,
+  type Rules,
+  type Target,
+} from "../../service/src/marks";
 import { escapeName } from "../../ui/src/html";
 import { keyIcon } from "../../ui/src/icons";
+import { dataMarks } from "../../ui/src/render/findings";
 import { sqlBody } from "../../ui/src/render/queue";
 import type { Card } from "../../ui/src/types";
 import { failure, lateSpinner } from "./appearance";
@@ -9,7 +17,9 @@ import {
   flyout,
   invoke,
   labels,
+  type PermissionFinding,
   qualified,
+  quote,
   type ReviewColumn,
   symbol,
 } from "./permissions";
@@ -19,9 +29,13 @@ const adjust =
   '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true"><path d="M2 5.5h2.5m5 0H18M2 14.5h8.5m5 0H18"/><circle cx="7" cy="5.5" r="2.5"/><circle cx="13" cy="14.5" r="2.5"/></svg>';
 type Edit = Change & Column;
 const data = ["personal_data", "client_data"] as const;
-type Receipt = Edit & { prior: boolean; tableDefault: boolean };
+// `name` is what the card called the column, which can be an alias.
+type Receipt = Edit & { prior: boolean; tableDefault: boolean; name?: string };
 type State = { changes: Receipt[]; revision: string | null; busy: boolean; refresh?: () => void };
 const edits = new Map<string, State>();
+const NO_COLUMN = "No column to adjust.";
+const address = ({ schema, table, column }: Column) =>
+  escapeName([schema, table, column].map(quote).join("."));
 
 export function forgetClosed(references: Set<string>) {
   for (const reference of edits.keys()) if (!references.has(reference)) edits.delete(reference);
@@ -52,25 +66,77 @@ export function currentReceipts(receipts: Receipt[], rules: Rules) {
   });
 }
 
+type DataMark = (typeof data)[number];
+export type Adjustment = { name: string; marks: DataMark[]; column?: ReviewColumn };
+
+// One line per name the card flags, with the column a change would apply to. A result can borrow
+// a column's name, so a name alone never picks one. A Permissions setting and an earlier change
+// add their own column, whatever the names say.
+export function adjustments(
+  { columns = [], hits }: PermissionFinding,
+  schema: Card["schema"],
+  { marks = [], changes = [] }: { marks?: Change[]; changes?: Change[] } = {},
+) {
+  const found: Adjustment[] = [];
+  const flags = [
+    ...(schema?.pii ?? []).map((name) => [name, "personal_data"] as const),
+    ...(schema?.client ?? []).map((name) => [name, "client_data"] as const),
+  ];
+  for (const [name, mark] of flags) {
+    const sources = schema?.sources?.filter((s) => s.name === name) ?? [];
+    const own = columns.filter(
+      (c) =>
+        !c.indirect &&
+        sources.some(
+          (s) =>
+            s.column === c.column && s.table === c.table && (s.schema ?? c.schema) === c.schema,
+        ),
+    );
+    for (const column of own.length ? own : [undefined])
+      found.push({ name, marks: [mark], column });
+  }
+  // A table setting stands for its columns, except those set apart.
+  const apart = new Set(marks.filter((m) => m.column && !m.value).map((m) => key(m, m.property)));
+  for (const column of columns) {
+    if (found.some((a) => a.column === column)) continue;
+    const at = ({ schema, table }: Target) => schema === column.schema && table === column.table;
+    const reasons = data.filter(
+      (property) =>
+        changes.some((c) => c.property === property && at(c) && c.column === column.column) ||
+        hits.some(
+          (h) =>
+            h.property === property &&
+            at(h) &&
+            (h.column ? h.column === column.column : !apart.has(key(column, property))),
+        ),
+    );
+    if (reasons.length) found.push({ name: column.column, marks: reasons, column });
+  }
+  return found;
+}
+
 export function corrections(
   legend: HTMLElement,
   card: Card,
   profile: Profile,
-  columns: ReviewColumn[],
+  check: PermissionFinding,
   reference: string,
-  refreshing = false,
 ) {
   const state: State = edits.get(reference) ?? { changes: [], busy: false, revision: null };
   edits.set(reference, state);
+  const { columns = [], refreshing = false } = check;
+  const editable = adjustments(check, card.schema, state).some((a) => a.column);
   const counts = new Map<string, number>();
   for (const c of columns) {
     const name = c.column.toLowerCase();
     counts.set(name, (counts.get(name) ?? 0) + 1);
   }
-  const nameOf = (c: Column) =>
-    counts.get(c.column.toLowerCase()) === 1
-      ? `<code>${escapeName(c.column)}</code>`
-      : qualified(c);
+  const nameOf = (c: Receipt) =>
+    c.name !== undefined && c.name !== c.column
+      ? `<code title="${address(c)}">${escapeName(c.name)}</code>`
+      : counts.get(c.column.toLowerCase()) === 1
+        ? `<code>${escapeName(c.column)}</code>`
+        : qualified(c);
   legend.insertAdjacentHTML(
     "beforeend",
     `<span class="feedback inline"><button class="correct" aria-label="Adjust column marks">${adjust}Adjust</button></span><span class="receipts" aria-live="polite"></span>${failure}`,
@@ -87,7 +153,7 @@ export function corrections(
   const menu = flyout(
     button,
     "Column permissions",
-    `<div class="memory-title">${keyIcon}Column permissions</div><p>Changes take effect immediately.</p><div class="choices"></div>`,
+    `<div class="memory-head"><div class="memory-title">${keyIcon}Column permissions</div>${editable ? "<p>Changes take effect immediately.</p>" : ""}</div><div class="choices"></div>`,
     populate,
   );
   const choices = menu.querySelector<HTMLElement>(".choices")!;
@@ -120,7 +186,7 @@ export function corrections(
     receipts.innerHTML = state.changes
       .map((c) => {
         const name = nameOf(c);
-        return `<span class="receipt"><span>${symbol(c)}${name}<span>${labels[c.property]} turned ${c.value ? "on" : "off"}</span></span><button aria-label="Undo change to ${labels[c.property]} for ${escapeName(c.column)}" ${state.busy ? "disabled" : ""}>Undo</button></span>`;
+        return `<span class="receipt"><span>${symbol(c)}${name}<span>${labels[c.property]} turned ${c.value ? "on" : "off"}</span></span><button aria-label="Undo change to ${labels[c.property]} for ${escapeName(c.name ?? c.column)}" ${state.busy ? "disabled" : ""}>Undo</button></span>`;
       })
       .join("");
     receipts.querySelectorAll("button").forEach((undo, i) => {
@@ -193,29 +259,41 @@ export function corrections(
         if (before !== state.changes.length) render();
         const read = permissions(rules.marks);
         const options: Receipt[] = [];
-        choices.innerHTML = columns
-          .map((c) => {
-            const actions = (c.indirect ?? data)
-              .map((property) => {
-                const value = !read(c, property);
-                const original = state.changes.find(
-                  (edit) => key(edit, edit.property) === key(c, property),
-                );
-                const change = {
-                  ...c,
-                  property,
-                  value,
-                  prior: original?.prior ?? !value,
-                  tableDefault: read({ schema: c.schema, table: c.table }, property),
-                };
-                options.push(change);
-                const label = (value ? "Contains " : "Not ") + labels[property].toLowerCase();
-                return `<button aria-label="${label} (${escapeName(c.column)})">${symbol(change)}${label}</button>`;
-              })
+        const list = adjustments(check, card.schema, { ...state, marks: rules.marks });
+        choices.innerHTML = list
+          .map(({ name, marks, column }) => {
+            const title = `${escapeName(name)}, ${marks.map((m) => labels[m]).join(", ")}`;
+            const icons = marks
+              .map((m) => `<span class="${dataMarks[m].tone}">${dataMarks[m].icon}</span>`)
               .join("");
-            return `<div class="feedback-target">${qualified(c)}${actions}</div>`;
+            const line = (applies: string, actions = "") =>
+              `<section class="flagged" aria-label="${title}"><div class="flagged-name">${icons}<code>${escapeName(name)}</code></div><div class="applies">${applies}</div>${actions}</section>`;
+            if (!column) return line(NO_COLUMN);
+            const actions = (column.indirect ?? data).map((property) => {
+              const value = !read(column, property);
+              const original = state.changes.find(
+                (edit) => key(edit, edit.property) === key(column, property),
+              );
+              const change = {
+                ...column,
+                name,
+                property,
+                value,
+                prior: original?.prior ?? !value,
+                tableDefault: read({ schema: column.schema, table: column.table }, property),
+              };
+              options.push(change);
+              const label = (value ? "Contains " : "Not ") + labels[property].toLowerCase();
+              return `<button aria-label="${label} (${escapeName(name)}, ${address(column)})">${symbol(change)}${label}</button>`;
+            });
+            return line(
+              `<span>Applies to</span> ${qualified(column)}`,
+              `<div class="options">${actions.join("")}</div>`,
+            );
           })
           .join("");
+        // The settings may have changed since the card was drawn.
+        if (!list.length) choices.innerHTML = `<p class="flagged">${NO_COLUMN}</p>`;
         choices.querySelectorAll("button").forEach((choice, i) => {
           choice.onclick = () => void save(options[i]);
         });

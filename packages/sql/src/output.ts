@@ -6,6 +6,7 @@ import {
   piiColumns,
   type QueryOutput,
   type SchemaContext,
+  type TableRef,
 } from "./schema";
 
 // What leaves the database for the agent, as opposed to everything the statement mentions.
@@ -19,12 +20,20 @@ export function analyzeOutput(
 
 // The reviewer's annotation: the statement's tables, and the personal and company data among the
 // names of what it returns. Output that does not parse counts as untraced.
-function outputSchema(tables: string[], output: QueryOutput | null): SchemaContext {
+function outputSchema(tables: TableRef[], output: QueryOutput | null): SchemaContext {
   const names = output?.names ?? [];
+  const pii = piiColumns(names);
+  const client = clientColumns(names);
+  const flagged = new Set([...pii, ...client]);
+  // Only the connection's search path tells which table an unqualified name is. Beside the same
+  // name written with a schema, it could be either.
+  const known = (schema: string | null, table: string) =>
+    schema !== null || !tables.some((t) => t.schema !== null && t.name === table);
   return {
-    tables,
-    pii: piiColumns(names),
-    client: clientColumns(names),
+    tables: tables.map(formatRef),
+    pii,
+    client,
+    sources: output?.sources.filter((s) => flagged.has(s.name) && known(s.schema, s.table)),
     complete: output?.complete ?? false,
   };
 }
@@ -36,7 +45,5 @@ export function textSchema(
   columns?: Columns,
 ): SchemaContext | null {
   const tables = engineFor(databaseType).tables(sql);
-  return tables
-    ? outputSchema(tables.map(formatRef), analyzeOutput(sql, databaseType, columns))
-    : null;
+  return tables ? outputSchema(tables, analyzeOutput(sql, databaseType, columns)) : null;
 }

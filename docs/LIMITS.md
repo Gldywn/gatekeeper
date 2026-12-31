@@ -129,6 +129,9 @@ New connections start in `verify-full` by default. The certificate checks below 
 | You reuse a label for a different connection | New requests with that `target` go to the connection that now has the label. Access stays with each connection. |
 | A connection ends or you switch databases after approving a request but before Gatekeeper sends it | If the request is then declined, an Audit Trail export can show both your earlier approval and the final rejection. The statement did not run. |
 | Ask has sharing off and the connection fails between the final check and sending SQL | The agent learns only that the request settled. The Audit Trail can say “query failed” even if the statement never reached PostgreSQL. |
+| One read writes the same table name both with and without its schema | **Adjust** finds no column for the names that come from the table without a schema. Set the column in **Permissions**. |
+| Your login can read only some columns of a table | **Adjust** finds no column for the names flagged from that table. Set the column in **Permissions**. |
+| An alias takes a different column in each part of a `UNION`, names two results, or is renamed by an outer query | **Adjust** finds no column for that alias. Set the column in **Permissions**. |
 | Another window covers Gatekeeper completely while you turn on Write or Destructive | The dialog can close. Open it again. |
 | Auto mode hands a read back to you, or the next read appears late, just as you click | **Approve** can be active at once, so that click approves the read. Changes are not affected. |
 | You change the decision model while the local one is still loading, with a request open | The app uses slightly more processor time until that request is settled. |

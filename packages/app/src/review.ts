@@ -28,7 +28,7 @@ import { setText } from "./appearance";
 import { assessment, type TableFacts } from "./assessment";
 import { openExport } from "./audit-export";
 import type { conversations, Draft } from "./conversation";
-import { corrected, corrections, forgetClosed } from "./corrections";
+import { adjustments, corrected, corrections, forgetClosed } from "./corrections";
 import { type Entry, historyList } from "./history";
 import {
   checkingRead,
@@ -960,19 +960,20 @@ export function inbox(
       }
       const note = find(".cs-auto");
       const legend = find(".cs-legend");
-      // Adjust corrects a mark the person can see, or one they have just changed.
-      const marked =
-        legend.childElementCount ||
-        row.permissions?.hits.some((hit) => hit.property !== "always_ask") ||
-        corrected(row.reference);
-      const columns =
-        marked && row.verdict === "read" && !row.startedAt && !row.permissions?.unresolved
-          ? row.permissions?.columns
-          : undefined;
-      if (legend.childElementCount || columns?.length)
+      // Adjust answers a name the card flags, or a change just made from it. A warning that
+      // some columns may not be highlighted names none.
+      const found = row.permissions;
+      const adjustable =
+        row.verdict === "read" &&
+        !row.startedAt &&
+        found?.columns &&
+        !found.unresolved &&
+        (adjustments(found, card.schema).length > 0 ||
+          (found.columns.length > 0 && corrected(row.reference)));
+      if (legend.childElementCount || adjustable)
         legend.insertAdjacentHTML("afterbegin", columnSource);
-      const correcting = columns?.length
-        ? corrections(legend, card, profile, columns, row.reference, row.permissions?.refreshing)
+      const correcting = adjustable
+        ? corrections(legend, card, profile, found, row.reference)
         : undefined;
       note.setAttribute("role", "status");
       note.innerHTML = finding;
