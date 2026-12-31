@@ -1,6 +1,8 @@
+import type { DataProperty } from "../../service/src/marks";
 import { checkLoad, type Facts, planLoad, relKey } from "../../sql/src/load";
 import { textSchema } from "../../sql/src/output";
-import type { Columns } from "../../sql/src/schema";
+import type { Columns, SchemaContext } from "../../sql/src/schema";
+import type { PermissionFinding } from "./permissions";
 
 export type TableFacts = {
   name: string;
@@ -12,7 +14,36 @@ export type TableFacts = {
   indexes: { unique: boolean; columns: (string | null)[] }[] | null;
 };
 
-export function assessment(sql: string, tables: TableFacts[] | null | undefined) {
+// A name leaves the Columns alert only when every value it stands for comes from a column a person
+// excluded from that kind of data. The driver leaves out of `excluded` a column that another table
+// of the same name also has in this read.
+function withoutExcluded(schema: SchemaContext, excluded: PermissionFinding["excluded"] = []) {
+  const open = (names: string[], property: DataProperty) =>
+    names.filter((name) => {
+      const from = schema.sources?.filter((s) => s.column === name) ?? [];
+      const settled = from.every((s) =>
+        excluded.some(
+          (e) =>
+            e.property === property &&
+            e.column === name &&
+            e.table === s.table &&
+            e.schema === (s.schema ?? e.schema),
+        ),
+      );
+      return !(from.length && settled && schema.own?.includes(name));
+    });
+  return {
+    ...schema,
+    pii: open(schema.pii, "personal_data"),
+    client: open(schema.client, "client_data"),
+  };
+}
+
+export function assessment(
+  sql: string,
+  tables: TableFacts[] | null | undefined,
+  check?: PermissionFinding,
+) {
   const engine = "postgresql";
   const plan = planLoad(sql, engine);
   const facts: Facts = new Map();
@@ -33,7 +64,8 @@ export function assessment(sql: string, tables: TableFacts[] | null | undefined)
   }
   const columns: Columns = (ref) =>
     facts.get(relKey({ schema: ref.schema, table: ref.name }))?.columns ?? null;
-  const schema = textSchema(sql, engine, facts.size ? columns : undefined);
+  const named = textSchema(sql, engine, facts.size ? columns : undefined);
+  const schema = named && withoutExcluded(named, check?.excluded);
   const complete = plan.relations.every((r) => facts.has(relKey(r)));
   const loadResult = checkLoad(plan, complete ? facts : null);
   return { schema, loadResult };

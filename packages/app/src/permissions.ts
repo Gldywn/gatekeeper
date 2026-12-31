@@ -1,9 +1,15 @@
 import {
+  type Answer,
+  answerOf,
+  answers,
   type Change,
   type Column,
+  choose,
+  type DataProperty,
+  dataProperties,
   type Property,
   type Proposal,
-  permissions,
+  type Proposed,
   properties,
   type Recommendation,
   type Rules,
@@ -40,6 +46,10 @@ export const labels = {
   personal_data: dataMarks.personal_data.label,
   client_data: dataMarks.client_data.label,
 };
+export const answerNames: Record<Answer, string> = { ask: "Ask the model", yes: "Yes", no: "No" };
+// Always ask is a switch, on or off.
+const answerName = (property: Property, answer: Answer) =>
+  property === "always_ask" && answer === "ask" ? "No" : answerNames[answer];
 const meanings = ["Standard checks", ...properties.map((p) => labels[p])];
 export const standardChecks = "Auto mode can run eligible reads.";
 const descriptions = [
@@ -66,8 +76,8 @@ export const qualified = ({ schema, table, column }: Target) =>
   `<code>${identifier(schema)}.${column ? `${identifier(table)}.<strong>${identifier(column)}</strong>` : `<strong>${identifier(table)}</strong>`}</code>`;
 export const search = (text: string) =>
   `<label class="filter">${glyph("M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6")}<input type="search" aria-label="${text}" placeholder="${text}"></label>`;
-const actions = (cancel: string, save: string, more = false) =>
-  `${failure}<div class="commit"><button class="plain">${cancel}</button>${more ? `<button class="plain reject-more" aria-label="More rejection options">${chevronDown}</button>` : ""}<button class="btn approve write">${save}</button></div>`;
+const actions = (cancel: string, save: string, more = false, note = "") =>
+  `${failure}<div class="commit">${note}<button class="plain">${cancel}</button>${more ? `<button class="plain reject-more" aria-label="More rejection options">${chevronDown}</button>` : ""}<button class="btn approve write">${save}</button></div>`;
 export const destination = ({ profileId, destinationRevision }: Profile) => ({
   profileId,
   destinationRevision,
@@ -114,12 +124,14 @@ const load = catalogReader<Catalog>("get");
 export const countTables = catalogReader<number>("count");
 const list = () => invoke<Proposal[]>({ kind: "pending" }).catch(() => null);
 
-export type ReviewColumn = Column & { indirect?: ("personal_data" | "client_data")[] };
+export type ReviewColumn = Column & { indirect?: DataProperty[] };
 export type PermissionFinding = {
   columns?: ReviewColumn[];
   unresolved: boolean;
   refreshing?: boolean;
   hits: (Target & { property: Property })[];
+  // Columns a person excluded, wherever the read names them.
+  excluded?: (Column & { property: DataProperty })[];
 };
 const propertyIcons = {
   always_ask: {
@@ -166,8 +178,13 @@ export function symbol({ property, value }: Change) {
   const sign = `<circle cx="18.5" cy="18.5" r="6.2" fill="${value ? "#6de5a4" : "#ff646d"}" stroke="var(--ground,#27282f)" stroke-width="1.75"/><path d="M15.5 18.5h6${value ? "M18.5 15.5v6" : ""}" stroke="#17181c" stroke-width="2.1"/>`;
   return `<span class="change-symbol m${index + 1}" aria-hidden="true">${propertyIcons[property].icon.replace("0 0 24 24", "0 0 26 26").replace("</svg>", `${sign}</svg>`)}</span>`;
 }
+// A data mark that goes off leaves the column to the model. Only the person can say No.
+const outcome = (c: Change) =>
+  c.property === "always_ask"
+    ? `${c.value ? "Turn on" : "Turn off"} ${labels.always_ask}`
+    : `${labels[c.property]}: ${answerName(c.property, answerOf(c))}`;
 const direction = (c: Change, verb = true) =>
-  `<span class="proposal-mark m${properties.indexOf(c.property) + 1}">${symbol(c)}${verb ? (c.value ? "Turn on " : "Turn off ") : ""}${labels[c.property]}</span>`;
+  `<span class="proposal-mark m${properties.indexOf(c.property) + 1}">${symbol(c)}${verb ? outcome(c) : labels[c.property]}</span>`;
 const badge = (p: Proposal) =>
   p.remember
     ? `<span class="toolmark remember">${historyIcon}</span>`
@@ -219,8 +236,8 @@ export function flyout(
 }
 const tableKey = ({ schema, table }: Target) => JSON.stringify([schema, table]);
 
-export function byTable(changes: Change[]) {
-  const tables = new Map<string, Change[]>();
+export function byTable<T extends Change>(changes: T[]) {
+  const tables = new Map<string, T[]>();
   for (const change of changes) {
     const key = tableKey(change);
     const rows = tables.get(key) ?? [];
@@ -254,8 +271,8 @@ const quoteMark =
 // so nothing the agent writes turns into markup.
 export const quoted = (reason: string) =>
   escapeName(reason).replace(/`([^`\n]+)`/g, "<code>$1</code>");
-const shift = (c: Change) =>
-  `<span class="shift">${c.value ? "No" : "Yes"}${glyph("M4 12h16m-6-6 6 6-6 6")}<b>${c.value ? "Yes" : "No"}</b></span>`;
+const shift = (c: Proposed) =>
+  `<span class="shift">${answerName(c.property, c.from)}${glyph("M4 12h16m-6-6 6 6-6 6")}<b>${answerName(c.property, answerOf(c))}</b></span>`;
 export function batch(p: Proposal) {
   if (p.remember) {
     const c = p.changes[0],
@@ -314,10 +331,15 @@ export function savedRules(marks: Change[]) {
   const targets = new Map(
     marks.map((mark) => [JSON.stringify([mark.schema, mark.table, mark.column]), mark]),
   );
-  const read = permissions(marks);
+  const read = answers(marks);
   return [...targets.values()]
     .map((target) => {
-      const summary = properties.map((p, i) => (read(target, p) ? meaning(i + 1) : "")).join("");
+      const summary = properties
+        .map((p, i) => {
+          const answer = read(target, p);
+          return answer === "yes" ? meaning(i + 1) : answer === "no" ? exception(p, answer) : "";
+        })
+        .join("");
       return `<div class="lined database-table">${tableGrid}${qualified({ ...target, column: undefined })}<small>${target.column ? code(target.column) : ""}${summary || meaning(0)}</small></div>`;
     })
     .join("");
@@ -375,7 +397,8 @@ export function permissionSettings(
         if (forward) forward.disabled = disabled;
       };
       button.hidden = false;
-      disable(false);
+      button.disabled = !targets.length;
+      if (forward) forward.disabled = false;
       if (!targets.length || (checked && checked === access)) return;
       disable(true);
       commit.prepend(message);
@@ -714,7 +737,7 @@ export function permissionSettings(
         if (!rules) return sheet("tables", top, "<p>Unavailable</p>", back);
         if (!catalog) return local(profile, top, rules, back, retry);
         totals.set(profile, catalog.tables.length);
-        let read = permissions(catalog.marks);
+        let read = answers(catalog.marks);
         let marks = byTable(catalog.marks);
         const ordered = [...catalog.tables].sort(
           (a, b) => a.schema.localeCompare(b.schema) || a.table.localeCompare(b.table),
@@ -828,7 +851,8 @@ export function permissionSettings(
           update();
         }
         function summary(t: Target) {
-          return `<span class="meanings">${meaning(read(t, "always_ask") ? 1 : 0)}${read(t, "personal_data") ? meaning(2) : ""}${read(t, "client_data") ? meaning(3) : ""}</span>`;
+          const on = properties.map((p, i) => (read(t, p) === "yes" ? meaning(i + 1) : ""));
+          return `<span class="meanings">${on.join("") || meaning(0)}</span>`;
         }
         function columns(table: Table, back: Action) {
           sheet(
@@ -847,12 +871,11 @@ export function permissionSettings(
           const row = (target: Target) => {
             const open = active?.column === target.column && !!active;
             const column = target.column;
-            const diff = properties.filter((p) => read(target, p) !== read(base, p));
-            const inherited = !diff.length
-              ? "Same as table"
-              : diff.every((p) => read(target, p))
-                ? diff.map((p) => meaning(properties.indexOf(p) + 1)).join(" ")
-                : summary(target);
+            const inherited =
+              properties
+                .filter((p) => read(target, p) !== read(base, p))
+                .map((p) => exception(p, read(target, p)))
+                .join(", ") || "Same as table";
             const description = column
               ? open
                 ? "Only this column"
@@ -893,8 +916,10 @@ export function permissionSettings(
             }
             const target = active;
             if (!target) return;
+            const form = find<HTMLElement>(".draft");
+            const inputs = Array.from(form.querySelectorAll("input"));
             if (draft)
-              main.querySelectorAll<HTMLInputElement>(".draft input").forEach((input, i) => {
+              inputs.forEach((input, i) => {
                 input.checked = draft[i];
               });
             const collapse = () => {
@@ -902,11 +927,13 @@ export function permissionSettings(
               render(target);
             };
             const changes = () =>
-              Array.from(main.querySelectorAll<HTMLInputElement>(".draft input"), (input, i) => ({
-                ...target,
-                property: properties[i],
-                value: input.checked,
-              })).filter((c) => read(c, c.property) !== c.value);
+              inputs
+                .filter((input) => input.type === "checkbox" || input.checked)
+                .map((input) => {
+                  const answer = input.type === "checkbox" && !input.checked ? "ask" : input.value;
+                  return choose(target, input.dataset.property as Property, answer as Answer);
+                })
+                .filter((c) => read(c, c.property) !== answerOf(c));
             const persist = commit(collapse, async () => {
               const draft = changes();
               if (draft.length) {
@@ -919,21 +946,23 @@ export function permissionSettings(
                 });
                 catalog!.revision = rules.revision;
                 catalog!.hasMemory = rules.hasMemory;
-                read = permissions(rules.marks);
+                read = answers(rules.marks);
                 marks = byTable(rules.marks);
               }
               return collapse;
             });
             const check = protect(profile, catalog!.revision, changes, access);
             const update = () => {
+              const dirty = changes().length > 0;
+              form.querySelector<HTMLElement>(".changes")!.hidden = !dirty;
+              if (target.column) explain(form, target, read);
               check();
               if (!forward) return;
-              const dirty = changes().length > 0;
               forward.dataset.gesture = dirty ? "save" : "continue";
               forward.textContent = dirty ? "Save and continue" : "Continue";
               forward.onclick = dirty ? () => void persist(next) : next;
             };
-            find(".draft").onchange = update;
+            form.onchange = update;
             update();
           }
           input.oninput = () => {
@@ -953,25 +982,82 @@ export function permissionSettings(
   else overview();
 }
 
-function editor(target: Target, read: ReturnType<typeof permissions>) {
-  const descriptions = target.column
-    ? [
-        "Pause your agents for approval before they read this column.",
-        "Mark this column as personal data.",
-        "Mark this column as company data.",
-      ]
+// How one setting of a column differs from its table.
+const exception = (property: Property, answer: Answer) =>
+  property === "always_ask"
+    ? `${labels.always_ask} ${answer === "yes" ? "on" : "off"}`
+    : `${labels[property]} (${answerNames[answer]})`;
+
+const effects: Record<Answer, (property: DataProperty) => string> = {
+  ask: () => "Standard checks apply.",
+  yes: () => "Your approval is required.",
+  no: (property) =>
+    `Skip this column for ${labels[property].toLowerCase()} only. Other checks still apply.`,
+};
+
+let groups = 0;
+// One question about one column. Permissions and Adjust ask it the same way.
+export function dataRule(column: string, property: DataProperty, answer: Answer) {
+  const name = `data-rule-${++groups}`;
+  const { icon, label, tone } = dataMarks[property];
+  const options = (["ask", "yes", "no"] as const)
+    .map(
+      (value) =>
+        `<label><input type="radio" name="${name}" value="${value}" data-property="${property}" ${value === answer ? "checked" : ""}>${answerNames[value]}${value === "yes" ? "<small hidden>Same as table</small>" : ""}</label>`,
+    )
+    .join("");
+  return `<div class="data-rule" data-property="${property}"><div class="ask-line"><span class="subject"><span class="${tone}">${icon}</span><b>${label}</b></span><div class="answers" role="radiogroup" aria-label="Does ${escapeName(column)} contain ${label.toLowerCase()}?" aria-describedby="${name}">${options}</div></div><div class="answer-note"><span class="effect" id="${name}" aria-live="polite"></span><span class="origin"></span></div></div>`;
+}
+
+export const question = '<div class="question">Does this column contain…</div>';
+
+export function showAnswer(rule: HTMLElement, answer: Answer, tableOn: boolean) {
+  const part = (selector: string) => rule.querySelector<HTMLElement>(selector)!;
+  rule.querySelector<HTMLInputElement>(`[value="${answer}"]`)!.checked = true;
+  part("label small").hidden = !tableOn;
+  const effect = effects[answer](rule.dataset.property as DataProperty);
+  // Writing the same words again would have them read aloud again.
+  if (part(".effect").textContent !== effect) part(".effect").textContent = effect;
+  const origin = answer === "ask" ? "Default" : "Column rule";
+  part(".origin").textContent = !tableOn ? origin : answer === "yes" ? "" : "Table exception";
+}
+
+// Says what the choices on screen mean, saved or not.
+function explain(form: HTMLElement, target: Target, read: ReturnType<typeof answers>) {
+  const onTable = (p: Property) => read({ ...target, column: undefined }, p) === "yes";
+  for (const rule of form.querySelectorAll<HTMLElement>(".data-rule")) {
+    const answer = rule.querySelector<HTMLInputElement>("input:checked")!.value as Answer;
+    showAnswer(rule, answer, onTable(rule.dataset.property as DataProperty));
+  }
+  const always = "Agents need your approval every time.";
+  const { checked } = form.querySelector<HTMLInputElement>(".rule-row input")!;
+  form.querySelector(".rule-row small")!.textContent = !onTable("always_ask")
+    ? always
+    : checked
+      ? `Same as table. ${always}`
+      : "Off for this column. Other checks still apply.";
+}
+
+function editor(target: Target, read: ReturnType<typeof answers>) {
+  const { column } = target;
+  const toggle = (p: Property, name: string, description = "") =>
+    `<label class="rule-row">${propertyIcons[p].icon}${stack(name, description)}<input type="checkbox" value="yes" data-property="${p}" ${read(target, p) === "yes" ? "checked" : ""}></label>`;
+  const always = "Always ask for approval";
+  const rows = column
+    ? `${toggle("always_ask", always)}${question}${dataProperties.map((p) => dataRule(column, p, read(target, p))).join("")}`
     : [
-        "Pause your agents for approval on every read. You can exclude individual columns.",
-        "Mark all columns as personal data. You can exclude individual columns.",
-        "Mark all columns as company data. You can exclude individual columns.",
-      ];
-  return `<div class="draft">${properties
-    .map((p, i) => {
-      const origin =
-        target.column && read({ ...target, column: undefined }, p)
-          ? '<span class="inherit">On for table</span>'
-          : "";
-      return `<label class="rule-row">${propertyIcons[p].icon}${stack((i ? labels[p] : "Always ask for approval") + origin, descriptions[i])}<input type="checkbox" ${read(target, p) ? "checked" : ""}></label>`;
-    })
-    .join("")}${actions("Cancel", "Save")}</div>`;
+        toggle(
+          "always_ask",
+          always,
+          "Pause your agents for approval on every read. You can exclude individual columns.",
+        ),
+        ...dataProperties.map((p) =>
+          toggle(
+            p,
+            labels[p],
+            `Mark all columns as ${labels[p].toLowerCase()}. You can exclude individual columns.`,
+          ),
+        ),
+      ].join("");
+  return `<div class="draft">${rows}${actions("Cancel", "Save", false, '<span class="changes" hidden>Unsaved changes</span>')}</div>`;
 }

@@ -140,7 +140,7 @@
     "see .columns",
     "click .column-grid .adjust",
     "see .draft",
-    "click .draft label:nth-child(2) input",
+    "click .draft [data-property=personal_data] [value=yes]",
     "see .draft .connect",
     "see .welcome footer .keep:disabled"
   ],
@@ -1620,16 +1620,49 @@
   ],
   "review-marks": ["story=flags&view=pending", "see .cs-auto .concerns"],
   "review-alerts": ["story=flags&view=pending&all", "hover .concerns [aria-label='Secrets']"],
-  "review-adjust": ["story=flags&view=pending", "click .correct", "see .choices button"],
+  "review-adjust": ["story=flags&view=pending", "click .correct", "see .choices .data-rule"],
+  "review-adjust-ask": [
+    "story=adjust&case=left&view=pending",
+    "click .correct",
+    "see .choices .data-rule"
+  ],
+  "review-adjust-no": [
+    "story=adjust&case=left&view=pending",
+    "click .correct",
+    "click .choices [data-property=client_data] [value=no]",
+    "see .choices .answer-note button",
+    "focus .choices [data-property=client_data] [value=no]"
+  ],
+  "review-adjust-table": [
+    "story=adjust&case=marked&view=pending",
+    "click .correct",
+    "see .choices [data-property=client_data] [value=yes]:checked"
+  ],
+  "review-adjust-exception": [
+    "story=adjust&case=legacy&view=pending",
+    "click .correct",
+    "see .choices [data-property=client_data] [value=ask]:checked"
+  ],
+  "review-adjust-error": [
+    "story=adjust&case=left&view=pending&stage=refuse",
+    "click .correct",
+    "click .choices [data-property=client_data] [value=no]",
+    "see .memory-menu .failure"
+  ],
+  "review-excluded": [
+    "story=adjust&case=excluded&view=pending",
+    "see .cs-legend:not(:has(.lg.client)) .lg.pii"
+  ],
+  "review-homonyms": ["story=adjust&case=homonyms&view=pending", "see .cs-legend .lg.client"],
   "review-adjust-renamed": [
     "story=adjust&case=renamed&view=pending",
     "click .correct",
-    "see .choices button"
+    "see .choices .data-rule"
   ],
   "review-adjust-long": [
     "story=adjust&case=long&view=pending",
     "click .correct",
-    "see .choices button"
+    "see .choices .data-rule"
   ],
   "review-adjust-alias": [
     "story=adjust&case=alias&view=pending",
@@ -1646,7 +1679,9 @@
   "review-correction": [
     "story=flags&view=pending",
     "click .correct",
-    "click .choices [aria-label='Not company data (public.customers.company_name)']",
+    "click .choices .feedback-target:last-child [data-property=client_data] [value=no]",
+    "see .choices .answer-note button",
+    "click .memory-menu",
     "see .receipt"
   ],
   "resolved-icons": ["story=flags&queue=0", "hover .done .act-flags .m3"],
@@ -2102,8 +2137,56 @@
     "click section section .bunch .lined",
     "click .flow.tables .lined:not(.ask-row)",
     "click .columns .column-grid .adjust:nth-child(2)",
-    "click .draft label:nth-child(3) input",
-    "see .draft label:nth-child(3) input:checked"
+    "click .draft [data-property=client_data] [value=yes]",
+    "see .draft [data-property=client_data] [value=yes]:checked"
+  ],
+  "choices-table": [
+    "open=settings&stage=choices",
+    "click .tabs .permissions",
+    "click section section .bunch .lined",
+    "click .flow.tables .lined:not(.ask-row)",
+    "see .columns .adjust"
+  ],
+  "choices-inherited": [
+    "open=settings&stage=choices",
+    "click .tabs .permissions",
+    "click section section .bunch .lined",
+    "click .flow.tables .lined:not(.ask-row)",
+    "click .columns .column-grid .adjust",
+    "see .draft [data-property=client_data] [value=yes]:checked"
+  ],
+  "choices-no": [
+    "open=settings&stage=choices",
+    "click .tabs .permissions",
+    "click section section .bunch .lined",
+    "click .flow.tables .lined:not(.ask-row)",
+    "click .columns .column-grid .adjust:nth-child(2)",
+    "see .draft [data-property=client_data] [value=no]:checked"
+  ],
+  "choices-exception": [
+    "open=settings&stage=choices",
+    "click .tabs .permissions",
+    "click section section .bunch .lined",
+    "click .flow.tables .lined:not(.ask-row)",
+    "click .columns .column-grid .adjust:nth-child(3)",
+    "see .draft [data-property=client_data] [value=ask]:checked"
+  ],
+  "choices-unsaved": [
+    "open=settings&stage=choices",
+    "click .tabs .permissions",
+    "click section section .bunch .lined",
+    "click .flow.tables .lined:not(.ask-row)",
+    "click .columns .column-grid .adjust",
+    "click .draft [data-property=client_data] [value=no]",
+    "see .draft .changes",
+    "focus .draft [data-property=client_data] [value=no]"
+  ],
+  "pending-choices": [
+    "open=settings&marks=3",
+    "click .tabs .permissions",
+    "click .mailbox button",
+    "click .suggestion",
+    "see .proposal-detail"
   ],
   "pending-changes": [
     "open=settings&marks=1",
@@ -2730,7 +2813,7 @@
     "see .columns",
     "click .column-grid .adjust",
     "see .draft",
-    "click .draft label:nth-child(2) input",
+    "click .draft [data-property=personal_data] [value=yes]",
     "see .welcome footer .keep"
   ],
   "first-saved": [
@@ -2746,7 +2829,7 @@
     "see .columns",
     "click .column-grid .adjust",
     "see .draft",
-    "click .draft label:nth-child(2) input",
+    "click .draft [data-property=personal_data] [value=yes]",
     "click .welcome footer [data-gesture=save]",
     "see .auto-stop",
     "click .welcome .back",

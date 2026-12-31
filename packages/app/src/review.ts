@@ -944,7 +944,7 @@ export function inbox(
       const opening = generation;
       const card = proposal(row);
       if (failed === row.reference) card.notRun = true;
-      Object.assign(card, assessment(card.sql, row.facts));
+      Object.assign(card, assessment(card.sql, row.facts, row.permissions));
       const minutes = profile.settings.autoStopMinutes ?? 0;
       const same = before?.card.id === row.id && before.card.sql === row.sql ? before : undefined;
       card.sqlPinned = same?.card.sqlPinned;
@@ -1140,7 +1140,7 @@ export function inbox(
           display.items = items(next);
         } else {
           // The card shows it once the press is over. That press must not approve without it.
-          const found = assessment(card.sql, next.facts);
+          const found = assessment(card.sql, next.facts, next.permissions);
           late ||= adds(toRead(next, { ...card, ...found }, { protection, minutes }));
         }
         syncApproval();

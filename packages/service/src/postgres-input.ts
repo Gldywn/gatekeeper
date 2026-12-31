@@ -4,7 +4,7 @@ import { validIdentifier } from "../../sql/src/pg/catalog.js";
 import { classifyPg } from "../../sql/src/pg/classify.js";
 import { readPg, scanPg } from "../../sql/src/pg/parse.js";
 import { references } from "../../sql/src/pg/references.js";
-import { type Node, node } from "../../sql/src/pg/scope.js";
+import { list, type Node, node, strings } from "../../sql/src/pg/scope.js";
 import { hasHidden } from "../../sql/src/sanitize.js";
 import type { ModelSql } from "./decision-input.js";
 
@@ -20,13 +20,18 @@ export function postgresVerdict(sql: string): Verdict {
 
 // The grammar cannot tell a JSON key from a value passed to a user overload.
 // Parameterize both, even when the spelling looks like a column name.
-function mask(value: unknown, parameters: Map<number, Node>): void {
+// A name at an exempt place becomes a parameter too.
+function mask(value: unknown, parameters: Map<number, Node>, exempt?: Places): void {
   if (Array.isArray(value)) {
-    for (const child of value) mask(child, parameters);
+    for (const child of value) mask(child, parameters, exempt);
     return;
   }
   if (!node(value)) return;
   if (value.ParamRef) throw Error();
+  if (node(value.ColumnRef) && exempt?.has(value.ColumnRef.location)) {
+    parameters.set(value.ColumnRef.location as number, value);
+    return;
+  }
   if (node(value.A_Const)) {
     const at = value.A_Const.location;
     // The grammar adds some constants itself, such as the 1 of FETCH FIRST ROW ONLY.
@@ -35,7 +40,33 @@ function mask(value: unknown, parameters: Map<number, Node>): void {
     parameters.set(at, value);
     return;
   }
-  for (const child of Object.values(value)) mask(child, parameters);
+  for (const child of Object.values(value)) mask(child, parameters, exempt);
+}
+
+// Where names start in the statement, in UTF-8 bytes, as the permission plan gives them.
+type Places = ReadonlySet<unknown>;
+
+// The outputs that only hand over an exempt column under another name. The value is still that
+// column, so the name has to go too, unless something else in the statement uses it.
+function renamedOutputs(tree: unknown, exempt: Places) {
+  const outputs = new Map<unknown, Node>();
+  const used = new Set<unknown>();
+  function walk(value: unknown): void {
+    if (Array.isArray(value)) {
+      for (const child of value) walk(child);
+      return;
+    }
+    if (!node(value)) return;
+    const { ColumnRef: column, ResTarget: target } = value;
+    if (node(column) && !exempt.has(column.location))
+      for (const name of strings(column.fields)) used.add(name);
+    if (node(target) && target.name && node(target.val) && node(target.val.ColumnRef))
+      outputs.set(target.val.ColumnRef.location, target);
+    for (const child of Object.values(value)) walk(child);
+  }
+  walk(tree);
+  for (const [at, { name }] of outputs) if (!exempt.has(at) || used.has(name)) outputs.delete(at);
+  return outputs;
 }
 
 function structure(tree: unknown): unknown {
@@ -286,17 +317,65 @@ const grammar = new Set([
 // The grammar stores some keywords as constants, such as the unit of an interval. Where it takes no
 // parameter in their place, a second pass keeps the keyword. A literal never stays in the copy.
 export function postgresInput(sql: string): ModelSql | null {
-  return rewrite(sql, false) ?? rewrite(sql, true);
+  return (rewrite(sql, false) ?? rewrite(sql, true))?.sql ?? null;
 }
 
-function rewrite(sql: string, keepKeywords: boolean): ModelSql | null {
+// Nodes that hold no more than tables, comparisons and what is already a parameter.
+const inert = new Set([
+  "SelectStmt",
+  "ResTarget",
+  "RangeVar",
+  "RangeSubselect",
+  "JoinExpr",
+  "CommonTableExpr",
+  "SubLink",
+  "SortBy",
+  "A_Expr",
+  "BoolExpr",
+  "BooleanTest",
+  "NullTest",
+  "ParamRef",
+  "A_Const",
+  "List",
+  "String",
+]);
+
+// Whether anything is left to ask about. Only a statement made of the nodes above, whose every
+// output is a bare parameter, proves that nothing is.
+function remains(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(remains);
+  if (!node(value)) return false;
+  const target = value.ResTarget;
+  if (node(target) && (target.name || !node(target.val) || !target.val.ParamRef)) return true;
+  if (value.usingClause || value.isNatural) return true;
+  return Object.entries(value).some(
+    ([key, child]) => (key[0] >= "A" && key[0] <= "Z" && !inert.has(key)) || remains(child),
+  );
+}
+
+// What a question is still about once the names at these places are settled. Null when nothing is
+// left. Undefined when this cannot be proved, and the question then keeps the whole statement.
+export function postgresRemainder(
+  sql: string,
+  places: readonly number[],
+): ModelSql | null | undefined {
+  const exempt = new Set(places);
+  const copy = rewrite(sql, false, exempt) ?? rewrite(sql, true, exempt);
+  if (!copy) return undefined;
+  return remains(copy.tree) ? copy.sql : null;
+}
+
+function rewrite(sql: string, keepKeywords: boolean, exempt: Places = new Set()) {
   try {
     const parsed = readPg(sql);
     if (!parsed || parsed === "ambiguous") return null;
     const original = parsed.tree.stmts;
     if (original?.length !== 1 || !original[0].stmt) return null;
     const parameters = new Map<number, Node>();
-    mask(original, parameters);
+    const outputs = renamedOutputs(original, exempt);
+    mask(original, parameters, exempt);
+    const columns = [...parameters.values()].filter((p) => p.ColumnRef);
+    if (columns.length !== exempt.size) return null;
 
     // scanPg checks full coverage using UTF-8 byte offsets, including gaps.
     const tokens = scanPg(sql);
@@ -305,6 +384,8 @@ function rewrite(sql: string, keepKeywords: boolean): ModelSql | null {
     let offset = 0;
     let number = 0;
     let negative = false;
+    let rest = 0;
+    let renamed: Node | undefined;
     for (const { t, v, k } of tokens) {
       const start = offset;
       const parameter = parameters.get(start);
@@ -318,6 +399,18 @@ function rewrite(sql: string, keepKeywords: boolean): ModelSql | null {
         if (!validIdentifier(name) || hasHidden(name) || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(name))
           return null;
       }
+      if (rest) {
+        rest--;
+        continue;
+      }
+      // Inside parentheses the new name does not come next. It then stays in the text.
+      if (renamed && v !== ")") {
+        if (t === "word" && v.toLowerCase() === "as") continue;
+        delete renamed.name;
+        renamed = undefined;
+        continue;
+      }
+      renamed = undefined;
       // PostgreSQL folds a leading minus into a numeric constant. Its
       // location points at the sign, but the scanner emits two tokens.
       const numeric = k === 260 || k === 266; // FCONST, ICONST
@@ -329,14 +422,18 @@ function rewrite(sql: string, keepKeywords: boolean): ModelSql | null {
         parameters.delete(start);
         words.push(v);
       } else if (parameter) {
-        negative = v === "-";
+        if (node(parameter.ColumnRef)) {
+          rest = 2 * list(parameter.ColumnRef.fields).length - 2;
+          renamed = outputs.get(start);
+          delete parameter.ColumnRef;
+        } else negative = v === "-";
         delete parameter.A_Const;
         parameter.ParamRef = { number: ++number };
         words.push(`$${number}`);
       } else if (t === "str" || numeric) return null;
       else words.push(v);
     }
-    if (negative || number !== parameters.size) return null;
+    if (negative || rest || renamed || number !== parameters.size) return null;
     const copy = words.join(" ");
     const back = readPg(copy);
     if (
@@ -345,7 +442,7 @@ function rewrite(sql: string, keepKeywords: boolean): ModelSql | null {
       !isDeepStrictEqual(structure(original), structure(back.tree.stmts))
     )
       return null;
-    return copy as ModelSql;
+    return { sql: copy as ModelSql, tree: back.tree.stmts };
   } catch {
     return null;
   }

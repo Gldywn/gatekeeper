@@ -198,10 +198,50 @@ and 8 MiB, with `truncated` set when the app cuts the result.
 Each saved destination has independent settings. A table setting covers
 future columns too. A column can override each setting separately. For
 example, if a table has Always ask and Personal data, clearing Always ask
-on one column still leaves Personal data on. Either data mark requires
-approval in Auto mode. Clearing a mark never cancels a model finding.
-When a column setting matches its table again, it follows future changes
-to the table.
+on one column still leaves Personal data on. When a column setting matches
+its table again, it follows future changes to the table.
+
+For Personal data and Company data, each column has one of three answers.
+
+| Answer | What it does |
+| --- | --- |
+| Ask the model | The usual checks apply. Under a marked table this is an exception. |
+| Yes | Auto mode needs your approval. On a marked table, Yes is the table's own mark. |
+| No | The model stops judging this column for that kind of data. The answer stays whatever the table says. |
+
+Before asking a model, the app matches these answers with the columns the read
+uses. If a Yes certainly applies, it asks no model, with Auto mode on or off.
+The read already needs you. The card then shows no model alert at all, not even
+one about a secret in another column. The names in Columns still count. Always
+ask alone changes nothing here. The model still checks the read.
+
+A No is about one column of one table and one question. Personal data settles
+Identity. Company data settles Company data. Finances and ID, Secrets and Unknown
+content always read the whole statement. For the settled question only, the app
+puts a parameter in place of the column, also in the simplified version of the
+statement, and drops the new name of a result that is just that column. For
+example, with No for `company_left`, the Company data question about
+`SELECT company_left, api_token FROM memberships` reads
+`SELECT $1 , api_token FROM memberships`. When nothing else in the read can
+answer the question, nobody asks it. PostgreSQL always gets the original SQL.
+
+Only the driver can tell that a name is that column. It follows aliases and bare
+copies through a subquery or `WITH`. A star counts only if you answered No for every
+column behind it. The question keeps the column if it is the key of a `USING` or
+`NATURAL` join, if it comes through a set operation or a `SELECT *` in a subquery,
+or if a function in `FROM` makes names uncertain. A computed value keeps its
+question about the rest of the expression. A No on a table says nothing about its
+partitions, its parent or a view on it. If a partition or a parent of the table
+has another answer for the column, the question stays.
+
+A check that left something out counts only under the settings it started with.
+Any edit on the connection ends it, and the read waits for you. Before the read
+runs, the driver finds the same names again in the execution session. If one
+leads elsewhere, the read waits too.
+
+Only you can answer No. An agent can propose to turn a mark on or off, and off
+means Ask the model. An exception saved before No existed stays Ask the model.
+An older version of the app reads a No as Ask the model.
 
 Permissions uses the saved login to count the readable tables and views
 on each connection, independently of Schema access. It reuses counts

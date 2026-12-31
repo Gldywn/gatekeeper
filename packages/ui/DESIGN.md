@@ -456,8 +456,18 @@ Columns together in that order. Align each source to its first finding.
 Show the gauge once beside the reasons. Heavy query alone never holds a read.
 Use neutral SQL keywords in reasons. Keep the Columns warning under the counts.
 Show Adjust only when it has a column to change. In its menu, give each flagged
-column its own entry: its name first, its full path below, then its actions.
-Never list a column the card does not flag.
+column its own entry: its name first, its table below, then its two questions.
+Never list a column the card does not flag. Leave a name out of the Columns count
+when it only stands for a column the person excluded from that kind of data.
+
+Permissions and Adjust ask about a column with the same rows
+([dataRule](../app/src/permissions.ts)): Personal data, then Company data, each with
+Ask the model, Yes and No in that order. Under the choice, say what it does, and on
+the right where it comes from. On a marked table, put Same as table under Yes. Always
+ask stays a checkbox above them. Permissions waits for Save. Adjust saves at once and
+keeps Undo in the row while the menu is open, then on the card. A pending read keeps
+its alerts and still needs a decision. In Pending changes and Remember mode, show the
+answer a change leads to. Never show No for a mark that goes off: that is Ask the model.
 
 Show full tables with muted schema and wrap at dots and underscores. Put the
 row estimate on hover and focus. In findings, emphasize the last part of a name.

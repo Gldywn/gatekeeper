@@ -2,6 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { createInterface } from "node:readline";
+import { duplexPair } from "node:stream";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { loadPgParser } from "../../sql/src/pg/parse.js";
 import text from "./data-v4.json" with { type: "json" };
@@ -16,9 +18,10 @@ import {
 } from "./decision.js";
 import { gemini, geminiId } from "./gemini.js";
 import { jev, jevAdapter, jevId } from "./jev.js";
-import { kevId } from "./kev.js";
-import { ModelReviews } from "./models.js";
-import { postgresInput, postgresRoutines } from "./postgres-input.js";
+import { kev, kevId } from "./kev.js";
+import type { DataProperty } from "./marks.js";
+import { type Exempt, ModelReviews, narrow } from "./models.js";
+import { postgresInput, postgresRemainder, postgresRoutines } from "./postgres-input.js";
 
 beforeAll(async () => {
   expect(await loadPgParser()).toBe(true);
@@ -716,4 +719,171 @@ it("fails closed on oversized, stale, filtered, partial or late Gemini responses
   const pending = evaluate(model, sample(), deadline(), controller.signal);
   controller.abort();
   expect(await pending).toEqual({ status: "unavailable", reason: "cancelled" });
+});
+
+// Every supported model behind a fake transport: no provider and no helper is called.
+const providers: Record<string, typeof jev | typeof gemini | undefined> = {
+  [jevId]: jev,
+  [geminiId]: gemini,
+  [kevId]: undefined,
+};
+type Sent = { sql: string; ids: string[] };
+function provider(id: string, answer = (_: string, __: string) => 0.1) {
+  const sent: Sent[] = [];
+  const answers = ({ sql, ids }: Sent) =>
+    Object.fromEntries(ids.map((question) => [question, answer(question, sql)]));
+  const connect = providers[id];
+  if (connect)
+    return {
+      sent,
+      model: connect(key, async (_url, options) => {
+        const body = JSON.parse(String(options?.body));
+        const { sql } = (id === geminiId ? JSON.parse(body.input) : body).state;
+        const call = { sql, ids: Object.keys(body.questions) };
+        sent.push(call);
+        return Response.json({
+          model: id,
+          answers: Object.fromEntries(
+            Object.entries(answers(call)).map(([q, noul]) => [q, { type: "noul", noul }]),
+          ),
+        });
+      }),
+    };
+  const [service, helper] = duplexPair();
+  createInterface({ input: helper }).on("line", (line) => {
+    const { id: request, score, state, questions } = JSON.parse(line);
+    const call = { sql: state.sql, ids: Object.keys(questions) };
+    if (score) sent.push(call);
+    helper.write(`${JSON.stringify({ id: request, value: score ? answers(call) : 40 })}\n`);
+  });
+  return { sent, model: kev(service, service) };
+}
+
+const company = "client_data" as const;
+const person = "personal_data" as const;
+const others = (...ids: string[]) => concerns.filter((id) => !ids.includes(id));
+// `^` marks a name the driver proved, for the choice given with the case.
+function checked(id: string, marked: string, choices: DataProperty[]) {
+  const sql = marked.replaceAll("^", "");
+  const parts = marked.split("^").slice(0, -1);
+  const places = choices.flatMap((property) =>
+    parts.map((_, i) => ({ at: parts.slice(0, i + 1).join("").length, property })),
+  );
+  const fake = provider(id, (question, text) =>
+    // A model that flags each word it was told to look for.
+    ({ company: /company/, secret: /token/, identity: /email|company/ })[question]?.test(text)
+      ? 0.9
+      : 0.1,
+  );
+  const { narrowed, exempt } = narrow(sql, { revision: null, places });
+  const result = evaluate(fake.model, postgresInput(sql), deadline(), signal(), narrowed);
+  return result.then((evaluation) => ({
+    sent: fake.sent,
+    exempt,
+    evaluation,
+    concerns: concernsFor(evaluation, id, thresholds),
+  }));
+}
+
+const models = Object.keys(providers);
+it.each(models)("leaves a settled question out of the only call (%s)", async (id) => {
+  const alone = await checked(id, "SELECT ^company_left FROM members", [company]);
+  expect(alone.sent).toEqual([{ sql: "SELECT company_left FROM members", ids: others("company") }]);
+  // Identity still reads the column. Nobody settled that.
+  expect(alone.concerns).toEqual(["identity"]);
+  expect(alone.evaluation).toMatchObject({ settled: ["company"] });
+  expect(alone.evaluation).not.toHaveProperty("scores.company");
+  const both = await checked(id, "SELECT ^company_left FROM members", [company, person]);
+  expect(both.sent).toEqual([
+    { sql: "SELECT company_left FROM members", ids: ["money", "secret", "unknown"] },
+  ]);
+  expect(both.concerns).toEqual([]);
+});
+
+it.each(models)("still asks about the rest of a mixed read (%s)", async (id) => {
+  const secret = await checked(id, "SELECT ^company_left, api_token FROM members", [company]);
+  expect(secret.sent).toHaveLength(2);
+  expect(secret.sent).toEqual(
+    expect.arrayContaining([
+      { sql: "SELECT company_left , api_token FROM members", ids: others("company") },
+      { sql: "SELECT $1 , api_token FROM members", ids: ["company"] },
+    ]),
+  );
+  expect(secret.concerns).toEqual(["identity", "secret"]);
+  const other = await checked(id, "SELECT ^company_left, company_name FROM members", [company]);
+  expect(other.sent).toHaveLength(2);
+  expect(other.concerns).toEqual(["identity", "company"]);
+  // Both simplified texts go out too, each to the questions that read the full one.
+  const renamed = await checked(
+    id,
+    "WITH q AS (SELECT ^company_left AS a, email AS b FROM members) SELECT ^a, b FROM q",
+    [company],
+  );
+  expect(renamed.sent).toHaveLength(4);
+  expect(renamed.sent).toEqual(
+    expect.arrayContaining([
+      { sql: "SELECT company_left , email FROM members", ids: others("company") },
+      { sql: "SELECT email FROM members", ids: ["company"] },
+    ]),
+  );
+  expect(renamed.concerns).toEqual(["identity"]);
+});
+
+it.each(models)("asks all five questions once without a proven name (%s)", async (id) => {
+  const plain = await checked(id, "SELECT company_left, api_token FROM members", [company]);
+  expect(plain.sent).toEqual([
+    { sql: "SELECT company_left , api_token FROM members", ids: concerns },
+  ]);
+  expect(plain.exempt).toBeUndefined();
+  expect(plain.concerns).toEqual(["identity", "company", "secret"]);
+});
+
+it("never reads a missing answer as a settled question", async () => {
+  const text = postgresRemainder("SELECT company_left, email FROM members", [7])!;
+  const model = jev(key, async () =>
+    Response.json({ model: jevId, answers: { company: { type: "noul", noul: 0.1 } } }),
+  );
+  // The narrowed text gets its answer. The call for the four others does not.
+  expect(await evaluate(model, sample(), deadline(), signal(), { company: text })).toEqual({
+    status: "unavailable",
+    reason: "provider",
+  });
+  const complete = { status: "complete", model: jevId, policy } as const;
+  const { company: _, ...four } = scores;
+  const partial = { ...complete, scores: four as Scores };
+  expect(concernsFor(partial, jevId, thresholds)).toBeNull();
+  expect(concernsFor({ ...partial, settled: ["company"] }, jevId, thresholds)).toEqual([]);
+  expect(concernsFor({ ...complete, scores, settled: ["company"] }, jevId, thresholds)).toBeNull();
+});
+
+it("keeps the settings a check relied on, and only when a question changed", async () => {
+  await local();
+  const checks = new ModelReviews();
+  const revision = randomUUID();
+  const config = { model: jevId, key, thresholds, policy, revision };
+  const automatic = { activation: randomUUID(), revision };
+  const settings = randomUUID();
+  const places = [{ at: 7, property: company }];
+  const start = async (leaseId: string, sql: string, exempt?: Exempt) => {
+    const { company: _, ...four } = reply.answers;
+    content = JSON.stringify(exempt?.places[0].at === 7 ? { ...reply, answers: four } : reply);
+    checks.plan({ profileId: "a", leaseId, sql, expiresAt: deadline(), automatic }, config);
+    checks.inspect(leaseId, exempt);
+    await vi.waitFor(() =>
+      expect(checks.snapshot(new Set([leaseId]))).toMatchObject([{ concerns: [] }]),
+    );
+    return checks.automatic(leaseId, sql);
+  };
+  const sql = "SELECT company_left FROM members";
+  expect(await start("used", sql, { revision: settings, places })).toMatchObject({
+    settled: ["company"],
+    exempt: { revision: settings, places },
+  });
+  const unproven = await start("lost", sql, {
+    revision: settings,
+    places: [{ at: 9, property: company }],
+  });
+  expect(unproven).not.toHaveProperty("exempt");
+  expect(unproven).not.toHaveProperty("settled");
+  expect(await start("none", sql)).not.toHaveProperty("exempt");
 });

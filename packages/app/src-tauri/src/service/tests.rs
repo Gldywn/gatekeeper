@@ -569,6 +569,24 @@ impl Cold {
             .review_command(&json!({"action":"review","reference":reference,"decision":decision}))
     }
 
+    fn permissions(&mut self, mut input: Value) -> Value {
+        input["profileId"] = json!(self.profile);
+        input["destinationRevision"] = json!(self.host.profiles.revision(self.profile));
+        let call = json!({"command":"permissions","input":input});
+        self.host.service().unwrap().call(call).unwrap()
+    }
+
+    // Saves a choice as the window does. Only the catalog check, which needs a database, is left out.
+    fn choose(&mut self, change: &Value) {
+        let revision = self.permissions(json!({"kind":"get"}))["revision"].clone();
+        let changes = std::slice::from_ref(change);
+        let rules = self.permissions(json!({"kind":"save","revision":revision,"changes":changes}));
+        assert!(rules["revision"].is_string(), "{rules}");
+        let reviews = &mut self.host.reviews;
+        let ended = reviews.refresh_permissions(self.profile, &rules, changes, None);
+        self.host.clear_evaluations(Some(ended));
+    }
+
     fn pass(&mut self, time: Duration) {
         let end = Instant::now() + time;
         while Instant::now() < end {
@@ -584,6 +602,79 @@ impl Cold {
         shutdown(self.host);
         fs::remove_dir_all(self.root).unwrap();
     }
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn a_saved_mark_holds_a_read_before_any_model_is_asked() {
+    let mut cold = Cold::new();
+    let column = json!({"schema":"public","table":"members","column":"company_left"});
+    let mut hit = column.clone();
+    hit["property"] = json!("client_data");
+    let mut mark = hit.clone();
+    mark["value"] = json!(true);
+    cold.choose(&mark);
+    let sql = "SELECT company_left FROM members";
+    let read = cold.submit(sql);
+    assert_eq!(cold.judging(sql), Cold::judge(true));
+    cold.host.service.as_mut().unwrap().calls.clear();
+    cold.host.reviews.mock_check(
+        read,
+        json!({"unresolved":false,"hits":[hit],"columns":[column]}),
+    );
+    // The model still loads. The mark does not wait for it.
+    cold.step();
+    assert!(cold.judging(sql).is_null());
+    cold.release();
+    cold.pass(Duration::from_secs(1));
+    let view = cold.view(sql).unwrap();
+    assert!(view["decision"].is_null() && view["startedAt"].is_null());
+    assert_eq!(view["permissions"]["hits"], json!([hit]));
+    assert_eq!(cold.approvals, 0);
+    let calls = &cold.host.service.as_ref().unwrap().calls;
+    assert_eq!(calls.iter().filter(|c| *c == "hold").count(), 1);
+    assert!(!calls.iter().any(|c| c == "evaluate"));
+    // Auto mode would have taken this read, so the approval counts for Remember mode.
+    cold.decide(read, "approve").unwrap();
+    let memory = cold.permissions(json!({"kind":"memory"}));
+    assert_eq!(memory[0]["count"], 1);
+    assert_eq!(memory[0]["change"]["value"], false);
+    cold.end();
+}
+
+#[test]
+#[ignore = "uses the bundled service and Unix sockets"]
+fn an_excluded_column_lets_auto_mode_go_on_until_the_choice_changes() {
+    let mut cold = Cold::new();
+    cold.release();
+    cold.until("model not ready", |c| c.host.kev.settled());
+    let column = json!({"schema":"public","table":"members","column":"company_left"});
+    let mut choice = column.clone();
+    choice["property"] = json!("client_data");
+    choice["value"] = json!(false);
+    let mut no = choice.clone();
+    no["excluded"] = json!(true);
+    cold.choose(&no);
+    let check = json!({"unresolved":false,"hits":[],"columns":[column],
+        "exempt":[{"at":7,"property":"client_data"}]});
+    let first = cold.submit("SELECT company_left FROM members");
+    cold.host.reviews.mock_check(first, check.clone());
+    cold.until("never approved", |c| c.approvals == 1);
+    let sql = "SELECT company_left FROM members LIMIT 2";
+    let second = cold.submit(sql);
+    cold.host.reviews.mock_check(second, check);
+    cold.host.service.as_mut().unwrap().calls.clear();
+    cold.step();
+    let calls = &cold.host.service.as_ref().unwrap().calls;
+    assert!(calls.iter().any(|c| c == "evaluate"));
+    // The model is answering fewer questions than the new choice needs.
+    cold.choose(&choice);
+    assert!(cold.judging(sql).is_null());
+    cold.pass(Duration::from_secs(1));
+    assert!(cold.view(sql).unwrap()["decision"].is_null());
+    assert_eq!(cold.approvals, 1);
+    cold.decide(second, "reject").unwrap();
+    cold.end();
 }
 
 #[test]

@@ -7,6 +7,7 @@ import type { Table } from "../src/diagram";
 import type { Entry } from "../src/history";
 import type { ImportList } from "../src/imports";
 import type { Catalog, Model } from "../src/models";
+import type { PermissionFinding } from "../src/permissions";
 import type { Candidate, Profile } from "../src/profile";
 import type { Result } from "../src/result-row";
 import type { Review } from "../src/review";
@@ -233,11 +234,19 @@ const agreements = {
   schema: "billing",
   table: "international_subscription_agreements",
 };
+const members = { schema: "public", table: "memberships" };
+const companyTable = { ...members, property: "client_data" as const, value: true };
+const companyLeft = { ...members, column: "company_left", property: "client_data" as const };
 type Adjusted = typeof memberships & {
+  from?: string;
   select: string;
   columns: string[];
   end?: string;
   mark?: Change;
+  marks?: Change[];
+  hits?: PermissionFinding["hits"];
+  excluded?: PermissionFinding["excluded"];
+  concerns?: string[];
 };
 // What Adjust can find behind a flagged name.
 const adjustCases: Record<string, Adjusted> = {
@@ -269,6 +278,39 @@ const adjustCases: Record<string, Adjusted> = {
     end: " GROUP BY status",
   },
   warning: { ...memberships, select: "details->field", columns: ["details", "field"] },
+  // The three starts of the approved design: no rule, a marked table, an earlier exception.
+  left: { ...members, select: "company_left", columns: ["company_left"], concerns: ["company"] },
+  marked: {
+    ...members,
+    select: "company_left",
+    columns: ["company_left"],
+    marks: [companyTable],
+    hits: [companyTable],
+  },
+  legacy: {
+    ...members,
+    select: "company_left",
+    columns: ["company_left"],
+    marks: [companyTable, { ...companyTable, column: "company_left", value: false }],
+    concerns: ["company"],
+  },
+  // The person said No for company_left, and another column still needs a look.
+  excluded: {
+    ...members,
+    select: "company_left, email",
+    columns: ["company_left", "email"],
+    marks: [{ ...companyLeft, value: false, excluded: true }],
+    excluded: [companyLeft],
+    concerns: ["identity"],
+  },
+  homonyms: {
+    ...members,
+    select: "m.company_left, t.company_left AS team_left",
+    from: "public.memberships m JOIN public.teams t ON t.id = m.team_id",
+    columns: ["company_left"],
+    marks: [{ ...companyLeft, value: false, excluded: true }],
+    excluded: [companyLeft],
+  },
 };
 const adjusted = adjustCases[(params.get("story") === "adjust" && params.get("case")) || ""];
 const payCheck = {
@@ -955,16 +997,27 @@ export function reviews(list: Profile[]): Review[] {
     });
   }
   if (adjusted && rows[0]) {
-    const { schema, table, select, columns, end = "" } = adjusted;
+    const { schema, table, select, columns, end = "", concerns, excluded } = adjusted;
+    const { from = `${schema}.${table}` } = adjusted;
+    const teams = { schema: "public", table: "teams" };
+    const joined = adjusted.from ? ["id", "company_left"] : [];
     Object.assign(rows[0], {
       intent: "Check recent departures",
-      sql: `SELECT ${select} FROM ${schema}.${table}${end}`,
-      facts: tableFacts(schema, table, columns),
+      sql: `SELECT ${select} FROM ${from}${end}`,
+      facts: [
+        ...tableFacts(schema, table, joined.length ? [...columns, "team_id"] : columns),
+        ...(joined.length ? tableFacts(teams.schema, teams.table, joined) : []),
+      ],
       permissions: {
         unresolved: false,
-        columns: columns.map((column) => ({ schema, table, column })),
-        hits: adjusted.mark ? [adjusted.mark] : [],
+        columns: [
+          ...columns.map((column) => ({ schema, table, column })),
+          ...joined.map((column) => ({ ...teams, column })),
+        ],
+        excluded,
+        hits: adjusted.hits ?? (adjusted.mark ? [adjusted.mark] : []),
       },
+      ...(concerns && { decision: { ...payCheck, concerns } }),
     });
   }
   if (params.get("story") === "review" && rows[0]) {
@@ -1467,36 +1520,67 @@ export const TABLES = [
   })),
 ].slice(0, scenario.tables);
 
-export const tableMarks =
-  scenario.stage === "saved" || scenario.stage === "catalog-error"
-    ? [
-        { schema: "public", table: "accounts", property: "always_ask", value: true },
-        {
-          schema: "public",
-          table: "customers",
-          column: "email",
-          property: "personal_data",
-          value: true,
-        },
-      ]
-    : flags
-      ? [{ ...company, value: true }]
-      : adjusted?.mark
-        ? [adjusted.mark]
-        : scenario.tables > 4
-          ? [
-              { schema: "public", table: "customers", property: "personal_data", value: true },
-              { schema: "public", table: "invoices", property: "always_ask", value: true },
-              { schema: "public", table: "payments", property: "client_data", value: true },
-              {
-                schema: "public",
-                table: "accounts",
-                column: "company_name",
-                property: "client_data",
-                value: true,
-              },
-            ]
-          : [];
+// Every answer a column can have, on a marked table and on an ordinary one.
+const choices: Change[] = [
+  { schema: "public", table: "accounts", property: "client_data", value: true },
+  {
+    schema: "public",
+    table: "accounts",
+    column: "company_name",
+    property: "client_data",
+    value: false,
+    excluded: true,
+  },
+  {
+    schema: "public",
+    table: "accounts",
+    column: "contract_value",
+    property: "client_data",
+    value: false,
+  },
+  { schema: "public", table: "customers", column: "email", property: "personal_data", value: true },
+  {
+    schema: "public",
+    table: "customers",
+    column: "account_id",
+    property: "personal_data",
+    value: false,
+    excluded: true,
+  },
+];
+
+export const tableMarks: Change[] =
+  scenario.stage === "choices"
+    ? choices
+    : scenario.stage === "saved" || scenario.stage === "catalog-error"
+      ? [
+          { schema: "public", table: "accounts", property: "always_ask", value: true },
+          {
+            schema: "public",
+            table: "customers",
+            column: "email",
+            property: "personal_data",
+            value: true,
+          },
+        ]
+      : flags
+        ? [{ ...company, value: true }]
+        : adjusted?.marks || adjusted?.mark
+          ? (adjusted.marks ?? [adjusted.mark!])
+          : scenario.tables > 4
+            ? [
+                { schema: "public", table: "customers", property: "personal_data", value: true },
+                { schema: "public", table: "invoices", property: "always_ask", value: true },
+                { schema: "public", table: "payments", property: "client_data", value: true },
+                {
+                  schema: "public",
+                  table: "accounts",
+                  column: "company_name",
+                  property: "client_data",
+                  value: true,
+                },
+              ]
+            : [];
 
 export function proposals([profile]: Profile[]): Proposal[] {
   if (!scenario.marks || !profile) return [];
@@ -1511,8 +1595,8 @@ export function proposals([profile]: Profile[]): Proposal[] {
         remember: true,
         changes: [
           flags
-            ? { ...company, value: false }
-            : { ...target, column: "email", property: "personal_data", value: true },
+            ? { ...company, value: false, from: "yes" }
+            : { ...target, column: "email", property: "personal_data", value: true, from: "ask" },
         ],
       },
     ];
@@ -1525,12 +1609,27 @@ export function proposals([profile]: Profile[]): Proposal[] {
       agent: clients["codex-cli"],
       harness: "codex-cli",
       reason: "`email` and `phone` identify a customer.",
-      changes: ["email", "phone"].map((column) => ({
-        ...target,
-        column,
-        property: "personal_data" as const,
-        value: true,
-      })),
+      changes:
+        scenario.marks === 3
+          ? [
+              { ...target, property: "always_ask", value: true, from: "ask" },
+              { ...target, column: "email", property: "personal_data", value: true, from: "ask" },
+              { ...target, column: "name", property: "personal_data", value: true, from: "no" },
+              {
+                ...target,
+                column: "account_id",
+                property: "client_data",
+                value: false,
+                from: "yes",
+              },
+            ]
+          : ["email", "phone"].map((column) => ({
+              ...target,
+              column,
+              property: "personal_data" as const,
+              value: true,
+              from: "ask" as const,
+            })),
     },
   ];
 }

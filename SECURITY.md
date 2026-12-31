@@ -242,7 +242,10 @@ For direct references the driver checks names in the same session
 before automatic dispatch. A matching permission, unknown relation or
 unsupported statement requires human review. If only column resolution
 fails, any mark on a referenced table or dependency requires review. The service
-rechecks the settings revision at dispatch. Both modes return at most 10,000 rows
+rechecks the settings revision at dispatch. A model check that left out an
+excluded column counts only under the settings it started with, and only if the
+driver finds the same column again. Only the window can save such a No. The
+proposal tool refuses it. Both modes return at most 10,000 rows
 and 8 MiB and report truncation. Quitting or changing the destination ends
 the delegation. Each delegation is tied to the active model's revision.
 Turning off the model ends all delegations. So does switching models or
@@ -317,8 +320,11 @@ sensitive, including text mistakenly written in double quotes. The app
 withholds literals, comments, intent, catalog metadata and result rows.
 For a renamed output column, the provider can also receive a shorter SELECT
 using the same names. It makes the source of the renamed column clearer.
-Both requests must fit before either is sent. They share a deadline and
-cancellation. Each question takes the higher score. Either failure requires review.
+If you answered No for a column in Permissions, the question about that kind of
+data gets the statement without the column's name, in up to two more requests.
+The other questions still name it. If a Yes certainly applies, nothing is sent.
+All requests must fit before any is sent. They share a deadline and
+cancellation. Each question takes the higher score. Any failure requires review.
 If an identifier uses Unicode escape syntax, exceeds 63 bytes or contains
 control or invisible characters, the app sends nothing to the model.
 The read requires human approval. A change of question policy keeps saved

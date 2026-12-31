@@ -25,6 +25,21 @@ static void hold(const char *name) {
     while (!access(beside(name), F_OK)) usleep(10000);
 }
 
+// Like the helper, it answers the questions of the request and no other.
+static void score(FILE *out) {
+    static const char *names[] = {"identity", "company", "money", "secret", "unknown"};
+    const char *asked = strstr(line, "\"questions\":"), *comma = "";
+    fputc('{', out);
+    for (int i = 0; asked && i < 5; i++) {
+        char name[16];
+        snprintf(name, sizeof name, "\"%s\":", names[i]);
+        if (!strstr(asked, name)) continue;
+        fprintf(out, "%s%s0.25", comma, name);
+        comma = ",";
+    }
+    fputc('}', out);
+}
+
 int main(void) {
     FILE *in = fdopen(3, "r"), *out = fdopen(dup(3), "w");
     if (confine() || !in || !out || !fgets(line, sizeof line, in) ||
@@ -43,11 +58,10 @@ int main(void) {
         }
         char *id = strstr(line, "\"id\":");
         if (!id) return 1;
-        fprintf(out, "{\"id\":%ld,\"value\":%s}\n", strtol(id + 5, NULL, 10),
-                strstr(line, "\"score\":true")
-                    ? "{\"identity\":0.25,\"company\":0.25,"
-                      "\"money\":0.25,\"secret\":0.25,\"unknown\":0.25}"
-                    : "100");
+        fprintf(out, "{\"id\":%ld,\"value\":", strtol(id + 5, NULL, 10));
+        if (strstr(line, "\"score\":true")) score(out);
+        else fputs("100", out);
+        fputs("}\n", out);
         fflush(out);
     }
     hold("slow-exit");

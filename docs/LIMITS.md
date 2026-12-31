@@ -135,6 +135,10 @@ New connections start in `verify-full` by default. The certificate checks below 
 | A flagged column comes from JSON built from other JSON, such as `json_agg(json_build_object('email', u.email))`, or from a whole row, such as `to_jsonb(u)` or `(u).email` | **Adjust** leaves it out. Set the column in **Permissions**. |
 | A flagged column comes from one element of a list, such as `(string_to_array(email, '@'))[1]`, or from a function in `FROM` | **Adjust** leaves it out. Set the column in **Permissions**. |
 | A list of names, such as `x(a, b)`, follows columns nobody can count, or a step of `WITH RECURSIVE` reads one written after it | **Adjust** leaves out the flagged columns. Set them in **Permissions**. |
+| You answer **No** for a column, and a read gets it through `SELECT *` in a subquery or `WITH`, a `UNION`, or the key of a `USING` or `NATURAL` join | The model still judges it. |
+| You answer **No** for a column, and a read joins it to another one in a single value, such as `concat(company_left, email)` | **Columns** still lists it. The model judges only the other one. |
+| You change any setting in **Permissions** while the model checks a read with a **No** | That read waits for you. |
+| Many reads arrive at once, or the database takes more than 15 seconds to describe a read | The model gets the whole statement, with the columns you answered **Yes** or **No** for. A read with a **Yes** still waits for you. |
 | Another window covers Gatekeeper completely while you turn on Write or Destructive | The dialog can close. Open it again. |
 | Auto mode hands a read back to you, or the next read appears late, just as you click | **Approve** can be active at once, so that click approves the read. Changes are not affected. |
 | You change the decision model while the local one is still loading, with a request open | The app uses slightly more processor time until that request is settled. |

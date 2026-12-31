@@ -1,8 +1,12 @@
 import {
+  type Answer,
+  answers,
   type Change,
   type Column,
+  choose,
+  type DataProperty,
+  dataProperties,
   key,
-  permissions,
   type Rules,
   type Target,
 } from "../../service/src/marks";
@@ -13,58 +17,66 @@ import { sqlBody } from "../../ui/src/render/queue";
 import type { Card } from "../../ui/src/types";
 import { failure, lateSpinner } from "./appearance";
 import {
+  answerNames,
+  dataRule,
   destination,
   flyout,
   invoke,
   labels,
   type PermissionFinding,
   qualified,
+  question,
   quote,
-  symbol,
+  showAnswer,
 } from "./permissions";
 import type { Profile } from "./profile";
 
 const adjust =
   '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true"><path d="M2 5.5h2.5m5 0H18M2 14.5h8.5m5 0H18"/><circle cx="7" cy="5.5" r="2.5"/><circle cx="13" cy="14.5" r="2.5"/></svg>';
-type Edit = Change & Column;
-const data = ["personal_data", "client_data"] as const;
-type Receipt = Edit & { prior: boolean; tableDefault: boolean };
-type State = { changes: Receipt[]; revision: string | null; busy: boolean; refresh?: () => void };
-const edits = new Map<string, State>();
+// One question about one column, with the answers that Undo can bring back, oldest first.
+export type Edit = {
+  column: Column;
+  property: DataProperty;
+  answer: Answer;
+  past: Answer[];
+  tableOn: boolean;
+};
+type State = {
+  // The answers still to save, by question. No answer means Undo. Arrow keys cross Yes on the way
+  // to No, so only the last one counts while another is being saved.
+  wanted: Map<string, { edit: Edit; answer?: Answer }>;
+  edits: Map<string, Edit>;
+  revision: string | null;
+  saving?: { edit: Edit; answer?: Answer };
+  refresh?: () => void;
+};
+const states = new Map<string, State>();
+const idOf = ({ column, property }: Pick<Edit, "column" | "property">) => key(column, property);
 
 export function forgetClosed(references: Set<string>) {
-  for (const reference of edits.keys()) if (!references.has(reference)) edits.delete(reference);
+  for (const reference of states.keys()) if (!references.has(reference)) states.delete(reference);
 }
 
 export const corrected = (reference: string) => {
-  const state = edits.get(reference);
-  return !!state && (state.busy || state.changes.length > 0);
+  const state = states.get(reference);
+  return !!state && (!!state.saving || state.edits.size > 0);
 };
 
-export function undoValue(stack: Receipt[], edit: Receipt) {
-  const same = stack.filter((c) => key(c, c.property) === key(edit, edit.property));
-  const remaining = same.filter((c) => c !== edit);
-  return remaining.at(-1)?.value ?? same[0].prior;
-}
-
 // An unrelated edit advances the connection revision too. Only retain Undo
-// while both the last edit and its inheritance baseline still match.
-export function currentReceipts(receipts: Receipt[], rules: Rules) {
-  const read = permissions(rules.marks);
-  const latest = new Map(receipts.map((c) => [key(c, c.property), c]));
-  return receipts.filter((c) => {
-    const target = key(c, c.property);
-    return (
-      read(c, c.property) === latest.get(target)!.value &&
-      read({ schema: c.schema, table: c.table }, c.property) === c.tableDefault
-    );
-  });
+// while both the last answer and its table's mark still match.
+export function currentEdits(edits: Iterable<Edit>, rules: Rules) {
+  const read = answers(rules.marks);
+  return [...edits].filter(
+    ({ column, property, answer, tableOn }) =>
+      read(column, property) === answer &&
+      (read({ ...column, column: undefined }, property) === "yes") === tableOn,
+  );
 }
 
 // The columns behind what the card shows, with why: a name flagged in Columns, a Permissions
 // setting or a change made here. Another column can have the same name, so a name never picks one.
 export function flagged(
-  { columns = [], hits }: PermissionFinding,
+  { columns = [], hits, excluded = [] }: PermissionFinding,
   schema: Card["schema"],
   { marks = [], changes = [] }: { marks?: Change[]; changes?: Change[] } = {},
 ) {
@@ -78,9 +90,11 @@ export function flagged(
       schema?.sources?.some(
         (s) => s.column === column.column && at({ ...s, schema: s.schema ?? column.schema }),
       );
-    const reasons = data.filter(
+    const reasons = dataProperties.filter(
       (property) =>
-        (returned && names[property]?.includes(column.column)) ||
+        (returned &&
+          names[property]?.includes(column.column) &&
+          !excluded.some((e) => e.property === property && e.column === column.column && at(e))) ||
         changes.some((c) => c.property === property && c.column === column.column && at(c)) ||
         hits.some(
           (h) =>
@@ -100,8 +114,12 @@ export function corrections(
   check: PermissionFinding,
   reference: string,
 ) {
-  const state: State = edits.get(reference) ?? { changes: [], busy: false, revision: null };
-  edits.set(reference, state);
+  const state: State = states.get(reference) ?? {
+    edits: new Map(),
+    wanted: new Map(),
+    revision: null,
+  };
+  states.set(reference, state);
   const { columns = [], refreshing = false } = check;
   const counts = new Map<string, number>();
   for (const c of columns) {
@@ -112,6 +130,8 @@ export function corrections(
     counts.get(c.column.toLowerCase()) === 1
       ? `<code>${escapeName(c.column)}</code>`
       : qualified(c);
+  const undoLabel = ({ column, property }: Edit) =>
+    `Undo change to ${labels[property]} for ${escapeName(column.column)}`;
   legend.insertAdjacentHTML(
     "beforeend",
     `<span class="feedback inline"><button class="correct" aria-label="Adjust column marks">${adjust}Adjust</button></span><span class="receipts" aria-live="polite"></span>${failure}`,
@@ -120,18 +140,22 @@ export function corrections(
   button.disabled = refreshing;
   // Each change is checked in the database before it is saved.
   function working() {
-    button.disabled = state.busy || refreshing;
-    button.innerHTML = `${state.busy ? lateSpinner : adjust}Adjust`;
+    button.disabled = !!state.saving || refreshing;
+    button.innerHTML = `${state.saving ? lateSpinner : adjust}Adjust`;
   }
   const receipts = legend.querySelector<HTMLElement>(".receipts")!;
-  const error = legend.querySelector<HTMLElement>(".failure")!;
   const menu = flyout(
     button,
     "Column permissions",
-    `<div class="memory-title">${keyIcon}Column permissions</div><p>Changes take effect immediately.</p><div class="choices"></div>`,
-    populate,
+    `<div class="memory-title">${keyIcon}Column permissions</div><p>Changes take effect immediately.</p>${failure}<div class="choices"></div>`,
+    () => populate(),
   );
   const choices = menu.querySelector<HTMLElement>(".choices")!;
+  const rows = new Map<string, { edit: Edit; rule: HTMLElement; undo: HTMLButtonElement }>();
+  const errors = [menu, legend].map(
+    (place) => Array.from(place.querySelectorAll<HTMLElement>(".failure")).at(-1)!,
+  );
+  menu.addEventListener("close", render);
   // SQL colouring uses names only. Never transfer an edit to a namesake in a join.
   function highlight() {
     const marks = {
@@ -141,13 +165,13 @@ export function corrections(
       pii: new Set(card.schema?.pii),
       client: new Set(card.schema?.client),
     };
-    for (const c of state.changes) {
-      if (counts.get(c.column.toLowerCase()) !== 1) continue;
-      const group = c.property === "personal_data" ? marks.pii : marks.client;
-      if (c.value) group.add(c.column);
+    for (const { column, property, answer } of state.edits.values()) {
+      if (answer === "ask" || counts.get(column.column.toLowerCase()) !== 1) continue;
+      const group = property === "personal_data" ? marks.pii : marks.client;
+      if (answer === "yes") group.add(column.column);
       else
         for (const name of group)
-          if (name.toLowerCase() === c.column.toLowerCase()) group.delete(name);
+          if (name.toLowerCase() === column.column.toLowerCase()) group.delete(name);
     }
     const code = legend.closest(".card")!.querySelector<HTMLElement>(".sql-body")!;
     code.innerHTML = sqlBody(card.sql, false, "postgresql", {
@@ -157,123 +181,149 @@ export function corrections(
     });
   }
   function render() {
+    if (!legend.isConnected) return;
     working();
-    receipts.innerHTML = state.changes
-      .map((c) => {
-        const name = nameOf(c);
-        return `<span class="receipt"><span>${symbol(c)}${name}<span>${labels[c.property]} turned ${c.value ? "on" : "off"}</span></span><button aria-label="Undo change to ${labels[c.property]} for ${escapeName(c.column)}" ${state.busy ? "disabled" : ""}>Undo</button></span>`;
+    for (const [id, { edit, rule, undo }] of rows) {
+      const next = state.wanted.get(id) ?? (state.saving?.edit === edit ? state.saving : undefined);
+      showAnswer(rule, next?.answer ?? edit.answer, edit.tableOn);
+      undo.hidden = !edit.past.length;
+    }
+    // The open menu already says it, beside each question.
+    const edits = menu.open ? [] : [...state.edits.values()];
+    receipts.innerHTML = edits
+      .map((edit) => {
+        const { icon, tone } = dataMarks[edit.property];
+        return `<span class="receipt"><span><span class="change-symbol ${tone}" aria-hidden="true">${icon}</span>${nameOf(edit.column)}<span>${labels[edit.property]} set to ${answerNames[edit.answer]}</span></span><button aria-label="${undoLabel(edit)}" ${state.saving ? "disabled" : ""}>Undo</button></span>`;
       })
       .join("");
     receipts.querySelectorAll("button").forEach((undo, i) => {
-      undo.onclick = () => void save(state.changes[i], true);
+      undo.onclick = () => void save(edits[i]);
     });
     highlight();
   }
-  async function save(change: Receipt, undo = false) {
-    if (state.busy) return;
-    if (menu.open) menu.close();
-    error.hidden = true;
-    state.busy = true;
-    working();
+  // Without an answer, brings the previous one back.
+  async function save(edit: Edit, answer?: Answer) {
+    state.wanted.set(idOf(edit), { edit, answer });
+    if (state.saving) return;
+    for (const error of errors) error.hidden = true;
+    let last = "";
     try {
-      if (undo) {
-        reconcile(await invoke<Rules>({ kind: "rules", ...destination(profile) }));
-        if (!state.changes.includes(change)) return;
-      }
-      const value = undo ? undoValue(state.changes, change) : change.value;
-      const last = [...state.changes]
-        .reverse()
-        .find((c) => key(c, c.property) === key(change, change.property));
-      if (!undo || last?.value !== value) {
+      for (;;) {
+        const [next] = state.wanted;
+        if (!next) break;
+        const [id, wanted] = next;
+        last = id;
+        state.wanted.delete(id);
+        state.saving = wanted;
+        working();
+        const { edit, answer } = wanted;
+        if (!answer) {
+          reconcile(await invoke<Rules>({ kind: "rules", ...destination(profile) }));
+          if (!state.edits.has(id)) {
+            // Someone changed it elsewhere, so there is nothing left to bring back.
+            if (menu.open) populate(id);
+            continue;
+          }
+        }
+        const value = answer ?? edit.past.at(-1)!;
+        if (value === edit.answer) continue;
         const result = await invoke<Rules>({
           kind: "correct",
           reference,
           ...destination(profile),
           revision: state.revision,
-          changes: [
-            {
-              schema: change.schema,
-              table: change.table,
-              column: change.column,
-              property: change.property,
-              value,
-            },
-          ],
+          changes: [choose(edit.column, edit.property, value)],
         });
         state.revision = result.revision;
+        edit.past = answer ? [...edit.past, edit.answer] : edit.past.slice(0, -1);
+        edit.answer = value;
+        if (edit.past.length) state.edits.set(id, edit);
+        else state.edits.delete(id);
+        state.refresh?.();
       }
-      if (undo) state.changes = state.changes.filter((c) => c !== change);
-      else state.changes.push(change);
     } catch {
-      error.hidden = false;
+      state.wanted.clear();
+      errors[menu.open ? 0 : 1].hidden = false;
+      // The settings may have moved under the menu. Show what they are now.
+      if (menu.open) populate(last);
     } finally {
-      state.busy = false;
+      state.saving = undefined;
       state.refresh?.();
-      if (button.isConnected)
-        (undo
-          ? button
-          : (receipts.querySelector<HTMLButtonElement>(".receipt:last-child button") ?? button)
-        ).focus({ preventScroll: true });
+      if (!menu.open && button.isConnected) button.focus({ preventScroll: true });
     }
   }
   state.refresh = render;
-  if (state.changes.length || state.busy) render();
+  if (state.edits.size || state.saving) render();
   function reconcile(rules: Rules) {
     if (state.revision !== rules.revision) {
-      state.changes = currentReceipts(state.changes, rules);
+      const kept = currentEdits(state.edits.values(), rules);
+      state.edits = new Map(kept.map((edit) => [idOf(edit), edit]));
       state.revision = rules.revision;
     }
   }
-  function populate() {
+  function populate(current = "") {
     choices.replaceChildren();
+    rows.clear();
     void invoke<Rules>({ kind: "rules", ...destination(profile) })
       .then((rules) => {
         if (!menu.open || !menu.isConnected) return;
-        const before = state.changes.length;
         reconcile(rules);
-        if (before !== state.changes.length) render();
-        const read = permissions(rules.marks);
-        const options: Receipt[] = [];
-        choices.innerHTML = flagged(check, card.schema, { ...state, marks: rules.marks })
+        const read = answers(rules.marks);
+        const changes = [...state.edits.values()].map((e) =>
+          choose(e.column, e.property, e.answer),
+        );
+        const listed = flagged(check, card.schema, { changes, marks: rules.marks });
+        choices.innerHTML = listed
           .map(({ column: c, reasons }) => {
-            const actions = (c.indirect ?? data)
-              .map((property) => {
-                const value = !read(c, property);
-                const original = state.changes.find(
-                  (edit) => key(edit, edit.property) === key(c, property),
-                );
-                const change = {
-                  ...c,
-                  property,
-                  value,
-                  prior: original?.prior ?? !value,
-                  tableDefault: read({ schema: c.schema, table: c.table }, property),
-                };
-                options.push(change);
-                const label = (value ? "Contains " : "Not ") + labels[property].toLowerCase();
-                const path = [c.schema, c.table, c.column].map(quote).join(".");
-                return `<button aria-label="${label} (${escapeName(path)})">${symbol(change)}${label}</button>`;
-              })
+            const rules = (c.indirect ?? dataProperties)
+              .map((property) => dataRule(c.column, property, read(c, property)))
               .join("");
             const icons = reasons
               .map((r) => `<span class="${dataMarks[r].tone}">${dataMarks[r].icon}</span>`)
               .join("");
-            return `<div class="feedback-target"><div class="flagged-name">${icons}<b>${escapeName(c.column)}</b></div>${qualified(c)}<div class="options">${actions}</div></div>`;
+            const path = [c.schema, c.table].map(quote).join(".");
+            return `<div class="feedback-target"><div class="flagged-name">${icons}<b>${escapeName(c.column)}</b></div><code>${escapeName(path)}</code>${question}${rules}</div>`;
           })
           .join("");
         // The settings can have changed since the card was drawn.
-        if (!options.length) choices.textContent = "Unavailable";
-        choices.querySelectorAll("button").forEach((choice, i) => {
-          choice.onclick = () => void save(options[i]);
+        if (!listed.length) choices.textContent = "Unavailable";
+        const questions = listed.flatMap(({ column: { indirect, ...column } }) =>
+          (indirect ?? dataProperties).map((property) => ({ column, property })),
+        );
+        choices.querySelectorAll<HTMLElement>(".data-rule").forEach((rule, i) => {
+          const { column, property } = questions[i];
+          const id = idOf(questions[i]);
+          const edit = state.edits.get(id) ?? {
+            column,
+            property,
+            answer: read(column, property),
+            past: [],
+            tableOn: read({ ...column, column: undefined }, property) === "yes",
+          };
+          const undo = document.createElement("button");
+          undo.className = "undo";
+          undo.type = "button";
+          undo.textContent = "Undo";
+          undo.setAttribute("aria-label", undoLabel(edit));
+          undo.onclick = () => {
+            void save(edit);
+            rule.querySelector<HTMLInputElement>("input:checked")!.focus({ preventScroll: true });
+          };
+          rule.querySelector(".answer-note")!.append(undo);
+          rule.onchange = (event) =>
+            void save(edit, (event.target as HTMLInputElement).value as Answer);
+          rows.set(id, { edit, rule, undo });
         });
-        choices.querySelector("button")?.focus({ preventScroll: true });
+        render();
+        const first = rows.get(current)?.rule ?? choices;
+        first.querySelector<HTMLInputElement>("input:checked")?.focus({ preventScroll: true });
       })
       .catch(() => {
         choices.textContent = "Unavailable";
       });
   }
   return {
-    busy: () => state.busy,
+    busy: () => !!state.saving,
     release: () => {
       if (menu.open) menu.close();
       state.refresh = undefined;

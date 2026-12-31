@@ -12,7 +12,7 @@ fn installed() -> (PathBuf, Arc<Installation>, Snapshot) {
 }
 
 fn ask(kev: &Installation, id: u64, sql: &str) -> Value {
-    let line = json!({"id":id,"score":true,"state":{"sql":sql},"questions":{}});
+    let line = json!({"id":id,"score":true,"state":{"sql":sql},"questions":{"identity":{}}});
     let mut reply = Vec::new();
     kev.serve(format!("{line}\n").as_bytes(), &mut reply)
         .unwrap();

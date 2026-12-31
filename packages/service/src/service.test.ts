@@ -2316,7 +2316,9 @@ describe.skipIf(process.platform === "win32")("queue and delivery after preparat
     }
     overwrite.run(JSON.stringify(saved.marks), saved.revision);
     const accepted = await permission({ kind: "accept", id: item.id, revision: saved.revision });
-    expect(accepted.marks).toEqual([...saved.marks, ...item.changes]);
+    const [{ from, ...applied }] = item.changes;
+    expect(from).toBe("yes");
+    expect(accepted.marks).toEqual([...saved.marks, applied]);
     expect(await app.send({ command: "permissions", input: { kind: "pending" } })).toEqual([]);
     await submit(app.client);
     const corrected = await check();
@@ -2366,6 +2368,216 @@ describe.skipIf(process.platform === "win32")("queue and delivery after preparat
       expect(await act({ ...bound, kind: "withdraw" })).toEqual({});
       if (change !== "grant") expect(get(app.ctx, action.requestId)?.state).toBe("leased");
     }
+  });
+
+  it("keeps a person's No whatever its table says, and never takes one from an agent", async () => {
+    const app = await labeled();
+    const target = { profileId: "a", destinationRevision: "1" };
+    const invoke = (input: object) =>
+      app.send({ command: "permissions", input: { ...target, ...input } });
+    const saved = () => invoke({ kind: "get" });
+    const save = async (...changes: object[]) =>
+      invoke({ kind: "save", revision: (await saved()).revision, changes });
+    const table = { schema: "public", table: "members", property: "client_data" };
+    const column = { ...table, column: "company_left" };
+    const no = { ...column, value: false, excluded: true };
+    await call(app.client, propose, proposal);
+    await app.answer("allow");
+    for (const invalid of [
+      { ...table, value: false, excluded: true },
+      { ...no, value: true },
+      { ...no, property: "always_ask" },
+      { ...no, excluded: false },
+    ])
+      expect(await save(invalid)).toBeNull();
+    expect((await saved()).revision).toBeNull();
+    // Off means nothing on a column without a mark. A No stays.
+    expect((await save({ ...column, value: false })).marks).toEqual([]);
+    expect((await save(no)).marks).toEqual([no]);
+    const marked = { ...table, value: true };
+    expect((await save(marked)).marks).toEqual([no, marked]);
+    expect((await save({ ...table, value: false })).marks).toEqual([no]);
+    const agent = (changes: object[]) =>
+      app.client.callTool({
+        name: "propose_permissions",
+        arguments: { target: billing.name, reason: "Reads need it", changes },
+      });
+    const pending = () => app.send({ command: "permissions", input: { kind: "pending" } });
+    expect((await agent([no])).isError).toBe(true);
+    // Off asks for less than the person already said, so there is nothing to review.
+    expect((await agent([{ ...column, value: false }])).isError).toBeFalsy();
+    expect(await pending()).toEqual([]);
+    await agent([{ ...column, value: true }]);
+    const [item] = await pending();
+    expect(item.changes).toEqual([{ ...column, value: true, from: "no" }]);
+    const accept = { kind: "accept", id: item.id, revision: item.revision };
+    expect((await invoke(accept)).marks).toEqual([{ ...column, value: true }]);
+    // An agent can still ask to hand a marked column back to the model.
+    await save(marked);
+    await agent([{ ...column, value: false }]);
+    expect((await pending())[0].changes).toEqual([{ ...column, value: false, from: "yes" }]);
+    // A No the person sets meanwhile already covers it.
+    expect((await save(no)).marks).toEqual([marked, no]);
+    expect(await pending()).toEqual([]);
+  });
+
+  it("leaves an exception saved before No existed to the model through later edits", async () => {
+    const app = await labeled();
+    const target = { profileId: "a", destinationRevision: "1" };
+    const table = { schema: "public", table: "members", property: "client_data", value: true };
+    const legacy = { ...table, column: "company_left", value: false };
+    const revision = randomUUID();
+    app.ctx.db
+      .prepare(
+        "INSERT INTO permissions(profile_id,destination_revision,revision,marks) VALUES('a','1',?,?)",
+      )
+      .run(revision, JSON.stringify([table, legacy]));
+    const other = { ...table, column: "company_name", value: false, excluded: true };
+    const save = (from: string, ...changes: object[]) =>
+      app.send({
+        command: "permissions",
+        input: { kind: "save", ...target, revision: from, changes },
+      });
+    const saved = await save(revision, other);
+    expect(saved.marks).toEqual([table, legacy, other]);
+    // Yes on a marked table is the table's own mark again.
+    const back = await save(saved.revision, { ...legacy, value: true }, { ...other, column: "x" });
+    expect(back.marks).toEqual([table, other, { ...other, column: "x" }]);
+    expect((await save(back.revision, { ...table, value: false })).marks).toEqual([
+      other,
+      { ...other, column: "x" },
+    ]);
+  });
+
+  it("ties a check that skipped a question to the settings that allowed it", async () => {
+    const app = await labeled();
+    const target = { profileId: "a", destinationRevision: "1" };
+    const revision = randomUUID();
+    const thresholds = Object.fromEntries(concerns.map((id) => [id, 0.2]));
+    const model = { model: jevId, key: randomUUID(), revision, policy, thresholds };
+    const asked: string[][] = [];
+    vi.stubGlobal("fetch", async (_: unknown, options: RequestInit) => {
+      const ids = Object.keys(JSON.parse(String(options.body)).questions);
+      asked.push(ids);
+      const answers = Object.fromEntries(ids.map((id) => [id, { type: "noul", noul: 0.1 }]));
+      return Response.json({ model: jevId, answers });
+    });
+    const sql = "SELECT company_left FROM members";
+    const column = { schema: "public", table: "members", column: "company_left" };
+    const no = { ...column, property: "client_data", value: false, excluded: true };
+    const permission = (input: object) =>
+      app.send({ command: "permissions", input: { ...target, ...input } });
+    let current: string | null = null;
+    const save = async (change: object) => {
+      const next = await permission({ kind: "save", revision: current, changes: [change] });
+      current = next.revision;
+    };
+    const act = (action: object) => app.send({ command: "review", action });
+    const start = async () => {
+      await call(app.client, propose, { ...proposal, sql, idempotency_key: randomUUID() });
+      const row = await app.send({ command: "claim", ...target, model });
+      const { requestId, leaseId, generation, registrationId } = row;
+      const read = { requestId, leaseId, generation, registrationId, ...target, sql };
+      return { row, read, human: { ...read, source: "human" } };
+    };
+    await call(app.client, propose, { ...proposal, idempotency_key: "first" });
+    await app.answer("allow");
+    await app.claim(billing);
+    const activation = randomUUID();
+    await app.send({ command: "autoMode", ...target, activation, revision });
+    const places = [{ at: 7, property: "client_data" }];
+    const check = async () => {
+      const { row, read, human } = await start();
+      expect(row.automatic).toEqual({ activation, revision });
+      expect(row.revision).toBe(current);
+      const evaluate = { ...human, kind: "evaluate", exempt: { revision: current, places } };
+      for (const exempt of [
+        { revision: randomUUID(), places },
+        { revision: current, places: [{ at: 7, property: "always_ask" }] },
+        { revision: current, places: [{ at: -1, property: "client_data" }] },
+      ])
+        expect(await act({ ...evaluate, exempt })).toBeNull();
+      expect(await act(evaluate)).toEqual({ started: true, automatic: true });
+      const leases = [{ requestId: read.requestId, leaseId: read.leaseId, attemptId: null }];
+      await vi.waitFor(async () =>
+        expect((await app.send({ command: "maintain", leases })).reviews).toMatchObject([
+          { concerns: [] },
+        ]),
+      );
+      return { ...read, kind: "auto", source: "automatic" };
+    };
+    await save(no);
+    const first = await check();
+    expect(asked).toEqual([concerns.filter((id) => id !== "company")]);
+    const run = await act(first);
+    // The driver has to find the same names again before anything runs.
+    expect(run.exempt).toEqual(places);
+    expect(run.marks).toEqual([no]);
+    expect(get(app.ctx, first.requestId)?.policy).toMatchObject({
+      approval: { decision: { settled: ["company"], exempt: { revision: current, places } } },
+    });
+    await save({ ...no, column: "company_name" });
+    expect(await act({ ...run.bound, kind: "dispatch" })).toBeNull();
+    // Putting the same choice back does not bring the answer back.
+    const second = await check();
+    await save({ ...column, property: "client_data", value: false });
+    await save(no);
+    expect(await act(second)).toBeNull();
+    expect(get(app.ctx, second.requestId)?.state).toBe("leased");
+    expect(await act({ ...second, source: "human", kind: "approve" })).toHaveProperty("bound");
+  });
+
+  it("counts a read held before any model as one Auto mode gave back", async () => {
+    const app = await labeled();
+    const target = { profileId: "a", destinationRevision: "1" };
+    const revision = randomUUID();
+    const model = { model: jevId, key: randomUUID(), revision, policy, thresholds: null };
+    const fetched = vi.fn();
+    vi.stubGlobal("fetch", fetched);
+    const sql = "SELECT company_left FROM members";
+    const column = { schema: "public", table: "members", column: "company_left" };
+    const permission = (input: object) =>
+      app.send({ command: "permissions", input: { ...target, ...input } });
+    const act = (action: object) => app.send({ command: "review", action });
+    await call(app.client, propose, { ...proposal, idempotency_key: "first" });
+    await app.answer("allow");
+    await app.claim(billing);
+    const mark = { ...column, property: "client_data", value: true };
+    const saved = await permission({ kind: "save", revision: null, changes: [mark] });
+    const auto = { command: "autoMode", ...target, revision };
+    const count = async () => (await permission({ kind: "memory" }))[0]?.count ?? 0;
+    for (const [scenario, counted] of [
+      ["manual", 0],
+      ["stale", 0],
+      ["held", 1],
+      ["corrected", 1],
+    ] as const) {
+      await app.send({ ...auto, activation: scenario === "manual" ? null : randomUUID() });
+      await call(app.client, propose, { ...proposal, sql, idempotency_key: randomUUID() });
+      const row = await app.send({ command: "claim", ...target, model });
+      const { requestId, leaseId, generation, registrationId } = row;
+      const human = {
+        ...{ requestId, leaseId, generation, registrationId, ...target, sql },
+        source: "human",
+      };
+      const hold = { ...human, kind: "hold", revision: saved.revision };
+      expect(await act({ ...hold, revision: randomUUID() })).toBeNull();
+      if (scenario === "corrected")
+        app.ctx.db
+          .prepare(
+            "UPDATE requests SET policy_json=json_set(policy_json,'$.memory','corrected') WHERE id=?",
+          )
+          .run(requestId);
+      expect(await act(hold)).toEqual({ held: scenario === "stale" || scenario === "held" });
+      // The check is over, so nothing keeps the person waiting for it.
+      expect(await act({ ...human, kind: "evaluate" })).toBeNull();
+      expect(await act({ ...human, kind: "auto", source: "automatic" })).toBeNull();
+      const heldRevision = scenario === "stale" ? randomUUID() : saved.revision;
+      const observation = { revision: saved.revision, heldRevision, columns: [column] };
+      expect(await act({ ...human, kind: "approve", observation })).toHaveProperty("bound");
+      expect(await count(), scenario).toBe(counted);
+    }
+    expect(fetched).not.toHaveBeenCalled();
   });
 
   it("does not repeat a paid check after reattachment and cancels it on disconnect", async () => {

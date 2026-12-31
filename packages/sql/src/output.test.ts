@@ -501,6 +501,7 @@ describe("textSchema", () => {
       pii: [],
       client: [],
       sources: [],
+      own: [],
       complete: true,
     });
     expect(textSchema("SELECT id FROM t WHERE note = 'john@doe.com'", "postgresql")).toMatchObject({
@@ -599,6 +600,7 @@ describe("analyzeOutput, round 1 of the cross-review", () => {
     expect(analyzeOutput(sql, "postgresql")).toEqual({
       names: [],
       aliases: [],
+      own: [],
       sources: [],
       complete: false,
     });
@@ -607,6 +609,7 @@ describe("analyzeOutput, round 1 of the cross-review", () => {
     ).toEqual({
       names: [],
       aliases: [],
+      own: [],
       sources: [],
       complete: true,
     });

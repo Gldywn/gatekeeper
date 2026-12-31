@@ -7,14 +7,17 @@ import {
   type DecisionModel,
   type Evaluation,
   evaluate,
+  type Narrowed,
   policy,
   type Scores,
   selectModel,
+  settles,
 } from "./decision.js";
 import { geminiAdapter } from "./gemini.js";
 import { jevAdapter } from "./jev.js";
 import { kevAdapter } from "./kev.js";
-import { postgresInput } from "./postgres-input.js";
+import { type DataProperty, dataProperties } from "./marks.js";
+import { postgresInput, postgresRemainder } from "./postgres-input.js";
 
 const score = z.number().finite().min(0).max(1);
 const digest = (sql: string) => createHash("sha256").update(sql).digest("hex");
@@ -100,12 +103,38 @@ async function probe(adapter: Adapter, key: string, signal: AbortSignal) {
   return connected ? { connected } : { connected, reason };
 }
 
+// The names the driver proved to be columns a person excluded, and the settings that said so.
+export type Exempt = {
+  revision: string | null;
+  places: { at: number; property: DataProperty }[];
+};
+
+// Gives each settled question its own text. Only the names that changed one are relied on.
+export function narrow(sql: string, { revision, places }: Exempt) {
+  const narrowed: Narrowed = {};
+  const relied: Exempt["places"] = [];
+  for (const property of dataProperties) {
+    const own = places.filter((p) => p.property === property);
+    if (!own.length) continue;
+    const rest = postgresRemainder(
+      sql,
+      own.map((p) => p.at),
+    );
+    if (rest === undefined) continue;
+    narrowed[settles[property]] = rest;
+    relied.push(...own);
+  }
+  return { narrowed, exempt: relied.length ? { revision, places: relied } : undefined };
+}
+
 type Check = {
   profileId: string;
   controller: AbortController;
   model: string;
   thresholds: Scores;
-  begin?: () => void;
+  begin?: (exempt?: Exempt) => void;
+  // Set only when a question was narrowed or left out because of it.
+  exempt?: Exempt;
   result?: Evaluation;
   automatic?: {
     activation: string;
@@ -213,17 +242,20 @@ export class ModelReviews {
             }
           : undefined,
     };
-    check.begin = () => {
+    check.begin = (exempt) => {
       if (!this.covers(row.leaseId!)) check.automatic = undefined;
       if (local && check.automatic) {
         check.automatic.expires = Date.now() + REVIEW_MS;
         check.automatic.until = performance.now() + REVIEW_MS;
       }
+      const own = exempt && narrow(row.sql, exempt);
+      check.exempt = own?.exempt;
       void evaluate(
         model,
         postgresInput(row.sql),
         Math.min(row.expiresAt, Date.now() + 12_000),
         check.controller.signal,
+        own?.narrowed,
       ).then((result) => {
         check.result = result;
         this.answered();
@@ -234,12 +266,12 @@ export class ModelReviews {
     return { model: model.id, name: adapter.name };
   }
 
-  inspect(lease: string) {
+  inspect(lease: string, exempt?: Exempt) {
     const check = this.checks.get(lease);
     if (!check?.begin) return null;
     const begin = check.begin;
     delete check.begin;
-    begin();
+    begin(exempt);
     return { started: true, automatic: !!check.automatic };
   }
 
@@ -276,6 +308,8 @@ export class ModelReviews {
       policy: check.result.policy,
       scores: check.result.scores,
       thresholds: check.thresholds,
+      ...(check.result.settled && { settled: check.result.settled }),
+      ...(check.exempt && { exempt: check.exempt }),
     };
   }
 

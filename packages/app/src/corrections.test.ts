@@ -1,5 +1,5 @@
 import { beforeAll, expect, it } from "vitest";
-import type { Change } from "../../service/src/marks";
+import type { Change, DataProperty } from "../../service/src/marks";
 import { registerEngines } from "../../sql/src/engine";
 import { pgEngine } from "../../sql/src/pg/engine";
 import { loadPgParser } from "../../sql/src/pg/parse";
@@ -162,4 +162,53 @@ it("lists nothing for a warning alone, and keeps a column changed from the card"
       changes: [mark("public.staff.status", "client_data", false)],
     }),
   ).toEqual(["public.staff.status: client_data"]);
+});
+
+it("drops a name from the alert only when all it stands for is an excluded column", () => {
+  const left = {
+    ...at("public.contacts.company_left"),
+    property: "client_data" as DataProperty,
+  };
+  const own = facts.map((f) => ({ ...f, schema: "public" }));
+  const alert = (sql: string, excluded = [left], known: TableFacts[] | null = facts) => {
+    const check = { hits: [], unresolved: false, excluded };
+    const { schema } = assessment(sql, known, check as PermissionFinding);
+    return [...(schema?.pii ?? []), ...(schema?.client ?? [])];
+  };
+  expect(alert("SELECT company_left FROM contacts")).toEqual([]);
+  expect(alert("SELECT company_left AS x, upper(company_left) FROM contacts")).toEqual([]);
+  expect(alert("SELECT company_left FROM public.contacts", [left], own)).toEqual([]);
+  expect(alert("SELECT company_left, company_name, email FROM contacts")).toEqual([
+    "email",
+    "company_name",
+  ]);
+  // The other kind of data is another choice.
+  expect(
+    alert("SELECT company_left FROM contacts", [{ ...left, property: "personal_data" }]),
+  ).toEqual(["company_left"]);
+  // Another table, a computed value or a JSON key with the same name keeps the alert.
+  for (const sql of [
+    "SELECT company_left FROM teams",
+    "SELECT company_left FROM crm.contacts",
+    "SELECT c.company_left, t.company_left FROM contacts c JOIN teams t ON true",
+    "SELECT company_left, count(*) AS company_left FROM contacts GROUP BY 1",
+    "SELECT company_left, status->>'company_left' FROM contacts JOIN staff ON true",
+    "SELECT coalesce(company_left, status) FROM contacts JOIN staff ON true",
+    "SELECT company_left FROM contacts JOIN teams USING (company_left)",
+  ])
+    expect(alert(sql), sql).toEqual(["company_left"]);
+  // Without the columns of the tables nothing is sure.
+  expect(alert("SELECT * FROM contacts, teams", [left], null)).toEqual([]);
+  expect(alert("SELECT * FROM contacts, teams")).toContain("company_left");
+});
+
+it("lists the namesake that is still open, not the column a person excluded", () => {
+  const no = { ...at("public.contacts.company_left"), property: "client_data" as const };
+  const { schema } = assessment(
+    "SELECT c.company_left, t.company_left FROM contacts c JOIN teams t ON true",
+    facts,
+  );
+  const columns = [at("public.contacts.company_left"), at("public.teams.company_left")];
+  const found = flagged({ columns, hits: [], unresolved: false, excluded: [no] }, schema);
+  expect(found.map((f) => f.column.table)).toEqual(["teams"]);
 });
