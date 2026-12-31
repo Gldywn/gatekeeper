@@ -233,8 +233,8 @@ export function summary(slots: Slot[]): QueryOutput {
   const complete = !slots.some((s) => s.unknown || opaque(s));
   return {
     names: [...names],
-    // A result nobody could trace may be a real column of that name.
-    aliases: complete ? [...names].filter((n) => !telling.has(n)) : [],
+    // A result nobody could trace, or read from another relation, may be a real column of that name.
+    aliases: complete && !slots.some(misplaced) ? [...names].filter((n) => !telling.has(n)) : [],
     sources: [...sources],
     complete,
   };

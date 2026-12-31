@@ -1362,6 +1362,10 @@ describe("textSchema, the column behind a flagged name", () => {
     // Another result nobody could trace may have that very name.
     kept("SELECT (profile).*, left_at AS company_left FROM staff", ["company_left"]);
     kept("SELECT h.*, s.status AS phone FROM hidden h, staff s", ["phone"]);
+    kept(
+      "SELECT x.* FROM a.firms, LATERAL (SELECT a.firms.*, s.status AS phone FROM (SELECT 1 AS n) firms, staff s) x",
+      ["phone"],
+    );
     // The keys read out of a document tell what it holds, under any alias.
     kept("SELECT profile AS company_left FROM staff WHERE profile->>'email' IS NOT NULL", [
       "email",

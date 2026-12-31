@@ -283,7 +283,8 @@ Older flags have no source. A blank row of flags is no guarantee about the data.
 
 Column alerts go by the names of what the read returns. A column counts under its
 own name, even if the read renames it. An alias that only renames one column does
-not count. The alias of a computed or converted value does.
+not count, unless Gatekeeper cannot trace the rest of what the read returns. The
+alias of a computed or converted value counts.
 
 Adjust lists only the columns behind these names, behind a Permissions warning,
 or changed from the card. It never guesses: if it cannot tell which column a name
