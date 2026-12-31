@@ -29,8 +29,7 @@ const adjust =
   '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true"><path d="M2 5.5h2.5m5 0H18M2 14.5h8.5m5 0H18"/><circle cx="7" cy="5.5" r="2.5"/><circle cx="13" cy="14.5" r="2.5"/></svg>';
 type Edit = Change & Column;
 const data = ["personal_data", "client_data"] as const;
-// `name` is what the card called the column, which can be an alias.
-type Receipt = Edit & { prior: boolean; tableDefault: boolean; name?: string };
+type Receipt = Edit & { prior: boolean; tableDefault: boolean };
 type State = { changes: Receipt[]; revision: string | null; busy: boolean; refresh?: () => void };
 const edits = new Map<string, State>();
 const NO_COLUMN = "No column to adjust.";
@@ -71,44 +70,55 @@ export type Adjustment = { name: string; marks: DataMark[]; column?: ReviewColum
 
 // One line per name the card flags, with the column a change would apply to. A result can borrow
 // a column's name, so a name alone never picks one. A Permissions setting and an earlier change
-// add their own column, whatever the names say.
+// bring in their own column, whatever the names say.
 export function adjustments(
   { columns = [], hits }: PermissionFinding,
   schema: Card["schema"],
   { marks = [], changes = [] }: { marks?: Change[]; changes?: Change[] } = {},
 ) {
   const found: Adjustment[] = [];
-  const flags = [
-    ...(schema?.pii ?? []).map((name) => [name, "personal_data"] as const),
-    ...(schema?.client ?? []).map((name) => [name, "client_data"] as const),
-  ];
-  for (const [name, mark] of flags) {
-    const sources = schema?.sources?.filter((s) => s.name === name) ?? [];
-    const own = columns.filter(
-      (c) =>
-        !c.indirect &&
-        sources.some(
-          (s) =>
-            s.column === c.column && s.table === c.table && (s.schema ?? c.schema) === c.schema,
-        ),
-    );
-    for (const column of own.length ? own : [undefined])
-      found.push({ name, marks: [mark], column });
-  }
+  const add = (mark: DataMark, names: string[] = []) => {
+    // Without the columns of the tables or of the read, a name could still have one. The driver
+    // sends an empty list when it cannot bind them.
+    const sources = schema?.sources;
+    if (!sources || (sources.length && !columns.length)) return;
+    for (const name of names) {
+      const own = columns.filter(
+        (c) =>
+          !c.indirect &&
+          sources.some(
+            (s) =>
+              s.name === name &&
+              s.column === c.column &&
+              s.table === c.table &&
+              (s.schema ?? c.schema) === c.schema,
+          ),
+      );
+      for (const column of own.length ? own : [undefined])
+        found.push({ name, marks: [mark], column });
+    }
+  };
+  add("personal_data", schema?.pii);
+  add("client_data", schema?.client);
   // A table setting stands for its columns, except those set apart.
   const apart = new Set(marks.filter((m) => m.column && !m.value).map((m) => key(m, m.property)));
   for (const column of columns) {
-    if (found.some((a) => a.column === column)) continue;
-    const at = ({ schema, table }: Target) => schema === column.schema && table === column.table;
+    const at = (t: Target) => t.schema === column.schema && t.table === column.table;
+    const set = data.filter((property) =>
+      hits.some(
+        (h) =>
+          h.property === property &&
+          at(h) &&
+          (h.column ? h.column === column.column : !apart.has(key(column, property))),
+      ),
+    );
+    const named = found.filter((a) => a.column === column);
+    for (const a of named) a.marks = [...new Set([...a.marks, ...set])];
+    if (named.length) continue;
     const reasons = data.filter(
-      (property) =>
-        changes.some((c) => c.property === property && at(c) && c.column === column.column) ||
-        hits.some(
-          (h) =>
-            h.property === property &&
-            at(h) &&
-            (h.column ? h.column === column.column : !apart.has(key(column, property))),
-        ),
+      (p) =>
+        set.includes(p) ||
+        changes.some((c) => c.property === p && at(c) && c.column === column.column),
     );
     if (reasons.length) found.push({ name: column.column, marks: reasons, column });
   }
@@ -131,12 +141,10 @@ export function corrections(
     const name = c.column.toLowerCase();
     counts.set(name, (counts.get(name) ?? 0) + 1);
   }
-  const nameOf = (c: Receipt) =>
-    c.name !== undefined && c.name !== c.column
-      ? `<code title="${address(c)}">${escapeName(c.name)}</code>`
-      : counts.get(c.column.toLowerCase()) === 1
-        ? `<code>${escapeName(c.column)}</code>`
-        : qualified(c);
+  const nameOf = (c: Column) =>
+    counts.get(c.column.toLowerCase()) === 1
+      ? `<code>${escapeName(c.column)}</code>`
+      : qualified(c);
   legend.insertAdjacentHTML(
     "beforeend",
     `<span class="feedback inline"><button class="correct" aria-label="Adjust column marks">${adjust}Adjust</button></span><span class="receipts" aria-live="polite"></span>${failure}`,
@@ -186,7 +194,7 @@ export function corrections(
     receipts.innerHTML = state.changes
       .map((c) => {
         const name = nameOf(c);
-        return `<span class="receipt"><span>${symbol(c)}${name}<span>${labels[c.property]} turned ${c.value ? "on" : "off"}</span></span><button aria-label="Undo change to ${labels[c.property]} for ${escapeName(c.name ?? c.column)}" ${state.busy ? "disabled" : ""}>Undo</button></span>`;
+        return `<span class="receipt"><span>${symbol(c)}${name}<span>${labels[c.property]} turned ${c.value ? "on" : "off"}</span></span><button aria-label="Undo change to ${labels[c.property]} for ${escapeName(c.column)}" ${state.busy ? "disabled" : ""}>Undo</button></span>`;
       })
       .join("");
     receipts.querySelectorAll("button").forEach((undo, i) => {
@@ -276,7 +284,6 @@ export function corrections(
               );
               const change = {
                 ...column,
-                name,
                 property,
                 value,
                 prior: original?.prior ?? !value,

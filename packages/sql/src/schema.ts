@@ -5,7 +5,7 @@ export interface SchemaContext {
   pii: string[];
   client: string[];
   // The table columns behind these names, each as the statement writes its table. A name with none
-  // (a computed value, a JSON key) is only a name.
+  // (a computed value, a JSON key) is only a name. Absent while the columns are unknown.
   sources?: NamedSource[];
   // False when part of what it returns could not be traced, so a flag may be missing.
   complete: boolean;

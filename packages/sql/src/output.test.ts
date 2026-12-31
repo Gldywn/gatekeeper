@@ -500,7 +500,6 @@ describe("textSchema", () => {
       tables: ["crm.people"],
       pii: [],
       client: [],
-      sources: [],
       complete: true,
     });
     expect(textSchema("SELECT id FROM t WHERE note = 'john@doe.com'", "postgresql")).toMatchObject({
@@ -1304,8 +1303,6 @@ describe("textSchema, the column behind a flagged name", () => {
         ["contacts.company_left", "teams.company_left"],
       ],
       ["SELECT c.company_name FROM a.firms c", ["a.firms.company_name"]],
-      // Without the columns, nothing proves that the table has one.
-      ["SELECT company_name FROM contacts", [], null],
     ]);
   });
 
@@ -1313,10 +1310,16 @@ describe("textSchema, the column behind a flagged name", () => {
     const left = ["company_left = staff.left_at"];
     cases([
       ["SELECT s.id, s.left_at AS company_left FROM staff s WHERE s.team_id = 4", left],
-      ["SELECT left_at::date AS company_left FROM staff", left],
+      ["SELECT left_at::date AS company_left FROM staff", []],
       ["SELECT x.company_left FROM (SELECT left_at AS company_left FROM staff) x", left],
       ["WITH x(company_left) AS (SELECT left_at FROM staff) SELECT * FROM x", left],
       ["SELECT left_at IS NOT NULL AS company_left FROM staff", []],
+      // A field list nobody can count moves every position after it.
+      ["SELECT (profile).*, left_at AS company_left FROM staff", []],
+      [
+        "SELECT x.company_left FROM (SELECT (s.profile).*, s.left_at FROM staff s) x(a, company_left)",
+        [],
+      ],
       ["SELECT date(left_at) AS company_left FROM staff", []],
       ["SELECT coalesce(left_at, now()) AS company_left FROM staff", []],
       ["SELECT CASE WHEN id > 1 THEN left_at END AS company_left FROM staff", []],
@@ -1352,6 +1355,31 @@ describe("textSchema, the column behind a flagged name", () => {
       [
         "SELECT (SELECT a.firms.company_name FROM b.firms WHERE b.firms.company_name <> '' LIMIT 1) FROM a.firms",
         [],
+      ],
+    ]);
+  });
+
+  it("never takes the name of a column the read only might return", () => {
+    cases([
+      ["SELECT (c).id AS company_name FROM contacts c", []],
+      ["SELECT to_jsonb(c) ->> 'id' AS company_name FROM contacts c", []],
+      [
+        "SELECT x.company_name FROM contacts c, jsonb_to_record(to_jsonb(c)) AS x(company_name text)",
+        [],
+      ],
+      [
+        "WITH RECURSIVE r AS (SELECT id, company_name FROM contacts UNION ALL SELECT id + 1, 'x' FROM r) SELECT id AS company_name FROM r",
+        [],
+      ],
+      [
+        "WITH firms AS (SELECT id AS company_name FROM a.firms) SELECT x.company_name FROM a.firms, LATERAL (SELECT a.firms.company_name FROM firms LIMIT 1) x",
+        [],
+      ],
+      // Part of one column, or a step that never feeds on itself, still has a single source.
+      ["SELECT company_name->'a'->>'b' FROM contacts", ["contacts.company_name"]],
+      [
+        "WITH RECURSIVE r AS (SELECT id, company_name FROM contacts UNION ALL SELECT c.id, c.company_name FROM contacts c JOIN r ON r.id = c.team_id) SELECT company_name FROM r",
+        ["contacts.company_name"],
       ],
     ]);
   });

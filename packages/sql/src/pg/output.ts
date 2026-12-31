@@ -9,6 +9,7 @@ import {
   named,
   type Origin,
   OutputModel,
+  partOf,
   type Relation,
   rename,
   rest,
@@ -16,6 +17,7 @@ import {
   type Slot,
   slotValue,
   summary,
+  text,
   UNTRACED,
   type Value,
   type Written,
@@ -288,7 +290,7 @@ class Resolver extends OutputModel {
           body.docexpr,
           node(body.context_item) ? body.context_item.raw_expr : undefined,
         ];
-        const passed = whole(...args.map((a) => this.value(a, sees)));
+        const passed = partOf(whole(...args.map((a) => this.value(a, sees))));
         // What it unpacks (`jsonb_array_elements(u.profile->'contacts')`) comes out of those
         // documents, so a key read through its columns is read from them.
         const unpacked = whole(
@@ -353,6 +355,8 @@ class Resolver extends OutputModel {
 
   private projection(targets: unknown[], scope: Scope): Slot[] {
     const out: Slot[] = [];
+    // Fields nobody listed move every position after them, which a positional alias would follow.
+    let moved = false;
     for (const item of targets) {
       const target = only(item)?.[1];
       if (!target) continue;
@@ -360,13 +364,15 @@ class Resolver extends OutputModel {
       if (star !== undefined) {
         const written = strings(only(target.val)?.[1].fields);
         for (const s of this.star(star, scope, []))
-          out.push({ ...within(s, written), renamed: otherNames(s.from) });
+          out.push({ ...within(s, written, s.label), renamed: otherNames(s.from) });
         continue;
       }
       const value = this.value(target.val, scope);
       const label = typeof target.name === "string" ? target.name : this.label(target.val, scope);
       const renamed = otherNames(value.from, target.val);
-      out.push({ ...value, label, names: new Set(value.names), renamed });
+      moved ||= starred(list(only(target.val)?.[1].indirection));
+      const direct = moved ? undefined : value.direct;
+      out.push({ ...value, direct, label, names: new Set(value.names), renamed });
     }
     return out;
   }
@@ -442,7 +448,9 @@ class Resolver extends OutputModel {
     switch (kind) {
       case "ColumnRef":
         return this.reference(list(body.fields), scope);
+      // A conversion can round or cut what the column holds: no longer the column itself.
       case "TypeCast":
+        return { ...this.value(body.arg, scope), direct: undefined };
       case "CollateClause":
         return this.value(body.arg, scope);
       case "A_Expr":
@@ -502,11 +510,12 @@ class Resolver extends OutputModel {
   private reference(fields: unknown[], scope: Scope): Value {
     const names = strings(fields);
     if (only(fields.at(-1))?.[0] === "A_Star") {
-      return within(whole(...this.star(names.at(-1) ?? null, scope, []).map(slotValue)), names);
+      const star = this.star(names.at(-1) ?? null, scope, []);
+      return whole(...star.map((s) => slotValue(within(s, names, s.label))));
     }
     const name = names.at(-1) ?? "";
     if (names.length === 1) return this.wholeRow(name, scope) ?? this.column(null, name, scope);
-    return within(this.column(names.at(-2) ?? null, name, scope), names.slice(0, -1));
+    return within(this.column(names.at(-2) ?? null, name, scope), names.slice(0, -1), name);
   }
 
   private expression(body: Node, scope: Scope): Value {
@@ -514,7 +523,7 @@ class Resolver extends OutputModel {
     if (body.kind !== "AEXPR_OP") return NOTHING;
     const op = strings(body.name).at(-1) ?? "";
     if (JSON_OPERATORS.has(op)) {
-      const left = this.value(body.lexpr, scope);
+      const left = partOf(this.value(body.lexpr, scope));
       // A key a column or a parameter supplies (`profile->>k.name`) may be any key.
       const keys = fixedKeys(body.rexpr, SEVERAL.has(op));
       const value = keys ? join(left, named(keys)) : { ...whole(left), unknown: true };
@@ -546,9 +555,10 @@ class Resolver extends OutputModel {
   // A subscript (`profile['email']`) or a field (`(p).email`) reads a key out of the value it hangs
   // on, which is then no longer returned whole. `(p).*` returns fields nobody listed.
   private indirection(body: Node, scope: Scope): Value {
-    const base = this.value(body.arg, scope);
+    const value = this.value(body.arg, scope);
     const steps = list(body.indirection);
-    if (steps.some((s) => only(s)?.[0] === "A_Star")) return { ...whole(base), unknown: true };
+    if (starred(steps)) return { ...whole(value), unknown: true };
+    const base = partOf(value);
     const keys = stepKeys(steps);
     return keys ? join(base, named(keys)) : { ...whole(base), unknown: true };
   }
@@ -778,15 +788,18 @@ function creates(body: Node): boolean {
   return Boolean(body.intoClause) || (node(body.larg) && creates(body.larg));
 }
 
-// A relation answers to its table name alone, so what is written `a.t` can land on `b.t`. Keep only
-// the origins the written name allows: the names stay, without the table.
-function within<T extends Slot | Value>(held: T, qualifier: string[]): T {
+const starred = (steps: unknown[]) => steps.some((s) => only(s)?.[0] === "A_Star");
+
+// A relation answers to its table name alone, so what is written `a.t` can land on `b.t` or on a
+// CTE named t. Written with its schema, a table has no alias: keep only its own column of that name.
+function within<T extends Slot | Value>(held: T, qualifier: string[], column: string | null): T {
   const [schema, table] = qualifier;
   if (table === undefined) return held;
-  const fits = (o: Origin) => o.table === table && (o.schema ?? schema) === schema;
+  const fits = (o: Origin) =>
+    o.table === table && (o.schema ?? schema) === schema && o.column === column;
   return {
     ...held,
-    names: new Set([...held.names].map((n) => (typeof n === "string" || fits(n) ? n : n.column))),
+    names: new Set([...held.names].map((n) => (typeof n === "string" || fits(n) ? n : text(n)))),
     direct: held.direct && fits(held.direct) ? held.direct : undefined,
   };
 }

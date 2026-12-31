@@ -132,6 +132,8 @@ New connections start in `verify-full` by default. The certificate checks below 
 | One read writes the same table name both with and without its schema | **Adjust** finds no column for the names that come from the table without a schema. Set the column in **Permissions**. |
 | Your login can read only some columns of a table | **Adjust** finds no column for the names flagged from that table. Set the column in **Permissions**. |
 | An alias takes a different column in each part of a `UNION`, names two results, or is renamed by an outer query | **Adjust** finds no column for that alias. Set the column in **Permissions**. |
+| A flagged name comes from a field of a whole row, such as `(u).email`, or from a step of `WITH RECURSIVE` that builds it from its own rows | **Adjust** finds no column for it. Set the column in **Permissions**. |
+| A step of `WITH RECURSIVE` has the same name as a table and is read by a step written before it | **Adjust** can offer the column of the table. Check the full path before you change it. |
 | Another window covers Gatekeeper completely while you turn on Write or Destructive | The dialog can close. Open it again. |
 | Auto mode hands a read back to you, or the next read appears late, just as you click | **Approve** can be active at once, so that click approves the read. Changes are not affected. |
 | You change the decision model while the local one is still loading, with a request open | The app uses slightly more processor time until that request is settled. |

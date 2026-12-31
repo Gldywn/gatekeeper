@@ -98,6 +98,11 @@ export const whole = (...values: Value[]): Value => ({
   docs: [...new Set(values.flatMap((v) => v.docs ?? []))],
 });
 export const named = (names: Name[]): Value => ({ names: new Set(names), unknown: false });
+// A part of several columns could come from any of them: their names stay, without their tables.
+export function partOf(value: Value): Value {
+  const several = [...value.names].filter((n) => typeof n !== "string").length > 1;
+  return several ? { ...value, names: new Set([...value.names].map(text)) } : value;
+}
 export const copy = (slot: Slot): Slot => ({ ...slot, names: new Set(slot.names) });
 // A relation reached only by its name: an upsert's EXCLUDED, RETURNING's `old` and `new`.
 export const hiddenRelation = (alias: string, slots: Slot[]): Relation => ({
@@ -136,7 +141,7 @@ export function merge(into: Slot[], next: Slot[]): void {
   if (!aligned) {
     const all = whole(...next.map(slotValue));
     for (const slot of into) {
-      for (const n of all.names) slot.names.add(n);
+      for (const n of all.names) slot.names.add(text(n));
       slot.direct = undefined;
       slot.from = union(slot.from, all.from);
       slot.renamed = union(slot.renamed, ...next.map((s) => s.renamed));
@@ -337,8 +342,11 @@ export class OutputModel {
         ? [
             ...slots.map((s) => ({
               ...s,
-              names: new Set(all.names),
-              direct: undefined,
+              // Only a column that never reads the recursion keeps its own source.
+              names: new Set(
+                [...all.names].map((n) => (!s.unknown && s.names.has(n) ? n : text(n))),
+              ),
+              direct: s.unknown ? undefined : s.direct,
               from: s.from?.has(UNTRACED) ? all.from : s.from,
               unknown: true,
             })),

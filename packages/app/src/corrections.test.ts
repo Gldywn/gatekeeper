@@ -104,7 +104,7 @@ it("keeps a computed name in the list, with no column to change", () => {
 
 it("offers nothing the driver has not listed as a column the read names directly", () => {
   const sql = "SELECT company_left FROM contacts";
-  expect(listed(sql, [])).toEqual(["company_left: none"]);
+
   // The view has the name. The table behind it only counts through its own setting.
   const base = { ...at("crm.contacts.company_left"), indirect: ["client_data" as const] };
   expect(listed(sql, [base])).toEqual(["company_left: none"]);
@@ -140,4 +140,51 @@ it("lists nothing for a warning alone, and keeps a column changed from the card"
       changes: [mark("public.staff.status", "client_data", false)],
     }),
   ).toEqual(["status: public.staff.status"]);
+});
+
+it("shows the setting its buttons change beside the name that led to it", () => {
+  const marks = (sql: string, columns: string[], hits: PermissionFinding["hits"]) =>
+    adjustments(
+      { columns: columns.map(at), hits, unresolved: false },
+      assessment(sql, facts).schema,
+    ).map((a) => [a.name, ...a.marks]);
+  expect(
+    marks(
+      "SELECT status AS company_left FROM staff",
+      ["public.staff.status"],
+      [mark("public.staff.status", "personal_data")],
+    ),
+  ).toEqual([["company_left", "client_data", "personal_data"]]);
+});
+
+it("gives two results of one column an entry each, both on that column", () => {
+  expect(
+    listed("SELECT left_at AS company_left, left_at AS company_exit FROM staff", [
+      "public.staff.left_at",
+    ]),
+  ).toEqual(["company_left: public.staff.left_at", "company_exit: public.staff.left_at"]);
+});
+
+it("never says a name has no column while the columns are unknown", () => {
+  const sql = "SELECT c.company_left, count(*) AS company_total FROM contacts c";
+  const columns = [at("public.contacts.company_left")];
+  const hits = [mark("public.contacts.company_left", "client_data")];
+  const names = (tables: TableFacts[] | null | undefined, check: PermissionFinding) =>
+    adjustments(check, assessment(sql, tables).schema).map((a) => a.name);
+  for (const missing of [undefined, null]) {
+    expect(names(missing, { columns, hits: [], unresolved: false })).toEqual([]);
+    expect(names(missing, { columns, hits, unresolved: false })).toEqual(["company_left"]);
+  }
+  // The driver gives an empty list when it cannot bind the names.
+  expect(names(facts, { columns: [], hits: [], unresolved: false })).toEqual([]);
+  expect(names(facts, { columns, hits: [], unresolved: false })).toEqual([
+    "company_left",
+    "company_total",
+  ]);
+  expect(
+    adjustments(
+      { columns: [], hits: [], unresolved: false },
+      assessment("SELECT 1 AS company_left", null).schema,
+    ),
+  ).toHaveLength(1);
 });

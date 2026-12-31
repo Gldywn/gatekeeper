@@ -282,12 +282,12 @@ Older flags have no source. A blank row of flags is no guarantee about the data.
 ## Remember mode
 
 Adjust lists the names flagged on the card, each with the column a change
-applies to. Under an alias, it shows the column the alias stands for. A
-computed value or a JSON key has no column to change, even if another column
-in the read has the same name. Adjust also lists the columns behind a
-Permissions warning, and any column you have just changed from the card. If the
-card only warns that some columns may not be highlighted, it offers no Adjust.
-Set those columns in Permissions.
+applies to. Under an alias, it shows the column the alias stands for. A value
+that is computed, converted or read from a JSON key has no column to change,
+even if another column in the read has the same name. Adjust also lists the
+columns behind a Permissions warning, and any column you have just changed from
+the card. If the card only warns that some columns may not be highlighted, it
+offers no Adjust. Set those columns in Permissions.
 
 Adjust changes Personal data or Company data immediately in Permissions.
 Undo restores the previous value, including a setting inherited from the
