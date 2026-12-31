@@ -454,8 +454,10 @@ destructive operations name the action on the button.
 Keep Heavy query, Permissions, Functions or Views, the decision model and
 Columns together in that order. Align each source to its first finding.
 Show the gauge once beside the reasons. Heavy query alone never holds a read.
-Use neutral SQL keywords in reasons. Keep the Columns warning under the counts
-with Adjust available.
+Use neutral SQL keywords in reasons. Keep the Columns warning under the counts.
+Show Adjust only when it has a column to change. In its menu, give each flagged
+column its own entry: its name first, its full path below, then its actions.
+Never list a column the card does not flag.
 
 Show full tables with muted schema and wrap at dots and underscores. Put the
 row estimate on hover and focus. In findings, emphasize the last part of a name.

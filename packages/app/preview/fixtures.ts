@@ -1,5 +1,5 @@
 import clouds from "../../service/src/cloud-models.json";
-import type { Proposal } from "../../service/src/marks";
+import type { Change, Proposal } from "../../service/src/marks";
 import type { FeedbackDraft } from "../../shared/src/feedback";
 import type { Agent } from "../src/access";
 import { askAgents, clients } from "../src/agents";
@@ -224,6 +224,53 @@ const company = {
   column: "company_name",
   property: "client_data" as const,
 };
+// Known columns, with no estimate to show.
+const tableFacts = (schema: string, name: string, columns: string[]) => [
+  { schema, name, columns, rows: null, rls: false, kind: null, indexes: [] },
+];
+const memberships = { schema: "public", table: "customer_memberships" };
+const agreements = {
+  schema: "billing",
+  table: "international_subscription_agreements",
+};
+type Adjusted = typeof memberships & {
+  select: string;
+  columns: string[];
+  end?: string;
+  mark?: Change;
+};
+// What Adjust can find behind a flagged name.
+const adjustCases: Record<string, Adjusted> = {
+  renamed: {
+    ...memberships,
+    select: "account_id, company_left AS status",
+    columns: ["account_id", "company_left"],
+  },
+  long: {
+    ...agreements,
+    select: "id, primary_billing_contact_email_address, company_membership_termination_date",
+    columns: ["id", "primary_billing_contact_email_address", "company_membership_termination_date"],
+    mark: {
+      ...agreements,
+      column: "primary_billing_contact_email_address",
+      property: "personal_data",
+      value: true,
+    },
+  },
+  alias: {
+    ...memberships,
+    select: "account_id, left_at AS company_left",
+    columns: ["account_id", "left_at"],
+  },
+  computed: {
+    ...memberships,
+    select: "status, count(*) AS company_total",
+    columns: ["status"],
+    end: " GROUP BY status",
+  },
+  warning: { ...memberships, select: "details->field", columns: ["details", "field"] },
+};
+const adjusted = adjustCases[(params.get("story") === "adjust" && params.get("case")) || ""];
 const payCheck = {
   model: clouds.gemini.id,
   name: clouds.gemini.name,
@@ -883,6 +930,7 @@ export function reviews(list: Profile[]): Review[] {
     const [id, [column, intent, previous]] = single;
     Object.assign(rows[0], {
       sql: `SELECT ${column} FROM public.customers WHERE id = 42`,
+      facts: tableFacts("public", "customers", ["id", column]),
       intent,
       permissions: {
         unresolved: false,
@@ -900,9 +948,23 @@ export function reviews(list: Profile[]): Review[] {
     }));
     Object.assign(rows[0], {
       sql: pay,
+      facts: tableFacts("public", "customers", ["id", ...payColumns]),
       intent: "Review pay",
       permissions: { unresolved: false, columns, hits: [company] },
       decision: payCheck,
+    });
+  }
+  if (adjusted && rows[0]) {
+    const { schema, table, select, columns, end = "" } = adjusted;
+    Object.assign(rows[0], {
+      intent: "Check recent departures",
+      sql: `SELECT ${select} FROM ${schema}.${table}${end}`,
+      facts: tableFacts(schema, table, columns),
+      permissions: {
+        unresolved: false,
+        columns: columns.map((column) => ({ schema, table, column })),
+        hits: adjusted.mark ? [adjusted.mark] : [],
+      },
     });
   }
   if (params.get("story") === "review" && rows[0]) {
@@ -1419,20 +1481,22 @@ export const tableMarks =
       ]
     : flags
       ? [{ ...company, value: true }]
-      : scenario.tables > 4
-        ? [
-            { schema: "public", table: "customers", property: "personal_data", value: true },
-            { schema: "public", table: "invoices", property: "always_ask", value: true },
-            { schema: "public", table: "payments", property: "client_data", value: true },
-            {
-              schema: "public",
-              table: "accounts",
-              column: "company_name",
-              property: "client_data",
-              value: true,
-            },
-          ]
-        : [];
+      : adjusted?.mark
+        ? [adjusted.mark]
+        : scenario.tables > 4
+          ? [
+              { schema: "public", table: "customers", property: "personal_data", value: true },
+              { schema: "public", table: "invoices", property: "always_ask", value: true },
+              { schema: "public", table: "payments", property: "client_data", value: true },
+              {
+                schema: "public",
+                table: "accounts",
+                column: "company_name",
+                property: "client_data",
+                value: true,
+              },
+            ]
+          : [];
 
 export function proposals([profile]: Profile[]): Proposal[] {
   if (!scenario.marks || !profile) return [];

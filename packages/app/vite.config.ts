@@ -33,7 +33,7 @@ export default defineConfig({
             }
           }
           const limits = {
-            main: 414_000,
+            main: 417_000,
             results: 480_000,
             conversation: 53_000,
             schema: 33_000,

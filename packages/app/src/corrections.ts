@@ -1,6 +1,14 @@
-import { type Change, type Column, key, permissions, type Rules } from "../../service/src/marks";
+import {
+  type Change,
+  type Column,
+  key,
+  permissions,
+  type Rules,
+  type Target,
+} from "../../service/src/marks";
 import { escapeName } from "../../ui/src/html";
 import { keyIcon } from "../../ui/src/icons";
+import { dataMarks } from "../../ui/src/render/findings";
 import { sqlBody } from "../../ui/src/render/queue";
 import type { Card } from "../../ui/src/types";
 import { failure, lateSpinner } from "./appearance";
@@ -9,8 +17,9 @@ import {
   flyout,
   invoke,
   labels,
+  type PermissionFinding,
   qualified,
-  type ReviewColumn,
+  quote,
   symbol,
 } from "./permissions";
 import type { Profile } from "./profile";
@@ -52,16 +61,48 @@ export function currentReceipts(receipts: Receipt[], rules: Rules) {
   });
 }
 
+// The columns behind what the card shows, with why: a name flagged in Columns, a Permissions
+// setting or a change made here. Another column can have the same name, so a name never picks one.
+export function flagged(
+  { columns = [], hits }: PermissionFinding,
+  schema: Card["schema"],
+  { marks = [], changes = [] }: { marks?: Change[]; changes?: Change[] } = {},
+) {
+  const names = { personal_data: schema?.pii, client_data: schema?.client };
+  // A table setting stands for its columns, except those set apart.
+  const apart = new Set(marks.filter((m) => m.column && !m.value).map((m) => key(m, m.property)));
+  return columns.flatMap((column) => {
+    const at = (t: Target) => t.schema === column.schema && t.table === column.table;
+    const returned =
+      !column.indirect &&
+      schema?.sources?.some(
+        (s) => s.column === column.column && at({ ...s, schema: s.schema ?? column.schema }),
+      );
+    const reasons = data.filter(
+      (property) =>
+        (returned && names[property]?.includes(column.column)) ||
+        changes.some((c) => c.property === property && c.column === column.column && at(c)) ||
+        hits.some(
+          (h) =>
+            h.property === property &&
+            at(h) &&
+            (h.column ? h.column === column.column : !apart.has(key(column, property))),
+        ),
+    );
+    return reasons.length ? [{ column, reasons }] : [];
+  });
+}
+
 export function corrections(
   legend: HTMLElement,
   card: Card,
   profile: Profile,
-  columns: ReviewColumn[],
+  check: PermissionFinding,
   reference: string,
-  refreshing = false,
 ) {
   const state: State = edits.get(reference) ?? { changes: [], busy: false, revision: null };
   edits.set(reference, state);
+  const { columns = [], refreshing = false } = check;
   const counts = new Map<string, number>();
   for (const c of columns) {
     const name = c.column.toLowerCase();
@@ -193,8 +234,8 @@ export function corrections(
         if (before !== state.changes.length) render();
         const read = permissions(rules.marks);
         const options: Receipt[] = [];
-        choices.innerHTML = columns
-          .map((c) => {
+        choices.innerHTML = flagged(check, card.schema, { ...state, marks: rules.marks })
+          .map(({ column: c, reasons }) => {
             const actions = (c.indirect ?? data)
               .map((property) => {
                 const value = !read(c, property);
@@ -210,12 +251,18 @@ export function corrections(
                 };
                 options.push(change);
                 const label = (value ? "Contains " : "Not ") + labels[property].toLowerCase();
-                return `<button aria-label="${label} (${escapeName(c.column)})">${symbol(change)}${label}</button>`;
+                const path = [c.schema, c.table, c.column].map(quote).join(".");
+                return `<button aria-label="${label} (${escapeName(path)})">${symbol(change)}${label}</button>`;
               })
               .join("");
-            return `<div class="feedback-target">${qualified(c)}${actions}</div>`;
+            const icons = reasons
+              .map((r) => `<span class="${dataMarks[r].tone}">${dataMarks[r].icon}</span>`)
+              .join("");
+            return `<div class="feedback-target"><div class="flagged-name">${icons}<b>${escapeName(c.column)}</b></div>${qualified(c)}<div class="options">${actions}</div></div>`;
           })
           .join("");
+        // The settings can have changed since the card was drawn.
+        if (!options.length) choices.textContent = "Unavailable";
         choices.querySelectorAll("button").forEach((choice, i) => {
           choice.onclick = () => void save(options[i]);
         });

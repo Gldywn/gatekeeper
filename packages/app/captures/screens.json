@@ -1621,10 +1621,32 @@
   "review-marks": ["story=flags&view=pending", "see .cs-auto .concerns"],
   "review-alerts": ["story=flags&view=pending&all", "hover .concerns [aria-label='Secrets']"],
   "review-adjust": ["story=flags&view=pending", "click .correct", "see .choices button"],
+  "review-adjust-renamed": [
+    "story=adjust&case=renamed&view=pending",
+    "click .correct",
+    "see .choices button"
+  ],
+  "review-adjust-long": [
+    "story=adjust&case=long&view=pending",
+    "click .correct",
+    "see .choices button"
+  ],
+  "review-adjust-alias": [
+    "story=adjust&case=alias&view=pending",
+    "see .card:not(:has(.cs-legend *)) .sql"
+  ],
+  "review-adjust-computed": [
+    "story=adjust&case=computed&view=pending",
+    "see .cs-legend:not(:has(.correct)) .lg.client"
+  ],
+  "review-adjust-warning": [
+    "story=adjust&case=warning&view=pending",
+    "see .cs-legend:not(:has(.correct)) .column-warning"
+  ],
   "review-correction": [
     "story=flags&view=pending",
     "click .correct",
-    "click .choices [aria-label='Not company data (company_name)']",
+    "click .choices [aria-label='Not company data (public.customers.company_name)']",
     "see .receipt"
   ],
   "resolved-icons": ["story=flags&queue=0", "hover .done .act-flags .m3"],

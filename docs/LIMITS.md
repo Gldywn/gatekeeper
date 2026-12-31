@@ -129,6 +129,12 @@ New connections start in `verify-full` by default. The certificate checks below 
 | You reuse a label for a different connection | New requests with that `target` go to the connection that now has the label. Access stays with each connection. |
 | A connection ends or you switch databases after approving a request but before Gatekeeper sends it | If the request is then declined, an Audit Trail export can show both your earlier approval and the final rejection. The statement did not run. |
 | Ask has sharing off and the connection fails between the final check and sending SQL | The agent learns only that the request settled. The Audit Trail can say “query failed” even if the statement never reached PostgreSQL. |
+| Your login can read only some columns of a table | **Adjust** leaves out the names flagged from that table, and an alias of its columns can raise an alert. Set the columns in **Permissions**. |
+| One read uses two tables that have the same name, or writes one table both with and without its schema | **Adjust** can leave out their flagged columns. Set them in **Permissions**. |
+| A flagged column is the key of a join written with `USING`, or comes from a `NATURAL` join, without its table | **Adjust** leaves it out. Set the column in **Permissions**. |
+| A flagged column comes from JSON built from other JSON, such as `json_agg(json_build_object('email', u.email))`, or from a whole row, such as `to_jsonb(u)` or `(u).email` | **Adjust** leaves it out. Set the column in **Permissions**. |
+| A flagged column comes from one element of a list, such as `(string_to_array(email, '@'))[1]`, or from a function in `FROM` | **Adjust** leaves it out. Set the column in **Permissions**. |
+| A list of names, such as `x(a, b)`, follows columns nobody can count, or a step of `WITH RECURSIVE` reads one written after it | **Adjust** leaves out the flagged columns. Set them in **Permissions**. |
 | Another window covers Gatekeeper completely while you turn on Write or Destructive | The dialog can close. Open it again. |
 | Auto mode hands a read back to you, or the next read appears late, just as you click | **Approve** can be active at once, so that click approves the read. Changes are not affected. |
 | You change the decision model while the local one is still loading, with a request open | The app uses slightly more processor time until that request is settled. |

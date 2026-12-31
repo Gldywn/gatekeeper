@@ -1,4 +1,4 @@
-import type { Columns, QueryOutput } from "./schema.js";
+import type { Columns, Origin, QueryOutput } from "./schema.js";
 
 // What a statement returns, traced back to what it reads, whichever grammar parsed it: each engine's
 // walker reads its own tree into these, and the resolution below never looks at a tree.
@@ -10,6 +10,14 @@ export interface Doc {
   row?: Doc;
   // A JSON function read it: it may hold keys nobody could name.
   opaque?: true;
+}
+// The table columns a result is sure to come from. It is never deduced from names: a step that is
+// not known to keep its columns leaves a result without a trace, and so without a source.
+export interface Trace {
+  columns: Set<Origin>;
+  // All of it comes from this one column, converted or only in part when `cut`.
+  one?: Origin;
+  cut?: boolean;
 }
 // One returned column. A `rest` slot stands for columns nobody could list: a table's own
 // ("pass", a column read through it keeps its name) or a function's or recursion's ("opaque").
@@ -23,6 +31,9 @@ export interface Slot {
   rest?: "pass" | "opaque";
   // The columns it hands back unchanged, so the keys read from them describe it too.
   docs?: Doc[];
+  trace?: Trace;
+  // Another relation may stand here, with more or fewer columns.
+  moves?: boolean;
   // The table a "pass" rest stands for.
   table?: string;
 }
@@ -32,6 +43,8 @@ export interface Relation {
   // The keys a USING join shares with the relations before it: returned once, from either side.
   using: string[];
   natural: boolean;
+  // Written NATURAL: which names it merges is never sure, a side may hold fields nobody listed.
+  loose?: boolean;
   // Joined to the item before it, rather than listed after a comma.
   joined: boolean;
   // Reachable by name (`b.*`, `new.memo`) but not a column group of its own in an unqualified
@@ -42,6 +55,9 @@ export interface Scope {
   relations: Relation[];
   ctes: Map<string, Slot[]>;
   parent?: Scope;
+  // Names a recursive step may read although they are defined after it, and whether it did.
+  later?: unknown[];
+  ahead?: boolean;
 }
 export interface Value {
   names: Set<string>;
@@ -49,6 +65,7 @@ export interface Value {
   from?: Set<string>;
   unknown: boolean;
   docs?: Doc[];
+  trace?: Trace;
 }
 // What a write puts in a column: the column, or null when nobody could tell which, and whether the
 // column may keep what it held (a subscript written, one of MERGE's alternative actions).
@@ -63,8 +80,7 @@ export const UNTRACED = "";
 // empty column stands for a star on the table, an empty table for a column of one table or another.
 export const source = (schema: string | null, table: string, column: string) =>
   [schema ?? "", table, column].join("\0");
-const union = (...sets: (Set<string> | undefined)[]) =>
-  new Set(sets.flatMap((s) => [...(s ?? [])]));
+const union = <T>(...sets: (Set<T> | undefined)[]) => new Set(sets.flatMap((s) => [...(s ?? [])]));
 
 export const rest = (kind: "pass" | "opaque"): Slot => ({
   label: null,
@@ -84,6 +100,18 @@ export const whole = (...values: Value[]): Value => ({
   ...join(...values),
   docs: [...new Set(values.flatMap((v) => v.docs ?? []))],
 });
+// The columns of every value that has a trace. More than one value never makes a single column.
+export function traced(...values: Value[]): Trace | undefined {
+  const columns = union(...values.map((v) => v.trace?.columns));
+  return columns.size ? { columns } : undefined;
+}
+// Every value is in the result, so all their columns are.
+export const kept = (...values: Value[]): Value => ({
+  ...whole(...values),
+  trace: traced(...values),
+});
+// A part of one column still comes from it. A part of anything else may come from none of it.
+export const cut = (trace?: Trace): Trace | undefined => trace?.one && { ...trace, cut: true };
 export const named = (names: string[]): Value => ({ names: new Set(names), unknown: false });
 export const copy = (slot: Slot): Slot => ({ ...slot, names: new Set(slot.names) });
 // A relation reached only by its name: an upsert's EXCLUDED, RETURNING's `old` and `new`.
@@ -99,26 +127,38 @@ export const hiddenRelation = (alias: string, slots: Slot[]): Relation => ({
 export function slotValue(slot: Slot): Value {
   const names = new Set(slot.names);
   if (slot.label !== null) names.add(slot.label);
-  return { names, from: slot.from, unknown: slot.unknown, docs: slot.docs };
+  const { from, unknown, docs, trace } = slot;
+  return { names, from, unknown, docs, trace };
 }
+
+// One slot may stand for several columns: an untraced value (fields nobody listed, a function in
+// FROM, a NATURAL join on unknown columns) or another relation. What follows can be anywhere.
+const misplaced = (s: Slot) => s.unknown || s.moves === true;
 
 // A positional rename (`AS f(a, b)`, `WITH x(a, b)`): each new label keeps what its column held.
 // Past an unexpanded star the positions are unknown, so those labels hold anything.
 export function rename(slots: Slot[], labels: string[]): Slot[] {
   if (labels.length === 0) return slots;
   const at = slots.findIndex((s) => s.rest);
+  const unsure = slots.findIndex(misplaced);
   const out = labels.map((label, i): Slot => {
     if (at !== -1 && i >= at) return { label, names: new Set(), unknown: true };
     const from = slots[i];
-    return from ? { label, ...slotValue(from) } : { label, names: new Set(), unknown: false };
+    if (!from) return { label, names: new Set(), unknown: false };
+    const value = slotValue(from);
+    const trace = unsure !== -1 && i >= unsure ? undefined : value.trace;
+    return { label, ...value, trace, moves: from.moves };
   });
-  // Columns past the list keep their own names, an unexpanded star included.
-  return [...out, ...slots.slice(at !== -1 && labels.length > at ? at : labels.length)];
+  // Columns past the list keep their own names, an unexpanded star included. If the count is not
+  // sure, one of them may have been renamed.
+  const past = slots.slice(at !== -1 && labels.length > at ? at : labels.length);
+  return [...out, ...(unsure === -1 ? past : past.map((s) => ({ ...s, trace: undefined })))];
 }
 
 // UNION and INTERSECT: the first branch names the columns, every branch supplies values.
 export function merge(into: Slot[], next: Slot[]): void {
   const aligned = into.length === next.length && ![...into, ...next].some((s) => s.rest);
+  const moved = [...into, ...next].some(misplaced);
   if (!aligned) {
     const all = whole(...next.map(slotValue));
     for (const slot of into) {
@@ -127,6 +167,7 @@ export function merge(into: Slot[], next: Slot[]): void {
       slot.renamed = union(slot.renamed, ...next.map((s) => s.renamed));
       slot.unknown = true;
       slot.docs = whole(slotValue(slot), all).docs;
+      slot.trace = traced(slotValue(slot));
     }
     return;
   }
@@ -136,6 +177,11 @@ export function merge(into: Slot[], next: Slot[]): void {
     into[i].renamed = union(into[i].renamed, slot.renamed);
     into[i].unknown ||= slot.unknown;
     into[i].docs = whole(slotValue(into[i]), slotValue(slot)).docs;
+    const [a, b] = [into[i].trace, moved ? undefined : slot.trace];
+    const same = a?.one && a.one === b?.one;
+    into[i].trace = same
+      ? { ...a, cut: a.cut || b?.cut }
+      : traced({ ...NOTHING, trace: a }, { ...NOTHING, trace: b });
   });
 }
 
@@ -173,12 +219,25 @@ export function jsonObjectKeys(text: string): string[] {
 
 export function summary(slots: Slot[]): QueryOutput {
   const names = new Set<string>();
+  const telling = new Set<string>();
+  const sources = new Set<Origin>();
   for (const slot of slots) {
-    for (const n of slotValue(slot).names) names.add(n);
-    for (const doc of slot.docs ?? []) for (const k of doc.keys) names.add(k);
+    const keys = (slot.docs ?? []).flatMap((doc) => [...doc.keys]);
+    const all = [...slotValue(slot).names, ...keys];
+    const { one, cut, columns } = slot.trace ?? {};
+    for (const n of all) names.add(n);
+    for (const n of one && !cut ? [one.column, ...keys] : all) telling.add(n);
+    for (const origin of columns ?? []) sources.add(origin);
   }
   const opaque = (s: Slot) => s.docs?.some((d) => d.opaque) ?? false;
-  return { names: [...names], complete: !slots.some((s) => s.unknown || opaque(s)) };
+  const complete = !slots.some((s) => s.unknown || opaque(s));
+  return {
+    names: [...names],
+    // A result nobody could trace, or read from another relation, may be a real column of that name.
+    aliases: complete && !slots.some(misplaced) ? [...names].filter((n) => !telling.has(n)) : [],
+    sources: [...sources],
+    complete,
+  };
 }
 
 export class OutputModel {
@@ -189,6 +248,8 @@ export class OutputModel {
   // One per table column, so every reference to that column, from any relation or level, meets
   // the same keys.
   private readonly documents = new Map<string, Doc>();
+  // One object per table column, so two traces of it compare.
+  private readonly origins = new Map<string, Origin>();
 
   constructor(columns: Columns | undefined, exact: boolean) {
     this.columns = columns;
@@ -211,6 +272,13 @@ export class OutputModel {
       this.documents.set(id, doc);
     }
     return doc;
+  }
+
+  private origin(schema: string | null, table: string, column: string): Trace {
+    const id = source(schema, table, column);
+    const one = this.origins.get(id) ?? { schema, table, column };
+    this.origins.set(id, one);
+    return { columns: new Set([one]), one };
   }
 
   protected knows(alias: string, scope: Scope | undefined): boolean {
@@ -263,6 +331,7 @@ export class OutputModel {
   // A named relation: a CTE in reach when unqualified, else a table, with its live columns when the
   // connection gave them.
   protected relation(schema: string | null, name: string, scope: Scope): Slot[] {
+    if (schema === null) this.lookAhead(name, scope);
     const cte = schema === null ? this.cte(scope, name) : undefined;
     if (cte) return cte.map(copy);
     const live = this.columns?.({ schema, name });
@@ -275,6 +344,7 @@ export class OutputModel {
             from: new Set([source(schema, name, c)]),
             unknown: false,
             docs: [this.doc(table, c)],
+            trace: this.origin(schema, name, c),
           }),
         )
       : [
@@ -287,8 +357,16 @@ export class OutputModel {
         ];
   }
 
+  private lookAhead(name: string, scope: Scope): void {
+    for (let s: Scope | undefined = scope; s && !s.ctes.has(name); s = s.parent) {
+      if (!s.later?.includes(name)) continue;
+      s.ahead = true;
+      return;
+    }
+  }
+
   // A CTE's columns as the statement after it sees them. Recursion can move a value from one
-  // column to another on every pass, so nothing returned through a recursive CTE has a known source.
+  // column to another on every pass, so none is one column of a table. Its trace keeps what it holds.
   protected defineCte(scope: Scope, name: string, slots: Slot[], recursive: boolean): void {
     // Any of its columns may end up holding any value it ever carried.
     const all = join(...slots.map(slotValue));
@@ -299,6 +377,8 @@ export class OutputModel {
             ...slots.map((s) => ({
               ...s,
               names: new Set(all.names),
+              // These names are not all its own: it is no longer one column under several names.
+              trace: traced(slotValue(s)),
               from: s.from?.has(UNTRACED) ? all.from : s.from,
               unknown: true,
             })),
@@ -314,6 +394,9 @@ export class OutputModel {
       : scope.relations;
     if (relations.length === 0) return [rest("opaque")];
     const slots = qualifier ? relations.flatMap((r) => r.slots.map(copy)) : this.joined(relations);
+    // Several tables answer to this name: which one is meant takes the schema.
+    if (qualifier && relations.length > 1)
+      for (const slot of slots) Object.assign(slot, { trace: undefined, moves: true });
     // Stars over stars double at every level (`SELECT * FROM c x, c y`): past any real table's
     // width, the columns are left unknown rather than expanded further.
     if (slots.length > MAX_COLUMNS) return [rest("opaque")];
@@ -337,10 +420,12 @@ export class OutputModel {
         const keys = r.using.map((u): Slot => {
           const sides = [...out, ...slots].filter((s) => s.label !== null && this.same(s.label, u));
           const value = whole(named([u]), ...sides.map(slotValue));
+          // Which side it returns depends on the kind of join: it has no trace.
           return { label: u, ...value, unknown: value.unknown || sides.length < 2 };
         });
         out = [...keys, ...out.filter((s) => !isKey(s)), ...slots.filter((s) => !isKey(s))];
       }
+      if (r.loose) out = out.map((s) => ({ ...s, trace: undefined, moves: true }));
       groups.push(r.natural ? out.map((s) => ({ ...s, unknown: true })) : out);
     }
     return groups.flat();
@@ -361,6 +446,8 @@ export class OutputModel {
 
   protected column(qualifier: string | null, name: string, scope: Scope): Value {
     const own = named([name]);
+    // An unlisted field of an inner query may have the name, and hide the outer column.
+    let hidden = false;
     for (let s: Scope | undefined = scope; s; s = s.parent) {
       // RETURNING's `old` and `new`, and the relations inside a parenthesized join, answer only to
       // their own name; the joined group answers an unqualified one.
@@ -372,7 +459,12 @@ export class OutputModel {
       );
       // A USING key matches on both sides and returns whichever has a row; names that differ only
       // by quoted case cannot be told apart outside PostgreSQL, so every match counts.
-      if (matches.length) return whole(own, ...matches.map(slotValue));
+      if (matches.length) {
+        const merged = relations.some((r) => r.loose || r.using.some((u) => this.same(u, name)));
+        const sure = matches.length === 1 && !hidden && (qualifier || !merged);
+        const trace = sure ? matches[0].trace : undefined;
+        return { ...whole(own, ...matches.map(slotValue)), trace };
+      }
       // A table read without its column list passes the name through; a function or recursion
       // could have put anything under it, and so could an output this walker left unnamed.
       const unknowns = relations.flatMap((r) =>
@@ -398,6 +490,7 @@ export class OutputModel {
       if (!qualifier && relations.some((r) => r.slots.some((x) => x.rest))) {
         return whole(passed, this.outer(name, s.parent));
       }
+      hidden ||= relations.some((r) => r.slots.some(misplaced));
     }
     // Nothing in reach has the name: a misspelling, an engine's own row alias or variable, or a
     // column this walker misread. It tells nothing.

@@ -500,6 +500,7 @@ describe("textSchema", () => {
       tables: ["crm.people"],
       pii: [],
       client: [],
+      sources: [],
       complete: true,
     });
     expect(textSchema("SELECT id FROM t WHERE note = 'john@doe.com'", "postgresql")).toMatchObject({
@@ -595,11 +596,18 @@ describe("analyzeOutput, round 1 of the cross-review", () => {
     const ctes = ["c0 AS (SELECT 1 AS a, 2 AS b)"];
     for (let i = 1; i <= 24; i++) ctes.push(`c${i} AS (SELECT * FROM c${i - 1} x, c${i - 1} y)`);
     const sql = `WITH ${ctes.join(", ")} SELECT * FROM c24`;
-    expect(analyzeOutput(sql, "postgresql")).toEqual({ names: [], complete: false });
+    expect(analyzeOutput(sql, "postgresql")).toEqual({
+      names: [],
+      aliases: [],
+      sources: [],
+      complete: false,
+    });
     expect(
       analyzeOutput(sql.replace("SELECT * FROM c24", "SELECT 1 FROM c24"), "postgresql"),
     ).toEqual({
       names: [],
+      aliases: [],
+      sources: [],
       complete: true,
     });
   });
@@ -1266,5 +1274,410 @@ describe("analyzeOutput on PostgreSQL's own grammar", () => {
       ],
       ["SELECT s.text FROM (SELECT 'x'::text) s", null, ["text"], true],
     ]);
+  });
+});
+
+describe("textSchema, the column behind a flagged name", () => {
+  const live: Record<string, string[]> = {
+    staff: ["id", "team_id", "left_at", "status", "profile"],
+    teams: ["id", "status", "company_left"],
+    contacts: ["id", "team_id", "company_left", "company_name"],
+    "a.firms": ["id", "company_name"],
+    "b.firms": ["id", "company_name"],
+  };
+  const read = (sql: string, columns: Live = live) => {
+    const schema = textSchema(sql, "postgresql", lookup(columns));
+    const sources = schema?.sources?.map((s) =>
+      [s.schema, s.table, s.column].filter((part) => part !== null).join("."),
+    );
+    return { flagged: [...(schema?.pii ?? []), ...(schema?.client ?? [])], sources };
+  };
+  const cases = (list: [sql: string, sources: string[], columns?: Live][]) => {
+    for (const [sql, sources, columns] of list) {
+      const { flagged, sources: found } = read(sql, columns);
+      expect(flagged, sql).not.toEqual([]);
+      expect(found, sql).toEqual(sources);
+    }
+  };
+
+  it("gives the column that has the name, wherever the read returns it from", () => {
+    cases([
+      ["SELECT id, company_left FROM contacts WHERE team_id = 4", ["contacts.company_left"]],
+      ["SELECT * FROM contacts", ["contacts.company_left", "contacts.company_name"]],
+      ["SELECT company_left AS x FROM contacts", ["contacts.company_left"]],
+      ["SELECT upper(company_name) FROM contacts", ["contacts.company_name"]],
+      ["SELECT max(company_name) AS company_name FROM contacts", ["contacts.company_name"]],
+      [
+        "WITH c AS (SELECT * FROM contacts) SELECT x.company_name FROM c x",
+        ["contacts.company_name"],
+      ],
+      ["SELECT company_left FROM contacts JOIN teams USING (company_left)", []],
+      ["SELECT c.company_name FROM a.firms c", ["a.firms.company_name"]],
+    ]);
+  });
+
+  it("flags a column by its own name, never by an alias that only renames it", () => {
+    for (const sql of [
+      "SELECT s.id, s.left_at AS company_left FROM staff s WHERE s.team_id = 4",
+      "SELECT x.company_left FROM (SELECT left_at AS company_left FROM staff) x",
+      "WITH x(company_left) AS (SELECT left_at FROM staff) SELECT * FROM x",
+      "SELECT left_at AS company_left FROM staff UNION SELECT left_at FROM staff WHERE id > 1",
+      "SELECT left_at AS company_left, status AS company_left FROM staff",
+    ])
+      expect(read(sql), sql).toEqual({ flagged: [], sources: [] });
+    cases([
+      ["SELECT company_left AS status FROM teams", ["teams.company_left"]],
+      ["SELECT x.s FROM (SELECT company_left AS s FROM teams) x", ["teams.company_left"]],
+      [
+        "SELECT t.company_left AS x, s.left_at AS company_left FROM teams t, staff s",
+        ["teams.company_left"],
+      ],
+    ]);
+  });
+
+  it("keeps every other alert: only the alias of one whole column goes", () => {
+    const kept = (sql: string, names: string[]) =>
+      expect(new Set(read(sql).flagged), sql).toEqual(new Set(names));
+    // A write returns what was put in the column.
+    kept("UPDATE staff SET status = t.company_left FROM teams t RETURNING staff.status", [
+      "company_left",
+    ]);
+    kept("INSERT INTO staff (status) SELECT company_name FROM contacts RETURNING status", [
+      "company_name",
+    ]);
+    kept("UPDATE staff SET status = upper(status) RETURNING status AS company_left", [
+      "company_left",
+    ]);
+    kept(
+      "WITH w AS (UPDATE staff SET status = 'x' RETURNING status AS company_left) SELECT * FROM w",
+      ["company_left"],
+    );
+    // A recursive step may carry any of its values in any of its columns.
+    kept("WITH RECURSIVE r AS (SELECT id, company_name FROM contacts) SELECT id FROM r", [
+      "company_name",
+    ]);
+    kept("WITH RECURSIVE r AS (SELECT id, profile->>'email' AS x FROM staff) SELECT id FROM r", [
+      "email",
+    ]);
+    // Another result nobody could trace may have that very name.
+    kept("SELECT (profile).*, left_at AS company_left FROM staff", ["company_left"]);
+    kept("SELECT h.*, s.status AS phone FROM hidden h, staff s", ["phone"]);
+    kept(
+      "SELECT x.* FROM a.firms, LATERAL (SELECT a.firms.*, s.status AS phone FROM (SELECT 1 AS n) firms, staff s) x",
+      ["phone"],
+    );
+    // The keys read out of a document tell what it holds, under any alias.
+    kept("SELECT profile AS company_left FROM staff WHERE profile->>'email' IS NOT NULL", [
+      "email",
+    ]);
+  });
+
+  it("keeps the flag of a name that is more than an alias, with no column to change", () => {
+    cases([
+      // Converted, calculated, a part of a document, or one of several.
+      ["SELECT left_at::date AS company_left FROM staff", []],
+      ["SELECT x.l AS company_left FROM (SELECT left_at::date AS l FROM staff) x", []],
+      ["SELECT left_at AS company_left FROM staff UNION SELECT left_at::date FROM staff", []],
+      ["SELECT left_at IS NOT NULL AS company_left FROM staff", []],
+      ["SELECT date(left_at) AS company_left FROM staff", []],
+      ["SELECT coalesce(left_at, now()) AS company_left FROM staff", []],
+      ["SELECT CASE WHEN id > 1 THEN left_at END AS company_left FROM staff", []],
+      ["SELECT (SELECT left_at FROM staff LIMIT 1) AS company_left", []],
+      ["SELECT count(*) AS company_left FROM staff", []],
+      ["SELECT profile->>'left' AS company_left FROM staff", []],
+      ["SELECT profile->>'company_left' FROM staff", []],
+      ["SELECT left_at AS company_left FROM staff UNION SELECT status FROM teams", []],
+      ["SELECT left_at AS company_left FROM staff UNION ALL SELECT * FROM hidden", []],
+      ["SELECT left_at AS company_left, count(*) AS company_left FROM staff GROUP BY 1", []],
+      // Nothing proves which column it is.
+      ["SELECT left_at AS company_left FROM hidden", []],
+      ["SELECT id AS company_left FROM staff JOIN teams USING (id)", []],
+      [
+        "SELECT x.company_left FROM (SELECT (s.profile).*, s.left_at FROM staff s) x(a, company_left)",
+        [],
+      ],
+      [
+        "SELECT x.company_left FROM (SELECT (s.profile).*, s.* FROM staff s) x(a, company_left)",
+        [],
+      ],
+      [
+        "WITH RECURSIVE r AS (SELECT left_at AS company_left FROM staff UNION SELECT * FROM r) SELECT * FROM r",
+        [],
+      ],
+      [
+        "WITH t AS (SELECT id FROM a.firms) SELECT x.company_left FROM a.firms, LATERAL (SELECT a.firms.*, s.id, s.left_at FROM t firms, staff s) x(p, q, company_left)",
+        [],
+      ],
+    ]);
+  });
+
+  it("never gives a column that only shares the name", () => {
+    cases([
+      [
+        "SELECT s.status, count(*) AS company_left FROM staff s JOIN teams t ON t.company_left = s.status GROUP BY s.status",
+        [],
+      ],
+      [
+        "SELECT c.company_left FROM contacts c JOIN teams t ON t.company_left = c.company_left",
+        ["contacts.company_left"],
+      ],
+      [
+        "WITH contacts AS (SELECT count(*) AS company_left FROM staff) SELECT company_left FROM contacts",
+        [],
+      ],
+      ["SELECT a.firms.company_name FROM a.firms, b.firms", []],
+      ["SELECT a.firms.company_name FROM a.firms", ["a.firms.company_name"]],
+      ["SELECT a.firms.* FROM a.firms", ["a.firms.company_name"]],
+      ["SELECT a.firms.* FROM a.firms, b.firms", []],
+      [
+        "SELECT (SELECT a.firms.company_name FROM b.firms WHERE b.firms.company_name <> '' LIMIT 1) FROM a.firms",
+        [],
+      ],
+    ]);
+  });
+
+  it("never takes a column the result might not hold", () => {
+    cases([
+      // Part of a row, or of a value built from several.
+      ["SELECT (c).id AS company_name FROM contacts c", []],
+      ["SELECT to_jsonb(c) ->> 'id' AS company_name FROM contacts c", []],
+      ["SELECT to_jsonb(c) - 'company_name' AS company_name FROM contacts c", []],
+      ["SELECT (x).id AS company_name FROM (SELECT 1 AS id, company_name FROM contacts) x", []],
+      [
+        "SELECT to_jsonb(q) ->> 'n' AS company_name FROM (SELECT count(*) AS n, c.company_name FROM contacts c GROUP BY 2) q",
+        [],
+      ],
+      [
+        "SELECT jsonb_build_object('id', 1, 'n', company_name) ->> 'id' AS company_name FROM contacts",
+        [],
+      ],
+      ["SELECT jsonb_extract_path_text(to_jsonb(c), 'id') AS company_name FROM contacts c", []],
+      [
+        "SELECT 'x' AS company_name UNION ALL SELECT jsonb_extract_path_text(to_jsonb(c), 'id') FROM contacts c",
+        [],
+      ],
+      [
+        "SELECT x.company_name FROM contacts c, jsonb_to_record(to_jsonb(c)) AS x(company_name text)",
+        [],
+      ],
+      // Positions after a list of fields nobody can count.
+      ["SELECT x.a FROM (SELECT (c).* FROM contacts c) x(a, b)", []],
+      // Functions may return more columns than their alias names, and NATURAL puts shared ones first.
+      [
+        "SELECT x.company_total FROM (SELECT * FROM unnest(ARRAY[1]) WITH ORDINALITY u(a), staff s) x(p, q, company_total)",
+        [],
+      ],
+      [
+        "SELECT j.company_total FROM (jsonb_each('{}') u(k) CROSS JOIN staff s) AS j(p, q, company_total)",
+        [],
+      ],
+      [
+        "SELECT x.company_total FROM (SELECT * FROM staff NATURAL JOIN hidden) x(company_total)",
+        [],
+      ],
+      [
+        "SELECT x.company_left FROM (SELECT a.firms.*, s.id, s.left_at FROM a.firms, b.firms, staff s) x(a, b, company_left)",
+        [],
+      ],
+      ["SELECT split_part(c::text, ',', 1) AS company_name FROM contacts c", []],
+      ["SELECT (array_append(ARRAY['fixed'], company_name))[1] AS company_name FROM contacts", []],
+      [
+        "SELECT x.company_total FROM (SELECT v.*, t.* FROM contacts c, LATERAL (VALUES (c.*, 1)) v, teams t) x(p, q, r, company_total)",
+        [],
+      ],
+      [
+        "WITH firms AS (SELECT company_name, id FROM a.firms) SELECT x.company_total FROM a.firms, LATERAL (SELECT a.firms.* FROM firms LIMIT 1) x(p, company_total)",
+        [],
+      ],
+      [
+        "WITH firms AS (SELECT id AS company_name FROM a.firms) SELECT x.company_name FROM a.firms, LATERAL (SELECT a.firms.* FROM firms LIMIT 1) x",
+        [],
+      ],
+      [
+        "SELECT x.company_name FROM a.firms, LATERAL (SELECT a.firms.company_name FROM a.contacts firms LIMIT 1) x",
+        [],
+        { "a.firms": ["id", "company_name"], "a.contacts": ["id", "company_name"] },
+      ],
+      [
+        "WITH firms AS (SELECT 1 AS one) SELECT x.company_total FROM a.firms, LATERAL (SELECT a.firms.*, s.* FROM firms, staff s) x(p, q, company_total)",
+        [],
+      ],
+      [
+        "WITH firms AS (SELECT 1 AS one) SELECT y.company_total FROM a.firms, LATERAL (SELECT * FROM (SELECT a.firms.* FROM firms) x(p), staff s) y(p, q, company_total)",
+        [],
+      ],
+      [
+        "SELECT x.company_total FROM (SELECT b.firms.*, s.* FROM a.firms, b.firms, staff s) x(p, q, r, u, v, company_total)",
+        [],
+      ],
+      [
+        "WITH f AS (SELECT 1 AS one), g AS (SELECT 1 AS one, 2 AS two) SELECT q.company_left FROM a.f, a.g, LATERAL (SELECT id, left_at AS company_left, id AS i, id AS j FROM staff UNION ALL SELECT a.f.*, s.left_at, a.g.* FROM f, g, staff s) q",
+        [],
+        { staff: ["id", "left_at"], "a.f": ["id", "status"], "a.g": ["id"] },
+      ],
+      [
+        "SELECT * FROM (VALUES (1, 'v')) q(id, company_left) LEFT JOIN (SELECT b.firms.*, t.company_left AS s FROM a.firms, b.firms, teams t) r(a, b, c, company_left) USING (company_left)",
+        [],
+      ],
+      // The fields of a composite column do not answer to the name of the column.
+      [
+        "SELECT (SELECT company_left FROM (SELECT (t.company_left).* FROM teams t) q LIMIT 1) FROM (SELECT company_left FROM contacts) o",
+        [],
+      ],
+      // What a function was given, or what was removed, is not always in the result.
+      ["SELECT (s.profile).left_on AS company_left FROM staff s", []],
+      ["SELECT (pair(c.company_name, c.team_id))[2] AS company_name FROM contacts c", []],
+      ["SELECT (pair(c.company_name, to_jsonb(c)))[2] AS company_name FROM contacts c", []],
+      [
+        "SELECT jsonb_extract_path_text(jsonb_build_object('id', c.id, 'n', c.company_name), 'id') AS company_name FROM contacts c",
+        [],
+      ],
+      [
+        "SELECT jsonb_build_object('id', c.id, 'n', c.company_name) - 'n' AS company_name FROM contacts c",
+        [],
+      ],
+      // A merged key: the kind of join tells which side it returns.
+      ["SELECT company_name FROM contacts LEFT JOIN a.firms USING (company_name)", []],
+      ["SELECT company_name FROM hidden LEFT JOIN contacts USING (company_name)", []],
+      ["SELECT * FROM a.firms RIGHT JOIN b.firms USING (id, company_name)", []],
+      ["SELECT company_name FROM a.firms NATURAL LEFT JOIN b.firms", []],
+      ["SELECT * FROM a.firms NATURAL RIGHT JOIN hidden", []],
+      [
+        "SELECT company_name FROM (SELECT (s.profile).* FROM staff s) q NATURAL LEFT JOIN contacts",
+        [],
+      ],
+      // A row is not one of its columns, even where its name is also an outer column.
+      ["SELECT id(c) AS company_name FROM contacts c", []],
+      ["SELECT v.company_name FROM contacts c, LATERAL (VALUES (c.*)) v(company_name)", []],
+      [
+        "SELECT (SELECT status FROM contacts status WHERE status.company_name <> '' LIMIT 1) AS company_name FROM staff",
+        [],
+      ],
+      // A field nobody listed can have the name, and hide an outer column.
+      [
+        "SELECT (SELECT company_name FROM (SELECT (s.profile).* FROM staff s) q LIMIT 1) FROM contacts",
+        [],
+      ],
+      [
+        "SELECT x.company_name FROM (SELECT (s.profile).*, c.company_name AS z FROM staff s, contacts c) x(a, company_name)",
+        [],
+      ],
+      [
+        "SELECT x.company_left FROM (SELECT (s.profile).*, s.* FROM staff s) x(a, company_left)",
+        [],
+      ],
+      // A step of WITH RECURSIVE that feeds on itself, or that reads one written after it.
+      [
+        "WITH RECURSIVE a AS (SELECT * FROM contacts, a.firms f), contacts AS (SELECT 1 AS one) SELECT x.company_total FROM a x(p, q, r, s, company_total)",
+        [],
+      ],
+      [
+        "WITH RECURSIVE a(p, q, r, s, company_total) AS (SELECT * FROM contacts, a.firms f), contacts AS (SELECT 1 AS one) SELECT company_total FROM a",
+        [],
+      ],
+      [
+        "WITH RECURSIVE r AS (SELECT id, company_name FROM contacts UNION ALL SELECT id + 1, 'x' FROM r) SELECT id AS company_name FROM r",
+        [],
+      ],
+      [
+        "WITH RECURSIVE a AS (SELECT company_name FROM contacts), contacts AS (SELECT status AS company_name FROM staff) SELECT company_name FROM a",
+        [],
+      ],
+      [
+        "WITH firms AS (SELECT left_at FROM staff), x AS (WITH RECURSIVE a AS (SELECT left_at AS company_left FROM firms), firms AS (SELECT id AS left_at FROM teams) SELECT * FROM a) SELECT * FROM x",
+        [],
+      ],
+      // A step that has the name of the table written with its schema.
+      [
+        "WITH firms AS (SELECT id AS company_name FROM a.firms) SELECT x.company_name FROM a.firms, LATERAL (SELECT a.firms.company_name FROM firms LIMIT 1) x",
+        [],
+      ],
+    ]);
+  });
+
+  it("keeps the column through every step sure to return it", () => {
+    const name = ["contacts.company_name"];
+    cases([
+      ["SELECT company_name::jsonb->'a'->>'b' AS x FROM contacts", name],
+      ["SELECT jsonb_build_object('n', company_name) AS payload FROM contacts", name],
+      ["SELECT (array_agg(company_name ORDER BY id DESC))[1] AS x FROM contacts", name],
+      ["SELECT split_part(company_name, ' ', 2) AS x FROM contacts", name],
+      ["SELECT json_agg(company_name) AS company_name FROM contacts", name],
+      ["SELECT CASE WHEN id > 1 THEN company_name END AS x FROM contacts", name],
+      ["SELECT c.company_name FROM contacts c LEFT JOIN a.firms USING (company_name)", name],
+      ["SELECT company_name FROM contacts JOIN teams USING (id)", name],
+      ["SELECT 'n' || lower(trim(company_name)) AS x FROM contacts", name],
+      ["SELECT (SELECT company_name FROM contacts LIMIT 1) AS x", name],
+      ["SELECT first_value(company_name) OVER (ORDER BY id) AS x FROM contacts", name],
+      [
+        "SELECT coalesce(c.company_name, f.company_name) AS company_name FROM contacts c, a.firms f",
+        ["contacts.company_name", "a.firms.company_name"],
+      ],
+      [
+        "SELECT company_name FROM contacts UNION SELECT company_name FROM a.firms",
+        ["contacts.company_name", "a.firms.company_name"],
+      ],
+      ["SELECT x.n FROM (SELECT * FROM contacts) x(a, b, c, n)", name],
+      [
+        "WITH a AS (SELECT company_name FROM contacts), contacts AS (SELECT status AS company_name FROM staff) SELECT company_name FROM a",
+        name,
+      ],
+      [
+        "WITH RECURSIVE r AS (SELECT id, company_name FROM contacts UNION ALL SELECT c.id, c.company_name FROM contacts c JOIN r ON r.id = c.team_id) SELECT company_name FROM r",
+        name,
+      ],
+    ]);
+  });
+
+  // An unqualified name could be either table: only the connection's search path tells.
+  it("gives nothing for a table written both with and without its schema", () => {
+    const both = { ...live, firms: ["id", "company_name"] };
+    cases([
+      ["SELECT f.company_name FROM firms f JOIN b.firms g ON g.id = f.id", [], both],
+      [
+        "SELECT g.company_name FROM firms f JOIN b.firms g ON g.id = f.id",
+        ["b.firms.company_name"],
+        both,
+      ],
+    ]);
+  });
+
+  it("leaves the names, their order and their count as they were", () => {
+    const sql =
+      "SELECT s.left_at AS company_left, c.*, upper(c.company_name) FROM staff s, contacts c";
+    expect(analyzeOutput(sql, "postgresql", lookup(live))?.names).toEqual([
+      "left_at",
+      "company_left",
+      "id",
+      "team_id",
+      "company_name",
+      "upper",
+    ]);
+  });
+});
+
+// SECURITY: the agent writes the JSON keys, and one may hold any character once decoded. It never
+// stands for a table's column, and it reads as written.
+describe("textSchema, a JSON key made to look like a column", () => {
+  const live = lookup({ staff: ["id", "profile"], contacts: ["id", "company_left"] });
+  const forged = String.raw`{"\u0000contacts\u0000company_left": 1}`;
+  const hiding = String.raw`{"company_name\u0000x": 1}`;
+  const from = "FROM staff s JOIN contacts c ON c.company_left = s.id";
+
+  it("gives no column, whatever reads the key", () => {
+    for (const sql of [
+      `SELECT xmlforest(s.profile @> '${forged}' AS x) ${from}`,
+      `SELECT s.profile ${from} WHERE s.profile @> '${forged}'`,
+      `SELECT x.v ${from} JOIN LATERAL (SELECT xmlforest(s.profile @> '${forged}' AS x) AS v) x ON true`,
+    ]) {
+      const schema = textSchema(sql, "postgresql", live);
+      expect(schema?.client, sql).toEqual(["\0contacts\0company_left"]);
+      expect(schema?.sources, sql).toEqual([]);
+    }
+  });
+
+  it("keeps the flag on the whole key", () => {
+    const sql = `SELECT xmlforest(s.profile @> '${hiding}' AS x) FROM staff s`;
+    expect(textSchema(sql, "postgresql", live)?.client).toEqual(["company_name\0x"]);
   });
 });

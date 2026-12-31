@@ -281,6 +281,16 @@ Older flags have no source. A blank row of flags is no guarantee about the data.
 
 ## Remember mode
 
+Column alerts go by the names of what the read returns. A column counts under its
+own name, even if the read renames it. An alias that only renames one column does
+not count, unless Gatekeeper cannot trace the rest of what the read returns. The
+alias of a computed or converted value counts.
+
+Adjust lists only the columns behind these names, behind a Permissions warning,
+or changed from the card. It never guesses: if it cannot tell which column a name
+comes from, it leaves it out. It does not appear when there is nothing to list,
+such as for an alert of the decision model alone. Set the column in Permissions.
+
 Adjust changes Personal data or Company data immediately in Permissions.
 Undo restores the previous value, including a setting inherited from the
 table. The read still needs a decision. While a held read waits, Gatekeeper
@@ -293,8 +303,9 @@ Once you make a correction, the findings stay on the card.
 
 Gatekeeper counts separate requests on each saved destination and column.
 Only a resolved read can offer corrections or contribute to a count.
-Adjust and rejection counts use the columns the read references directly
-in its select list, filters, joins, sorting and grouping. A star includes
+Rejection counts use the columns the read references directly
+in its select list, filters, joins, sorting and grouping, and Adjust offers a
+flagged column only among them. A star includes
 the columns of the referenced table. Three manual rejections on an
 unmarked column suggest Always ask.
 
