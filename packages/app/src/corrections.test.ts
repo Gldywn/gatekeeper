@@ -188,3 +188,18 @@ it("never says a name has no column while the columns are unknown", () => {
     ),
   ).toHaveLength(1);
 });
+
+it("tells two tables apart, and two schemas with the same table", () => {
+  const sql =
+    "SELECT c.company_left FROM contacts c JOIN teams t ON t.company_left = c.company_left";
+  const both = ["public.contacts.company_left", "public.teams.company_left"];
+  expect(listed(sql, both)).toEqual(["company_left: public.contacts.company_left"]);
+  const schemas = ["crm.contacts.company_left", "old.contacts.company_left"];
+  const named = facts.map((f) => ({ ...f, schema: "crm" }));
+  const check = { columns: schemas.map(at), hits: [], unresolved: false };
+  const read =
+    "SELECT c.company_left FROM crm.contacts c JOIN old.contacts o ON o.company_left = c.company_left";
+  expect(adjustments(check, assessment(read, named).schema)).toMatchObject([
+    { name: "company_left", column: { schema: "crm" } },
+  ]);
+});

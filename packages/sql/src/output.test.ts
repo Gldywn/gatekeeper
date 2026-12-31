@@ -1298,10 +1298,7 @@ describe("textSchema, the column behind a flagged name", () => {
         "WITH c AS (SELECT * FROM contacts) SELECT x.company_name FROM c x",
         ["contacts.company_name"],
       ],
-      [
-        "SELECT company_left FROM contacts JOIN teams USING (company_left)",
-        ["contacts.company_left", "teams.company_left"],
-      ],
+      ["SELECT company_left FROM contacts JOIN teams USING (company_left)", []],
       ["SELECT c.company_name FROM a.firms c", ["a.firms.company_name"]],
     ]);
   });
@@ -1314,8 +1311,8 @@ describe("textSchema, the column behind a flagged name", () => {
       ["SELECT x.company_left FROM (SELECT left_at AS company_left FROM staff) x", left],
       ["WITH x(company_left) AS (SELECT left_at FROM staff) SELECT * FROM x", left],
       ["SELECT left_at IS NOT NULL AS company_left FROM staff", []],
-      // A field list nobody can count moves every position after it.
-      ["SELECT (profile).*, left_at AS company_left FROM staff", []],
+      // A field list nobody can count moves every position after it, not the names.
+      ["SELECT (profile).*, left_at AS company_left FROM staff", left],
       [
         "SELECT x.company_left FROM (SELECT (s.profile).*, s.left_at FROM staff s) x(a, company_left)",
         [],
@@ -1329,6 +1326,14 @@ describe("textSchema, the column behind a flagged name", () => {
       ["SELECT CASE WHEN id > 1 THEN left_at END AS company_left FROM staff", []],
       ["SELECT (SELECT left_at FROM staff LIMIT 1) AS company_left", []],
       ["SELECT count(*) AS company_left FROM staff", []],
+      ["SELECT x.l AS company_left FROM (SELECT left_at::date AS l FROM staff) x", []],
+      ["SELECT left_at AS company_left FROM staff UNION SELECT left_at::date FROM staff", []],
+      ["SELECT id AS company_left FROM staff JOIN teams USING (id)", []],
+      ["SELECT left_at AS company_left FROM staff UNION ALL SELECT * FROM hidden", []],
+      [
+        "SELECT left_at AS company_left FROM staff UNION SELECT left_at FROM staff WHERE id > 1",
+        left,
+      ],
       ["SELECT profile->>'left' AS company_left FROM staff", []],
       ["SELECT profile->>'company_left' FROM staff", []],
       ["SELECT left_at AS company_left FROM staff UNION SELECT status FROM teams", []],
@@ -1354,8 +1359,10 @@ describe("textSchema, the column behind a flagged name", () => {
         "WITH contacts AS (SELECT count(*) AS company_left FROM staff) SELECT company_left FROM contacts",
         [],
       ],
-      ["SELECT a.firms.company_name FROM a.firms, b.firms", ["a.firms.company_name"]],
-      ["SELECT a.firms.* FROM a.firms, b.firms", ["a.firms.company_name"]],
+      ["SELECT a.firms.company_name FROM a.firms, b.firms", []],
+      ["SELECT a.firms.company_name FROM a.firms", ["a.firms.company_name"]],
+      ["SELECT a.firms.* FROM a.firms", ["a.firms.company_name"]],
+      ["SELECT a.firms.* FROM a.firms, b.firms", []],
       [
         "SELECT (SELECT a.firms.company_name FROM b.firms WHERE b.firms.company_name <> '' LIMIT 1) FROM a.firms",
         [],
@@ -1363,43 +1370,87 @@ describe("textSchema, the column behind a flagged name", () => {
     ]);
   });
 
-  it("never takes the name of a column the read only might return", () => {
+  it("never takes a column the result might not hold", () => {
     cases([
+      // Part of a row, or of a value built from several.
       ["SELECT (c).id AS company_name FROM contacts c", []],
+      ["SELECT to_jsonb(c) ->> 'id' AS company_name FROM contacts c", []],
+      ["SELECT to_jsonb(c) - 'company_name' AS company_name FROM contacts c", []],
       ["SELECT (x).id AS company_name FROM (SELECT 1 AS id, company_name FROM contacts) x", []],
+      [
+        "SELECT to_jsonb(q) ->> 'n' AS company_name FROM (SELECT count(*) AS n, c.company_name FROM contacts c GROUP BY 2) q",
+        [],
+      ],
       [
         "SELECT jsonb_build_object('id', 1, 'n', company_name) ->> 'id' AS company_name FROM contacts",
         [],
       ],
+      ["SELECT jsonb_extract_path_text(to_jsonb(c), 'id') AS company_name FROM contacts c", []],
       [
-        "SELECT jsonb_extract_path_text(to_jsonb(c), 'id') AS company_name FROM contacts c",
-        ["contacts.company_left"],
+        "SELECT 'x' AS company_name UNION ALL SELECT jsonb_extract_path_text(to_jsonb(c), 'id') FROM contacts c",
+        [],
       ],
       [
-        "SELECT x.company_name FROM (SELECT jsonb_extract_path_text(to_jsonb(c), 'id') FROM contacts c) x(company_name)",
-        ["contacts.company_left"],
+        "SELECT x.company_name FROM contacts c, jsonb_to_record(to_jsonb(c)) AS x(company_name text)",
+        [],
+      ],
+      // Positions after a list of fields nobody can count.
+      ["SELECT x.a FROM (SELECT (c).* FROM contacts c) x(a, b)", []],
+      // Functions may return more columns than their alias names, and NATURAL puts shared ones first.
+      [
+        "SELECT x.company_total FROM (SELECT * FROM unnest(ARRAY[1]) WITH ORDINALITY u(a), staff s) x(p, q, company_total)",
+        [],
+      ],
+      [
+        "SELECT j.company_total FROM (jsonb_each('{}') u(k) CROSS JOIN staff s) AS j(p, q, company_total)",
+        [],
+      ],
+      [
+        "SELECT x.company_total FROM (SELECT * FROM staff NATURAL JOIN hidden) x(company_total)",
+        [],
+      ],
+      [
+        "SELECT x.company_left FROM (SELECT a.firms.*, s.id, s.left_at FROM a.firms, b.firms, staff s) x(a, b, company_left)",
+        [],
+      ],
+      ["SELECT split_part(c::text, ',', 1) AS company_name FROM contacts c", []],
+      // A merged key: the kind of join tells which side it returns.
+      ["SELECT company_name FROM contacts LEFT JOIN a.firms USING (company_name)", []],
+      ["SELECT company_name FROM hidden LEFT JOIN contacts USING (company_name)", []],
+      ["SELECT * FROM a.firms RIGHT JOIN b.firms USING (id, company_name)", []],
+      ["SELECT company_name FROM a.firms NATURAL LEFT JOIN b.firms", []],
+      ["SELECT * FROM a.firms NATURAL RIGHT JOIN hidden", []],
+      [
+        "SELECT company_name FROM (SELECT (s.profile).* FROM staff s) q NATURAL LEFT JOIN contacts",
+        [],
+      ],
+      // A row is not one of its columns, even where its name is also an outer column.
+      ["SELECT id(c) AS company_name FROM contacts c", []],
+      ["SELECT v.company_name FROM contacts c, LATERAL (VALUES (c.*)) v(company_name)", []],
+      [
+        "SELECT (SELECT status FROM contacts status WHERE status.company_name <> '' LIMIT 1) AS company_name FROM staff",
+        [],
+      ],
+      // A field nobody listed can have the name, and hide an outer column.
+      [
+        "SELECT (SELECT company_name FROM (SELECT (s.profile).* FROM staff s) q LIMIT 1) FROM contacts",
+        [],
       ],
       [
         "SELECT x.company_name FROM (SELECT (s.profile).*, c.company_name AS z FROM staff s, contacts c) x(a, company_name)",
         [],
       ],
       [
-        "SELECT to_jsonb(c) - 'company_name' AS company_name FROM contacts c",
-        ["contacts.company_left"],
-      ],
-      [
-        "SELECT x.company_name FROM (SELECT (c).* FROM contacts c) x(company_name, b)",
-        ["contacts.company_left"],
-      ],
-      [
-        "SELECT to_jsonb(q) ->> 'n' AS company_name FROM (SELECT count(*) AS n, c.company_name FROM contacts c GROUP BY 2) q",
+        "SELECT x.company_left FROM (SELECT (s.profile).*, s.* FROM staff s) x(a, company_left)",
         [],
       ],
-      ["SELECT (c).* FROM contacts c", ["contacts.company_left", "contacts.company_name"]],
-      ["SELECT (s.profile).*, t.company_left FROM staff s, teams t", []],
-      ["SELECT to_jsonb(c) ->> 'id' AS company_name FROM contacts c", []],
+      // A step of WITH RECURSIVE that feeds on itself, or that reads one written after it.
       [
-        "SELECT x.company_name FROM contacts c, jsonb_to_record(to_jsonb(c)) AS x(company_name text)",
+        "WITH RECURSIVE a AS (SELECT * FROM contacts, a.firms f), contacts AS (SELECT 1 AS one) SELECT x.company_total FROM a x(p, q, r, s, company_total)",
+        [],
+      ],
+      [
+        "WITH RECURSIVE a(p, q, r, s, company_total) AS (SELECT * FROM contacts, a.firms f), contacts AS (SELECT 1 AS one) SELECT company_total FROM a",
         [],
       ],
       [
@@ -1407,36 +1458,51 @@ describe("textSchema, the column behind a flagged name", () => {
         [],
       ],
       [
-        "WITH firms AS (SELECT id AS company_name FROM a.firms) SELECT x.company_name FROM a.firms, LATERAL (SELECT a.firms.company_name FROM firms LIMIT 1) x",
-        [],
-      ],
-      // Under RECURSIVE, a step written later hides the table of its name from the start.
-      [
         "WITH RECURSIVE a AS (SELECT company_name FROM contacts), contacts AS (SELECT status AS company_name FROM staff) SELECT company_name FROM a",
         [],
       ],
       [
-        "WITH RECURSIVE a AS (SELECT c.id AS company_left FROM (SELECT * FROM contacts) c), contacts AS (SELECT id FROM staff) SELECT company_left FROM a",
+        "WITH firms AS (SELECT left_at FROM staff), x AS (WITH RECURSIVE a AS (SELECT left_at AS company_left FROM firms), firms AS (SELECT id AS left_at FROM teams) SELECT * FROM a) SELECT * FROM x",
         [],
       ],
+      // A step that has the name of the table written with its schema.
       [
-        "WITH a AS (SELECT company_name FROM contacts), contacts AS (SELECT status AS company_name FROM staff) SELECT company_name FROM a",
-        ["contacts.company_name"],
+        "WITH firms AS (SELECT id AS company_name FROM a.firms) SELECT x.company_name FROM a.firms, LATERAL (SELECT a.firms.company_name FROM firms LIMIT 1) x",
+        [],
       ],
-      // Part of one column, or a step that never feeds on itself, still has a single source.
-      ["SELECT company_name::jsonb->'a'->>'b' AS x FROM contacts", ["contacts.company_name"]],
-      [
-        "SELECT jsonb_build_object('n', company_name) AS payload FROM contacts",
-        ["contacts.company_name"],
-      ],
+    ]);
+  });
+
+  it("keeps the column through every step sure to return it", () => {
+    const name = ["contacts.company_name"];
+    cases([
+      ["SELECT company_name::jsonb->'a'->>'b' AS x FROM contacts", name],
+      ["SELECT jsonb_build_object('n', company_name) AS payload FROM contacts", name],
+      ["SELECT (array_agg(company_name ORDER BY id DESC))[1] AS x FROM contacts", name],
+      ["SELECT (string_to_array(company_name, ' '))[2] AS company_name FROM contacts", name],
+      ["SELECT json_agg(company_name) AS company_name FROM contacts", name],
+      ["SELECT CASE WHEN id > 1 THEN company_name END AS x FROM contacts", name],
+      ["SELECT c.company_name FROM contacts c LEFT JOIN a.firms USING (company_name)", name],
+      ["SELECT company_name FROM contacts JOIN teams USING (id)", name],
+      ["SELECT 'n' || lower(trim(company_name)) AS x FROM contacts", name],
+      ["SELECT (SELECT company_name FROM contacts LIMIT 1) AS x", name],
+      ["SELECT first_value(company_name) OVER (ORDER BY id) AS x FROM contacts", name],
       [
         "SELECT coalesce(c.company_name, f.company_name) AS company_name FROM contacts c, a.firms f",
         ["contacts.company_name", "a.firms.company_name"],
       ],
-      ["SELECT company_name->'a'->>'b' FROM contacts", ["contacts.company_name"]],
+      [
+        "SELECT company_name FROM contacts UNION SELECT company_name FROM a.firms",
+        ["contacts.company_name", "a.firms.company_name"],
+      ],
+      ["SELECT x.n FROM (SELECT * FROM contacts) x(a, b, c, n)", name],
+      [
+        "WITH a AS (SELECT company_name FROM contacts), contacts AS (SELECT status AS company_name FROM staff) SELECT company_name FROM a",
+        name,
+      ],
       [
         "WITH RECURSIVE r AS (SELECT id, company_name FROM contacts UNION ALL SELECT c.id, c.company_name FROM contacts c JOIN r ON r.id = c.team_id) SELECT company_name FROM r",
-        ["contacts.company_name"],
+        name,
       ],
     ]);
   });

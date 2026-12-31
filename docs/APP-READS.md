@@ -282,9 +282,11 @@ Older flags have no source. A blank row of flags is no guarantee about the data.
 ## Remember mode
 
 Adjust lists the names flagged on the card, each with the column a change
-applies to. Under an alias, it shows the column the alias stands for. A value
-that is computed, converted or read from a JSON key has no column to change,
-even if another column in the read has the same name. Adjust also lists the
+applies to. A column keeps its own name through a calculation, so
+`upper(company_name)` leads to `company_name`. An alias leads to a column only
+if the result is that column, unchanged. The alias of a computed or converted
+value has none, nor has a JSON key, even if a column has the same name. When the
+source is not certain, Adjust shows the name without a column. It also lists the
 columns behind a Permissions warning, and any column you have just changed from
 the card. If the card only warns that some columns may not be highlighted, it
 offers no Adjust. Set those columns in Permissions.
